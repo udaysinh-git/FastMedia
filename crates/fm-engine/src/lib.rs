@@ -3,11 +3,23 @@
 //! The interface sends a [`Demand`] and [`Command`]s, wakes up for [`Event`]s and reads snapshots.
 //! No call from the interface waits for a worker thread, a disk or a decoder.
 
+mod core;
 mod engine;
+#[cfg(test)]
+mod fake;
+mod front;
+mod job;
+mod memory;
 mod message;
+mod policy;
+mod preview;
+mod runtime;
+#[cfg(test)]
+mod tests;
 mod view;
 
 pub use engine::{Engine, EngineConfig, Wake};
+pub use memory::{Memory, MemoryProbe};
 pub use message::{Command, Event, Notice, OpId, SetChange};
 pub use view::{ItemView, ThumbState};
 

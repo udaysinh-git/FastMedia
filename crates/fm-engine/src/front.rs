@@ -1,0 +1,164 @@
+//! What the interface reads, and the way changes get there.
+//!
+//! The scheduler collects changes in the [`Outbox`]. They reach the [`Front`] only in `drain`, so
+//! that a frame sees one state from its start to its end.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+
+use fm_core::{Decoded, ItemId, SetId, SetSnapshot};
+
+use crate::{Event, ItemView};
+
+#[derive(Clone, Default)]
+pub(crate) struct FrontView {
+    /// Without `pixels`.
+    pub view: ItemView,
+    /// Weak, so that the cache can free the memory while nobody drains.
+    pub pixels: Weak<Decoded>,
+}
+
+#[derive(Default)]
+pub(crate) struct Front {
+    views: HashMap<ItemId, FrontView>,
+    sets: HashMap<SetId, Arc<SetSnapshot>>,
+}
+
+/// Changes since the last `drain`.
+#[derive(Default)]
+pub(crate) struct Outbox {
+    pub views: HashMap<ItemId, FrontView>,
+    /// `None` for a set that was closed.
+    pub sets: HashMap<SetId, Option<Arc<SetSnapshot>>>,
+    events: Vec<Event>,
+}
+
+impl Outbox {
+    /// Joins an event with an earlier one that says the same.
+    pub fn push(&mut self, event: Event) {
+        let known = &mut self.events;
+        match &event {
+            Event::ItemReady { item, quality } => {
+                for old in known.iter_mut() {
+                    if let Event::ItemReady {
+                        item: i,
+                        quality: q,
+                    } = old
+                        && i == item
+                    {
+                        *q = (*q).max(*quality);
+                        return;
+                    }
+                }
+            }
+            Event::SetChanged { set, rev, change } => {
+                for old in known.iter_mut() {
+                    if let Event::SetChanged {
+                        set: s,
+                        rev: r,
+                        change: c,
+                    } = old
+                        && s == set
+                    {
+                        *r = *rev;
+                        *c = (*c).max(*change);
+                        return;
+                    }
+                }
+            }
+            _ => {}
+        }
+        known.push(event);
+    }
+
+    pub fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
+    pub fn append(&mut self, newer: Outbox) {
+        self.views.extend(newer.views);
+        self.sets.extend(newer.sets);
+        for event in newer.events {
+            self.push(event);
+        }
+    }
+
+    pub fn deliver(self, front: &mut Front, events: &mut Vec<Event>) {
+        front.views.extend(self.views);
+        for (set, snapshot) in self.sets {
+            match snapshot {
+                Some(snapshot) => {
+                    front.sets.insert(set, snapshot);
+                }
+                None => {
+                    front.sets.remove(&set);
+                    front.views.retain(|item, _| item.set != set);
+                }
+            }
+        }
+        events.extend(self.events);
+    }
+}
+
+impl Front {
+    pub fn snapshot(&self, set: SetId) -> Option<Arc<SetSnapshot>> {
+        self.sets.get(&set).cloned()
+    }
+
+    pub fn view(&self, item: ItemId) -> ItemView {
+        let Some(front) = self.views.get(&item) else {
+            return ItemView::default();
+        };
+        let mut view = front.view.clone();
+        view.pixels = front.pixels.upgrade().map(|pixels| (*pixels).clone());
+        view
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fm_core::Quality;
+
+    use super::*;
+    use crate::SetChange;
+
+    #[test]
+    fn events_about_the_same_thing_are_joined() {
+        let set = SetId(1);
+        let item = |slot| ItemId { set, slot };
+        let ready = |slot, quality| Event::ItemReady {
+            item: item(slot),
+            quality,
+        };
+        let changed = |rev, change| Event::SetChanged { set, rev, change };
+        let mut first = Outbox::default();
+        first.push(ready(1, Quality::Fit));
+        first.push(changed(2, SetChange::Appended));
+        let mut second = Outbox::default();
+        second.push(ready(1, Quality::Preview));
+        second.push(ready(2, Quality::Preview));
+        second.push(changed(3, SetChange::State));
+        first.append(second);
+
+        let mut events = Vec::new();
+        first.deliver(&mut Front::default(), &mut events);
+        assert!(matches!(
+            events[..],
+            [
+                Event::ItemReady {
+                    quality: Quality::Fit,
+                    ..
+                },
+                Event::SetChanged {
+                    rev: 3,
+                    change: SetChange::Appended,
+                    ..
+                },
+                Event::ItemReady {
+                    item: ItemId { slot: 2, .. },
+                    ..
+                },
+            ]
+        ));
+    }
+}

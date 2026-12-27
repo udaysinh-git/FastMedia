@@ -1,0 +1,310 @@
+//! The state of the engine and every decision about it.
+//!
+//! [`Core`] starts no threads and reads no clock: it gets the time with each step and returns the
+//! work to start. The threads around it are in `runtime.rs`, the tests put a simulated clock and
+//! fake decoders in their place.
+
+mod picture;
+mod schedule;
+mod sets;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use fm_cache::{DecodedCache, budget_for};
+use fm_core::{
+    Cancel, Demand, DemandMode, FocusItem, FocusNeed, ItemId, Location, Nav, SetId, SetSnapshot,
+    Size, SourceKey, SurfaceKey, TextureClass, Uploader, VfsError, ViewId,
+};
+use fm_vfs::{FolderView, ListRequest};
+use smallvec::{SmallVec, smallvec};
+
+use crate::front::Outbox;
+use crate::job::{Done, Gpu, Header, Job, JobId, Outside, Stage};
+use crate::memory::Memory;
+use crate::{Command, OpId};
+use picture::Picture;
+use sets::Set;
+
+/// Assumed where the system does not tell.
+pub(crate) const USUAL_MEMORY: u64 = 8 << 30;
+
+pub(crate) enum Input {
+    Command(OpId, Command),
+    Demand(ViewId, Box<Demand>),
+    CloseView(ViewId),
+    Gpu(Arc<dyn Uploader>),
+    GpuLost,
+    Evicted(Vec<SurfaceKey>),
+    Memory(Memory),
+    Opened(JobId, Box<Header>),
+    /// See `Progress::Decoded`.
+    Decoded(JobId),
+    Done(Box<Done>),
+    Listed(Run, SetSnapshot),
+    ListEnded(Run, Result<(), VfsError>),
+    Arranged(Run, SetSnapshot),
+}
+
+/// One run of a lister. Answers of an older run are ignored.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Run {
+    pub set: SetId,
+    pub number: u64,
+}
+
+/// Work for the threads, in the order in which it has to start.
+#[derive(Default)]
+pub(crate) struct Output {
+    pub changes: Outbox,
+    /// The thread of this slot does not come back and needs a successor.
+    pub abandoned: Vec<usize>,
+    /// Slot 0 is the focus thread.
+    pub jobs: Vec<(usize, Job)>,
+    pub lists: Vec<(Run, ListRequest, Cancel)>,
+    pub arrange: Vec<(Run, Arc<SetSnapshot>, FolderView)>,
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+struct PicId(u32);
+
+struct View {
+    /// `None` for a file that was opened before any window asked for it.
+    id: Option<ViewId>,
+    demand: Box<Demand>,
+    /// When the last new focus came.
+    focus_at: Duration,
+}
+
+struct Running {
+    id: JobId,
+    pic: PicId,
+    stage: Stage,
+    slot: usize,
+    cancel: Cancel,
+    /// What the renderer was told about a texture of this job.
+    class: TextureClass,
+    /// The thread has to be back by then.
+    due: Option<Duration>,
+}
+
+impl Running {
+    fn is_live(&self) -> bool {
+        !self.cancel.is_cancelled()
+    }
+}
+
+pub(crate) struct Core {
+    canvas: Size,
+    outside: Arc<dyn Outside>,
+    /// Slots of the general pool.
+    general: usize,
+    cache: DecodedCache,
+    fixed_capacity: bool,
+    memory: u64,
+    gpu: Option<Gpu>,
+    generation: u32,
+    views: Vec<View>,
+    sets: HashMap<SetId, Set>,
+    runs: u64,
+    items: HashMap<(ItemId, u32), PicId>,
+    places: HashMap<(Location, u32), PicId>,
+    keys: HashMap<(SourceKey, u32), PicId>,
+    pics: HashMap<PicId, Picture>,
+    jobs: Vec<Running>,
+    last_id: u64,
+    abandoned: u32,
+    timer: Option<Duration>,
+    out: Output,
+}
+
+impl Core {
+    pub fn new(
+        canvas: Size,
+        cache_bytes: Option<u64>,
+        general: usize,
+        outside: Arc<dyn Outside>,
+    ) -> Self {
+        Self {
+            canvas,
+            outside,
+            general,
+            cache: DecodedCache::new(cache_bytes.unwrap_or(budget_for(USUAL_MEMORY))),
+            fixed_capacity: cache_bytes.is_some(),
+            memory: USUAL_MEMORY,
+            gpu: None,
+            generation: 0,
+            views: Vec::new(),
+            sets: HashMap::new(),
+            runs: 0,
+            items: HashMap::new(),
+            places: HashMap::new(),
+            keys: HashMap::new(),
+            pics: HashMap::new(),
+            jobs: Vec::new(),
+            last_id: 0,
+            abandoned: 0,
+            timer: None,
+            out: Output::default(),
+        }
+    }
+
+    /// Takes in what has happened and says what to do about it. `now` never runs backwards.
+    pub fn step(&mut self, now: Duration, inputs: impl IntoIterator<Item = Input>) -> Output {
+        for input in inputs {
+            self.take(now, input);
+        }
+        self.schedule(now);
+        std::mem::take(&mut self.out)
+    }
+
+    /// When [`Core::step`] has to run again although nothing happens. `None` at rest.
+    pub fn timer(&self) -> Option<Duration> {
+        self.timer
+    }
+
+    /// Asks all work to stop. Nothing may be started afterwards.
+    pub fn stop(&mut self) {
+        for job in &self.jobs {
+            job.cancel.cancel();
+        }
+        for set in self.sets.values() {
+            set.stop();
+        }
+    }
+
+    fn next_id(&mut self) -> u64 {
+        self.last_id += 1;
+        self.last_id
+    }
+
+    fn wake_at(&mut self, time: Duration) {
+        self.timer = Some(self.timer.map_or(time, |timer| timer.min(time)));
+    }
+
+    fn take(&mut self, now: Duration, input: Input) {
+        match input {
+            Input::Command(op, command) => self.command(now, op, command),
+            Input::Demand(view, demand) => self.set_demand(now, view, demand),
+            Input::CloseView(view) => self.views.retain(|v| v.id != Some(view)),
+            Input::Gpu(uploader) => {
+                self.generation += 1;
+                self.gpu = Some(Gpu {
+                    generation: self.generation,
+                    uploader,
+                });
+                self.forget_textures();
+            }
+            Input::GpuLost => {
+                self.gpu = None;
+                self.forget_textures();
+            }
+            Input::Evicted(keys) => self.evicted(&keys),
+            Input::Memory(memory) => self.measured(memory),
+            Input::Opened(job, header) => self.opened(now, job, *header),
+            Input::Decoded(job) => {
+                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == job && j.is_live()) {
+                    job.due = None;
+                }
+            }
+            Input::Done(done) => self.done(now, *done),
+            Input::Listed(run, snapshot) => self.listed(run, snapshot),
+            Input::ListEnded(run, result) => self.list_ended(run, result),
+            Input::Arranged(run, snapshot) => self.arranged(run, snapshot),
+        }
+    }
+
+    fn measured(&mut self, memory: Memory) {
+        self.memory = memory.total;
+        if !self.fixed_capacity {
+            self.cache.set_capacity(budget_for(memory.total));
+        }
+        self.cache.check_pressure(memory.available, memory.total);
+    }
+
+    fn set_demand(&mut self, now: Duration, id: ViewId, demand: Box<Demand>) {
+        let position = |view: &FocusItem| (view.item, view.page);
+        let known = self.views.iter_mut().find(|view| view.id == Some(id));
+        let (moved, zoomed) = match &known {
+            Some(view) if demand.rev < view.demand.rev => return,
+            Some(view) => {
+                let (old, new) = (&view.demand.focus, &demand.focus);
+                let full = |focus: &[FocusItem]| focus.iter().any(|f| f.need != FocusNeed::Fit);
+                (
+                    !old.iter().map(position).eq(new.iter().map(position)),
+                    full(new) && !full(old),
+                )
+            }
+            None => (true, true),
+        };
+        let focus = demand.focus.clone();
+        match known {
+            Some(view) => {
+                view.demand = demand;
+                if moved {
+                    view.focus_at = now;
+                }
+            }
+            None => self.views.push(View {
+                id: Some(id),
+                demand,
+                focus_at: now,
+            }),
+        }
+        // The window has taken over the file that was opened for it.
+        self.views
+            .retain(|view| view.id.is_some() || !focus.iter().any(|f| view.is_in(f.item.set)));
+        if moved {
+            for picture in self.pics.values_mut() {
+                picture.paused = false;
+            }
+        }
+        for item in &focus {
+            let Some(id) = self.picture_of(item.item, item.page) else {
+                continue;
+            };
+            if let Some(picture) = self.pics.get_mut(&id) {
+                if moved {
+                    picture.try_again();
+                }
+                if moved || zoomed {
+                    picture.full_failed = false;
+                }
+            }
+            if moved {
+                self.publish(id);
+            }
+        }
+    }
+
+    /// Starts to decode an opened file before a window asks for it.
+    fn expect(&mut self, now: Duration, item: ItemId) {
+        let focus = FocusItem {
+            item,
+            page: 0,
+            need: FocusNeed::Fit,
+        };
+        self.views.push(View {
+            id: None,
+            demand: Box::new(Demand {
+                rev: 0,
+                mode: DemandMode::Viewer,
+                focus: smallvec![focus],
+                canvas: self.canvas,
+                nav: Nav::default(),
+                visible: SmallVec::new(),
+                media_playing: false,
+            }),
+            focus_at: now,
+        });
+    }
+}
+
+impl View {
+    fn is_in(&self, set: SetId) -> bool {
+        self.demand.focus.iter().any(|focus| focus.item.set == set)
+    }
+}

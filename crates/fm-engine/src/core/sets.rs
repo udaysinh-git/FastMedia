@@ -1,0 +1,360 @@
+//! Open sets: opening, listing, sorting and closing.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use fm_core::{
+    Cancel, GridSource, ItemId, ListState, Location, PlaceId, SetId, SetSnapshot, StoreView, VPath,
+    VfsError, VfsErrorKind,
+};
+use fm_vfs::{FolderView, ListRequest, ListSource};
+
+use super::{Core, Run};
+use crate::{Command, Event, OpId, SetChange};
+
+pub(super) struct Set {
+    pub snapshot: Arc<SetSnapshot>,
+    source: ListSource,
+    view: FolderView,
+    run: u64,
+    work: SetWork,
+    /// The command that waits for the first entries. Until then nobody knows the set.
+    opening: Option<OpId>,
+    opened_by: OpId,
+}
+
+enum SetWork {
+    None,
+    Listing(Cancel),
+    /// True when the view has changed since.
+    Arranging(bool),
+}
+
+impl Set {
+    pub fn stop(&self) {
+        if let SetWork::Listing(cancel) = &self.work {
+            cancel.cancel();
+        }
+    }
+}
+
+fn local(path: PathBuf) -> Location {
+    Location {
+        place: PlaceId::LOCAL,
+        path: VPath::local(path),
+        member: None,
+    }
+}
+
+impl Core {
+    pub(super) fn command(&mut self, now: Duration, op: OpId, command: Command) {
+        match command {
+            Command::OpenFiles { files, focus } => self.open_files(now, op, files, focus),
+            Command::OpenFolder { at, view } => {
+                let set = self.add_set(op, ListSource::Folder(at), view, &[]);
+                if let Some(entry) = self.sets.get_mut(&set) {
+                    entry.opening = Some(op);
+                }
+                self.list(set);
+            }
+            Command::SetSort { set, sort } => self.change_view(set, |view| view.sort = sort),
+            Command::SetFilter { set, query } => self.change_view(set, |view| view.filter = query),
+            Command::Refresh { set } => {
+                for ((item, _), id) in &self.items {
+                    if item.set == set
+                        && let Some(picture) = self.pics.get_mut(id)
+                    {
+                        picture.forget_error();
+                        picture.full_failed = false;
+                    }
+                }
+                self.list(set);
+            }
+            // Nothing watches folders yet, so nothing can wait.
+            Command::AcceptPending { .. } => {}
+            Command::CloseSet(set) => self.close(set),
+            Command::CancelOp(op) => {
+                let runs = self.sets.iter().find(|(_, set)| set.opened_by == op);
+                let Some((&id, _)) = runs else { return };
+                let cancelled = Err(VfsErrorKind::Cancelled.into());
+                if let Some(set) = self.sets.get(&id)
+                    && matches!(set.work, SetWork::Listing(_))
+                {
+                    set.stop();
+                    let run = Run {
+                        set: id,
+                        number: set.run,
+                    };
+                    self.list_ended(run, cancelled);
+                }
+            }
+        }
+    }
+
+    fn open_files(&mut self, now: Duration, op: OpId, files: Vec<PathBuf>, focus: usize) {
+        if files.is_empty() {
+            let error = Arc::new(VfsErrorKind::NotFound.into());
+            self.out.changes.push(Event::OpenFailed { op, error });
+            return;
+        }
+        let parent = match &files[..] {
+            [file] => file.parent().map(|parent| local(parent.to_owned())),
+            _ => None,
+        };
+        let focus = focus.min(files.len() - 1);
+        let files: Vec<Location> = files.into_iter().map(local).collect();
+        let source = match parent {
+            Some(folder) => ListSource::Folder(folder),
+            None => ListSource::Files(files.clone()),
+        };
+        let view = FolderView {
+            media_only: true,
+            ..FolderView::default()
+        };
+        let set = self.add_set(op, source, view, &files);
+        let item = ItemId {
+            set,
+            slot: u32::try_from(focus).unwrap_or_default(),
+        };
+        self.show(set);
+        self.out.changes.push(Event::SetOpened {
+            op,
+            set,
+            focus: Some(item),
+        });
+        self.expect(now, item);
+        self.list(set);
+    }
+
+    fn add_set(
+        &mut self,
+        op: OpId,
+        source: ListSource,
+        view: FolderView,
+        files: &[Location],
+    ) -> SetId {
+        let id = SetId(self.next_id() as u32);
+        let set = Set {
+            snapshot: Arc::new(self.outside.known_files(id, files)),
+            source,
+            view,
+            run: 0,
+            work: SetWork::None,
+            opening: None,
+            opened_by: op,
+        };
+        self.sets.insert(id, set);
+        id
+    }
+
+    /// Hands the snapshot to the interface.
+    fn show(&mut self, id: SetId) {
+        if let Some(set) = self.sets.get(&id) {
+            let snapshot = Some(Arc::clone(&set.snapshot));
+            self.out.changes.sets.insert(id, snapshot);
+        }
+    }
+
+    /// Lists again and keeps what is known. Ends a run that is still going on.
+    fn list(&mut self, id: SetId) {
+        self.runs += 1;
+        let Some(set) = self.sets.get_mut(&id) else {
+            return;
+        };
+        set.stop();
+        set.run = self.runs;
+        let cancel = Cancel::new();
+        set.work = SetWork::Listing(cancel.clone());
+        let request = ListRequest {
+            set: id,
+            source: set.source.clone(),
+            view: set.view.clone(),
+            known: Some((*set.snapshot).clone()),
+        };
+        let run = Run {
+            set: id,
+            number: set.run,
+        };
+        self.out.lists.push((run, request, cancel));
+    }
+
+    fn change_view(&mut self, id: SetId, change: impl FnOnce(&mut FolderView)) {
+        let Some(set) = self.sets.get_mut(&id) else {
+            return;
+        };
+        let old = set.view.clone();
+        change(&mut set.view);
+        if set.view == old {
+            return;
+        }
+        match &mut set.work {
+            // The lister sorts what it finds, so it has to know the new order.
+            SetWork::Listing(_) => self.list(id),
+            SetWork::Arranging(changed) => *changed = true,
+            SetWork::None => self.arrange(id),
+        }
+    }
+
+    fn arrange(&mut self, id: SetId) {
+        self.runs += 1;
+        if let Some(set) = self.sets.get_mut(&id) {
+            set.run = self.runs;
+            set.work = SetWork::Arranging(false);
+            let run = Run {
+                set: id,
+                number: set.run,
+            };
+            let snapshot = Arc::clone(&set.snapshot);
+            self.out.arrange.push((run, snapshot, set.view.clone()));
+        }
+    }
+
+    fn is_current(&self, run: Run) -> bool {
+        self.sets
+            .get(&run.set)
+            .is_some_and(|set| set.run == run.number)
+    }
+
+    pub(super) fn listed(&mut self, run: Run, snapshot: SetSnapshot) {
+        if self.is_current(run) {
+            self.install(run.set, snapshot);
+        }
+    }
+
+    pub(super) fn arranged(&mut self, run: Run, snapshot: SetSnapshot) {
+        if !self.is_current(run) {
+            return;
+        }
+        self.install(run.set, snapshot);
+        let Some(set) = self.sets.get_mut(&run.set) else {
+            return;
+        };
+        let again = matches!(set.work, SetWork::Arranging(true));
+        set.work = SetWork::None;
+        if again {
+            self.arrange(run.set);
+        }
+    }
+
+    pub(super) fn list_ended(&mut self, run: Run, result: Result<(), VfsError>) {
+        if !self.is_current(run) {
+            return;
+        }
+        // Later answers of the same run are out of date.
+        self.runs += 1;
+        let Some(set) = self.sets.get_mut(&run.set) else {
+            return;
+        };
+        set.run = self.runs;
+        set.work = SetWork::None;
+        let Err(error) = result else {
+            if let Some(op) = set.opening.take() {
+                // An empty folder that the lister had nothing to say about.
+                self.announce(run.set, op);
+            }
+            return;
+        };
+        let error = Arc::new(error);
+        if let Some(op) = set.opening {
+            self.sets.remove(&run.set);
+            self.out.changes.push(Event::OpenFailed { op, error });
+        } else {
+            let snapshot = SetSnapshot {
+                rev: set.snapshot.rev + 1,
+                state: ListState::Partial(error),
+                ..(*set.snapshot).clone()
+            };
+            self.install(run.set, snapshot);
+        }
+    }
+
+    fn announce(&mut self, set: SetId, op: OpId) {
+        self.show(set);
+        self.out.changes.push(Event::SetOpened {
+            op,
+            set,
+            focus: None,
+        });
+    }
+
+    fn install(&mut self, id: SetId, mut snapshot: SetSnapshot) {
+        let Some(set) = self.sets.get_mut(&id) else {
+            return;
+        };
+        let old = &set.snapshot;
+        snapshot.rev = snapshot.rev.max(old.rev + 1);
+        let change = if snapshot.rank.len() > old.rank.len() {
+            SetChange::Appended
+        } else if snapshot.order != old.order {
+            SetChange::Reordered
+        } else if !same_store(&snapshot.store, &old.store) {
+            SetChange::Patched
+        } else {
+            SetChange::State
+        };
+        let rev = snapshot.rev;
+        set.snapshot = Arc::new(snapshot);
+        if let Some(op) = set.opening.take() {
+            self.announce(id, op);
+            return;
+        }
+        self.show(id);
+        let set = id;
+        self.out
+            .changes
+            .push(Event::SetChanged { set, rev, change });
+        self.compare_versions(id);
+    }
+
+    fn compare_versions(&mut self, id: SetId) {
+        let Some(set) = self.sets.get(&id) else {
+            return;
+        };
+        let store = Arc::clone(&set.snapshot.store);
+        let known = self.items.iter().filter(|((item, _), _)| item.set == id);
+        let seen: Vec<_> = known
+            .filter_map(|((item, _), pic)| Some((*pic, store.version(item.slot)?)))
+            .collect();
+        for (pic, version) in seen {
+            self.check_version(pic, &version);
+        }
+    }
+
+    fn close(&mut self, id: SetId) {
+        let Some(set) = self.sets.remove(&id) else {
+            return;
+        };
+        set.stop();
+        self.out.changes.sets.insert(id, None);
+        self.views
+            .retain(|view| view.id.is_some() || !view.is_in(id));
+        let mut gone = Vec::new();
+        self.items.retain(|(item, _), pic| {
+            if item.set == id {
+                gone.push(*pic);
+            }
+            item.set != id
+        });
+        for pic in gone {
+            let Some(picture) = self.pics.get_mut(&pic) else {
+                continue;
+            };
+            picture.items.retain(|item| item.set != id);
+            if picture.items.is_empty() {
+                self.forget(pic);
+            }
+        }
+    }
+
+    /// Position, number of items and whether the end leads to the start.
+    pub(super) fn place_in_set(&self, item: ItemId) -> Option<(usize, usize, bool)> {
+        let snapshot = &self.sets.get(&item.set)?.snapshot;
+        let whole = matches!(snapshot.state, ListState::Complete);
+        Some((snapshot.index_of(item)?, snapshot.len(), whole))
+    }
+}
+
+fn same_store(a: &Arc<dyn StoreView>, b: &Arc<dyn StoreView>) -> bool {
+    std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b))
+}

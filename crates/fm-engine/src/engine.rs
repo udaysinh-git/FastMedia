@@ -1,10 +1,17 @@
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 use std::time::Duration;
 
+use fm_cache::budget_for;
 use fm_core::{
     Demand, ItemId, SetId, SetSnapshot, Size, SurfaceKey, ThumbBucket, Uploader, ViewId,
 };
 
+use crate::core::{Core, Input, USUAL_MEMORY};
+use crate::job::{Bench, Outside, Rates, RealOutside};
+use crate::memory::{DecodeBudget, MemoryProbe, system_memory};
+use crate::runtime::{self, Shared};
 use crate::{Command, Event, ItemView, OpId, ThumbState};
 
 /// Called from any thread when events wait. It must not block, and it must work before the event
@@ -23,58 +30,150 @@ pub struct EngineConfig {
 
 /// The engine of the process, shared by all windows. Clones are cheap and mean the same engine.
 ///
-/// Every method may be called on the interface thread inside a frame: none of them blocks.
+/// Every method except [`Engine::shutdown`] may be called on the interface thread inside a frame:
+/// none of them waits for a worker, a disk or a decoder. The threads end with the last clone.
 #[derive(Clone)]
-pub struct Engine {}
+pub struct Engine {
+    handle: Arc<Handle>,
+}
+
+struct Handle {
+    shared: Arc<Shared>,
+    last_op: AtomicU64,
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        self.shared.stop();
+    }
+}
 
 impl Engine {
-    /// Starts the focus thread and nothing else. Other threads start with their first work.
-    pub fn start(_config: EngineConfig, _wake: Wake) -> Engine {
-        Engine {}
+    /// Starts the scheduler and the focus thread and nothing else. Other threads start with their
+    /// first work.
+    pub fn start(config: EngineConfig, wake: Wake) -> Engine {
+        Self::start_with(config, wake, Arc::new(RealOutside))
+    }
+
+    pub(crate) fn start_with(
+        config: EngineConfig,
+        wake: Wake,
+        outside: Arc<dyn Outside>,
+    ) -> Engine {
+        let memory = system_memory();
+        let total = memory.map_or(USUAL_MEMORY, |memory| memory.total);
+        let bench = Bench {
+            outside: Arc::clone(&outside),
+            budget: DecodeBudget::new(config.cache_bytes.unwrap_or(budget_for(total))),
+            probe: Mutex::new(Arc::new(system_memory)),
+            rates: Rates::default(),
+        };
+        let shared = Shared::new(wake, bench);
+        if let Some(memory) = memory {
+            shared.send(Input::Memory(memory));
+        }
+        let core = Core::new(
+            config.canvas,
+            config.cache_bytes,
+            general_threads(),
+            outside,
+        );
+        runtime::start(&shared, core);
+        let last_op = AtomicU64::new(0);
+        Engine {
+            handle: Arc::new(Handle { shared, last_op }),
+        }
+    }
+
+    /// Tells the engine how to measure memory. Without a probe it knows the size only on Linux,
+    /// and assumes 8 GiB and enough free memory elsewhere. Call it right after the start.
+    pub fn set_memory_probe(&self, probe: MemoryProbe) {
+        let shared = &self.handle.shared;
+        if let Some(memory) = probe() {
+            shared.send(Input::Memory(memory));
+        }
+        *shared
+            .bench
+            .probe
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = probe;
     }
 
     /// A device exists. Pictures that were decoded before are uploaded now. Called again with a new
     /// uploader after a device loss, which makes all earlier textures invalid.
-    pub fn gpu_ready(&self, _uploader: Arc<dyn Uploader>) {}
+    pub fn gpu_ready(&self, uploader: Arc<dyn Uploader>) {
+        self.handle.shared.send(Input::Gpu(uploader));
+    }
 
     /// The device is lost. Until the next `gpu_ready` pictures stay in main memory.
-    pub fn gpu_lost(&self) {}
+    pub fn gpu_lost(&self) {
+        self.handle.shared.send(Input::GpuLost);
+    }
 
     /// The renderer has dropped these textures. The engine uploads them again when they are wanted.
     /// May be called from any thread.
-    pub fn texture_evicted(&self, _keys: &[SurfaceKey]) {}
+    pub fn texture_evicted(&self, keys: &[SurfaceKey]) {
+        self.handle.shared.send(Input::Evicted(keys.to_vec()));
+    }
 
     /// Replaces the demand of a view. Of two calls in a row only the last counts.
-    pub fn set_demand(&self, _view: ViewId, _demand: Demand) {}
+    pub fn set_demand(&self, view: ViewId, demand: Demand) {
+        self.handle.shared.set_demand(view, Box::new(demand));
+    }
 
     /// The view is gone. Work that only this view wanted is cancelled.
-    pub fn close_view(&self, _view: ViewId) {}
+    pub fn close_view(&self, view: ViewId) {
+        self.handle.shared.close_view(view);
+    }
 
     /// Starts something that takes time. Answers come as events that carry the returned id.
-    pub fn send(&self, _command: Command) -> OpId {
-        OpId(0)
+    ///
+    /// `OpenFiles` starts to decode the focused file at once, for the canvas in [`EngineConfig`].
+    /// The first demand with an item of the new set takes over from there.
+    pub fn send(&self, command: Command) -> OpId {
+        let op = OpId(self.handle.last_op.fetch_add(1, Ordering::Relaxed) + 1);
+        self.handle.shared.send(Input::Command(op, command));
+        op
     }
 
-    /// The latest state of a set, or `None` when it is closed or never existed.
-    pub fn snapshot(&self, _set: SetId) -> Option<Arc<SetSnapshot>> {
-        None
+    /// The state of a set, or `None` when it is closed or never existed. Changes only between two
+    /// calls of `drain`.
+    pub fn snapshot(&self, set: SetId) -> Option<Arc<SetSnapshot>> {
+        self.front(|front| front.snapshot(set))
     }
 
-    /// The best that is there for an item right now. Changes only between two calls of `drain`.
-    pub fn view(&self, _item: ItemId) -> ItemView {
-        ItemView::default()
+    /// The best that is there for an item right now. Changes only between two calls of `drain`,
+    /// except for `ItemView::pixels`, which the cache can free at any time.
+    pub fn view(&self, item: ItemId) -> ItemView {
+        self.front(|front| front.view(item))
     }
 
     /// The thumbnail that is there right now. Asking does not start any work: only the visible
-    /// ranges of a demand do.
+    /// ranges of a demand do. The pipeline behind it comes with M2.6, until then nothing is ready.
     pub fn thumb(&self, _item: ItemId, _bucket: ThumbBucket) -> ThumbState {
         ThumbState::Pending
     }
 
     /// Appends all waiting events to `out`. The interface calls it once at the start of a frame.
-    pub fn drain(&self, _out: &mut Vec<Event>) {}
+    pub fn drain(&self, out: &mut Vec<Event>) {
+        self.handle.shared.drain(out);
+    }
 
     /// Cancels everything and waits for the threads for at most `wait`. Blocks, so it comes after
     /// the last window has closed.
-    pub fn shutdown(&self, _wait: Duration) {}
+    pub fn shutdown(&self, wait: Duration) {
+        self.handle.shared.stop();
+        self.handle.shared.wait_for_end(wait);
+    }
+
+    fn front<T>(&self, read: impl FnOnce(&crate::front::Front) -> T) -> T {
+        let front = self.handle.shared.front.lock();
+        read(&front.unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// One less than the physical cores. The standard library knows only the logical ones.
+fn general_threads() -> usize {
+    let logical = thread::available_parallelism().map_or(4, usize::from);
+    (logical / 2).saturating_sub(1).clamp(2, 6)
 }
