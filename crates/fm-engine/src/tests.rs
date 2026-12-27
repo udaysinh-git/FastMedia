@@ -9,15 +9,14 @@ use std::time::Duration;
 
 use fm_core::{
     ByteSource, Cancel, DecodeError, ItemId, ListState, Location, Quality, SetId, SetSnapshot,
-    Size, SurfaceStage, TextureAlpha, TextureDesc, UploadError, UploadFormat, Uploader, VfsError,
-    VfsErrorKind,
+    Size, SurfaceStage, UploadFormat, VfsError, VfsErrorKind,
 };
 use fm_testkit::corpus_bytes;
 use fm_testkit::uploader::HeadlessUploader;
 use fm_vfs::ListRequest;
 
 use crate::fake::Files;
-use crate::job::{Outside, Texture};
+use crate::job::Outside;
 use crate::{Command, Engine, EngineConfig, Event, FolderView, SetChange};
 
 /// Reads the corpus and lists the opened folder as `b.jpg` and `c.png`.
@@ -74,29 +73,6 @@ impl Outside for Corpus {
         }
         let name = path.rsplit(['/', '\\']).next().unwrap();
         Ok(Arc::new(fm_core::MemorySource::new(corpus_bytes(name))))
-    }
-
-    /// Without the colours, which belong to `fm-decode`.
-    fn upload(
-        &self,
-        to: &dyn Uploader,
-        texture: Texture<'_>,
-        cancel: &Cancel,
-    ) -> Result<(), UploadError> {
-        let size = texture.pixels.size();
-        let mut lease = to.begin(&TextureDesc {
-            key: texture.key,
-            size,
-            format: UploadFormat::Rgba8Srgb,
-            alpha: TextureAlpha::Opaque,
-            to_working: [[0.0; 3]; 3],
-            mips: texture.mips,
-            class: texture.class,
-        })?;
-        for y in 0..size.height {
-            lease.write(y, texture.pixels.row(y), cancel)?;
-        }
-        lease.finish()
     }
 }
 
@@ -176,6 +152,8 @@ fn a_file_goes_from_the_disk_to_the_gpu() {
     let pixels = view.pixels.unwrap();
     let texture = gpu.texture(&view.surface.unwrap()).unwrap();
     assert_eq!(texture.desc.size, pixels.base.size());
+    // An opaque sRGB picture passes the conversion unchanged.
+    assert_eq!(texture.desc.format, UploadFormat::Rgba8Srgb);
     assert_eq!(&*texture.rows, pixels.base.bytes());
 
     // The listing has come in, and the neighbour is on its way to the GPU too.
