@@ -425,6 +425,7 @@ impl App {
                     self.dirty_first(Dirty::MEDIA);
                 }
                 Message::Config(config) => {
+                    self.shared.engine.set_thumb_folder(&config.thumbs);
                     for window in &mut self.windows {
                         window.configure(&config);
                     }

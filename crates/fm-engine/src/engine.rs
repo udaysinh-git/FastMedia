@@ -1,9 +1,10 @@
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use fm_cache::budget_for;
+use fm_cache::{FileThumbs, budget_for};
 use fm_core::{
     Demand, ItemId, SetId, SetSnapshot, Size, SurfaceKey, ThumbBucket, Uploader, ViewId,
 };
@@ -99,6 +100,13 @@ impl Engine {
             .unwrap_or_else(PoisonError::into_inner) = probe;
     }
 
+    /// Where thumbnails are kept between two runs. Before this call they are made anew. The folder
+    /// belongs to the engine alone, which removes the oldest files above 1 GiB.
+    pub fn set_thumb_folder(&self, folder: impl Into<PathBuf>) {
+        let store = FileThumbs::new(folder, FileThumbs::USUAL_LIMIT);
+        self.handle.shared.send(Input::ThumbStore(Arc::new(store)));
+    }
+
     /// A device exists. Pictures that were decoded before are uploaded now. Called again with a new
     /// uploader after a device loss, which makes all earlier textures invalid.
     pub fn gpu_ready(&self, uploader: Arc<dyn Uploader>) {
@@ -149,9 +157,14 @@ impl Engine {
     }
 
     /// The thumbnail that is there right now. Asking does not start any work: only the visible
-    /// ranges of a demand do. The pipeline behind it comes with M2.6, until then nothing is ready.
-    pub fn thumb(&self, _item: ItemId, _bucket: ThumbBucket) -> ThumbState {
-        ThumbState::Pending
+    /// ranges of a demand do, see [`Demand::visible`].
+    ///
+    /// The grid sends a [`fm_core::VisibleRange`] with the rows on screen, the engine adds the
+    /// rows around them and cancels what has left. On [`Event::ThumbsReady`] the grid calls this
+    /// for each visible item and draws the key with `fm_scene::ThumbPainter`. The same key given to
+    /// `fm_scene::SurfaceStore::frame` makes the frame of a `MediaQuad` for the morph.
+    pub fn thumb(&self, item: ItemId, bucket: ThumbBucket) -> ThumbState {
+        self.front(|front| front.thumb(item, bucket))
     }
 
     /// Appends all waiting events to `out`. The interface calls it once at the start of a frame.

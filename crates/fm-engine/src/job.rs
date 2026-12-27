@@ -384,14 +384,14 @@ fn open_file(
     Ok(Box::new(Session { key, opened }))
 }
 
-fn scaled(decoder: DecoderId, format: FormatId) -> bool {
+pub(crate) fn scaled(decoder: DecoderId, format: FormatId) -> bool {
     decoders(format)
         .find(|known| known.id() == decoder)
         .is_some_and(|known| known.caps().contains(DecoderCaps::SCALED))
 }
 
 /// Bytes of the result. Decoders with scaled output give the next larger eighth of the size.
-fn output_bytes(info: &ImageInfo, scaled: bool, stage: Stage) -> u64 {
+pub(crate) fn output_bytes(info: &ImageInfo, scaled: bool, stage: Stage) -> u64 {
     let format = if info.bits_per_channel > 8 {
         PixelFormat::Rgba16
     } else {

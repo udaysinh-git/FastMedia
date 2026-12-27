@@ -15,6 +15,7 @@ mod policy;
 mod runtime;
 #[cfg(test)]
 mod tests;
+mod thumbs;
 mod view;
 
 pub use engine::{Engine, EngineConfig, Wake};

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fm_cache::{DecodedCache, budget_for};
+use fm_cache::{DecodedCache, ThumbStore, budget_for};
 use fm_core::{
     Cancel, Demand, DemandMode, FocusItem, FocusNeed, ItemId, Location, Nav, SetId, SetSnapshot,
     Size, SourceKey, SurfaceKey, TextureClass, Uploader, VfsError, ViewId,
@@ -25,6 +25,7 @@ use smallvec::{SmallVec, smallvec};
 use crate::front::Outbox;
 use crate::job::{Done, Gpu, Header, Job, JobId, Outside, Stage};
 use crate::memory::Memory;
+use crate::thumbs::{ThumbDone, ThumbJob, Thumbs};
 use crate::{Command, OpId};
 use picture::Picture;
 use sets::Set;
@@ -44,6 +45,8 @@ pub(crate) enum Input {
     /// See `Progress::Decoded`.
     Decoded(JobId),
     Done(Box<Done>),
+    ThumbDone(ThumbDone),
+    ThumbStore(Arc<dyn ThumbStore>),
     Listed(Run, SetSnapshot),
     ListEnded(Run, Result<(), VfsError>),
     Arranged(Run, SetSnapshot),
@@ -64,6 +67,8 @@ pub(crate) struct Output {
     pub abandoned: Vec<usize>,
     /// Slot 0 is the focus thread.
     pub jobs: Vec<(usize, Job)>,
+    /// Their slots follow those of the general pool.
+    pub thumbs: Vec<(usize, ThumbJob)>,
     pub lists: Vec<(Run, ListRequest, Cancel)>,
     pub arrange: Vec<(Run, Arc<SetSnapshot>, FolderView)>,
 }
@@ -71,10 +76,10 @@ pub(crate) struct Output {
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 struct PicId(u32);
 
-struct View {
+pub(crate) struct View {
     /// `None` for a file that was opened before any window asked for it.
     id: Option<ViewId>,
-    demand: Box<Demand>,
+    pub demand: Box<Demand>,
     /// When the last new focus came.
     focus_at: Duration,
 }
@@ -101,14 +106,14 @@ pub(crate) struct Core {
     canvas: Size,
     outside: Arc<dyn Outside>,
     /// Slots of the general pool.
-    general: usize,
+    pub(crate) general: usize,
     cache: DecodedCache,
     fixed_capacity: bool,
     memory: u64,
-    gpu: Option<Gpu>,
+    pub(crate) gpu: Option<Gpu>,
     generation: u32,
-    views: Vec<View>,
-    sets: HashMap<SetId, Set>,
+    pub(crate) views: Vec<View>,
+    pub(crate) sets: HashMap<SetId, Set>,
     runs: u64,
     items: HashMap<(ItemId, u32), PicId>,
     places: HashMap<(Location, u32), PicId>,
@@ -118,7 +123,8 @@ pub(crate) struct Core {
     last_id: u64,
     abandoned: u32,
     timer: Option<Duration>,
-    out: Output,
+    pub(crate) out: Output,
+    pub(crate) thumbs: Thumbs,
 }
 
 impl Core {
@@ -149,6 +155,7 @@ impl Core {
             abandoned: 0,
             timer: None,
             out: Output::default(),
+            thumbs: Thumbs::default(),
         }
     }
 
@@ -158,6 +165,7 @@ impl Core {
             self.take(now, input);
         }
         self.schedule(now);
+        self.schedule_thumbs();
         std::mem::take(&mut self.out)
     }
 
@@ -171,12 +179,13 @@ impl Core {
         for job in &self.jobs {
             job.cancel.cancel();
         }
+        self.stop_thumbs();
         for set in self.sets.values() {
             set.stop();
         }
     }
 
-    fn next_id(&mut self) -> u64 {
+    pub(crate) fn next_id(&mut self) -> u64 {
         self.last_id += 1;
         self.last_id
     }
@@ -202,7 +211,10 @@ impl Core {
                 self.gpu = None;
                 self.forget_textures();
             }
-            Input::Evicted(keys) => self.evicted(&keys),
+            Input::Evicted(keys) => {
+                self.evicted(&keys);
+                self.thumbs_evicted(&keys);
+            }
             Input::Memory(memory) => self.measured(memory),
             Input::Opened(job, header) => self.opened(now, job, *header),
             Input::Decoded(job) => {
@@ -211,6 +223,8 @@ impl Core {
                 }
             }
             Input::Done(done) => self.done(now, *done),
+            Input::ThumbDone(done) => self.thumb_done(done),
+            Input::ThumbStore(store) => self.thumbs.store = Some(store),
             Input::Listed(run, snapshot) => self.listed(run, snapshot),
             Input::ListEnded(run, result) => self.list_ended(run, result),
             Input::Arranged(run, snapshot) => self.arranged(run, snapshot),
@@ -226,6 +240,7 @@ impl Core {
     }
 
     fn set_demand(&mut self, now: Duration, id: ViewId, demand: Box<Demand>) {
+        self.retry_thumbs();
         let position = |view: &FocusItem| (view.item, view.page);
         let known = self.views.iter_mut().find(|view| view.id == Some(id));
         let (moved, zoomed) = match &known {

@@ -188,6 +188,8 @@ pub(crate) struct Config {
     pub keymap: Arc<Keymap>,
     /// What is wrong with the files.
     pub problems: Vec<String>,
+    /// For `Engine::set_thumb_folder`.
+    pub thumbs: PathBuf,
 }
 
 impl Config {
@@ -204,6 +206,7 @@ impl Config {
             settings,
             keymap: Arc::new(keymap),
             problems,
+            thumbs: paths.cache.join("thumbs"),
         }
     }
 }

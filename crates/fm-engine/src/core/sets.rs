@@ -13,7 +13,7 @@ use fm_vfs::{FolderView, ListRequest, ListSource};
 use super::{Core, Run};
 use crate::{Command, Event, OpId, SetChange};
 
-pub(super) struct Set {
+pub(crate) struct Set {
     pub snapshot: Arc<SetSnapshot>,
     source: ListSource,
     view: FolderView,
@@ -69,6 +69,7 @@ impl Core {
                         picture.full_failed = false;
                     }
                 }
+                self.refresh_thumbs(set);
                 self.list(set);
             }
             // Nothing watches folders yet, so nothing can wait.
@@ -305,6 +306,7 @@ impl Core {
             .changes
             .push(Event::SetChanged { set, rev, change });
         self.compare_versions(id);
+        self.check_thumb_versions(id);
     }
 
     fn compare_versions(&mut self, id: SetId) {
@@ -327,6 +329,7 @@ impl Core {
         };
         set.stop();
         self.out.changes.sets.insert(id, None);
+        self.close_thumbs(id);
         self.views
             .retain(|view| view.id.is_some() || !view.is_in(id));
         let mut gone = Vec::new();

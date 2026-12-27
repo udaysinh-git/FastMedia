@@ -13,6 +13,7 @@ use fm_core::{DecodeError, Demand, StartupGuard, Subsystem, VfsError, VfsErrorKi
 use crate::core::{Core, Input, Output};
 use crate::front::{Front, Outbox};
 use crate::job::{Bench, Done, Job, Outcome, Progress, run};
+use crate::thumbs::{self, ThumbDone, ThumbJob, ThumbOutcome};
 use crate::{Event, Notice, Wake};
 
 /// The decoders of some formats need deep stacks.
@@ -196,6 +197,7 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
             changes,
             abandoned,
             jobs,
+            thumbs,
             lists,
             arrange,
         } = core.step(start.elapsed(), inputs);
@@ -203,7 +205,10 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
             pool.replace(slot);
         }
         for (slot, job) in jobs {
-            pool.give(slot, job);
+            pool.give(slot, Task::Picture(job));
+        }
+        for (slot, job) in thumbs {
+            pool.give(slot, Task::Thumb(job));
         }
         shared.post(changes);
         for (run, request, cancel) in lists {
@@ -229,10 +234,33 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
     }
 }
 
+/// Work for one thread.
+enum Task {
+    Picture(Job),
+    Thumb(ThumbJob),
+}
+
+impl Task {
+    /// The answer when no thread can do it, or when the thread has panicked.
+    fn crashed(&self) -> Input {
+        match self {
+            Self::Picture(job) => Input::Done(Box::new(Done {
+                job: job.id,
+                session: None,
+                outcome: Outcome::Failed(DecodeError::Crashed),
+            })),
+            Self::Thumb(job) => Input::ThumbDone(ThumbDone {
+                job: job.id,
+                outcome: ThumbOutcome::Failed,
+            }),
+        }
+    }
+}
+
 /// The decode threads. Slot 0 is the focus thread, the others start with their first job.
 struct Pool {
     shared: Arc<Shared>,
-    threads: Vec<Option<Sender<Job>>>,
+    threads: Vec<Option<Sender<Task>>>,
 }
 
 impl Pool {
@@ -247,7 +275,7 @@ impl Pool {
         self.sender(0);
     }
 
-    fn sender(&mut self, slot: usize) -> &mut Option<Sender<Job>> {
+    fn sender(&mut self, slot: usize) -> &mut Option<Sender<Task>> {
         if self.threads.len() <= slot {
             self.threads.resize_with(slot + 1, || None);
         }
@@ -268,38 +296,35 @@ impl Pool {
         }
     }
 
-    fn give(&mut self, slot: usize, job: Job) {
-        let id = job.id;
+    fn give(&mut self, slot: usize, task: Task) {
+        let crashed = task.crashed();
         let sent = match self.sender(slot) {
-            Some(thread) => thread.send(job).is_ok(),
+            Some(thread) => thread.send(task).is_ok(),
             None => false,
         };
         if !sent {
             self.replace(slot);
-            self.shared.send(Input::Done(Box::new(Done {
-                job: id,
-                session: None,
-                outcome: Outcome::Failed(DecodeError::Crashed),
-            })));
+            self.shared.send(crashed);
         }
     }
 }
 
-fn work(shared: &Arc<Shared>, jobs: &Receiver<Job>) {
-    for job in jobs {
-        let id = job.id;
-        let progress = |progress| {
-            shared.send(match progress {
-                Progress::Opened(header) => Input::Opened(id, Box::new(header)),
-                Progress::Decoded => Input::Decoded(id),
-            });
-        };
-        let result = catch_unwind(AssertUnwindSafe(|| run(job, &shared.bench, &progress)));
-        let done = result.unwrap_or_else(|_| Done {
-            job: id,
-            session: None,
-            outcome: Outcome::Failed(DecodeError::Crashed),
+fn work(shared: &Arc<Shared>, tasks: &Receiver<Task>) {
+    for task in tasks {
+        let crashed = task.crashed();
+        let work = AssertUnwindSafe(|| match task {
+            Task::Picture(job) => {
+                let id = job.id;
+                let progress = |progress| {
+                    shared.send(match progress {
+                        Progress::Opened(header) => Input::Opened(id, Box::new(header)),
+                        Progress::Decoded => Input::Decoded(id),
+                    });
+                };
+                Input::Done(Box::new(run(job, &shared.bench, &progress)))
+            }
+            Task::Thumb(job) => Input::ThumbDone(thumbs::run(&job, &shared.bench)),
         });
-        shared.send(Input::Done(Box::new(done)));
+        shared.send(catch_unwind(work).unwrap_or(crashed));
     }
 }

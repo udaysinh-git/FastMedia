@@ -6,9 +6,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
-use fm_core::{Decoded, ItemId, SetId, SetSnapshot};
+use fm_core::{Decoded, ItemId, SetId, SetSnapshot, ThumbBucket};
 
-use crate::{Event, ItemView};
+use crate::{Event, ItemView, ThumbState};
 
 #[derive(Clone, Default)]
 pub(crate) struct FrontView {
@@ -21,6 +21,8 @@ pub(crate) struct FrontView {
 #[derive(Default)]
 pub(crate) struct Front {
     views: HashMap<ItemId, FrontView>,
+    /// All that is not `Pending`.
+    thumbs: HashMap<(ItemId, ThumbBucket), ThumbState>,
     sets: HashMap<SetId, Arc<SetSnapshot>>,
 }
 
@@ -28,6 +30,7 @@ pub(crate) struct Front {
 #[derive(Default)]
 pub(crate) struct Outbox {
     pub views: HashMap<ItemId, FrontView>,
+    pub thumbs: HashMap<(ItemId, ThumbBucket), ThumbState>,
     /// `None` for a set that was closed.
     pub sets: HashMap<SetId, Option<Arc<SetSnapshot>>>,
     events: Vec<Event>,
@@ -66,6 +69,12 @@ impl Outbox {
                     }
                 }
             }
+            Event::ThumbsReady { set } => {
+                let same = |old: &Event| matches!(old, Event::ThumbsReady { set: s } if s == set);
+                if known.iter().any(same) {
+                    return;
+                }
+            }
             _ => {}
         }
         known.push(event);
@@ -77,6 +86,7 @@ impl Outbox {
 
     pub fn append(&mut self, newer: Outbox) {
         self.views.extend(newer.views);
+        self.thumbs.extend(newer.thumbs);
         self.sets.extend(newer.sets);
         for event in newer.events {
             self.push(event);
@@ -85,6 +95,13 @@ impl Outbox {
 
     pub fn deliver(self, front: &mut Front, events: &mut Vec<Event>) {
         front.views.extend(self.views);
+        for (wanted, state) in self.thumbs {
+            if state == ThumbState::Pending {
+                front.thumbs.remove(&wanted);
+            } else {
+                front.thumbs.insert(wanted, state);
+            }
+        }
         for (set, snapshot) in self.sets {
             match snapshot {
                 Some(snapshot) => {
@@ -93,6 +110,7 @@ impl Outbox {
                 None => {
                     front.sets.remove(&set);
                     front.views.retain(|item, _| item.set != set);
+                    front.thumbs.retain(|(item, _), _| item.set != set);
                 }
             }
         }
@@ -103,6 +121,11 @@ impl Outbox {
 impl Front {
     pub fn snapshot(&self, set: SetId) -> Option<Arc<SetSnapshot>> {
         self.sets.get(&set).cloned()
+    }
+
+    pub fn thumb(&self, item: ItemId, bucket: ThumbBucket) -> ThumbState {
+        let known = self.thumbs.get(&(item, bucket));
+        known.copied().unwrap_or(ThumbState::Pending)
     }
 
     pub fn view(&self, item: ItemId) -> ItemView {

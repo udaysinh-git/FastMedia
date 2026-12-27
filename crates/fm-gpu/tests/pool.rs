@@ -280,3 +280,43 @@ fn the_least_wanted_textures_make_room() {
         "a held texture lives on"
     );
 }
+
+#[test]
+fn thumbnails_stay_inside_their_budget() {
+    let Some(setup) = setup(128 * MIB) else {
+        return;
+    };
+    // Three pages with 10 layers each fit into 64 MiB.
+    let bucket = fm_core::ThumbBucket::Px640;
+    let thumb = |id: u8| SurfaceKey {
+        stage: SurfaceStage::Thumb(bucket),
+        ..key(id)
+    };
+    let add = |id: u8| -> Result<(), UploadError> {
+        let desc = TextureDesc {
+            key: thumb(id),
+            mips: false,
+            class: TextureClass::Thumb,
+            ..desc(id, Size::new(4, 4))
+        };
+        let mut lease = setup.pool.begin(&desc)?;
+        lease.write(0, &[id; 64], &Cancel::new())?;
+        lease.finish()
+    };
+    for id in 0..30 {
+        add(id).unwrap();
+    }
+    assert_eq!(
+        add(30),
+        Err(UploadError::OverBudget),
+        "all may be on screen"
+    );
+    setup.frame(u64::MAX);
+    for _ in 0..3 {
+        let layers = setup.pool.thumb_layers((1..30).map(|id| Some(thumb(id))));
+        assert!(layers.iter().all(Option::is_some));
+    }
+    add(30).unwrap();
+    assert_eq!(*setup.evicted.lock().unwrap(), [thumb(0)]);
+    assert!(setup.pool.resident(&thumb(30)) && !setup.pool.resident(&thumb(0)));
+}

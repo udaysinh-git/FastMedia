@@ -560,6 +560,7 @@ impl Core {
 
     /// The device has changed or is gone.
     pub(super) fn forget_textures(&mut self) {
+        self.forget_thumb_textures();
         for id in self.pics.keys().copied().collect::<Vec<_>>() {
             let Some(picture) = self.pics.get_mut(&id) else {
                 continue;
