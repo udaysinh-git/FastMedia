@@ -293,6 +293,27 @@ impl Core {
             Outcome::Failed(_) if !live => {}
             Outcome::Failed(error) => self.failed(id, job.stage, error),
         }
+        if !live {
+            self.check_textures(id);
+        }
+    }
+
+    /// A cancelled upload takes its texture along. The next job may have found that texture on its
+    /// way and counted on it.
+    fn check_textures(&mut self, id: PicId) {
+        let (Some(gpu), Some(picture)) = (&self.gpu, self.pics.get_mut(&id)) else {
+            return;
+        };
+        let mut gone = false;
+        for layer in &mut picture.layers {
+            if layer.texture.is_some() && !gpu.uploader.resident(&layer.key) {
+                layer.texture = None;
+                gone = true;
+            }
+        }
+        if gone {
+            self.publish(id);
+        }
     }
 
     fn made(&mut self, now: Duration, id: PicId, job: &Running, made: Made) {

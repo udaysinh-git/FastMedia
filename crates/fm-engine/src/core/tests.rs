@@ -716,6 +716,24 @@ fn a_texture_that_was_dropped_comes_back_from_memory() {
 }
 
 #[test]
+fn a_cancelled_upload_can_take_a_texture_along() {
+    let mut sim = Sim::folder();
+    let gpu = sim.gpu(100);
+    sim.focus(5);
+    sim.run(ms(100));
+    sim.started();
+    sim.demand.focus[0].need = FocusNeed::Full;
+    sim.send_demand();
+    // The renderer sends no news about uploads that did not end.
+    let surface = sim.front.view(sim.item(5)).surface.unwrap();
+    gpu.drop_texture(&surface);
+    sim.demand.focus[0].need = FocusNeed::Fit;
+    sim.send_demand();
+    sim.run(ms(1));
+    assert_eq!(sim.started(), ["full 5", "upload 5"]);
+}
+
+#[test]
 fn neighbours_do_not_fight_for_a_small_budget() {
     let mut sim = Sim::empty(3 * PICTURE);
     sim.open_folder(Files::of(0, &names(20)));
