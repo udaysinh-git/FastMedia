@@ -25,11 +25,12 @@ fn pattern() -> Image {
 
 fn upload(gpu: &GpuContext, image: &Image) -> PictureTexture {
     let data = PictureData::srgb8(image.width, image.height, image.bytes());
-    PictureTexture::upload(gpu, &data).unwrap()
+    PictureTexture::upload(gpu, &data).expect("the pattern uploads")
 }
 
 fn draw(gpu: &GpuContext, size: [u32; 2], format: TextureFormat, frame: &FirstFrame) -> Image {
-    let pipeline = FirstPipeline::new(gpu, &ShaderLibrary::new(), format).unwrap();
+    let pipeline =
+        FirstPipeline::new(gpu, &ShaderLibrary::new(), format).expect("first.wgsl is valid");
     render(gpu, size, format, |view| {
         pipeline.render(gpu, view, size, &DisplayTransform::SRGB, frame);
     })
