@@ -49,7 +49,12 @@ pub fn listen(mtm: MainThreadMarker, sink: &EventSink) -> Result<(), FrameError>
 ///
 /// Only for the runtime, which passes the arguments of `application:openURLs:`.
 unsafe extern "C-unwind" fn open_urls(_: &AnyObject, _: Sel, _: &AnyObject, urls: &NSArray<NSURL>) {
-    let path = |url: Retained<NSURL>| url.isFileURL().then(|| url.to_file_path()).flatten();
+    // `NSURL::to_file_path` takes accents apart (ö becomes o and a sign), and the name would differ
+    // from the one in the list of the folder.
+    let path = |url: Retained<NSURL>| {
+        let path = url.isFileURL().then(|| url.path()).flatten()?;
+        Some(PathBuf::from(path.to_string()))
+    };
     let paths: Vec<PathBuf> = urls.iter().filter_map(path).collect();
     let sink = SINK.lock().unwrap_or_else(PoisonError::into_inner).clone();
     if let Some(sink) = sink.filter(|_| !paths.is_empty()) {
