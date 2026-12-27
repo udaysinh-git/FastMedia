@@ -1,0 +1,27 @@
+# Replayed by smoke.sh in target/smoke with the folder films/ in the window, see video.script.
+# A film has no thumbnail yet, so the plate of its cell flies until the first frame is there.
+wait idle
+wait 2000
+wait idle
+speed 0.1
+run browse.move first
+run browse.move right
+wait idle
+expect name "2.mp4"
+run browse.open
+wait flight 10
+shot 50-film-open-10.png
+wait flight 50
+shot 50-film-open-50.png
+wait flight 90
+shot 50-film-open-90.png
+wait 2500
+shot 51-film-opened.png
+run window.back
+wait flight 75
+shot 52-film-close-75.png
+wait flight 30
+shot 52-film-close-30.png
+wait idle
+expect mode "browser"
+shot 53-film-closed.png

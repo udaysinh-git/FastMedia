@@ -109,3 +109,5 @@ cp "$corpus/../crates/fm-video/tests/clip.mp4" films/2.mp4
 cp "$corpus/c.png" films/3.png
 limited 300 "$program" --script "$(dirname "$script")/video.script" --data-dir data films/1.jpg
 echo "The script went through a video"
+limited 300 "$program" --script "$(dirname "$script")/morph-film.script" --data-dir data films
+echo "The script flew a video between the grid and the viewer"

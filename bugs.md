@@ -211,3 +211,13 @@ Problems found during development. They get fixed after the first working build.
 | 205 | Tests | Medium. `no_frames_at_rest` failed once on macOS (CI run 52164221384, commit 9927d11): no frame and no pass, but 111 turns of the loop during the rest. It passed in the runs before and after. The cause is not known. | M2.7 | Open |
 | 206 | Thumbnails | Low. In the debug build of the smoke job about three thumbnails were ready after 3 s, so `.github/browser.script` waits 20 s. A release build was not measured. | M2.6 | Open |
 | 207 | Browser | Low. Row 168 is done: a folder opens in the browser, and its name in the title strip leads there. | M2.7 | Closed |
+| 208 | Morph | Medium. Nobody has seen the flight on a real screen. To judge by eye at 60, 120 and 144 Hz: the length of opening (0.28 s) and closing (0.24 s), Esc in the middle of opening, Enter again while closing, the change from the thumbnail to the picture with large photos, and reduced motion. `motion_speed` slows it down. | M2.9 | Open |
+| 209 | Morph | Medium. Videos have no thumbnail (row 184), so the plate of the cell flies until the first frame blends in, and on closing the last frame lands on a plain cell. Sound files and models open as a cut. | M2.9 | Open |
+| 210 | Morph | Medium. `viewer.drag_to_close` is off. The pull, the throw and the distance that closes were only tested with made up pointer events and have to be tuned by hand, also on a trackpad. | M2.9 | Open |
+| 211 | Morph | Low. A transparent picture flies without its checkerboard, which appears when it lands. | M2.9 | Open |
+| 212 | Morph | Low. A picture that the user has turned opens as a cut and fades out on closing, because its thumbnail does not show the turn. | M2.9 | Open |
+| 213 | Morph | Low. The title strip and the header of the browser change places in the first frame of a flight. Only the scrim softens it. | M2.9 | Open |
+| 214 | Morph | Low. The browser behind an opening flight is laid out once. Thumbnails that arrive during the flight appear there after closing. | M2.9 | Open |
+| 215 | Morph | Low. The file is decoded when the item is opened. Starting on the press of the button would gain the time of the click. | M2.9 | Open |
+| 216 | Morph | Low. Space opens the item in the viewer, as Enter does, until the quick look `browse.look` exists (row 188). | M2.9 | Open |
+| 217 | GPU | Low. Row 110 is done: `MediaQuad` has `next_orient` for the second picture. | M2.9 | Closed |
