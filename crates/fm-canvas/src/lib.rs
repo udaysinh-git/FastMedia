@@ -1,10 +1,13 @@
 //! Image canvas, tiles, compare and panorama.
 
 mod image;
+mod place;
 mod transform;
 
-pub use image::{CanvasOptions, CanvasPicture, Checkerboard, ImageCanvas};
-pub use transform::{FitMode, ViewTransform};
+pub use image::{CanvasOptions, CanvasPicture, Checkerboard, Enlarge, ImageCanvas};
+pub use transform::{FitMode, MAX_ZOOM, MIN_ZOOM, ViewTransform, step_zoom};
 
 /// Adds the shaders of this crate. Call it once per library, before [`ImageCanvas::new`].
-pub fn add_shaders(_library: &mut fm_gpu::ShaderLibrary) {}
+pub fn add_shaders(library: &mut fm_gpu::ShaderLibrary) {
+    library.add("image", include_str!("shaders/image.wgsl"));
+}
