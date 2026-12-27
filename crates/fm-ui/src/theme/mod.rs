@@ -384,6 +384,8 @@ pub mod size {
     pub const ICON_STATE: f32 = 32.0;
     /// Widest text of a page without media, and of a dialog.
     pub const MESSAGE: f32 = 420.0;
+    /// A dialog with fields.
+    pub const FORM: f32 = 480.0;
     pub const MENU_MIN: f32 = 160.0;
     pub const MENU_MAX: f32 = 320.0;
 }

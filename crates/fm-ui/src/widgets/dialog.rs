@@ -8,11 +8,22 @@ use crate::theme::{ControlKind, TextStyle, Theme, size, space};
 pub struct DialogButton<'a> {
     pub text: &'a str,
     pub kind: ControlKind,
+    pub enabled: bool,
 }
 
 impl<'a> DialogButton<'a> {
     pub fn new(text: &'a str, kind: ControlKind) -> Self {
-        Self { text, kind }
+        Self {
+            text,
+            kind,
+            enabled: true,
+        }
+    }
+
+    /// A button that is off does not answer.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
     }
 }
 
@@ -22,7 +33,8 @@ pub struct Dialog<'a> {
     id: Id,
     title: &'a str,
     buttons: &'a [DialogButton<'a>],
-    focus: usize,
+    focus: Option<usize>,
+    width: f32,
     cancel: usize,
     opacity: f32,
 }
@@ -35,7 +47,8 @@ impl<'a> Dialog<'a> {
             id,
             title,
             buttons,
-            focus: cancel,
+            focus: Some(cancel),
+            width: size::MESSAGE,
             cancel,
             opacity: 1.0,
         }
@@ -43,7 +56,15 @@ impl<'a> Dialog<'a> {
 
     /// Another button has the focus at the start, for a question without a risk.
     pub fn focus(mut self, button: usize) -> Self {
-        self.focus = button;
+        self.focus = Some(button);
+        self
+    }
+
+    /// For a dialog with fields. No button has the focus at the start, so the body gives it to a
+    /// field.
+    pub fn form(mut self) -> Self {
+        self.focus = None;
+        self.width = size::FORM;
         self
     }
 
@@ -84,7 +105,7 @@ impl<'a> Dialog<'a> {
 
     fn contents(&self, ui: &mut Ui, opened: bool, body: impl FnOnce(&mut Ui)) -> Option<usize> {
         let window = ui.ctx().content_rect().width();
-        ui.set_width(size::MESSAGE.min(window - space::S32) - 2.0 * space::S24);
+        ui.set_width(self.width.min(window - space::S32) - 2.0 * space::S24);
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.add(Text::new(self.title).style(TextStyle::Title).wrap());
         ui.add_space(space::S8);
@@ -96,8 +117,9 @@ impl<'a> Dialog<'a> {
         aligned_row(ui, Align::Max, |ui| {
             let mut pressed = None;
             for (index, button) in self.buttons.iter().enumerate() {
-                let shown = ui.add(Button::new(button.text).kind(button.kind));
-                if opened && index == self.focus {
+                let shown = Button::new(button.text).kind(button.kind);
+                let shown = ui.add_enabled(button.enabled, shown);
+                if opened && self.focus == Some(index) {
                     shown.request_focus();
                 }
                 if shown.clicked() {

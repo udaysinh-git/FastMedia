@@ -1,4 +1,4 @@
-//! Buttons, texts, tooltip, menu, notice, dialog and the page without media, one file per
+//! Buttons, fields, texts, tooltip, menu, notice, dialog and the page without media, one file per
 //! component.
 //!
 //! Every component reads the theme of its context (see [`Theme::apply`]) and the surface it stands
@@ -7,6 +7,7 @@
 
 mod button;
 mod dialog;
+mod field;
 mod menu;
 mod message;
 mod notice;
@@ -20,6 +21,7 @@ use crate::theme::{ControlState, RING, Theme, radius, surface};
 
 pub use button::{Button, IconButton};
 pub use dialog::{Dialog, DialogButton};
+pub use field::{Select, TextField, check, side_by_side};
 pub use menu::{ItemState, Menu, MenuEntry, MenuItem};
 pub use message::Message;
 pub use notice::{Notice, NoticeEvent, Notices};
