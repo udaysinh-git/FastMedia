@@ -50,6 +50,7 @@ winit = { version = "=0.30.13", default-features = false, features = ["rwh_06", 
 accesskit = "0.25.2"
 accesskit_winit = "0.34.3"
 raw-window-handle = "0.6.2"
+softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 rfd = "0.18.0"
 arboard = "3.7.0"
 muda = "0.22.3"
@@ -146,7 +147,6 @@ ureq = "3.6.1"
 zip = "9.10.1"
 embed-manifest = "1.5.1"
 nv-flip = "0.2.0"
-naga = { version = "=30.0.2", features = ["wgsl-in", "glsl-out", "hlsl-out", "msl-out", "spv-out"] }
 wiremock = "0.6.5"
 gungraun = "0.20.2"
 
