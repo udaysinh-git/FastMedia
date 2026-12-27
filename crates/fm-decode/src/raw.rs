@@ -422,10 +422,28 @@ fn extent(bytes: &[u8]) -> Option<(Size, usize)> {
             [0xff, 0x00 | 0xd0..=0xd7, ..] => at += 2,
             [0xff, 0xff, ..] => at += 1,
             [0xff, _, high, low, ..] => at += 2 + usize::from(u16::from_be_bytes([high, low])),
+            // The file ends inside a marker.
+            [0xff, ..] | [] => return None,
             [_, ..] => {
                 at += bytes[at..].iter().position(|byte| *byte == 0xff)?;
             }
-            [] => return None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_that_ends_inside_a_marker_has_no_extent() {
+        let head = [0xff, 0xd8, 0xff, 0xc0, 0, 8, 8, 0, 4, 0, 4, 0];
+        assert_eq!(
+            extent(&[&head[..], &[1, 2, 0xff, 0xd9]].concat()),
+            Some((Size::new(4, 4), 16))
+        );
+        for end in [&[1, 0xff][..], &[1, 0xff, 0xe0], &[1, 0xff, 0xe0, 0], &[1]] {
+            assert_eq!(extent(&[&head[..], end].concat()), None);
         }
     }
 }
