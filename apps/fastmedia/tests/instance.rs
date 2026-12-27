@@ -13,8 +13,8 @@ use fm_instance::{Channel, Claim, Owner, Request, claim};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_fastmedia");
 const LONG: Duration = Duration::from_secs(30);
-/// The target of the UI spec is 80 ms to the first pixels. This is a debug build on a machine that
-/// runs other tests, and a cold start takes several times as long there.
+/// Generous, since this is a debug build on a machine that runs other tests. `report` keeps the
+/// real time.
 const LIMIT: Duration = Duration::from_millis(500);
 
 fn own(data_dir: &Path) -> Owner {
