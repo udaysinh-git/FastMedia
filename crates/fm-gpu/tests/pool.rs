@@ -1,5 +1,8 @@
 //! The upload path from decode threads to complete textures.
 
+// The setting in clippy.toml covers only the test functions themselves.
+#![allow(clippy::unwrap_used)]
+
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;

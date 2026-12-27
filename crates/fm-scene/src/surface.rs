@@ -69,8 +69,25 @@ pub trait SurfaceStore {
 }
 
 impl SurfaceStore for TexturePool {
-    fn frame(&self, _: &SurfaceKey) -> Option<SurfaceFrame> {
-        None
+    fn frame(&self, key: &SurfaceKey) -> Option<SurfaceFrame> {
+        let found = self.texture(key)?;
+        let encoding = if found.view.texture().format().is_srgb() {
+            SourceEncoding::SrgbHardware
+        } else {
+            SourceEncoding::Linear
+        };
+        Some(SurfaceFrame {
+            view: found.view,
+            size: found.size,
+            encoding,
+            to_working: found.to_working,
+            alpha: found.alpha,
+            gain_map: None,
+            eyes: EyeLayout::Mono,
+            revision: found.revision,
+            generation: found.generation,
+            lease: None,
+        })
     }
 }
 

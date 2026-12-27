@@ -16,4 +16,7 @@ pub use surface::{
 };
 
 /// Adds the shaders of this crate. Call it once per library, before [`Compositor::new`].
-pub fn add_shaders(_library: &mut fm_gpu::ShaderLibrary) {}
+pub fn add_shaders(library: &mut fm_gpu::ShaderLibrary) {
+    library.add("layer", include_str!("shaders/layer.wgsl"));
+    library.add("media", include_str!("shaders/media.wgsl"));
+}

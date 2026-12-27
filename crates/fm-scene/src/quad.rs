@@ -1,7 +1,7 @@
-use fm_core::Orientation;
-use fm_gpu::Rect;
+use fm_core::{Orientation, Size, TextureAlpha};
+use fm_gpu::{Rect, UniformWords};
 
-use crate::SurfaceFrame;
+use crate::{SourceEncoding, SurfaceFrame};
 
 /// One draw of a picture, for the canvas, a flight, a compare pane or an album cover.
 /// Plain data: the interface builds it anew for each frame.
@@ -70,4 +70,132 @@ pub enum Filter {
     Nearest,
     /// The Lanczos version for a picture at rest below 100%.
     Rest,
+}
+
+/// Size of `MediaDraw` in `media.wgsl`.
+pub(crate) const MEDIA_BYTES: usize = 256;
+
+type Words = UniformWords<{ MEDIA_BYTES / 4 }>;
+
+/// The uniform of one draw into a target of this size, or `None` when no pixel is touched.
+/// `next` replaces [`MediaQuad::next`], since the caller may have to leave it out.
+pub(crate) fn media_words(
+    quad: &MediaQuad,
+    next: Option<(&SurfaceFrame, f32)>,
+    target: [u32; 2],
+) -> Option<[u32; MEDIA_BYTES / 4]> {
+    let [dst, clip] = [quad.dst, quad.clip.rect].map(edges);
+    let [width, height] = target.map(|side| side as f32);
+    let left = dst[0].max(clip[0]).max(0.0).floor();
+    let top = dst[1].max(clip[1]).max(0.0).floor();
+    let right = dst[2].min(clip[2]).min(width).ceil();
+    let bottom = dst[3].min(clip[3]).min(height).ceil();
+    // Not a number is no area either.
+    if !(right > left && bottom > top && quad.opacity > 0.0) {
+        return None;
+    }
+    let src = quad.src;
+    let stored = |x, y| quad.orient.to_stored([x, y]);
+    let origin = stored(src.x, src.y);
+    let along = |[x, y]: [f32; 2]| [x - origin[0], y - origin[1]];
+    let (amount, next) = match next {
+        Some((frame, amount)) => (amount.clamp(0.0, 1.0), frame),
+        None => (0.0, &quad.frame),
+    };
+    let radius = quad.clip.radius;
+    let radius = radius.min(quad.clip.rect.width.min(quad.clip.rect.height) / 2.0);
+    let words = picture_words(Words::new(), quad, &quad.frame);
+    let words = picture_words(words, quad, next)
+        .floats(&dst)
+        .floats(&clip)
+        .floats(&[
+            left / width * 2.0 - 1.0,
+            1.0 - top / height * 2.0,
+            (right - left) / width * 2.0,
+            (top - bottom) / height * 2.0,
+        ])
+        .floats(&origin)
+        .floats(&along(stored(src.x + src.width, src.y)))
+        .floats(&along(stored(src.x, src.y + src.height)))
+        .floats(&[radius, quad.opacity.min(1.0), amount]);
+    Some(words.finish())
+}
+
+/// `Picture` in `media.wgsl`.
+fn picture_words(words: Words, quad: &MediaQuad, frame: &SurfaceFrame) -> Words {
+    let [across, down] = texels_per_pixel(quad, frame);
+    let most = across.max(down);
+    let (filter, lod) = match quad.filter {
+        Filter::Exact => (0, 0.0),
+        Filter::Nearest => (3, 0.0),
+        // The canvas makes the Lanczos version and hands it over as `Exact`.
+        Filter::Smooth | Filter::Rest if most > 1.0 => (1, most.log2()),
+        Filter::Smooth | Filter::Rest => (2, 0.0),
+    };
+    let (encoding, white) = match frame.encoding {
+        SourceEncoding::SrgbHardware | SourceEncoding::Linear => (0, 1.0),
+        SourceEncoding::SrgbInShader => (1, 1.0),
+        SourceEncoding::Pq {
+            reference_white_nits,
+            ..
+        } => (2, reference_white_nits),
+    };
+    let zoom = if quad.orient.swaps_axes() {
+        [1.0 / down, 1.0 / across]
+    } else {
+        [1.0 / across, 1.0 / down]
+    };
+    words
+        .matrix(&frame.to_working)
+        .floats(&zoom)
+        .floats(&[lod, white])
+        .int(encoding)
+        .int(filter)
+        .int((frame.alpha == TextureAlpha::Premultiplied).into())
+        .int(0)
+}
+
+/// Along the width and the height of the upright picture.
+fn texels_per_pixel(quad: &MediaQuad, frame: &SurfaceFrame) -> [f32; 2] {
+    let shown = quad.orient.apply(Size::new(frame.size[0], frame.size[1]));
+    [
+        shown.width as f32 * quad.src.width / quad.dst.width,
+        shown.height as f32 * quad.src.height / quad.dst.height,
+    ]
+    .map(|ratio| ratio.max(f32::MIN_POSITIVE))
+}
+
+fn edges(rect: Rect) -> [f32; 4] {
+    [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height]
+}
+
+#[cfg(test)]
+mod tests {
+    use fm_gpu::ShaderLibrary;
+    use fm_gpu::wgpu::naga;
+
+    use super::*;
+
+    /// The writers count words by hand, so the shader is asked where its members are.
+    #[test]
+    fn uniforms_have_the_size_of_the_shader() {
+        let mut library = ShaderLibrary::new();
+        crate::add_shaders(&mut library);
+        let sizes = [
+            ("media", "MediaDraw", MEDIA_BYTES),
+            ("media", "Picture", 80),
+            ("layer", "LayerDraw", crate::compositor::LAYER_BYTES),
+        ];
+        for (shader, name, bytes) in sizes {
+            let module = naga::front::wgsl::parse_str(&library.assemble(shader).unwrap()).unwrap();
+            let mut types = module.types.iter();
+            let (_, found) = types
+                .find(|(_, t)| t.name.as_deref() == Some(name))
+                .unwrap();
+            let naga::TypeInner::Struct { span, .. } = found.inner else {
+                panic!("{name} is no struct")
+            };
+            assert_eq!(span as usize, bytes, "{name}");
+        }
+    }
 }

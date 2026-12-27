@@ -203,7 +203,7 @@ impl GpuContext {
 
     /// Runs `create` and returns the first error the device reports for it. Without this, errors
     /// go to the log and the created objects are unusable.
-    pub(crate) fn checked<T>(&self, create: impl FnOnce() -> T) -> Result<T, wgpu::Error> {
+    pub fn checked<T>(&self, create: impl FnOnce() -> T) -> Result<T, wgpu::Error> {
         let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
