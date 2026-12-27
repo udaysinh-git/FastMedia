@@ -4,6 +4,9 @@
 
 pub mod audio;
 pub mod controller;
+pub mod edge;
+pub mod facts;
+pub mod filmstrip;
 pub mod grid;
 pub mod text;
 pub mod theme;

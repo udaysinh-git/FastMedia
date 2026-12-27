@@ -15,3 +15,7 @@ kit-size-kb = { $size } kB
 kit-size-mb = { $size } MB
 kit-size-gb = { $size } GB
 kit-size-tb = { $size } TB
+# Panels at the edges, and the values of the info panel
+kit-pin = Pin
+kit-unpin = Unpin
+kit-copied = Copied
