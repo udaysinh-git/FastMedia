@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use fm_config::{Connection, Connections, Paths, Protocol};
-use fm_core::{Location, PlaceId, SourceKey, VPath, Version, VfsError, VfsErrorKind};
-use fm_vfs::{Originals, Remote, RemoteStorage};
+use fm_core::{Cancel, Location, PlaceId, SourceKey, VPath, Version, VfsError, VfsErrorKind};
+use fm_vfs::{ListOpts, Originals, Remote, RemoteStorage, Storage};
 
 use crate::access::{self, Access, AskTrust, Keeper, Secret};
 
@@ -43,6 +43,7 @@ impl Net {
                 paths,
                 file: Mutex::default(),
                 ask: RwLock::default(),
+                approved: Mutex::default(),
             }),
             originals: Arc::new(Originals::new(folder, Originals::USUAL_LIMIT)),
             secrets: Mutex::default(),
@@ -70,14 +71,24 @@ impl Net {
     }
 
     /// Saves a connection, and its password in the key store of the system. `None` leaves an
-    /// earlier password alone. Blocks: the system may ask the user to unlock the key store.
+    /// earlier password alone, and a connection without a host key keeps the approved one. Blocks: the system may ask the user to unlock the key store.
     pub fn save(&self, connection: &Connection, secret: Option<&Secret>) -> Result<(), SaveError> {
+        let id = connection.id();
+        let mut connection = connection.clone();
         self.keeper
-            .change(|saved| saved.set(connection.clone()))
+            .change(|saved| {
+                if connection.host_key.is_none() {
+                    let approved = self.keeper.approved(&id).filter(|approved| approved.keep);
+                    let known = || saved.get(&id)?.host_key.clone();
+                    connection.host_key = approved.map(|key| key.fingerprint).or_else(known);
+                }
+                saved.set(connection);
+            })
             .map_err(SaveError::File)?;
         match secret {
-            Some(secret) => access::store(&connection.id(), secret)
-                .map_err(|error| SaveError::KeyStore(error.to_string())),
+            Some(secret) => {
+                access::store(&id, secret).map_err(|error| SaveError::KeyStore(error.to_string()))
+            }
             None => Ok(()),
         }
     }
@@ -85,6 +96,10 @@ impl Net {
     /// Forgets a connection together with its password.
     pub fn remove(&self, connection: &Connection) -> Result<(), SaveError> {
         self.set_password(connection, None);
+        let approved = self.keeper.approved.lock();
+        let mut approved = approved.unwrap_or_else(PoisonError::into_inner);
+        approved.remove(&connection.id());
+        drop(approved);
         self.keeper
             .change(|saved| saved.remove(&connection.id()))
             .map_err(SaveError::File)?;
@@ -107,12 +122,39 @@ impl Net {
     /// wrong password or a refused host key all requests fail until the place is opened again.
     pub fn open(&self, connection: &Connection) -> Result<RemoteStorage, VfsError> {
         let secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
+        let secret = secrets.get(&connection.id()).cloned();
+        drop(secrets);
+        self.open_with(connection, secret, false)
+    }
+
+    /// Connects and lists the first folder, without saving anything. Blocks.
+    pub fn test(
+        &self,
+        connection: &Connection,
+        secret: Option<Secret>,
+        folder: &VPath,
+        cancel: &Cancel,
+    ) -> Result<(), VfsError> {
+        let secret = secret.or_else(|| {
+            let secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
+            secrets.get(&connection.id()).cloned()
+        });
+        let storage = self.open_with(connection, secret, true)?;
+        storage.list(folder, ListOpts::default(), cancel, &mut |_| Ok(()))
+    }
+
+    fn open_with(
+        &self,
+        connection: &Connection,
+        secret: Option<Secret>,
+        is_trial: bool,
+    ) -> Result<RemoteStorage, VfsError> {
         let access = Access {
             connection: connection.clone(),
-            secret: secrets.get(&connection.id()).cloned(),
+            secret,
             keeper: Arc::clone(&self.keeper),
+            is_trial,
         };
-        drop(secrets);
         let place = Self::place(connection);
         let remote: Arc<dyn Remote> = match connection.protocol {
             #[cfg(feature = "copyparty")]

@@ -1,15 +1,15 @@
 //! What a protocol needs to log in, and the key store of the system.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use fm_config::{Connection, Connections, Paths};
-use fm_core::Challenge;
+use fm_core::{Challenge, Trust};
 use keyring_core::{Entry, Error};
 
-/// Shows the fingerprint of a server to the user and waits for the answer. True approves it, and
-/// it is saved then. Called on a worker thread, never on two at once for one server.
-pub type AskTrust = Arc<dyn Fn(&Challenge) -> bool + Send + Sync>;
+/// Shows the fingerprint of a server to the user and waits for the answer. Called on a worker thread, never on two at once for one server.
+pub type AskTrust = Arc<dyn Fn(&Challenge) -> Trust + Send + Sync>;
 
 /// A password, or the passphrase of a key file. Never printed.
 #[derive(Clone, Eq, PartialEq)]
@@ -87,6 +87,15 @@ pub(crate) struct Keeper {
     /// Between reading and writing `connections.toml`.
     pub file: Mutex<()>,
     pub ask: RwLock<Option<AskTrust>>,
+    /// Host keys that were approved in this session, by the id of the connection.
+    pub approved: Mutex<HashMap<String, Approved>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Approved {
+    pub fingerprint: String,
+    /// Belongs into the file as soon as the connection is saved.
+    pub keep: bool,
 }
 
 /// The way into one server.
@@ -95,6 +104,8 @@ pub(crate) struct Access {
     /// Given for this session. Else the one in the key store counts.
     pub secret: Option<Secret>,
     pub keeper: Arc<Keeper>,
+    /// Only a test of a connection that may never be saved.
+    pub is_trial: bool,
 }
 
 impl Access {
@@ -107,25 +118,41 @@ impl Access {
     /// The approved host key, which can be younger than `connection`.
     #[cfg(feature = "sftp")]
     pub fn host_key(&self) -> Option<String> {
+        if let Some(approved) = self.keeper.approved(&self.connection.id()) {
+            return Some(approved.fingerprint);
+        }
         let saved = Connections::load(&self.keeper.paths).ok();
         saved
             .and_then(|saved| saved.get(&self.connection.id())?.host_key.clone())
             .or_else(|| self.connection.host_key.clone())
     }
 
-    /// Asks the user and saves a yes. Without anybody to ask the answer is no.
+    /// Asks the user and saves a yes that has to be remembered. Without anybody to ask the answer is no.
     #[cfg(feature = "sftp")]
     pub fn approve(&self, challenge: &Challenge) -> bool {
         let ask = self.keeper.ask.read();
         let ask = ask.unwrap_or_else(PoisonError::into_inner).clone();
-        if !ask.is_some_and(|ask| ask(challenge)) {
+        let answer = ask.map_or(Trust::Refuse, |ask| ask(challenge));
+        if answer == Trust::Refuse {
             return false;
         }
+        let id = self.connection.id();
+        let approved = Approved {
+            fingerprint: challenge.fingerprint.clone(),
+            keep: answer == Trust::Remember,
+        };
+        self.keeper.approve(&id, approved);
+        if answer == Trust::Once {
+            return true;
+        }
         let saved = self.keeper.change(|saved| {
-            let known = saved.get(&self.connection.id()).cloned();
-            let mut connection = known.unwrap_or_else(|| self.connection.clone());
-            connection.host_key = Some(challenge.fingerprint.clone());
-            saved.set(connection);
+            let known = saved.get(&id).cloned();
+            // `Net::save` takes the key over when the user keeps what was tested.
+            let new = (!self.is_trial).then(|| self.connection.clone());
+            if let Some(mut connection) = known.or(new) {
+                connection.host_key = Some(challenge.fingerprint.clone());
+                saved.set(connection);
+            }
         });
         if let Err(error) = saved {
             tracing::warn!(error, "cannot save the approved host key");
@@ -135,6 +162,19 @@ impl Access {
 }
 
 impl Keeper {
+    #[cfg(feature = "sftp")]
+    pub fn approve(&self, id: &str, approved: Approved) {
+        let all = self.approved.lock();
+        let mut all = all.unwrap_or_else(PoisonError::into_inner);
+        all.insert(id.to_owned(), approved);
+    }
+
+    pub fn approved(&self, id: &str) -> Option<Approved> {
+        let approved = self.approved.lock();
+        let approved = approved.unwrap_or_else(PoisonError::into_inner);
+        approved.get(id).cloned()
+    }
+
     pub fn change(&self, change: impl FnOnce(&mut Connections)) -> Result<(), String> {
         let _file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         let mut connections = Connections::load(&self.paths)?;

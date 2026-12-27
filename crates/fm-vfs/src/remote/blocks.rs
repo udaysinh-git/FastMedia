@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -22,6 +23,8 @@ pub struct BlockFile {
     len: u64,
     state: Mutex<State>,
     arrived: Condvar,
+    /// Bytes that [`BlockFile::read_all`] has got so far.
+    done: AtomicU64,
 }
 
 #[derive(Default)]
@@ -60,6 +63,7 @@ impl BlockFile {
             len,
             state: Mutex::default(),
             arrived: Condvar::new(),
+            done: AtomicU64::new(0),
         }
     }
 
@@ -73,8 +77,14 @@ impl BlockFile {
         while (whole.len() as u64) < self.len {
             let offset = whole.len() as u64;
             whole.extend_from_slice(&self.fetch(offset, max.min(self.len - offset), cancel)?);
+            self.done.store(whole.len() as u64, Ordering::Relaxed);
         }
         Ok(whole.into())
+    }
+
+    /// Bytes that are there, and all bytes of the file.
+    pub(super) fn progress(&self, path: &VPath) -> Option<(u64, u64)> {
+        (self.path == *path).then(|| (self.done.load(Ordering::Relaxed), self.len))
     }
 
     fn fetch(&self, offset: u64, len: u64, cancel: &Cancel) -> Result<Bytes, VfsError> {

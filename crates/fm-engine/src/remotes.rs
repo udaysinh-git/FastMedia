@@ -7,15 +7,20 @@ use std::sync::{Arc, OnceLock};
 #[cfg(feature = "net")]
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use fm_config::RemoteUrl;
+use fm_config::{Connection, RemoteUrl};
 #[cfg(feature = "net")]
-use fm_config::{Connection, Paths, Protocol};
+use fm_config::{Paths, Protocol};
+use fm_core::{ByteSource, Cancel, Challenge, Location, MediaKind, PlaceId, Trust, VfsError};
+use fm_core::{VPath, VfsErrorKind};
 #[cfg(feature = "net")]
-use fm_core::{Location, VPath, VfsErrorKind};
-use fm_core::{MediaKind, PlaceId, VfsError};
+use fm_net::{Net, SaveError, Secret};
 #[cfg(feature = "net")]
-use fm_net::{Net, Secret};
+use fm_vfs::RemoteStorage;
 use fm_vfs::{Places, Storage};
+
+/// Shows the fingerprint of a server to the user and waits for the answer. Called on a worker
+/// thread.
+pub type AskTrust = Arc<dyn Fn(&Challenge) -> Trust + Send + Sync>;
 
 /// A password for the server on the command line, where others could read it.
 #[cfg(feature = "net")]
@@ -53,7 +58,15 @@ pub(crate) struct Remotes {
     #[cfg(feature = "net")]
     net: OnceLock<Arc<Net>>,
     #[cfg(feature = "net")]
-    open: Mutex<HashMap<PlaceId, Connection>>,
+    open: Mutex<HashMap<PlaceId, Open>>,
+    #[cfg(feature = "net")]
+    ask: OnceLock<AskTrust>,
+}
+
+#[cfg(feature = "net")]
+struct Open {
+    connection: Connection,
+    storage: Arc<RemoteStorage>,
 }
 
 impl Remotes {
@@ -73,18 +86,39 @@ impl Remotes {
     pub fn net(&self) -> &Arc<Net> {
         self.net.get_or_init(|| {
             let folder = self.data_dir.get().cloned().flatten();
-            Arc::new(Net::new(Paths::resolve(folder)))
+            let net = Net::new(Paths::resolve(folder));
+            if let Some(ask) = self.ask.get() {
+                net.set_trust_prompt(Arc::clone(ask));
+            }
+            Arc::new(net)
         })
     }
 
-    fn open(&self) -> MutexGuard<'_, HashMap<PlaceId, Connection>> {
+    fn open(&self) -> MutexGuard<'_, HashMap<PlaceId, Open>> {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The address of something in a place that was opened, for `Command::OpenUrl`.
-    pub fn url(&self, location: &Location) -> Option<String> {
+    fn storage_of(&self, location: &Location) -> Option<Arc<RemoteStorage>> {
         let open = self.open();
-        Some(open.get(&location.place)?.url(location.path.as_bytes()))
+        Some(Arc::clone(&open.get(&location.place)?.storage))
+    }
+
+    /// Gives an open place another session with the server. The first request connects.
+    fn renew(&self, connection: &Connection) {
+        let place = Net::place(connection);
+        let mut open = self.open();
+        let Some(open) = open.get_mut(&place) else {
+            return;
+        };
+        match self.net().open(connection) {
+            Ok(storage) => {
+                open.storage = Arc::new(storage);
+                open.connection = connection.clone();
+                self.places
+                    .add(Arc::clone(&open.storage) as Arc<dyn Storage>);
+            }
+            Err(error) => tracing::warn!(%error, "a place cannot be opened again"),
+        }
     }
 
     /// Makes the place of an address and says where in it the address leads. Reads the saved
@@ -106,14 +140,192 @@ impl Remotes {
         if connection.host_key.is_none() && connection.protocol == Protocol::Sftp {
             connection.host_key = environment(HOST_KEY);
         }
-        let storage = Arc::new(net.open(&connection)?);
-        let place = storage.place();
-        self.places.add(storage);
-        self.open().insert(place, connection);
-        Ok(Location {
+        let place = Net::place(&connection);
+        let location = Location {
             place,
             path: VPath::remote(url.path),
             member: None,
-        })
+        };
+        // The place holds a session with the server, which the next folder can use too.
+        let mut open = self.open();
+        let known = open.get(&place);
+        if known.is_some_and(|open| open.connection.key_file == connection.key_file) {
+            return Ok(location);
+        }
+        let storage = Arc::new(net.open(&connection)?);
+        self.places.add(Arc::clone(&storage) as Arc<dyn Storage>);
+        let new = Open {
+            connection,
+            storage,
+        };
+        open.insert(place, new);
+        Ok(location)
+    }
+}
+
+/// The saved servers and what is open on them. A clone means the same servers and can go to any
+/// thread, which most of these methods need: they read files, wait for the key store or connect.
+/// Without the `net` feature there are none.
+#[derive(Clone)]
+#[cfg_attr(not(feature = "net"), expect(dead_code))]
+pub struct Servers(pub(crate) Arc<Remotes>);
+
+#[cfg(feature = "net")]
+impl Servers {
+    /// Who decides about unknown and changed host keys. Only the first one counts. Touches nothing.
+    pub fn set_trust_prompt(&self, ask: AskTrust) {
+        if self.0.ask.set(Arc::clone(&ask)).is_ok()
+            && let Some(net) = self.0.net.get()
+        {
+            net.set_trust_prompt(ask);
+        }
+    }
+
+    /// In the order of the sidebar. The error is a line for the user.
+    pub fn list(&self) -> Result<Vec<Connection>, String> {
+        Ok(self.0.net().connections()?.list)
+    }
+
+    /// Saves a connection, and the password in the key store of the system. `None` leaves an
+    /// earlier password alone. When the key store refuses, the answer is its reason, and the
+    /// password counts until the program ends.
+    pub fn save(
+        &self,
+        connection: &Connection,
+        password: Option<String>,
+    ) -> Result<Option<String>, String> {
+        let net = self.0.net();
+        let secret = password.map(Secret::new);
+        let saved = net.save(connection, secret.as_ref());
+        self.0.renew(connection);
+        match saved {
+            Ok(()) => {
+                if secret.is_some() {
+                    net.set_password(connection, None);
+                }
+                Ok(None)
+            }
+            Err(SaveError::KeyStore(reason)) => {
+                net.set_password(connection, secret);
+                Ok(Some(reason))
+            }
+            Err(error @ SaveError::File(_)) => Err(error.to_string()),
+        }
+    }
+
+    /// Forgets a connection and its password.
+    pub fn remove(&self, connection: &Connection) -> Result<(), String> {
+        self.close(connection);
+        match self.0.net().remove(connection) {
+            // Without a key store there was no password in it.
+            Err(SaveError::KeyStore(reason)) => {
+                tracing::debug!(reason, "no password is removed");
+                Ok(())
+            }
+            result => result.map_err(|error| error.to_string()),
+        }
+    }
+
+    /// For this session only. An open place logs in with it again.
+    pub fn set_password(&self, connection: &Connection, password: String) {
+        let secret = Secret::new(password);
+        self.0.net().set_password(connection, Some(secret));
+        self.0.renew(connection);
+    }
+
+    /// Connects and lists the folder of the connection, without saving anything. Without a
+    /// password the known one is taken.
+    pub fn test(
+        &self,
+        connection: &Connection,
+        password: Option<String>,
+        cancel: &Cancel,
+    ) -> Result<(), VfsError> {
+        let folder = first_folder(connection);
+        let secret = password.map(Secret::new);
+        self.0.net().test(connection, secret, &folder, cancel)
+    }
+
+    /// The next request connects again, which it does not after a refused login or host key.
+    pub fn renew(&self, connection: &Connection) {
+        self.0.renew(connection);
+    }
+
+    /// Ends the session with the server as soon as nobody reads from it any more.
+    pub fn close(&self, connection: &Connection) {
+        let place = Net::place(connection);
+        self.0.open().remove(&place);
+        self.0.places.remove(place);
+    }
+
+    /// The address of something in the place of an earlier `Command::OpenUrl`. `None` for local
+    /// files. Never blocks.
+    pub fn url(&self, location: &Location) -> Option<String> {
+        let open = self.0.open();
+        let connection = &open.get(&location.place)?.connection;
+        Some(connection.url(location.path.as_bytes()))
+    }
+
+    /// Bytes that are there and all bytes, for a file that is being fetched. Never blocks.
+    pub fn fetching(&self, location: &Location) -> Option<(u64, u64)> {
+        self.0.storage_of(location)?.fetching(&location.path)
+    }
+
+    /// For readers that jump, like a video player. Blocks.
+    pub fn read(
+        &self,
+        location: &Location,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        let storage = self.0.storage_of(location);
+        let storage = storage.ok_or(VfsErrorKind::Offline)?;
+        storage.open_ranged(&location.path, None, cancel)
+    }
+}
+
+/// The folder that opens first in a place.
+#[cfg_attr(not(feature = "net"), allow(dead_code))]
+fn first_folder(connection: &Connection) -> VPath {
+    let folder = connection.folder.trim_matches('/');
+    VPath::remote(format!("/{folder}").into_bytes())
+}
+
+#[cfg(not(feature = "net"))]
+#[allow(clippy::unused_self)]
+impl Servers {
+    pub fn set_trust_prompt(&self, _: AskTrust) {}
+
+    pub fn list(&self) -> Result<Vec<Connection>, String> {
+        Ok(Vec::new())
+    }
+
+    pub fn save(&self, _: &Connection, _: Option<String>) -> Result<Option<String>, String> {
+        Err("this build knows no servers".into())
+    }
+
+    pub fn remove(&self, _: &Connection) -> Result<(), String> {
+        Err("this build knows no servers".into())
+    }
+
+    pub fn set_password(&self, _: &Connection, _: String) {}
+
+    pub fn test(&self, _: &Connection, _: Option<String>, _: &Cancel) -> Result<(), VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    pub fn renew(&self, _: &Connection) {}
+
+    pub fn close(&self, _: &Connection) {}
+
+    pub fn url(&self, _: &Location) -> Option<String> {
+        None
+    }
+
+    pub fn fetching(&self, _: &Location) -> Option<(u64, u64)> {
+        None
+    }
+
+    pub fn read(&self, _: &Location, _: &Cancel) -> Result<Arc<dyn ByteSource>, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
     }
 }

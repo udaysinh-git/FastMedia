@@ -160,6 +160,16 @@ pub struct Challenge {
     pub previous: Option<String>,
 }
 
+/// What the user says to a [`Challenge`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Trust {
+    Refuse,
+    /// Until the program ends.
+    Once,
+    /// The key is saved with the connection.
+    Remember,
+}
+
 /// When repeating a failed request can help.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Retry {

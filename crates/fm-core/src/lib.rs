@@ -28,7 +28,7 @@ pub use decode::{
 pub use demand::{
     Demand, DemandMode, Direction, FocusItem, FocusNeed, Nav, ThumbBucket, ViewId, VisibleRange,
 };
-pub use error::{BoxError, Challenge, Codec, DecodeError, Retry, VfsError, VfsErrorKind};
+pub use error::{BoxError, Challenge, Codec, DecodeError, Retry, Trust, VfsError, VfsErrorKind};
 pub use format::{FormatId, MediaKind};
 pub use geometry::{Orientation, Rect, Size};
 pub use id::{ItemId, Location, MemberPath, PlaceId, SetId, SourceKey, VPath, Version};

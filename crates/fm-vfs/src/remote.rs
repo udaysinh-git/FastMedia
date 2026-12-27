@@ -99,6 +99,13 @@ impl RemoteStorage {
         }
     }
 
+    /// Bytes that are there and all bytes, for a file that is being fetched whole.
+    pub fn fetching(&self, path: &VPath) -> Option<(u64, u64)> {
+        let open = lock(&self.open);
+        let mut files = open.values().filter_map(Weak::upgrade);
+        files.find_map(|file| file.progress(path))
+    }
+
     fn version(&self, path: &VPath, cancel: &Cancel) -> Result<Version, VfsError> {
         if let Some(version) = lock(&self.known).get(path) {
             return Ok(version.clone());
@@ -322,6 +329,11 @@ impl Places {
     pub fn add(&self, storage: Arc<dyn Storage>) {
         let mut places = self.0.write().unwrap_or_else(PoisonError::into_inner);
         places.insert(storage.place(), storage);
+    }
+
+    pub fn remove(&self, place: PlaceId) {
+        let mut places = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        places.remove(&place);
     }
 
     /// `Offline` when nobody has opened the place in this session.

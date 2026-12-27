@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use fm_config::{Paths, RemoteUrl};
-use fm_core::{Cancel, Challenge, VPath, VfsErrorKind};
+use fm_core::{Cancel, Challenge, Trust, VPath, VfsErrorKind};
 use fm_net::{Net, Secret};
 use fm_vfs::{ListOpts, Storage};
 
@@ -149,7 +149,7 @@ fn sftp_asks_about_the_host_then_lists_and_reads() {
     let seen = Arc::clone(&asked);
     net.set_trust_prompt(Arc::new(move |challenge| {
         seen.lock().unwrap().push(challenge.clone());
-        true
+        Trust::Remember
     }));
     check(&net.open(&connection).unwrap(), &path);
     {

@@ -14,7 +14,7 @@ use fm_decode::Animation;
 use crate::core::{Core, Input, USUAL_MEMORY};
 use crate::job::{Bench, Outside, Rates, RealOutside};
 use crate::memory::{DecodeBudget, MemoryProbe, system_memory};
-use crate::remotes::Remotes;
+use crate::remotes::{Remotes, Servers};
 use crate::runtime::{self, Shared};
 use crate::{Command, Event, ItemView, OpId, ThumbState};
 
@@ -133,19 +133,10 @@ impl Engine {
         self.handle.remotes.set_data_dir(folder);
     }
 
-    /// The saved servers with their passwords, and the question about unknown host keys. Its
-    /// methods read files and wait for the key store, so they do not belong on the interface
-    /// thread.
-    #[cfg(feature = "net")]
-    pub fn net(&self) -> &Arc<fm_net::Net> {
-        self.handle.remotes.net()
-    }
-
-    /// The address of something in the place of an earlier [`Command::OpenUrl`]. `None` for local
-    /// files.
-    #[cfg(feature = "net")]
-    pub fn remote_url(&self, location: &fm_core::Location) -> Option<String> {
-        self.handle.remotes.url(location)
+    /// The saved servers with their passwords, and the question about unknown host keys. Most of
+    /// its methods wait for something, so they do not belong on the interface thread.
+    pub fn servers(&self) -> Servers {
+        Servers(Arc::clone(&self.handle.remotes))
     }
 
     /// A device exists. Pictures that were decoded before are uploaded now. Called again with a new
