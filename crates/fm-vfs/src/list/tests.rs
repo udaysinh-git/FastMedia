@@ -196,7 +196,7 @@ fn a_folder_comes_in_natural_order() {
     let mut fake = Fake::of(&["b10.png", "B2.png", "a.txt"]);
     fake.top().push(folder("z"));
     let set = last(&fake, &request(None, FolderView::default()));
-    assert_eq!(names(set), ["z", "a.txt", "B2.png", "b10.png"]);
+    assert_eq!(names(&set), ["z", "a.txt", "B2.png", "b10.png"]);
     assert!(matches!(set.state, ListState::Complete));
     let item = set.item_at(2).unwrap();
     assert_eq!(set.store.location(item.slot), Some(at("top/B2.png")));
