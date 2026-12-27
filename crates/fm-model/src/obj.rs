@@ -231,7 +231,7 @@ fn corner(word: &[u8], data: &Data) -> Option<Corner> {
 fn smooth(data: &Data, groups: &[Group]) -> Vec<[f32; 3]> {
     let mut bare = Vec::new();
     for group in groups {
-        for corners in group.triangles.chunks_exact(3) {
+        for corners in group.triangles.as_chunks::<3>().0 {
             let corners = [0, 1, 2].map(|at| group.corners[corners[at] as usize]);
             if corners.iter().any(|corner| corner[2] == NONE) {
                 bare.extend(corners.map(|corner| corner[0]));
@@ -289,7 +289,7 @@ fn build(
         indices: group.lines,
         ..mesh.clone()
     });
-    let faces = (!group.triangles.is_empty()).then(|| Mesh {
+    let faces = (!group.triangles.is_empty()).then_some(Mesh {
         indices: group.triangles,
         ..mesh
     });

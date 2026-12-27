@@ -5,24 +5,24 @@ run nav.next
 expect name "broken.glb"
 expect error "damaged"
 wait idle
-shot 40-broken.png
+shot 70-broken.png
 run nav.next
 expect stats "Triangles: 0, Vertices: 2,000, Meshes: 1, Textures: 0"
 wait idle
-shot 41-cloud.png
+shot 71-cloud.png
 run nav.next
 expect name "cone.stl"
 expect stats "Triangles: 60, Vertices: 57, Meshes: 1, Textures: 0"
 wait idle
-shot 42-cone.png
+shot 72-cone.png
 run nav.next
 expect name "cube.glb"
 expect stats "Triangles: 12, Vertices: 24, Meshes: 1, Textures: 1"
 wait idle
-shot 43-cube.png
+shot 73-cube.png
 run model.view front
 wait idle
-shot 44-cube-front.png
+shot 74-cube-front.png
 
 # Pulled to the right, so its left side comes to the front. Then two notches closer.
 move 500 400
@@ -33,43 +33,43 @@ release
 wait 1000
 wheel 2
 wait idle
-shot 45-cube-turned.png
+shot 75-cube-turned.png
 run model.reset
 run nav.next
 expect name "house.obj"
 wait idle
 run model.ground_grid
 wait idle
-shot 46-house-grid.png
+shot 76-house-grid.png
 run model.wireframe
 wait idle
-shot 47-house-wire.png
+shot 77-house-wire.png
 run model.wireframe
 run model.ground_grid
 run nav.next
 expect name "ring.ply"
 wait idle
-shot 48-ring.png
+shot 78-ring.png
 run model.shading
 run model.shading
 wait idle
-shot 49-ring-normals.png
+shot 79-ring-normals.png
 run model.shading
 run model.shading
 run nav.next
 expect name "spheres.glb"
 wait idle
-shot 50-spheres.png
+shot 80-spheres.png
 run model.environment
 wait idle
-shot 51-spheres-daylight.png
+shot 81-spheres-daylight.png
 
 # On to a picture and back.
 run nav.next
 expect name "z.png"
 expect zoom "100%"
 wait idle
-shot 52-picture.png
+shot 82-picture.png
 run nav.previous
 expect name "spheres.glb"
 wait idle

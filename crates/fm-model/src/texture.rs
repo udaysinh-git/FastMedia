@@ -84,15 +84,18 @@ fn decode(bytes: Vec<u8>, name: &str, edge: u32, cancel: &Cancel) -> Pixels {
     to_rgba8(&pixels).map(Arc::new)
 }
 
+/// The upper half of a value with 16 bits.
+fn high(bytes: &[u8], at: usize) -> u8 {
+    (u16::from_ne_bytes([bytes[at], bytes[at + 1]]) >> 8) as u8
+}
+
 /// The values stay as the file has them, since a normal map is no colour.
 fn to_rgba8(pixels: &PixelBuf) -> Result<PixelBuf, DecodeError> {
-    let high =
-        |bytes: &[u8], at: usize| (u16::from_ne_bytes([bytes[at], bytes[at + 1]]) >> 8) as u8;
-    let texel: fn(&[u8], &dyn Fn(&[u8], usize) -> u8) -> [u8; 4] = match pixels.format {
-        PixelFormat::Rgba8 => |t, _| [t[0], t[1], t[2], t[3]],
-        PixelFormat::Gray8 => |t, _| [t[0], t[0], t[0], 255],
-        PixelFormat::Rgba16 => |t, high| [high(t, 0), high(t, 2), high(t, 4), high(t, 6)],
-        PixelFormat::Gray16 => |t, high| [high(t, 0), high(t, 0), high(t, 0), 255],
+    let texel: fn(&[u8]) -> [u8; 4] = match pixels.format {
+        PixelFormat::Rgba8 => |t| [t[0], t[1], t[2], t[3]],
+        PixelFormat::Gray8 => |t| [t[0], t[0], t[0], 255],
+        PixelFormat::Rgba16 => |t| [high(t, 0), high(t, 2), high(t, 4), high(t, 6)],
+        PixelFormat::Gray16 => |t| [high(t, 0), high(t, 0), high(t, 0), 255],
         _ => {
             let detail = "textures with these pixels are not read yet";
             return Err(DecodeError::unsupported(FormatId::Unknown, detail));
@@ -104,8 +107,8 @@ fn to_rgba8(pixels: &PixelBuf) -> Result<PixelBuf, DecodeError> {
     let row = size.width as usize * 4;
     for (y, line) in (0..size.height).zip(out.bytes_mut().chunks_exact_mut(row.max(1))) {
         let from = pixels.row(y).chunks_exact(bytes);
-        for (from, to) in from.zip(line.chunks_exact_mut(4)) {
-            to.copy_from_slice(&texel(from, &high));
+        for (from, to) in from.zip(line.as_chunks_mut::<4>().0) {
+            *to = texel(from);
         }
     }
     Ok(out)
@@ -113,5 +116,11 @@ fn to_rgba8(pixels: &PixelBuf) -> Result<PixelBuf, DecodeError> {
 
 /// Whether some texel lets the background through.
 pub fn has_alpha(pixels: &PixelBuf) -> bool {
-    pixels.alpha == Alpha::Straight && pixels.bytes().chunks_exact(4).any(|texel| texel[3] < 250)
+    pixels.alpha == Alpha::Straight
+        && pixels
+            .bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|texel| texel[3] < 250)
 }

@@ -41,19 +41,20 @@ pub fn load(bytes: &[u8], cancel: &Cancel) -> Result<Scene, DecodeError> {
 type Facets = (Welder, Vec<u32>, bool);
 
 fn binary(bytes: &[u8], count: usize, cancel: &Cancel) -> Result<Facets, DecodeError> {
-    let facets = bytes.get(HEADER..).unwrap_or_default().chunks_exact(FACET);
+    let facets = bytes.get(HEADER..).unwrap_or_default();
+    let facets = facets.as_chunks::<FACET>().0;
     let is_whole = facets.len() >= count;
     let found = facets.len().min(count);
     check_counts(0, found * 3)?;
     let mut welder = Welder::default();
     let mut indices = Vec::with_capacity(found * 3);
-    for (number, facet) in facets.take(count).enumerate() {
+    for (number, facet) in facets.iter().take(count).enumerate() {
         if number % CHECK_EVERY == 0 {
             check(cancel)?;
             check_counts(welder.positions.len(), 0)?;
         }
         // Twelve floats, the first three are the normal.
-        for corner in facet[12..48].chunks_exact(12) {
+        for corner in facet[12..48].as_chunks::<12>().0 {
             let value = |at: usize| {
                 f32::from_le_bytes([corner[at], corner[at + 1], corner[at + 2], corner[at + 3]])
             };

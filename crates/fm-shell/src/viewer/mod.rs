@@ -338,7 +338,7 @@ impl ViewerState {
     /// Replaces the error of the engine, which knows pictures only, with that of the view.
     #[cfg_attr(
         not(any(feature = "video", feature = "model3d")),
-        expect(unused_variables, clippy::unused_self)
+        expect(unused_variables)
     )]
     pub(crate) fn correct(&self, item: Option<ItemId>, view: &mut ItemView) {
         #[cfg(feature = "video")]

@@ -69,7 +69,7 @@ pub fn normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
         (b - a).cross(c - a)
     };
     let mut sums = vec![Vec3::ZERO; positions.len()];
-    for corners in indices.chunks_exact(3) {
+    for corners in indices.as_chunks::<3>().0 {
         let normal = face(corners);
         for corner in corners {
             if let Some(sum) = sums.get_mut(*corner as usize) {
@@ -81,7 +81,7 @@ pub fn normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
         *sum = sum.normalize_or_zero();
     }
     let mut normals: Vec<[f32; 3]> = sums.iter().map(Vec3::to_array).collect();
-    for corners in indices.chunks_exact(3) {
+    for corners in indices.as_chunks::<3>().0 {
         let normal = face(corners).normalize_or_zero();
         if normal == Vec3::ZERO {
             continue;

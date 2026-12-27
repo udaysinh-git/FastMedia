@@ -152,7 +152,7 @@ impl Scene {
                     continue;
                 }
                 let at = |index: u32| Vec3::from_array(mesh.positions[index as usize]);
-                for corners in mesh.indices.chunks_exact(3) {
+                for corners in mesh.indices.as_chunks::<3>().0 {
                     let (a, b, c) = (at(corners[0]), at(corners[1]), at(corners[2]));
                     if let Some(far) = triangle(origin, direction, a, b - a, c - a) {
                         nearest = nearest.min(far);
