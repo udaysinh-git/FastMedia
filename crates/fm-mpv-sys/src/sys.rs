@@ -1,4 +1,4 @@
-//! The part of `mpv/client.h` and `mpv/render.h` that is used here.
+//! The part of `mpv/client.h`, `mpv/render.h` and `mpv/stream_cb.h` that is used here.
 
 #![allow(non_camel_case_types)]
 
@@ -19,6 +19,10 @@ pub struct mpv_render_context {
 }
 
 pub const MPV_ERROR_INVALID_PARAMETER: c_int = -4;
+
+pub const MPV_ERROR_LOADING_FAILED: c_int = -13;
+pub const MPV_ERROR_UNSUPPORTED: c_int = -18;
+pub const MPV_ERROR_GENERIC: c_int = -20;
 
 pub const MPV_FORMAT_NONE: c_int = 0;
 pub const MPV_FORMAT_STRING: c_int = 1;
@@ -89,6 +93,24 @@ pub struct mpv_render_param {
 
 pub type mpv_render_update_fn = Option<unsafe extern "C" fn(cb_ctx: *mut c_void)>;
 
+/// What the program answers when mpv opens an address of its protocol. mpv calls `cancel_fn` on any
+/// thread and everything else on one at a time.
+#[repr(C)]
+pub struct mpv_stream_cb_info {
+    pub cookie: *mut c_void,
+    pub read_fn: Option<unsafe extern "C" fn(*mut c_void, *mut c_char, u64) -> i64>,
+    pub seek_fn: Option<unsafe extern "C" fn(*mut c_void, i64) -> i64>,
+    pub size_fn: Option<unsafe extern "C" fn(*mut c_void) -> i64>,
+    pub close_fn: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub cancel_fn: Option<unsafe extern "C" fn(*mut c_void)>,
+}
+
+pub type mpv_stream_cb_open_ro_fn = unsafe extern "C" fn(
+    user_data: *mut c_void,
+    uri: *mut c_char,
+    info: *mut mpv_stream_cb_info,
+) -> c_int;
+
 /// Declares the functions once: as a table of pointers and as the names to look for.
 macro_rules! functions {
     ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
@@ -144,6 +166,12 @@ functions! {
     fn mpv_request_log_messages(ctx: *mut mpv_handle, min_level: *const c_char) -> c_int;
     fn mpv_wait_event(ctx: *mut mpv_handle, timeout: c_double) -> *mut mpv_event;
     fn mpv_wakeup(ctx: *mut mpv_handle);
+    fn mpv_stream_cb_add_ro(
+        ctx: *mut mpv_handle,
+        protocol: *const c_char,
+        user_data: *mut c_void,
+        open_fn: mpv_stream_cb_open_ro_fn,
+    ) -> c_int;
     fn mpv_render_context_create(
         res: *mut *mut mpv_render_context,
         mpv: *mut mpv_handle,

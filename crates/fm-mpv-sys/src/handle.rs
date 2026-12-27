@@ -1,8 +1,9 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::{self, NonNull};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::Library;
+use crate::stream::OpenStream;
 use crate::sys::*;
 
 /// A negative answer of libmpv.
@@ -75,6 +76,8 @@ pub enum Event {
 struct Core {
     library: &'static Library,
     ctx: NonNull<mpv_handle>,
+    /// mpv has their addresses. They are dropped after it has ended.
+    streams: Mutex<Vec<Box<OpenStream>>>,
 }
 
 // SAFETY: the functions of the client API can be called from every thread at the same time, except
@@ -103,7 +106,11 @@ impl Mpv {
         // SAFETY: Rust programs keep the C locale for numbers, which is the only condition.
         let ctx = unsafe { (library.functions.mpv_create)() };
         let ctx = NonNull::new(ctx)?;
-        Some(Self(Handle(Arc::new(Core { library, ctx }))))
+        Some(Self(Handle(Arc::new(Core {
+            library,
+            ctx,
+            streams: Mutex::default(),
+        }))))
     }
 
     pub fn handle(&self) -> &Handle {
@@ -129,6 +136,16 @@ impl Handle {
 
     pub(crate) fn ctx(&self) -> *mut mpv_handle {
         self.0.ctx.as_ptr()
+    }
+
+    /// Keeps the value for as long as mpv runs.
+    pub(crate) fn keep(&self, open: OpenStream) -> &OpenStream {
+        let open = Box::new(open);
+        let at = std::ptr::from_ref(&*open);
+        let streams = self.0.streams.lock();
+        streams.unwrap_or_else(PoisonError::into_inner).push(open);
+        // SAFETY: the box does not move, and the list only grows until the last handle is gone.
+        unsafe { &*at }
     }
 
     pub fn initialize(&self) -> Result<(), Error> {
@@ -236,7 +253,7 @@ impl Handle {
     }
 }
 
-fn c_text(text: &str) -> Result<CString, Error> {
+pub(crate) fn c_text(text: &str) -> Result<CString, Error> {
     CString::new(text).map_err(|_| Error(MPV_ERROR_INVALID_PARAMETER))
 }
 

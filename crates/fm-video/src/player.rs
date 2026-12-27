@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use fm_core::Orientation;
+use fm_core::{ByteSource, Cancel, Orientation, VfsError};
 use fm_gpu::GpuContext;
-use fm_mpv_sys::{Error, Event, Format, Handle, Library, Mpv, RenderContext, Value};
+use fm_mpv_sys::{Error, Event, Format, Handle, Library, Mpv, RenderContext, Stream, Value};
 use fm_scene::SurfaceFrame;
 
 use crate::port::{self, Exchange};
@@ -15,6 +15,12 @@ use crate::software::SoftwarePort;
 /// Called on any thread when there is a new frame or [`Playback`] has changed in more than its
 /// position. Must not block.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Opens a file that is not on a local disk. Called on a thread of mpv, where it may block.
+pub type OpenSource = Arc<dyn Fn(&Cancel) -> Result<Arc<dyn ByteSource>, VfsError> + Send + Sync>;
+
+/// Of the addresses for [`Player::load_source`].
+const PROTOCOL: &str = "fastmedia";
 
 /// How long the end of the program waits for mpv.
 const LEAVE: Duration = Duration::from_secs(2);
@@ -221,6 +227,30 @@ enum Message {
 struct File {
     name: Vec<u8>,
     start: Duration,
+    source: Option<OpenSource>,
+}
+
+/// A file that mpv reads through [`PROTOCOL`].
+struct Reader {
+    source: Arc<dyn ByteSource>,
+    cancel: Cancel,
+}
+
+impl Stream for Reader {
+    fn size(&self) -> Option<u64> {
+        self.source.len()
+    }
+
+    fn read(&self, offset: u64, buf: &mut [u8]) -> Option<usize> {
+        let result = self.source.read_at(offset, buf, &self.cancel);
+        result
+            .inspect_err(|error| tracing::warn!(%error, "a film cannot be read"))
+            .ok()
+    }
+
+    fn cancel(&self) {
+        self.cancel.cancel();
+    }
 }
 
 /// One player for a window. All methods return at once.
@@ -245,6 +275,8 @@ struct State {
     /// When the last seek began. Until its end the playback has the position it leads to, or a
     /// timeline would jump back for a moment.
     seeking: Option<Instant>,
+    /// What [`PROTOCOL`] opens next, with its address.
+    source: Option<(Vec<u8>, OpenSource)>,
 }
 
 impl Shared {
@@ -282,6 +314,7 @@ impl Player {
                 serial: 0,
                 handle: None,
                 seeking: None,
+                source: None,
             }),
             exchange: Arc::default(),
             wake,
@@ -316,7 +349,28 @@ impl Player {
             let file: std::path::PathBuf = file.components().collect();
             file.to_string_lossy().into_owned().into_bytes()
         };
-        self.send(Message::Load(serial, File { name, start }));
+        let source = None;
+        self.send(Message::Load(
+            serial,
+            File {
+                name,
+                start,
+                source,
+            },
+        ));
+    }
+
+    /// Plays a file that `open` reads. `extension` helps mpv to know the format.
+    pub fn load_source(&self, open: OpenSource, extension: &str, start: Duration) {
+        let serial = self.forget(Stage::Opening);
+        let is_plain = extension.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        let extension = if is_plain { extension } else { "" };
+        let file = File {
+            name: format!("{PROTOCOL}://{serial}.{extension}").into_bytes(),
+            start,
+            source: Some(open),
+        };
+        self.send(Message::Load(serial, file));
     }
 
     /// Closes the file. The player stays ready for the next one.
@@ -502,6 +556,9 @@ impl Control {
             handle.observe(number, name, Format::Text).map_err(failed)?;
         }
         let exchange = Arc::clone(&self.shared.exchange);
+        let shared = Arc::clone(&self.shared);
+        let source = Box::new(move |address: &str| open_source(&shared, address));
+        handle.add_streams(PROTOCOL, source).map_err(failed)?;
         let context = {
             let exchange = Arc::clone(&exchange);
             RenderContext::software(handle, move || exchange.updated()).map_err(failed)?
@@ -548,6 +605,10 @@ impl Control {
             start => format!("{:.3}", start.as_secs_f64()),
         };
         report(handle.set("start", &start), "start");
+        // Reads ahead, as it does for its own network files.
+        let cache = if file.source.is_some() { "yes" } else { "auto" };
+        report(handle.set("cache", cache), "cache");
+        self.shared.lock().source = file.source.map(|source| (file.name.clone(), source));
         let result = handle.command(&[b"loadfile", &file.name, b"replace"]);
         session.name = file.name;
         if let Err(error) = result {
@@ -791,6 +852,20 @@ impl Control {
             Command::AddAudioDelay(by) => run(&["add", "audio-delay", &number(by)]),
             Command::ToggleLoop => run(&["cycle-values", "loop-file", "inf", "no"]),
             Command::LoopPoint => run(&["ab-loop"]),
+        }
+    }
+}
+
+/// For [`PROTOCOL`]. A file that was followed by another one is not opened any more.
+fn open_source(shared: &Shared, address: &str) -> Option<Box<dyn Stream>> {
+    let source = shared.lock().source.clone();
+    let (_, open) = source.filter(|(name, _)| name == address.as_bytes())?;
+    let cancel = Cancel::new();
+    match open(&cancel) {
+        Ok(source) => Some(Box::new(Reader { source, cancel })),
+        Err(error) => {
+            tracing::warn!(%error, "a film cannot be opened");
+            None
         }
     }
 }

@@ -9,6 +9,6 @@ mod software;
 
 pub use player::StreamFacts;
 pub use player::{
-    About, Chapter, Command, Options, Playback, Player, Stage, Track, TrackKind, Wake,
+    About, Chapter, Command, OpenSource, Options, Playback, Player, Stage, Track, TrackKind, Wake,
 };
 pub use port::{FramePort, MOST_PIXELS};

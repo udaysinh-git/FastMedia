@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
+use fm_core::{ByteSource, Cancel, MemorySource, VfsError, VfsErrorKind};
 use fm_gpu::GpuContext;
 use fm_scene::SurfaceFrame;
 use fm_video::{Command, Options, Playback, Player, Stage, TrackKind};
@@ -192,5 +193,26 @@ fn a_song_has_a_cover_and_goes_on_where_it_was_left() {
     bench.player.load_at(&song, Duration::from_secs(4));
     bench.until("the later start", |now| {
         now.position >= Duration::from_millis(3900)
+    });
+
+    // The same song from memory, as one from a server.
+    let bytes = fs::read(&song).unwrap();
+    let open = move |_: &Cancel| -> Result<Arc<dyn ByteSource>, VfsError> {
+        Ok(Arc::new(MemorySource::new(bytes.clone())))
+    };
+    bench
+        .player
+        .load_source(Arc::new(open), "mp3", Duration::from_secs(2));
+    let playback = bench.until("the song from memory", |now| {
+        now.stage == Stage::Ready && now.position >= Duration::from_millis(1900)
+    });
+    assert_eq!(playback.about.title.as_deref(), Some("Night Train"));
+    bench.player.load_source(
+        Arc::new(|_| Err(VfsErrorKind::Offline.into())),
+        "",
+        Duration::ZERO,
+    );
+    bench.until("an error of the server", |now| {
+        matches!(now.stage, Stage::Failed(_))
     });
 }
