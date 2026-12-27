@@ -21,8 +21,23 @@ function Test-Pictures([string] $Program) {
     $pictures = Get-ChildItem $Corpus -File | Where-Object Extension -In '.jpg', '.png'
     if (-not $pictures) { throw "No pictures in $Corpus" }
     foreach ($picture in $pictures) {
-        Invoke-Checked $Program "`"$($picture.FullName)`"", '--exit-after-first-frame'
+        $timing = Join-Path $temp 'timing.json'
+        Remove-Item $timing -ErrorAction Ignore
+        $options = "`"$($picture.FullName)`"", '--exit-after-first-frame', '--timing-json', "`"$timing`""
+        Invoke-Checked $Program $options
+        $marks = Get-Content $timing -Raw | ConvertFrom-Json
+        foreach ($mark in 'file_read', 'preview_ready', 'fit_ready', 'device_ready', 'first_present') {
+            if ($null -eq $marks.$mark) { throw "$($picture.Name): $mark is missing in $(Get-Content $timing)" }
+        }
+        Write-Host "$($picture.Name): first picture after $($marks.first_present) ms"
     }
+    $missing = Start-Process $Program 'missing.jpg', '--exit-after-first-frame' -PassThru
+    $null = $missing.Handle
+    if (-not $missing.WaitForExit(60000)) {
+        $missing.Kill()
+        throw 'The program waits for ever when the file is missing'
+    }
+    if ($missing.ExitCode -eq 0) { throw 'A missing file was opened' }
 }
 
 $temp = Join-Path ([IO.Path]::GetTempPath()) "fastmedia-smoke-$PID"
