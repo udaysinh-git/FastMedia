@@ -3,6 +3,7 @@
 
 const ALPHA_STRAIGHT: u32 = 1u;
 const ALPHA_PREMULTIPLIED: u32 = 2u;
+const ALPHA_STRAIGHT_FILTERED: u32 = 3u;
 
 struct Draw {
     to_working: mat3x3<f32>, // primaries of the picture to linear Rec.2020
@@ -32,18 +33,41 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> Varying {
     return out;
 }
 
+fn premultiplied_texel(at: vec2<i32>) -> vec4<f32> {
+    let last = vec2<i32>(textureDimensions(picture)) - 1;
+    let texel = textureLoad(picture, clamp(at, vec2(0), last), 0);
+    return vec4(texel.rgb * texel.a, texel.a);
+}
+
+// Bilinear with the weight of each texel's alpha, so transparent texels add no colour.
+fn sample_straight(uv: vec2<f32>) -> vec4<f32> {
+    let at = uv * vec2<f32>(textureDimensions(picture)) - 0.5;
+    let first = vec2<i32>(floor(at));
+    let part = fract(at);
+    let top = mix(premultiplied_texel(first), premultiplied_texel(first + vec2(1, 0)), part.x);
+    let below = mix(
+        premultiplied_texel(first + vec2(0, 1)),
+        premultiplied_texel(first + vec2(1, 1)),
+        part.x,
+    );
+    return mix(top, below, part.y);
+}
+
 // The target blends encoded, premultiplied values.
 @fragment
 fn fs_main(in: Varying) -> @location(0) vec4<f32> {
-    let texel = textureSampleLevel(picture, picture_sampler, in.uv, 0.0);
+    var texel = textureSampleLevel(picture, picture_sampler, in.uv, 0.0);
     if draw.solid == 1u {
         return draw.color;
+    }
+    if draw.alpha == ALPHA_STRAIGHT_FILTERED {
+        texel = sample_straight(in.uv);
     }
     var rgb = texel.rgb;
     var alpha = 1.0;
     if draw.alpha == ALPHA_STRAIGHT {
         alpha = texel.a;
-    } else if draw.alpha == ALPHA_PREMULTIPLIED {
+    } else if draw.alpha == ALPHA_PREMULTIPLIED || draw.alpha == ALPHA_STRAIGHT_FILTERED {
         alpha = texel.a;
         rgb = rgb / max(alpha, 0.00001);
     }

@@ -9,12 +9,20 @@ use crate::Image;
 /// Set to `required` where a software adapter must exist, so that CI cannot skip by accident.
 const VARIABLE: &str = "FM_GPU_TESTS";
 
-/// Opens WARP or lavapipe. Without one it says so and returns `None`, and the test should end.
+/// The adapter of [`headless`]. Metal has no software adapter, so macOS uses the real one.
+pub const TEST_ADAPTER: Software = if cfg!(target_os = "macos") {
+    Software::LastResort
+} else {
+    Software::Only
+};
+
+/// Opens WARP or lavapipe, or the GPU on macOS. Without one it says so and returns `None`, and the
+/// test should end. In CI that is an error on macOS, where every machine has a GPU.
 ///
 /// A GPU error in the test panics.
 pub fn headless() -> Option<GpuContext> {
     let options = GpuOptions {
-        software: Software::Only,
+        software: TEST_ADAPTER,
         ..Default::default()
     };
     match GpuContext::open(&options) {
@@ -31,10 +39,11 @@ pub fn headless() -> Option<GpuContext> {
             Some(gpu)
         }
         Err(error) => {
-            let required = env::var(VARIABLE).is_ok_and(|value| value == "required");
+            let required = env::var(VARIABLE).is_ok_and(|value| value == "required")
+                || cfg!(target_os = "macos") && env::var_os("CI").is_some();
             assert!(
                 !required,
-                "{VARIABLE} is set to required, but there is {error}"
+                "GPU tests are required here, but there is {error}"
             );
             eprintln!("skipped, {error}");
             None

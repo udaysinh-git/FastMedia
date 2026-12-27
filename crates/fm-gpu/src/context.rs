@@ -1,10 +1,11 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use wgpu::{Adapter, AdapterInfo, Backend, DeviceType, Features, Instance};
 
-use crate::native;
+use crate::{native, surface};
 
 /// Direct3D 12 reserves 32 bytes for each of these when the device is created. The adapter
 /// offers a million, far more than the app keeps alive.
@@ -58,6 +59,9 @@ pub struct GpuOptions {
     pub adapter_name: Option<String>,
     /// `HMONITOR` of the window. Without it the primary monitor counts.
     pub monitor: Option<isize>,
+    /// Backend of the last start, tried before the others. It saves loading the drivers of a
+    /// backend that has no hardware on this machine.
+    pub first_backend: Option<Backend>,
     /// Display connection of the event loop. OpenGL on Wayland cannot make a surface without it.
     pub display: Option<Arc<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
     /// Called on any thread when the driver resets or the adapter goes away.
@@ -71,6 +75,7 @@ impl fmt::Debug for GpuOptions {
             .field("software", &self.software)
             .field("adapter_name", &self.adapter_name)
             .field("monitor", &self.monitor)
+            .field("first_backend", &self.first_backend)
             .finish_non_exhaustive()
     }
 }
@@ -89,6 +94,8 @@ pub struct GpuCaps {
     pub driver: String,
     /// WARP, lavapipe or llvmpipe.
     pub software: bool,
+    /// Textures live in main memory: integrated and software adapters.
+    pub shared_memory: bool,
     pub max_texture_2d: u32,
     pub max_buffer: u64,
     pub max_binding: u64,
@@ -116,6 +123,10 @@ impl GpuCaps {
                 .trim()
                 .to_owned(),
             software: info.device_type == DeviceType::Cpu,
+            shared_memory: matches!(
+                info.device_type,
+                DeviceType::Cpu | DeviceType::IntegratedGpu
+            ),
             max_texture_2d: limits.max_texture_dimension_2d,
             max_buffer: limits.max_buffer_size,
             max_binding: limits.max_storage_buffer_binding_size,
@@ -158,18 +169,36 @@ pub struct GpuContext {
     pub caps: GpuCaps,
     /// Increases after each device loss.
     pub generation: u64,
+    lost: Arc<AtomicBool>,
 }
+
+/// What an adapter has to be able to draw into.
+type Window = Arc<dyn wgpu::DisplayAndWindowHandle>;
 
 impl GpuContext {
     /// Loads one driver after the other until a device opens. Blocks, so call it on a thread
     /// that runs beside the decoder.
     pub fn open(options: &GpuOptions) -> Result<Self, GpuError> {
-        Self::open_generation(options, 0)
+        Self::open_generation(options, 0, None)
     }
 
     /// Opens a new device after this one was lost.
     pub fn reopen(&self, options: &GpuOptions) -> Result<Self, GpuError> {
-        Self::open_generation(options, self.generation + 1)
+        Self::open_generation(options, self.generation + 1, None)
+    }
+
+    /// Opens the first adapter that can draw into `window`. For the case that
+    /// [`WindowSurface::new`](crate::WindowSurface::new) returned
+    /// [`SurfaceError::Unsupported`](crate::SurfaceError::Unsupported), since the adapter is
+    /// chosen before the window exists. Call it on the main thread and drop everything that was
+    /// made with this device.
+    pub fn reopen_for(&self, options: &GpuOptions, window: Window) -> Result<Self, GpuError> {
+        Self::open_generation(options, self.generation + 1, Some(&window))
+    }
+
+    /// The driver was reset or the device destroyed. Nothing drawn with it arrives any more.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
     }
 
     /// Runs `create` and returns the first error the device reports for it. Without this, errors
@@ -189,22 +218,35 @@ impl GpuContext {
         }
     }
 
-    fn open_generation(options: &GpuOptions, generation: u64) -> Result<Self, GpuError> {
+    fn open_generation(
+        options: &GpuOptions,
+        generation: u64,
+        window: Option<&Window>,
+    ) -> Result<Self, GpuError> {
         let mut tried = Vec::new();
         if options.adapter_name.is_some() {
-            if let Some(gpu) = Self::open_named(options, generation, &mut tried) {
+            if let Some(gpu) = Self::open_named(options, generation, window, &mut tried) {
                 return Ok(gpu);
             }
             tracing::warn!(name = ?options.adapter_name, "no usable adapter has this name");
         }
+        let only_software = options.software == Software::Only;
         let mut software = Vec::new();
-        for &backend in BACKENDS {
-            let (instance, found) = adapters(backend, options, &mut tried);
+        for backend in backends(options.first_backend) {
+            // Loading a second set of drivers can take longer than everything else at the start.
+            // With a window the software adapters found so far may still turn out to be useless.
+            if !software.is_empty()
+                && window.is_none()
+                && (only_software || !native::hardware_exists())
+            {
+                break;
+            }
+            let (instance, found) = adapters(backend, options, window, &mut tried);
             let (cpu, mut hardware): (Vec<_>, Vec<_>) = found
                 .into_iter()
                 .partition(|c| c.info.device_type == DeviceType::Cpu);
             software.extend(cpu.into_iter().map(|c| (instance.clone(), c)));
-            if options.software == Software::Only {
+            if only_software {
                 continue;
             }
             hardware
@@ -226,10 +268,15 @@ impl GpuContext {
         Err(GpuError { tried })
     }
 
-    fn open_named(options: &GpuOptions, generation: u64, tried: &mut Vec<String>) -> Option<Self> {
+    fn open_named(
+        options: &GpuOptions,
+        generation: u64,
+        window: Option<&Window>,
+        tried: &mut Vec<String>,
+    ) -> Option<Self> {
         let wanted = options.adapter_name.as_ref()?.to_lowercase();
-        for &backend in BACKENDS {
-            let (instance, found) = adapters(backend, options, tried);
+        for backend in backends(options.first_backend) {
+            let (instance, found) = adapters(backend, options, window, tried);
             for candidate in found {
                 if !candidate.info.name.to_lowercase().contains(&wanted) {
                     continue;
@@ -272,7 +319,10 @@ impl GpuContext {
             tracing::error!(%error, "GPU error");
         }));
         let on_lost = options.on_lost.clone();
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = lost.clone();
         device.set_device_lost_callback(move |reason, message| {
+            flag.store(true, Ordering::Release);
             if reason == wgpu::DeviceLostReason::Destroyed {
                 return;
             }
@@ -293,6 +343,7 @@ impl GpuContext {
             queue,
             caps,
             generation,
+            lost,
         })
     }
 }
@@ -303,9 +354,18 @@ struct Candidate {
     drives_monitor: bool,
 }
 
+/// [`BACKENDS`] with `first` moved to the front.
+fn backends(first: Option<Backend>) -> Vec<Backend> {
+    let mut order = BACKENDS.to_vec();
+    order.sort_by_key(|&backend| Some(backend) != first);
+    order
+}
+
+/// With `window` only the adapters that can draw into it.
 fn adapters(
     backend: Backend,
     options: &GpuOptions,
+    window: Option<&Window>,
     tried: &mut Vec<String>,
 ) -> (Instance, Vec<Candidate>) {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -316,7 +376,7 @@ fn adapters(
         descriptor = descriptor.with_display_handle(Box::new(display.clone()));
     }
     let instance = Instance::new(descriptor);
-    let found: Vec<_> = pollster::block_on(instance.enumerate_adapters(backend.into()))
+    let mut found: Vec<_> = pollster::block_on(instance.enumerate_adapters(backend.into()))
         .into_iter()
         .map(|adapter| Candidate {
             info: adapter.get_info(),
@@ -326,6 +386,24 @@ fn adapters(
         .collect();
     if found.is_empty() {
         tried.push(format!("{backend:?}: no adapter"));
+    }
+    if let Some(window) = window {
+        match instance.create_surface(window.clone()) {
+            Ok(surface) => found.retain(|candidate| {
+                let usable = surface::can_present(&surface, &candidate.adapter);
+                if !usable {
+                    let name = &candidate.info.name;
+                    tried.push(format!(
+                        "{name} on {backend:?}: cannot draw into this window"
+                    ));
+                }
+                usable
+            }),
+            Err(error) => {
+                tried.push(format!("{backend:?}: {error}"));
+                found.clear();
+            }
+        }
     }
     (instance, found)
 }
@@ -366,6 +444,16 @@ mod tests {
         assert_eq!(first(GpuPreference::Automatic), DISCRETE);
         assert_eq!(first(GpuPreference::PowerSaving), INTEGRATED);
         assert_eq!(first(GpuPreference::HighPerformance), DISCRETE);
+    }
+
+    #[test]
+    fn the_backend_of_the_last_start_comes_first() {
+        assert_eq!(backends(None), BACKENDS);
+        let last = BACKENDS[BACKENDS.len() - 1];
+        let order = backends(Some(last));
+        assert_eq!((order[0], order.len()), (last, BACKENDS.len()));
+        // A backend of another system changes nothing.
+        assert_eq!(backends(Some(Backend::BrowserWebGpu)), BACKENDS);
     }
 
     #[test]

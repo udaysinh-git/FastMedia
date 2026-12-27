@@ -22,13 +22,14 @@ pub enum ShaderError {
 }
 
 impl ShaderLibrary {
-    /// A library with the shared functions and `first`.
+    /// A library with the shared functions, `first` and `mips`.
     pub fn new() -> Self {
         let mut library = Self::default();
         library.add("color", include_str!("shaders/color.wgsl"));
         library.add("display", include_str!("shaders/display.wgsl"));
         library.add("quad", include_str!("shaders/quad.wgsl"));
         library.add("first", include_str!("shaders/first.wgsl"));
+        library.add("mips", include_str!("shaders/mips.wgsl"));
         library
     }
 

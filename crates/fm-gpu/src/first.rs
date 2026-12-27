@@ -1,12 +1,12 @@
 //! Draws the first frame before the interface exists: canvas colour, title strip, picture.
 
-use crate::color::Mat3;
+use crate::uniform::UniformWords;
 use crate::{
-    DisplayTransform, Encoding, GpuContext, PictureAlpha, PictureTexture, REC2020, Rect,
-    ShaderError, ShaderLibrary,
+    DisplayTransform, GpuContext, PictureAlpha, PictureTexture, REC2020, Rect, ShaderError,
+    ShaderLibrary,
 };
 
-const DISPLAY_BYTES: usize = 64;
+const DISPLAY_BYTES: usize = DisplayTransform::UNIFORM_BYTES;
 const DRAW_BYTES: usize = 112;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -242,7 +242,7 @@ impl FirstPipeline {
         display: &DisplayTransform,
         frame: &FirstFrame<'_>,
     ) {
-        write(gpu, &self.display, &display_words(display));
+        write(gpu, &self.display, &display.uniform());
         let strip = frame.strip.map(|strip| {
             let dst = Rect::new(0.0, 0.0, size[0] as f32, strip.height);
             let color = display.encode_srgb8(strip.color);
@@ -319,60 +319,16 @@ fn write(gpu: &GpuContext, buffer: &wgpu::Buffer, words: &[u32]) {
         .write_buffer(buffer, 0, bytemuck::cast_slice(words));
 }
 
-/// Fills the words of a uniform buffer in the order and with the padding of WGSL.
-struct Words<const N: usize> {
-    words: [u32; N],
-    used: usize,
-}
-
-impl<const N: usize> Words<N> {
-    fn new() -> Self {
-        Self {
-            words: [0; N],
-            used: 0,
-        }
-    }
-
-    fn floats(mut self, values: &[f32]) -> Self {
-        for value in values {
-            self.words[self.used] = value.to_bits();
-            self.used += 1;
-        }
-        self
-    }
-
-    fn matrix(self, m: &Mat3) -> Self {
-        m.iter()
-            .fold(self, |words, [x, y, z]| words.floats(&[*x, *y, *z, 0.0]))
-    }
-
-    fn int(mut self, value: u32) -> Self {
-        self.words[self.used] = value;
-        self.used += 1;
-        self
-    }
-}
-
-fn display_words(display: &DisplayTransform) -> [u32; DISPLAY_BYTES / 4] {
-    let (mode, sdr_scale) = match display.encoding {
-        Encoding::SrgbCurve => (0, 1.0),
-        Encoding::Linear { sdr_white } => (1, sdr_white),
-    };
-    Words::new()
-        .matrix(&display.to_display)
-        .int(mode)
-        .floats(&[sdr_scale])
-        .words
-}
-
 fn picture_words(draw: &PictureDraw<'_>, target: [u32; 2]) -> [u32; DRAW_BYTES / 4] {
     let alpha = match draw.picture.alpha {
         PictureAlpha::Opaque => 0,
+        // The sampler would mix in the colour of transparent texels, so the shader filters.
+        PictureAlpha::Straight if draw.sampling == Sampling::Linear => 3,
         PictureAlpha::Straight => 1,
         PictureAlpha::Premultiplied => 2,
     };
     let uv = uv_map(draw.src, draw.orientation);
-    Words::new()
+    UniformWords::new()
         .matrix(&draw.picture.to_working)
         .floats(&clip_rect(draw.dst, target))
         .floats(&uv.along_width)
@@ -380,18 +336,18 @@ fn picture_words(draw: &PictureDraw<'_>, target: [u32; 2]) -> [u32; DRAW_BYTES /
         .floats(&uv.origin)
         .int(alpha)
         .int(0)
-        .words
+        .finish()
 }
 
 fn strip_words(dst: Rect, target: [u32; 2], color: [f32; 4]) -> [u32; DRAW_BYTES / 4] {
-    Words::new()
+    UniformWords::new()
         .matrix(&REC2020)
         .floats(&clip_rect(dst, target))
         .floats(&[0.0; 6])
         .int(0)
         .int(1)
         .floats(&color)
-        .words
+        .finish()
 }
 
 /// Top left corner and size in clip space, where y points up.
@@ -498,7 +454,7 @@ mod tests {
 
         let (offsets, bytes) = layout("Display");
         assert_eq!(bytes, DISPLAY_BYTES);
-        let words = display_words(&DisplayTransform::sc_rgb(2.5));
+        let words = DisplayTransform::sc_rgb(2.5).uniform();
         assert_eq!(
             (words[offsets[1]], f32::from_bits(words[offsets[2]])),
             (1, 2.5)

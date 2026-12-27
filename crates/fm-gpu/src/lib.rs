@@ -5,12 +5,15 @@
 mod color;
 mod context;
 mod first;
+mod mips;
 mod native;
 mod picture;
 mod pool;
 mod rect;
 mod shader;
+mod staging;
 mod surface;
+mod uniform;
 
 pub use wgpu;
 
@@ -25,3 +28,4 @@ pub use pool::{EvictedFn, PoolHooks, PoolTexture, TexturePool};
 pub use rect::Rect;
 pub use shader::{ShaderError, ShaderLibrary};
 pub use surface::{Acquired, SDR_FORMAT, SkipReason, SurfaceError, SurfaceOptions, WindowSurface};
+pub use uniform::UniformWords;

@@ -1,12 +1,12 @@
-//! `first.wgsl` on WARP and lavapipe.
+//! `first.wgsl` on WARP, lavapipe and Metal.
 
 use fm_gpu::wgpu::TextureFormat;
 use fm_gpu::{
     DisplayTransform, FirstFrame, FirstPipeline, GpuContext, GpuOptions, PictureAlpha, PictureData,
     PictureDraw, PictureError, PictureTexture, PipelineError, Rect, SDR_FORMAT, Sampling,
-    ShaderLibrary, Software, Strip,
+    ShaderLibrary, Strip,
 };
-use fm_gpu_test::{Image, Limit, assert_reference, compare, headless, render};
+use fm_gpu_test::{Image, Limit, TEST_ADAPTER, assert_reference, compare, headless, render};
 
 const CANVAS: [u8; 3] = [20, 22, 26];
 const OPAQUE_CANVAS: [u8; 4] = [20, 22, 26, 255];
@@ -38,10 +38,11 @@ fn draw(gpu: &GpuContext, size: [u32; 2], format: TextureFormat, frame: &FirstFr
 
 /// The adapter report of task A1.
 #[test]
-fn a_software_adapter_opens_and_reports() {
+fn the_test_adapter_opens_and_reports() {
     let Some(gpu) = headless() else { return };
     eprintln!("{:#?}", gpu.caps);
-    assert!(gpu.caps.software);
+    assert_eq!(gpu.caps.software, !cfg!(target_os = "macos"));
+    assert!(!gpu.is_lost());
     assert!(gpu.caps.max_texture_2d >= 8192);
     assert_eq!(gpu.caps.adapter_luid.is_some(), cfg!(windows));
 }
@@ -52,7 +53,7 @@ fn an_unknown_adapter_name_falls_back() {
         return;
     }
     let options = GpuOptions {
-        software: Software::Only,
+        software: TEST_ADAPTER,
         adapter_name: Some("no such adapter".into()),
         ..Default::default()
     };
@@ -197,6 +198,40 @@ fn transparent_pixels_show_the_canvas() {
         Limit::Steps(1),
     )
     .unwrap();
+}
+
+/// Transparent texels are red here and must not tint the edge of the green ones.
+#[test]
+fn an_enlarged_edge_takes_no_colour_from_transparent_texels() {
+    let Some(gpu) = headless() else { return };
+    let source = Image::from_fn(2, 1, |x, _| {
+        if x == 0 {
+            [255, 0, 0, 0]
+        } else {
+            [0, 255, 0, 255]
+        }
+    });
+    let data = PictureData {
+        alpha: PictureAlpha::Straight,
+        ..PictureData::srgb8(2, 1, source.bytes())
+    };
+    let picture = PictureTexture::upload(&gpu, &data).unwrap();
+    let frame = FirstFrame {
+        picture: Some(PictureDraw {
+            sampling: Sampling::Linear,
+            ..PictureDraw::new(&picture, Rect::new(0.0, 0.0, 16.0, 8.0))
+        }),
+        ..Default::default()
+    };
+    let image = draw(&gpu, [16, 8], SDR_FORMAT, &frame);
+    assert!(image.pixels.iter().all(|&[r, _, b, _]| r <= 1 && b <= 1));
+    // The black canvas shines through half of the green in the middle.
+    let green = [0, 7, 8, 15].map(|x| image.pixel(x, 4)[1]);
+    assert_eq!((green[0], green[3]), (0, 255));
+    assert!(
+        green[1] > 90 && green[1] < green[2] && green[2] < 165,
+        "{green:?}"
+    );
 }
 
 #[test]

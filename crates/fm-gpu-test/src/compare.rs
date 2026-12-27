@@ -81,7 +81,7 @@ fn flip_mean(actual: &Image, reference: &Image) -> f32 {
 }
 
 /// Compares with `tests/reference/<name>.png` of the crate at `manifest_dir`, or with
-/// `<name>.warp.png` or `<name>.lavapipe.png` where an adapter needs its own.
+/// `<name>.warp.png`, `<name>.lavapipe.png` or `<name>.metal.png` where an adapter needs its own.
 ///
 /// On a mismatch it writes the picture, the reference and their difference to
 /// `target/gpu-test`, which CI uploads, and panics.
@@ -93,10 +93,10 @@ pub fn assert_reference(
     limit: Limit,
 ) {
     let folder = Path::new(manifest_dir).join("tests/reference");
-    let own = if gpu.caps.backend == Backend::Dx12 {
-        "warp"
-    } else {
-        "lavapipe"
+    let own = match gpu.caps.backend {
+        Backend::Dx12 => "warp",
+        Backend::Metal => "metal",
+        _ => "lavapipe",
     };
     let own = folder.join(format!("{name}.{own}.png"));
     let path = if own.exists() {

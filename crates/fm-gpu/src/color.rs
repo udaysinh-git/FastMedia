@@ -1,6 +1,8 @@
 //! Matrices and the display encoding on the CPU, for clear colours and plain fills.
 //! `display.wgsl` holds the same maths for pictures.
 
+use crate::uniform::UniformWords;
+
 /// Column-major, as WGSL and glam store it.
 pub type Mat3 = [[f32; 3]; 3];
 
@@ -62,6 +64,22 @@ impl DisplayTransform {
             to_display: REC2020_TO_SRGB,
             encoding: Encoding::Linear { sdr_white },
         }
+    }
+
+    /// Size of [`DisplayTransform::uniform`] in bytes.
+    pub const UNIFORM_BYTES: usize = 64;
+
+    /// The contents of `Display` in the shared shader source `display`.
+    pub fn uniform(&self) -> [u32; Self::UNIFORM_BYTES / 4] {
+        let (mode, sdr_scale) = match self.encoding {
+            Encoding::SrgbCurve => (0, 1.0),
+            Encoding::Linear { sdr_white } => (1, sdr_white),
+        };
+        UniformWords::new()
+            .matrix(&self.to_display)
+            .int(mode)
+            .floats(&[sdr_scale])
+            .finish()
     }
 
     /// Converts an opaque 8-bit sRGB colour of the interface to a value for this surface.

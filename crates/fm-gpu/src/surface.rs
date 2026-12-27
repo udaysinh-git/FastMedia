@@ -59,6 +59,12 @@ pub struct WindowSurface {
     display: DisplayTransform,
     /// A new configuration did not help, so another one would only cost time on every frame.
     accept_suboptimal: bool,
+    problem: Option<wgpu::Error>,
+}
+
+/// Whether [`WindowSurface::new`] finds a format.
+pub(crate) fn can_present(surface: &wgpu::Surface<'_>, adapter: &wgpu::Adapter) -> bool {
+    choose_format(&surface.get_capabilities(adapter), false).is_some()
 }
 
 impl WindowSurface {
@@ -94,16 +100,25 @@ impl WindowSurface {
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: Vec::new(),
         };
-        let surface = Self {
+        let mut surface = Self {
             surface,
             window,
             config,
             display,
             accept_suboptimal: false,
+            problem: None,
         };
-        gpu.checked(|| surface.configure(gpu))
-            .map_err(SurfaceError::Configure)?;
-        Ok(surface)
+        surface.configure(gpu);
+        match surface.problem.take() {
+            Some(error) => Err(SurfaceError::Configure(error)),
+            None => Ok(surface),
+        }
+    }
+
+    /// Why the last configuration failed, for example after a resize. While there is one,
+    /// [`WindowSurface::acquire`] returns [`SkipReason::Validation`].
+    pub fn problem(&self) -> Option<&wgpu::Error> {
+        self.problem.as_ref()
     }
 
     pub fn format(&self) -> TextureFormat {
@@ -140,7 +155,13 @@ impl WindowSurface {
         if self.size().contains(&0) {
             return Acquired::Skip(SkipReason::Empty);
         }
+        if self.problem.is_some() {
+            self.configure(gpu);
+        }
         for retry in [true, false] {
+            if self.problem.is_some() {
+                return Acquired::Skip(SkipReason::Validation);
+            }
             match self.surface.get_current_texture() {
                 CurrentSurfaceTexture::Success(texture) => return Acquired::Frame(texture),
                 CurrentSurfaceTexture::Suboptimal(texture) => {
@@ -179,9 +200,14 @@ impl WindowSurface {
         gpu.queue.present(frame);
     }
 
-    fn configure(&self, gpu: &GpuContext) {
-        if !self.size().contains(&0) {
-            self.surface.configure(&gpu.device, &self.config);
+    fn configure(&mut self, gpu: &GpuContext) {
+        if self.size().contains(&0) {
+            return;
+        }
+        let configured = gpu.checked(|| self.surface.configure(&gpu.device, &self.config));
+        self.problem = configured.err();
+        if let Some(error) = &self.problem {
+            tracing::error!(%error, size = ?self.size(), "cannot set up the surface");
         }
     }
 

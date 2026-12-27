@@ -6,6 +6,6 @@ mod image;
 mod shaders;
 
 pub use compare::{Limit, assert_reference, compare};
-pub use device::{headless, read_back, render};
+pub use device::{TEST_ADAPTER, headless, read_back, render};
 pub use image::Image;
 pub use shaders::check_shader;
