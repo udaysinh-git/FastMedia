@@ -19,6 +19,13 @@ heic-rust = []
 [dependencies]
 fm-core.workspace = true
 fm-color.workspace = true
+bytes.workspace = true
+kamadak-exif.workspace = true
+png.workspace = true
+zune-jpeg.workspace = true
+
+[dev-dependencies]
+fm-testkit.workspace = true
 
 [lints]
 workspace = true

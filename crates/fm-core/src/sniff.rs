@@ -212,10 +212,12 @@ fn iso_media(head: &[u8]) -> FormatId {
     let major = brands.get(..4).unwrap_or_default();
     let has = |names: &[&[u8; 4]]| {
         brands
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             // The second field is a version number.
-            .any(|(i, brand)| i != 1 && names.iter().any(|n| brand == *n))
+            .any(|(i, brand)| i != 1 && names.contains(&brand))
     };
     match major {
         b"crx " => FormatId::Cr3,
