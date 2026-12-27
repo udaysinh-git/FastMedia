@@ -34,6 +34,7 @@ fm-core.workspace = true
 fm-shell.workspace = true
 fm-engine.workspace = true
 fm-instance.workspace = true
+fm-config.workspace = true
 
 [build-dependencies]
 embed-manifest.workspace = true

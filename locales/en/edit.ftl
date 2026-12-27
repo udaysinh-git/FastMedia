@@ -1,0 +1,1 @@
+# Crop, resize, adjust, save

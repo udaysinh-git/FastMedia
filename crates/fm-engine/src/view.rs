@@ -1,0 +1,38 @@
+use std::sync::Arc;
+
+use fm_core::{DecodeError, Decoded, FormatId, Orientation, Quality, Size, SurfaceKey};
+
+/// The best that is there for one item at this moment. All fields are empty for an unknown item.
+///
+/// It holds no GPU memory. `fm_scene::SurfaceStore::frame` turns `surface` into a frame, and that
+/// frame keeps its texture alive for as long as somebody holds it.
+#[derive(Clone, Debug, Default)]
+pub struct ItemView {
+    /// The best texture that has been handed to the renderer.
+    pub surface: Option<SurfaceKey>,
+    /// Quality of `surface`.
+    pub quality: Option<Quality>,
+    /// The pixels in main memory, with the values of the file. For the colour picker and the hex
+    /// view. Can be gone while `surface` is still there.
+    pub pixels: Option<Decoded>,
+    /// To be applied when `surface` is drawn. `Normal` for thumbnails.
+    pub orientation: Orientation,
+    /// Displayed size of the file at full resolution, known from the header on.
+    pub full_size: Option<Size>,
+    /// By content. Until the file has been read only the kind by name is known, see `Row::kind`.
+    pub format: Option<FormatId>,
+    /// 0 to 1 while a remote file arrives.
+    pub progress: Option<f32>,
+    /// Why there will be nothing better.
+    pub error: Option<Arc<DecodeError>>,
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum ThumbState {
+    /// Not there yet. The grid draws the plate of the kind.
+    Pending,
+    /// See [`ItemView`] about the lifetime of the texture.
+    Ready(SurfaceKey),
+    /// There is no thumbnail and none will come.
+    Failed,
+}

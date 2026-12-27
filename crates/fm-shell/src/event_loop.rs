@@ -46,6 +46,8 @@ pub struct Options {
     pub exit_after_first_frame: bool,
     /// Receives the marks of `Timeline::global` at the same moment.
     pub timing_json: Option<PathBuf>,
+    /// Commands to replay, see `script`. Does nothing without the `automation` feature.
+    pub script: Option<PathBuf>,
 }
 
 #[derive(Debug)]

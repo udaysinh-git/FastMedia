@@ -7,6 +7,8 @@ pub struct Args {
     pub files: Vec<PathBuf>,
     pub exit_after_first_frame: bool,
     pub timing_json: Option<PathBuf>,
+    /// From `--script`, which exists only with the `automation` feature.
+    pub script: Option<PathBuf>,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -30,6 +32,9 @@ impl Args {
                     .next()
                     .ok_or(ArgsError::MissingValue("--timing-json"))?;
                 parsed.timing_json = Some(file.into());
+            } else if cfg!(feature = "automation") && arg == "--script" {
+                let file = args.next().ok_or(ArgsError::MissingValue("--script"))?;
+                parsed.script = Some(file.into());
             } else if arg == "--" {
                 parsed.files.extend(args.by_ref().map(PathBuf::from));
             } else if arg.as_encoded_bytes().starts_with(b"-") {
@@ -63,6 +68,7 @@ mod tests {
             files: vec!["a.jpg".into(), "b.png".into()],
             exit_after_first_frame: true,
             timing_json: Some("t.json".into()),
+            script: None,
         };
         assert_eq!(args, Ok(expected));
     }

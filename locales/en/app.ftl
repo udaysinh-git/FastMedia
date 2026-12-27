@@ -1,0 +1,1 @@
+# Settings, palette, undo, quit

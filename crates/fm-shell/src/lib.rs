@@ -1,10 +1,22 @@
 //! Event loop, app state, commands, screens and the egui host.
 
 mod args;
+pub mod commands;
 mod event_loop;
+pub mod frame;
+pub mod host;
+pub mod input;
+pub mod media;
+pub mod open;
 mod present;
 mod redraw;
+pub mod screen;
+#[cfg(feature = "automation")]
+pub mod script;
 mod startup;
+pub mod state;
+pub mod viewer;
+pub mod window;
 
 pub use args::{Args, ArgsError};
 pub use event_loop::{FrameCounter, Options, Shell, ShellError, Waker};

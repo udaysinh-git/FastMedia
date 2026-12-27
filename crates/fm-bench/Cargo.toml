@@ -11,6 +11,22 @@ publish.workspace = true
 [dependencies]
 fm-decode.workspace = true
 fm-engine.workspace = true
+fm-core.workspace = true
+fm-vfs.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+fm-testkit.workspace = true
+criterion.workspace = true
+tempfile.workspace = true
+
+[[bench]]
+name = "decode"
+harness = false
+
+[[bench]]
+name = "listing"
+harness = false
 
 [lints]
 workspace = true

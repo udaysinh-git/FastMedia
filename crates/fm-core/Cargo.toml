@@ -12,6 +12,7 @@ publish.workspace = true
 bitflags.workspace = true
 blake3.workspace = true
 bytes.workspace = true
+smallvec.workspace = true
 thiserror.workspace = true
 tokio-util.workspace = true
 

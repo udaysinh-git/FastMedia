@@ -20,8 +20,13 @@ heic-rust = []
 fm-core.workspace = true
 fm-color.workspace = true
 bytes.workspace = true
+fast_image_resize.workspace = true
+gif.workspace = true
+image = { workspace = true, features = ["bmp", "hdr", "ico", "pnm", "qoi", "tga"] }
+image-webp.workspace = true
 kamadak-exif.workspace = true
 png.workspace = true
+tracing.workspace = true
 zune-jpeg.workspace = true
 
 [dev-dependencies]

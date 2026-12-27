@@ -32,6 +32,7 @@ fn run(args: Args) -> Result<(), ShellError> {
     let options = Options {
         exit_after_first_frame: args.exit_after_first_frame,
         timing_json: args.timing_json,
+        script: args.script,
     };
     shell.run(options, startup)
 }

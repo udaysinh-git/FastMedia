@@ -10,6 +10,17 @@ publish.workspace = true
 
 [dependencies]
 fm-scene.workspace = true
+fm-core.workspace = true
+fm-color.workspace = true
+fm-gpu.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+fm-gpu-test.workspace = true
+proptest.workspace = true
 
 [lints]
 workspace = true

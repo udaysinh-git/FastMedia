@@ -4,20 +4,27 @@
 
 mod cancel;
 mod decode;
+mod demand;
 mod error;
 mod format;
 mod geometry;
 mod id;
 mod pixel;
+mod snapshot;
 mod sniff;
 mod source;
+mod startup;
 mod timeline;
+mod upload;
 
 pub use cancel::Cancel;
 pub use decode::{
     AnimInfo, Checkpoint, DecodeCtx, DecodeReq, Decoder, DecoderCaps, DecoderId, Frame,
     FrameReader, ImageInfo, ImageReader, Limits, PartialImage, Target, TileCost, TileGeometry,
     TileSource,
+};
+pub use demand::{
+    Demand, DemandMode, Direction, FocusItem, FocusNeed, Nav, ThumbBucket, ViewId, VisibleRange,
 };
 pub use error::{BoxError, Codec, DecodeError, Retry, VfsError, VfsErrorKind};
 pub use format::{FormatId, MediaKind};
@@ -27,9 +34,17 @@ pub use pixel::{
     AllocError, Alpha, ColorInfo, Decoded, GainMap, GainMapParams, PixelBuf, PixelFormat,
     PixelStorage, Quality,
 };
+pub use snapshot::{
+    EntryFlags, GridSource, ItemDetails, ListState, Row, SetSnapshot, Sort, SortKey, StoreView,
+};
 pub use sniff::{SNIFF_LEN, SniffBasis, Sniffed, sniff};
 pub use source::{ByteSource, MemorySource, Seekable};
+pub use startup::{StartupGuard, Subsystem};
 pub use timeline::{Mark, Timeline};
+pub use upload::{
+    GpuLimits, SurfaceKey, SurfaceStage, TextureAlpha, TextureClass, TextureDesc, UploadError,
+    UploadFormat, UploadLease, Uploader,
+};
 
 /// Pixels a tile repeats from its neighbours on each side.
 pub const TILE_BORDER: u32 = 4;

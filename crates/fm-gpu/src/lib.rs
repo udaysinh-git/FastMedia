@@ -7,6 +7,7 @@ mod context;
 mod first;
 mod native;
 mod picture;
+mod pool;
 mod rect;
 mod shader;
 mod surface;
@@ -20,6 +21,7 @@ pub use color::{
 pub use context::{DeviceLost, GpuCaps, GpuContext, GpuError, GpuOptions, GpuPreference, Software};
 pub use first::{FirstFrame, FirstPipeline, PictureDraw, PipelineError, Sampling, Strip};
 pub use picture::{PictureAlpha, PictureData, PictureError, PictureFormat, PictureTexture};
+pub use pool::{PoolHooks, PoolTexture, TexturePool};
 pub use rect::Rect;
 pub use shader::{ShaderError, ShaderLibrary};
 pub use surface::{Acquired, SDR_FORMAT, SkipReason, SurfaceError, SurfaceOptions, WindowSurface};

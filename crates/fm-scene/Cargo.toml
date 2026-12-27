@@ -11,6 +11,13 @@ publish.workspace = true
 [dependencies]
 fm-gpu.workspace = true
 fm-color.workspace = true
+fm-core.workspace = true
+bytemuck.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+fm-gpu-test.workspace = true
 
 [lints]
 workspace = true
