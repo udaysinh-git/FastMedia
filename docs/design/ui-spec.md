@@ -21,9 +21,9 @@ Concept: the chrome is the table and the media is the only thing lit.
 ### Principles
 
 1. The media gets the window. In the viewer the only permanent chrome is a 32 px title strip in the same colour as the canvas, and full screen has none.
-2. The first pixels belong to the file. A file opened from the OS is drawn before the folder is scanned, the browser is built or any server is contacted.
+2. The first pixels belong to the file. A file opened from the OS is drawn without waiting for the folder listing, the browser or any server.
 3. Input is answered on the next frame. If the content is late, the counter and the name still change at once.
-4. Nothing moves the media except the user. Panels overlay it, and bars, notices and loading marks never resize it.
+4. Nothing moves the media except the user. Opening, closing, zooming and changing the layout are the user's actions, and the media may move to its new place because of them. Panels overlay it, and bars, notices and loading marks never resize it.
 5. The same key moves to the next item in every media type. Page Down always means next and Page Up always means previous.
 6. Everything has a place in the right click menu and the command palette. Hidden panels are a faster route to commands that can also be found there.
 7. A remote file is a file. It uses the same grid, viewer and keys, and it additionally shows whether it is fetched, cached or out of reach.
@@ -31,7 +31,7 @@ Concept: the chrome is the table and the media is the only thing lit.
 
 ### Excluded
 
-Gradients, blur behind panels, glow, coloured shadows, cards inside cards, pill badges, emoji or text characters used as icons, springs, scaling on hover, skeleton shimmer, splash screens, toolbars with more than 10 visible controls, news or tips on launch.
+Gradients, blur behind panels, glow, coloured shadows, cards inside cards, pill badges, emoji or text characters used as icons, scaling on hover, movement that overshoots after a click, stretching or distorting media, skeleton shimmer, splash screens, toolbars with more than 10 visible controls, news or tips on launch.
 
 ## 2. What was studied, and what is taken
 
@@ -54,7 +54,7 @@ FastStone's site confirms the four edges, and reviews name thumbnails, image pro
 
 FastMedia uses one window with two modes, Viewer and Browser. The two modes share the current folder, sort order, selection, decoded images and undo history.
 
-Reason: moving between a grid and an image is the most frequent action in this kind of app, and one window makes it a single frame change with nothing to place, focus or lose behind another window. It also gives the two modes one GPU device and one cache.
+Reason: moving between a grid and an image is the most frequent action in this kind of app, and one window lets the chosen frame grow into the viewer and return to its place, with nothing to place, focus or lose behind another window. The new mode takes input from the first frame. It also gives the two modes one GPU device and one cache.
 
 Users who want a grid on one monitor and an image on another use "Follow selection in new window" from the palette or window menu. The new window is a viewer that shows whatever is selected in the browser. This is a phase 2 feature.
 
@@ -79,15 +79,17 @@ Reason for the last row: replacing a picture matches viewer habits, while replac
 | Viewer | Browser | T, middle click, or click the folder name in the title strip |
 | Viewer | Full screen | Enter, F, F11, or double click on the media |
 
-Returning to the browser selects the item last viewed and scrolls it into view only if it is off screen.
+Returning to the browser selects the item last viewed and scrolls it into view only if it is off screen. The scroll is instant and happens before the closing movement starts. The item's place in the grid stays empty while the item is open or moving.
+
+Every way of opening an item from the browser, including Enter and Space, uses the opening morph described in section 12. A setting turns the morph off for keys.
 
 Esc removes one layer per press, in this order: menu or dialog, active tool, pinned panel focus, full screen, viewer. The last step returns to the browser if the viewer came from it, and closes the window if the file came from the OS. Reason: both FastStone users (Esc goes back) and IrfanView users (Esc exits) get the result they expect from how they arrived.
 
 ### Window rules
 
-- Default size is 1200 x 800. Minimum is 480 x 320. Size, position, monitor and maximised state are restored per mode of launch.
+- Default size is 1200 x 800. Minimum is 480 x 320. Size, position, monitor and maximised state are restored per mode of launch. Wayland does not tell an app its position, so only size and state are restored there.
 - The window never resizes to the image by default. Reason: a stable window keeps the pointer over the same target through a folder. The setting "Resize window to image" exists for IrfanView users.
-- The window is shown when the first frame is ready or after 100 ms, whichever is first. Its first painted frame uses the canvas colour, so there is no white flash.
+- The window is shown when the first frame is ready or after 100 ms, whichever is first. Its first painted frame uses the canvas colour, so there is no white flash. The first frame shows the media and a plain title strip. Names and buttons join on the next frame.
 - "Always on top" is `Ctrl+T`.
 
 ### Title strip per OS
@@ -98,7 +100,7 @@ The title strip is 32 px high in the viewer and 40 px in the browser. The app dr
 | --- | --- |
 | Windows 10 and 11 | App-drawn strip with minimise, maximise and close at the right, 46 px wide each and the full strip height. Snap layouts, Alt+Space, double click to maximise, drag to restore and 6 px resize borders must behave natively. |
 | macOS | Transparent native title bar with full size content. Native traffic lights, inset 12 px from the left. Native full screen. The menu bar carries all commands. |
-| Linux, Wayland and X11 | Server-side decorations when the compositor offers them, with the strip kept as the app's own header under them. Otherwise app-drawn controls placed on the side the desktop is configured for, with an 8 px corner radius. |
+| Linux, Wayland and X11 | Server-side decorations when the compositor offers them, with the strip kept as the app's own header under them. Otherwise app-drawn controls placed on the side the desktop is configured for, with an 8 px corner radius. Dropping files on a native Wayland window arrives with a later window library release. |
 
 Reason for drawing it: a system-coloured bar next to a photograph is brighter than most photographs.
 
@@ -191,9 +193,9 @@ Rows are label left (96 px, secondary text) and value right (primary text, selec
 
 - The order is the browser's sort order. For a file opened from the OS it is natural name order, because file managers do not report theirs reliably.
 - At either end, the first press shows `Last item` in the status line. A second press within 1500 ms wraps round. Reason: users notice the end of a folder and can still loop.
-- On a key press the counter and name change in the same frame. The picture comes from the best source ready: full decode, embedded preview, thumbnail, then the previous picture for up to 100 ms, then the empty canvas with the name.
-- While a key is held, the app shows previews at the key repeat rate and starts the full decode 80 ms after the last change.
-- The decoder keeps the previous 2 and next 3 images ready. With remote files it keeps the next 2.
+- On a key press the counter and name change in the same frame. For a file opened from the OS, a press before the folder listing is ready waits for up to 1 s. After that it moves within the files found so far, and the counter reads `37 / 412+` until the listing is complete. The picture comes from the best source ready: decode at window size, embedded preview, thumbnail, then the previous picture for up to 100 ms, then the empty canvas with the name.
+- While a key is held, the app shows previews at the key repeat rate and starts the decode at window size 80 ms after the last change. Full resolution is decoded when the zoom needs it, or after 250 ms at rest on machines with 8 GB of memory or more.
+- At rest or when stepping slowly, the decoder keeps 3 images ready in the direction of travel and 2 behind. At 2 to 8 images per second it keeps 4 ahead and 1 behind, and while a key is held it keeps 8 previews ahead. With remote files it keeps 2 ahead and 1 behind.
 - Fit mode carries over from image to image. Manual zoom and pan reset unless zoom lock (`Ctrl+Shift+L`, as in FastStone) is on.
 
 ## 5. Browser
@@ -252,20 +254,20 @@ One tree holds local folders and servers. A place row is 28 px high: disclosure 
 ### Grid
 
 - Cells have a fixed size and hold the whole, uncropped frame, bottom aligned to a common baseline. Reason: cropping hides what the user is trying to pick, and fixed cells never shift when a thumbnail arrives.
-- Thumbnail box sizes are 96, 128, 160, 208, 256 and 320. The default is 160. `Ctrl` + wheel, `Ctrl` + plus and minus, or the header slider changes it, and the item under the pointer keeps its place.
+- Thumbnail box sizes are 96, 128, 160, 208, 256 and 320. The default is 160. `Ctrl` + wheel, `Ctrl` + plus and minus, or the header slider changes it, and the item under the pointer keeps its place. Stored thumbnails are 320 px on the long edge. A 640 px version is made only when a cell needs more physical pixels than that.
 - The gap is 16. The name sits 6 px under the frame on one line, 13 px, middle truncated. At 208 and larger there is a second line with date or size, following the sort.
 - Folders show a folder icon with the name. A folder of pictures shows its first frame inside the folder shape at 128 and larger.
 - Selected: 2 px accent outline, 3 px outside the frame, and the name in primary text at weight 600. Focused only: 1 px outline in `line.strong`. Hover: name turns to primary text.
-- Tagged: a 3 px accent bar on the frame's left edge. Rated: the number and one star icon after the name.
+- Tagged: a 3 px accent bar on the frame's left edge. Rated: the number and one star icon after the name. Tags and ratings are kept in the app's local catalogue, and the files stay unchanged.
 - Video shows its length, audio its length, 3D its extension, multi-page and animated files their frame count. This is plain 12 px text at the right of the name line, with no badge over the picture.
-- An item without a thumbnail yet shows its type icon at 32 px, centred, on the panel colour. The thumbnail replaces it with no fade.
+- An item without a thumbnail yet shows a plate in its average colour when that is known, otherwise its type icon at 32 px, centred, on the panel colour. The thumbnail replaces it with no fade.
 - View modes are Grid (`Ctrl+1`) and List (`Ctrl+2`). List rows are 28 px high with a 24 px thumbnail and sortable columns: name, date, size, dimensions or length, type, rating.
 - Letters typed in the browser jump to a name. The jump text clears after 1000 ms. Because of this, single letter commands exist only in the viewer.
 - The filter field (`Ctrl+F`) filters by name as you type. Typed terms such as `type:video`, `rating:3`, `tag:yes` and `>10mb` work in it, and its menu lists them.
 - "Include subfolders" (`Ctrl+B`, as in IrfanView) flattens a tree into one sheet.
 - Hidden files toggle with `Ctrl+H`.
 
-Selection follows the OS: click, Ctrl click, Shift click, drag a rectangle from empty space, `Ctrl+A`. A drag that starts on an item drags files out to other apps or into another place.
+Selection follows the OS: click, Ctrl click, Shift click, drag a rectangle from empty space, `Ctrl+A`. A drag that starts on an item drags files out to other apps or into another place. Known limit: on Linux, dragging out to other apps arrives with a later window library release. Until then `Ctrl+C` copies the files for pasting into another app.
 
 Copy, move, rename, delete and new folder work in the browser. Delete sends local files to the OS trash with no question and shows an Undo notice for 8 s. Servers without a trash get a confirmation that names the file and the place, with Cancel focused.
 
@@ -289,13 +291,13 @@ Fit modes, using IrfanView's full screen numbers:
 | 6 | Fit height |
 
 - 100% ignores UI scale and display scaling, because the reason to press 1 is to judge sharpness.
-- The range is 2% to 6400%. One wheel notch multiplies by 1.25. The zoom is centred on the pointer, or on the window centre from the keyboard. It passes exactly through 100% and the fit size.
+- The range is 2% to 6400%. One wheel notch multiplies by 1.25. The zoom is centred on the pointer, or on the window centre from the keyboard. It passes exactly through 100% and the fit size. Steps from the wheel or a key are smoothed for 120 ms (section 12), and the point under the pointer stays fixed throughout.
 - Pan has no inertia for a mouse. The image edge stops at the window edge; an axis that fits stays centred.
 - Press and hold the left button for 180 ms on a fitted image: the point under the pointer shows at 100% in the whole window. Moving pans, releasing returns. This is FastStone's magnifier without its floating lens, so the whole window is used for checking focus.
-- Downscaling uses a filtered mip chain in linear light. Upscaling is bicubic below 400% and nearest neighbour from 400% up. A setting picks smooth or sharp for all sizes.
+- A fitted image is resampled to its exact size on screen with a Lanczos filter in linear light. While zooming or panning below 100% the app uses a filtered mip chain, and after 150 ms at rest the Lanczos version blends in over 80 ms. Upscaling is bicubic below 400% and nearest neighbour from 400% up, with one physical pixel of blending at pixel edges. A setting picks smooth or sharp for all sizes.
 - From 800% a pixel grid shows: 1 physical px lines at 24% black next to 24% white, so it reads on any colour. From 4800% each pixel shows its value in hex. `Ctrl+'` toggles the grid.
 - Transparency shows a checkerboard of 8 px squares, `#4A4A4A` and `#5A5A5A` in dark, `#D6D6D6` and `#C6C6C6` in light. Shift+K cycles checkerboard, black, white, canvas.
-- The app applies embedded colour profiles and the display profile. HDR images use the display's HDR range when the toolkit surface allows it and are tone mapped otherwise. The info panel says which.
+- The app applies embedded colour profiles and the display profile. HDR images use the display's HDR range on Windows and macOS when the display is in HDR mode at app start, and are tone mapped otherwise. Moving the window to an HDR display later shows "Restart in HDR" in the info panel. Known limits: HDR images are tone mapped on Linux, and on Wayland the app outputs sRGB and leaves the display profile to the compositor. The info panel says which output is in use.
 - Orientation metadata is applied on load.
 - Fit width with a tall image turns the wheel into a scroll. A notch at the bottom edge goes to the next image.
 
@@ -337,15 +339,16 @@ Select 2 to 4 items and press `Ctrl+K` then "Compare", or use the right click me
 
 - The controller hides 2000 ms after the pointer stops, together with the pointer. It stays while the pointer is over it or a menu is open. It hides when paused too, so a paused frame can be studied.
 - Timeline: a 4 px line in a 24 px hit area that becomes 6 px on hover. Played part in accent, cached part in `text.muted`, the rest in `line`. Chapters are 2 px gaps in the line. A-B loop points are 2 px marks 12 px high.
-- Hover shows a preview 160 px wide above the pointer with the time and chapter name under it. Local previews are decoded at intervals of duration / 200, at least 2 s apart, nearest first to the pointer. Until a frame is ready only the time shows. For remote files previews use only cached ranges by default, since each one costs a request.
+- Hover shows a preview 160 px wide above the pointer with the time and chapter name under it. Local previews are decoded at intervals of duration / 200, at least 2 s apart, nearest first to the pointer. Until a frame is ready only the time shows. Remote files show only the time by default, since each preview costs requests. A setting turns their previews on.
 - Dragging the timeline seeks to keyframes while moving and to the exact time on release. A click seeks exactly.
 - Left time toggles milliseconds, right time toggles total and remaining.
 - Subtitles menu: Off, each track by language and title, second track, Load file, delay (0.1 s steps), size, position. Audio menu: tracks, delay, output device. Each menu is one level deep and at most 320 wide.
 - Speed: click opens 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3 and a slider. Pitch is corrected.
-- Playback starts on open. Position is remembered when more than 60 s and less than 95% has been watched, and playback resumes there with a `Resumed at 12:04` notice that has a "Start over" button.
+- Playback and sound start as soon as the first frame is ready, which can be while the item is still growing into the viewer. Position is remembered when more than 60 s and less than 95% has been watched, and playback resumes there with a `Resumed at 12:04` notice that has a "Start over" button.
 - At the end the last frame stays. "Play next video" is a setting, off by default, and on when the video was opened from an audio or video queue.
 - Volume and seek changes by key show a 24 px text plate at the top left for 800 ms, for example `Volume 65%`. No large centre icons.
-- Leaving the viewer pauses video.
+- Leaving the viewer pauses video, and its last frame shrinks back to the grid.
+- Known limit: when the GPU cannot take frames directly from the decoder, video is drawn at 1920 x 1080 at most and the info panel shows `Software video path`.
 - A stalled stream shows `Buffering 40%` in that same plate, after 400 ms.
 
 ### Audio
@@ -424,10 +427,10 @@ Controller (48 high): shading menu, environment menu, wireframe, grid, reset vie
 +--------------------------------------------------+
 ```
 
-- One address field accepts a URL, `user@host`, `\\server\share` or `s3://bucket`. The scheme sets the type; for http and https the app probes for copyparty, then WebDAV, 400 ms after typing stops. The type can always be set by hand.
+- One address field accepts a URL, `user@host`, `\\server\share` or `s3://bucket`. The scheme sets the type; for http and https the app probes for copyparty, then WebDAV, 400 ms after typing stops. The type can always be set by hand. The first release with servers offers copyparty and SFTP, and the dialog lists other types once their protocols ship.
 - Fields change with the type: key file and passphrase for SFTP, domain and share for SMB, encryption mode for FTP, endpoint, region, bucket and keys for S3 with provider presets.
 - Connect tests the connection and opens the place. A failure keeps the dialog and puts the reason under the field it belongs to.
-- Passwords go to the OS keychain. If there is none, the "Remember" box says so and is off.
+- Passwords are stored encrypted, with the key in the OS keychain. If there is no keychain, the "Remember" box says so and is off.
 - An unknown host key or self-signed certificate shows the fingerprint and asks once. A changed one blocks the connection and says `The key for nas has changed since 3 March`, with "Review" as the focused button.
 
 ### Connection state
@@ -449,9 +452,9 @@ Every state differs by shape as well as colour. Retries run at 2, 5, 10, 20 and 
 - A visited folder shows its last known listing at once with `Checked 2 h ago` in the status bar and updates in place. Additions made by the refresh wait behind a `4 new items` button when the user has scrolled or selected, so the grid never shifts under the pointer.
 - An unvisited folder shows the header and sidebar at once and `Loading` text after 400 ms. No placeholder cells, because their number would be a guess.
 - Thumbnails come from the disk cache, then the server's thumbnailer (copyparty), then an embedded preview through a range request, then the original if it is under 8 MB. Larger originals keep the type icon until opened. Visible cells go first and cells scrolled past are cancelled.
-- Opening an uncached image shows the thumbnail at the final size at once, then the server preview, then the original. Each step swaps without a fade or a change of position.
+- Opening an uncached image from the grid starts the morph with the thumbnail at once. The server preview and then the original replace it as they arrive. Moving to an uncached item in the viewer shows its thumbnail at the final size at once. Each step swaps without a change of position. A step that arrives while the item is still moving blends over 80 ms, and later steps swap without a fade.
 - A 2 px line at the bottom edge of the canvas shows real bytes fetched, after 400 ms. After 2 s, text joins it at the lower left: `12.4 of 48.1 MB, 6.2 MB/s`. With an unknown size only the text shows.
-- Moving to another item cancels the fetch unless more than 80% has arrived.
+- Moving to another item cancels the fetch after 300 ms unless more than 80% has arrived.
 - Fully cached files have a 12 px filled circle with a tick before the name, in remote folders only, at thumbnail size 128 and up. A pinned "Keep offline" file or folder uses a pin icon. Files without a mark have to be fetched.
 - Offline, cached files open normally. Other names turn to `text.muted`, and opening one says `This file is on nas, which is offline`.
 - Transfers appear as text in the status bar, for example `2 transfers  48%`. A click opens a panel 360 wide with one row per file: name, from and to, bytes, pause, cancel. Failed rows stay until retried or dismissed.
@@ -643,11 +646,13 @@ The palette is 560 wide, 72 px from the top, with up to 10 rows of 32 px. Each r
 - In a window, a left drag on media that fits moves the window for video and does nothing for images, where press and hold owns the gesture. The title strip always moves the window.
 - A single click has no function on an image because it would have to wait for the double click time before acting. `Z` does what a FastStone click does. "Click switches 100% and fit" is a setting, and it turns double click full screen off.
 - Wheel through a mixed folder: when a wheel movement lands on a video, notches less than 400 ms apart keep moving to the next item. After a 400 ms pause the wheel controls the video's volume. The setting "Wheel changes item in every media type" removes the switch.
-- The wheel moves one item per notch. High resolution wheels accumulate 120 units first, and at most one item changes per displayed frame.
-- Trackpad: two finger scroll pans an overflowing image; on a fitted one, a horizontal swipe of 60 px moves one item. Pinch zooms at the pointer. In 3D, two finger scroll orbits and pinch zooms.
-- Touch: tap shows or hides the controller and the title strip, swipe changes item, pinch zooms, long press opens the menu.
+- The wheel moves one item per notch. High resolution wheels add up their movement to one full notch first, and at most one item changes per displayed frame.
+- Trackpad: two finger scroll pans an overflowing image; on a fitted one, a horizontal swipe of 60 px moves one item. Pinch zooms at the pointer. A two finger swipe down or a pinch in below the fitted size closes the item, on systems that report gesture start and end. In 3D, two finger scroll orbits and pinch zooms. Known limit: pinch does not work on native Wayland until a later window library release. `Ctrl` + wheel zooms there.
+- Touch: tap shows or hides the controller and the title strip, swipe changes item, pinch zooms, long press opens the menu. Swipe down closes a fitted item.
+- Dragging a fitted image down with the mouse to close it is a setting, off by default, because press and hold owns that button. When it is on, a downward drag of 8 px before the 180 ms hold starts the movement. It is not offered for video, where a left drag moves the window.
+- Menus and tooltips stay inside the window. Near an edge they shift to fit, and in a window too small for the context menu the menu scrolls.
 - The pointer hides after 2000 ms without movement in full screen, and in a window only while video plays.
-- Dropping files on a window opens them. Dropping on a folder or place copies them there.
+- Dropping files on a window opens them. Dropping on a folder or place copies them there. Known limit: native Wayland windows do not accept dropped files until a later window library release. Paste, Open and the command line work there.
 
 ## 10. States and messages
 
@@ -662,7 +667,7 @@ Messages name the file or place, say what happened, then offer one or two action
 | Unsupported file | `FastMedia can't open .psb files` with name and size | Open in another app, Show in file manager |
 | Decode error | `This picture is damaged` and the decoder's reason in muted text. A partly decoded image is shown with a notice above it. | Try again, Copy details |
 | Missing codec or GPU limit | `This GPU can't decode AV1 at 8K. Playing on the CPU.` | none, a notice |
-| Huge image (over 100 MP or 500 MB decoded) | Preview first, then tiles for the visible area. `Loading full detail` after 400 ms. | none |
+| Huge image (over 100 MP, over 500 MB decoded, or a side above the GPU's texture limit) | Preview first, then tiles for the visible area. `Loading full detail` after 400 ms. When building the tiles would take over 10 minutes or exceed the tile cache, the reduced picture stays. | Load full detail, only in that last case |
 | Too large for memory | `This picture needs 9.6 GB. 3.1 GB is free.` with the reduced version on screen | Load anyway |
 | Permission denied | `You don't have permission to read Archive` and the owner when known | Try again |
 | File gone | `DSC_0412.jpg was moved or deleted`. The item leaves the set on the next move. | Refresh folder |
@@ -722,7 +727,7 @@ A high contrast theme uses black, white, `#C8C8C8` and `#FFD24A`, 2 px lines and
 
 The interface font is Source Sans 3 (SIL Open Font License), in weights 400 and 600. Reasons: its default digits all have the same width (checked in the font file, 472 units each), so counters and timecodes stay still without OpenType feature support in the toolkit. It is also narrow, which leaves more of a file name visible. Inter was rejected because its default digits vary in width, and IBM Plex Sans because its digits, though equal, are 27% wider.
 
-Ship the two static files from Adobe's release unmodified, because subsetting a font with a reserved name can require renaming it. Source Sans 3 covers Latin, Greek and Cyrillic, including Vietnamese. Hebrew, Arabic, Devanagari, Chinese, Japanese, Korean and emoji in file names fall back to system fonts.
+Ship the two static files from Adobe's release unmodified, because subsetting a font with a reserved name can require renaming it. Source Sans 3 covers Latin, Greek and Cyrillic, including Vietnamese. Hebrew, Arabic, Devanagari, Chinese, Japanese, Korean and emoji in file names fall back to system fonts. Known limit: a line that mixes left to right and right to left text can show its parts in the wrong order, because the toolkit's bidirectional text is incomplete.
 
 | Style | Size / line | Weight | Use |
 | --- | --- | --- | --- |
@@ -764,7 +769,7 @@ App icon: a dark frame with a yellow hand-drawn pencil line round it. It has to 
 | Controller, menus, notices, dialogs | 8 |
 | Edge panels | 0 |
 
-Images are never rounded, because rounding removes pixels.
+Images are never rounded, because rounding removes pixels. Corners also stay square while an item moves between the grid and the viewer.
 
 Level 0 is canvas, window and panel, told apart by tone. Level 1 is anything floating: menus, dialogs, the controller and notices. It has a shadow of 0 8 24 `#000000` at 32% and a 1 px `line` border. Edge panels have neither, because they are attached to the edge. There are no other levels.
 
@@ -774,32 +779,45 @@ The keyboard focus ring is 2 px, `accent`, 2 px outside the control with square 
 
 ## 12. Motion
 
-Durations are maximums. Values live in one file.
+Motion shows where an item came from and where it went. It never delays input: the new state is active on the first frame, and every movement can be interrupted, reversed or skipped. Spring values are given as response in seconds and damping ratio. Values live in one file.
 
 | What | Duration | Easing |
 | --- | --- | --- |
 | Hover, press, toggle, selection | 0 | none |
 | Item to item in the viewer | 0 | none |
-| Browser to viewer and back, entering full screen | 0 (the OS may animate its own window) | none |
-| Fit mode change, 100% toggle, zoom step | 0 | none |
+| Browser to viewer, Look | Spring 0.28 | damping 1.0 |
+| Viewer to browser | Spring 0.24 | damping 1.0 |
+| Viewer to browser without a place to return to | 120 ms, scale to 0.94 with a fade | ease out |
+| Entering and leaving full screen | 0 (the OS may animate its own window) | none |
+| Thumbnail to full picture, video or 3D view while moving | 80 ms blend | linear |
+| Release after dragging an item away | Spring 0.30, starts at the pointer's speed | damping 0.85 |
+| Fit mode change, 100% toggle | Spring 0.18 | damping 1.0 |
+| Wheel or key zoom step | 95% in 120 ms, retargets at once | exponential |
+| Hold for 100% | 0 | none |
+| Media refit after pinning a panel | Spring 0.22 | damping 1.0 |
+| Enter and leave compare | Spring 0.24 | damping 1.0 |
 | Keyboard pan while a key is held | Constant 1200 px/s from the first frame | linear |
 | Controller and pointer show | 0 | none |
 | Controller hide | 120 ms fade | linear |
-| Edge panel in | 120 ms, slides 16 px with a fade | cubic-bezier(0.2, 0, 0, 1) |
-| Edge panel out | 80 ms fade | linear |
+| Edge panel in | Spring 0.18, slides 16 px with a fade | damping 1.0 |
+| Edge panel out | 100 ms fade, slides 8 px | ease out |
 | Menu, palette, dialog | 0 in, 80 ms fade out | linear |
 | Notice in and out | 120 ms fade | linear |
 | Tree branch open | 0 | none |
-| Reordering by drag | 120 ms for the rows that make room | cubic-bezier(0.2, 0, 0, 1) |
-| 3D preset views and focus | 200 ms, so the user keeps their bearings | cubic-bezier(0.4, 0, 0.2, 1) |
+| Reordering by drag | Spring 0.18 | damping 1.0 |
+| 3D preset views and focus | Spring 0.30 | damping 1.0 |
 | Orbit, pan, scrub, slider | Follows the pointer directly, no smoothing or inertia | none |
 | Smooth wheel scroll in grid and lists | 100 ms to target, retargets at once | ease out |
 
-Never animated: the media itself, thumbnails arriving, list changes after a refresh, counters, anything on launch. Nothing overshoots. A panel that reverses midway starts from where it is.
+Never animated: the change from one item to the next, thumbnails arriving, list changes after a refresh, counters, scrubbing, anything on launch. Movement after a click or key does not overshoot. Movement after a throw may overshoot slightly. A movement that is reversed or redirected continues from its current place and speed.
+
+Opening morph: the thumbnail itself moves from its place in the grid to the fitted place in the viewer, above both. The grid fades to the canvas colour behind it. Larger versions of the picture replace the thumbnail as they arrive, and the movement never waits for them. Next, previous or any other command during the movement takes effect at once.
+
+Closing runs the same movement in reverse, from the current zoom and position to the item's place in the grid. Images, video, album covers and 3D views all take part. A file opened from the OS has no thumbnail to grow from, so it appears in place.
 
 A crossfade between images exists only as a slideshow setting (off, 200, 400 or 800 ms).
 
-With reduced motion set in the OS, every duration above is 0 except the opacity fades, which become 80 ms. Smooth scrolling is off, 3D views jump, 3D animation and animated images start paused.
+With reduced motion set in the OS, items open and close with an 80 ms fade and no movement. Zoom, fit, panel and 3D view changes are immediate, other fades take 80 ms, and smooth scrolling is off. 3D animation and animated images start paused. Direct dragging still follows the pointer. The app's own motion setting can override the OS, and its "off" value removes the fades too.
 
 ### Latency targets
 
@@ -808,25 +826,28 @@ With reduced motion set in the OS, every duration above is 0 except the opacity 
 | Input to a visible change | Next displayed frame, 16 ms at 60 Hz |
 | Next image, already decoded | Next displayed frame |
 | Next image, not decoded, 24 MP JPEG on SSD | Preview in 50 ms, full in 200 ms |
-| Cold start from a double click, 24 MP JPEG | Preview in 250 ms, full in 500 ms |
+| Warm start from a double click, 24 MP JPEG | Full in 150 ms |
+| Cold start from a double click, 24 MP JPEG | Preview in 250 ms, full in 400 ms |
 | Second file while running | First pixels in 80 ms |
-| Browser from viewer | One frame, with cached thumbnails |
+| Open or close, first movement | Next displayed frame |
+| Browser usable after closing starts | Next displayed frame, with cached thumbnails |
+| Opening morph | No missed frame in 95% of openings on the reference machine at 120 Hz |
 | Folder of 10,000 local files | Names in 200 ms, scrolling without dropped frames |
 
-The build should measure these from the first version. The reference machine still has to be chosen.
+"Full" in this table means sharp at the window's size. The build should measure these from the first version. The reference machine still has to be chosen.
 
 ## 13. Settings, first run, accessibility
 
 ### Settings
 
-Settings open in the window as a page 720 wide with a 200 px section list. Changes apply at once. There is no Apply button. A changed row has a reset icon. A search field covers all sections. Everything is stored in `settings.toml`, which can be edited by hand and is reloaded on save.
+Settings open in the window as a page 720 wide with a 200 px section list. Changes apply at once, except the GPU choice and HDR output, which apply at the next start and say so. There is no Apply button. A changed row has a reset icon. A search field covers all sections. Settings are stored in `settings.toml`, which can be edited by hand and is reloaded on save. Key bindings are in `keys.toml`, and connections are in the local catalogue.
 
 | Section | Main settings |
 | --- | --- |
-| General | Language, start page, open files in same or new window, history on or off, default app |
-| Appearance | Theme, canvas colour, UI scale 75% to 200%, density, title strip |
-| Viewer | Default fit, wheel, click behaviour, edge panels, status line, wrap at end, resize window to image, preload count |
-| Image | Smoothing, colour management, pixel grid, animation autoplay, JPEG quality on save, backup before overwrite |
+| General | Language, start page, open files in same or new window, history on or off, default app, GPU (automatic, power saving, high performance) |
+| Appearance | Theme, canvas colour, UI scale 75% to 200%, density, title strip, motion (follow the system, on, reduced, off), animation speed 0.5x to 2x, morph when opening with a key (on by default) |
+| Viewer | Default fit, wheel, click behaviour, edge panels, status line, wrap at end, resize window to image, preload count, drag down with the mouse to close (off by default) |
+| Image | Smoothing, colour management, HDR output, pixel grid, animation autoplay, JPEG quality on save, backup before overwrite |
 | Video and audio | Hardware decoding, resume, play next, subtitle language and look, output device, preview thumbnails for remote files |
 | 3D | Default environment, shading, up axis per format, invert orbit |
 | Browser | Thumbnail size, names, hidden files, folders first, confirm delete |
@@ -847,34 +868,37 @@ After the fifth file opened from the OS, Library shows one row, "Make FastMedia 
 
 - All functions work from the keyboard. F6 reaches every region, including overlays, which then stay open until focus leaves.
 - The accessibility tree uses the platform APIs. The grid is a list box with item count and position: `DSC_0412.jpg, picture, 14 March 2025, 37 of 412, tagged`. The canvas is an image with the file name, size and embedded description. Sliders announce time or percent.
-- Item changes, states and errors are announced politely; counters and playback time are not announced. Repeated item changes announce only the last after 300 ms.
+- Item changes and states are announced politely, and errors at once; counters and playback time are not announced. Repeated item changes announce only the last after 300 ms.
 - Icon buttons have a name and a tooltip with the key. Tooltips show after 500 ms, or at once on focus.
 - Text contrast is at least 4.5:1 and control boundaries at least 3:1 (section 11). No state relies on colour alone.
 - UI scale runs from 75% to 200% on top of the OS scale. At 200% the browser drops to the narrow layout instead of cutting labels.
 - Targets are at least 24 x 24, or 44 with touch density.
 - Hover panels have a key, and drag actions have a menu or key equivalent. The hold gesture has `Z`.
 - Subtitles keep the user's own size, colour and background when set in settings.
-- Mirrored layout is applied to the browser and dialogs for right to left languages. Timelines and media stay left to right.
+- Known limit: there is no mirrored layout yet. Arabic and Hebrew translations wait until the toolkit handles bidirectional text. The browser and dialogs will then be mirrored, while timelines and media stay left to right.
 
 ## 14. What the design needs from the toolkit
+
+The toolkit is egui 0.38 through `egui-winit` and `egui-wgpu`, without `eframe`. FastMedia runs its own window loop, draws media and grid pictures itself, and presents each frame. The list covers what the design needs from egui, the window library and the app's own layer together.
 
 1. A custom GPU canvas inside the UI that shares its device and textures with the widgets, for images, video frames and 3D, with UI composited on top in the same frame.
 2. Drawing on demand, with zero frames while idle, and display-synced drawing during playback.
 3. App-drawn title strip with native snap, resize and window menu on Windows, inset traffic lights on macOS, and both decoration models on Linux.
 4. Several windows in one process, monitors with different scales, and physical pixel placement for 100% zoom.
-5. Raw input: side buttons, high resolution wheel deltas, pinch, press and release times, drag thresholds, pointer hiding, physical and character key codes.
-6. File drag out to and in from the OS, native file dialogs, clipboard with files and images.
+5. Raw input: side buttons, high resolution wheel deltas, pinch, press and release times, drag thresholds, pointer hiding, physical and character key codes. Pinch is missing on native Wayland for now.
+6. File drag out to and in from the OS, native file dialogs, clipboard with files and images. For now, drag out is missing on Linux and drop is missing on native Wayland.
 7. An accessibility tree on all three systems (AccessKit or equal), with custom nodes for the canvas and the virtual grid.
 8. Virtual grids and lists of at least 100,000 items, with incremental thumbnail upload.
-9. Font fallback to system fonts, middle truncation, input methods for text fields, right to left text.
-10. Colour managed output, with a wide gamut or HDR surface as a later step.
-11. Exact control over borders, radii, one shadow and focus rings, and focus order across overlays.
+9. Font fallback to system fonts, middle truncation, input methods for text fields, right to left text. Lines with mixed direction and mirrored layout are not supported yet.
+10. Colour managed output, with an HDR surface on Windows and macOS as a later step, and on Linux after that.
+11. Exact control over borders, radii, one shadow and focus rings, and focus order across overlays. Menus and tooltips are drawn inside the window.
+12. Overlay layer above the browser and below the viewer controls, frame callback with predicted display time, same texture handles in cells, flight and canvas.
 
 The design needs no blur, no web view, no SVG at run time and no OpenType feature switches.
 
 ## 15. Build order for the MVP
 
-Each step is usable before the next starts.
+Each step is usable before the next starts. `docs/architecture/03-app-shell-and-plan.md` holds the milestones and decides where the two orders differ.
 
 1. Tokens, fonts, icon font, UI scale, light and dark.
 2. Window shell with the title strip on each OS, first frame timing, single process with file handover.
@@ -888,13 +912,13 @@ Each step is usable before the next starts.
 10. Thumbnail service and filmstrip.
 11. Virtual grid, header, path bar, sort, filter, selection, status bar.
 12. Places sidebar with the local tree, then list view and Look.
-13. File actions: copy, move, rename, trash, undo, tag.
-14. Command palette and the key list (F1).
-15. Video canvas, timeline, volume, tracks, speed, scrub preview.
-16. Audio view, queue and the browser audio bar.
-17. Add a place dialog, connection states, remote listing, fetch line, cache marks. Start with one protocol.
-18. 3D canvas: orbit, shading, environments, animation, stats.
-19. Settings page and key presets.
+13. Opening and closing morph between the grid, list, filmstrip and canvas.
+14. File actions: copy, move, rename, trash, undo, tag.
+15. Command palette, the key list (F1), settings page and key presets.
+16. Video canvas, timeline, volume, tracks, speed, scrub preview.
+17. Audio view, queue and the browser audio bar.
+18. Add a place dialog, connection states, remote listing, fetch line, cache marks. Start with one protocol.
+19. 3D canvas: orbit, shading, environments, animation, stats.
 20. Library with Continue, pinned and recent.
 21. Rotate, flip, crop, resize, save.
 
@@ -902,11 +926,9 @@ After the MVP: compare, adjust, waveform, 360 and stereo, slideshow options, tra
 
 ## 16. Open decisions
 
-1. Whether compare belongs in the MVP. FastStone users will look for it; it is placed after because it needs a finished image canvas and nothing depends on it.
-2. Where tags and ratings are stored: in the file's metadata, in sidecar files or in a local database. This spec shows them the same way in each case. Writing into files would need an exception to principle 8.
-3. Whether edits to a remote file save back to the server or only as a local copy.
-4. Whether video ships in the base download or as an optional component, given the size and licence of the likely decoder libraries.
-5. The reference machine for the latency targets.
+1. Whether compare should come earlier than the build plan has it, which is after 1.0. FastStone users will look for it; it is placed late because it needs a finished image canvas and nothing depends on it.
+2. Whether edits to a remote file save back to the server or only as a local copy.
+3. The reference machine for the latency targets.
 
 ## Sources
 
