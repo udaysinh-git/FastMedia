@@ -233,4 +233,43 @@ mod tests {
         let result = Prepared::new(&pixels).map(|_| ());
         assert!(matches!(result, Err(DecodeError::Unsupported { .. })));
     }
+
+    /// The profiles that this crate builds itself have to be ones that `fm-color` can read.
+    #[test]
+    fn built_profiles_are_understood() {
+        let mut pixels = PixelBuf::new(PixelFormat::Rgba8, Size::new(1, 1), Alpha::Opaque).unwrap();
+        pixels.color = crate::profile::adobe_rgb().unwrap();
+        let prepared = Prepared::new(&pixels).unwrap();
+        assert!(!prepared.profile_ignored);
+        assert_eq!(prepared.format, UploadFormat::Rgba8Srgb);
+        // Adobe RGB to Rec.2020, column by column.
+        let expected = [
+            [0.8773, 0.0966, 0.0229],
+            [0.0775, 0.8915, 0.0430],
+            [0.0452, 0.0119, 0.9341],
+        ];
+        for (found, expected) in prepared.to_working.iter().zip(expected) {
+            for (found, expected) in found.iter().zip(expected) {
+                assert!(
+                    (found - expected).abs() < 0.002,
+                    "{:?}",
+                    prepared.to_working
+                );
+            }
+        }
+
+        pixels = PixelBuf::new(PixelFormat::Gray8, Size::new(1, 1), Alpha::Opaque).unwrap();
+        pixels.color = crate::profile::from_png(Some(0.55), None).unwrap();
+        assert!(!Prepared::new(&pixels).unwrap().profile_ignored);
+    }
+
+    #[test]
+    fn a_broken_profile_counts_as_srgb() {
+        let mut pixels =
+            PixelBuf::new(PixelFormat::Rgba8, Size::new(1, 1), Alpha::Straight).unwrap();
+        pixels.color = ColorInfo::icc(vec![1; 200]);
+        let prepared = Prepared::new(&pixels).unwrap();
+        assert!(prepared.profile_ignored);
+        assert_eq!(prepared.alpha, TextureAlpha::Premultiplied);
+    }
 }

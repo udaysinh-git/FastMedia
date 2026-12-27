@@ -7,7 +7,7 @@ use fm_core::{
     ByteSource, Cancel, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, FormatId, Limits,
     MemorySource, Orientation, PixelBuf, PixelFormat, Quality, Size,
 };
-use fm_decode::Opened;
+use fm_decode::{Opened, Prepared};
 use fm_testkit::{Difference, ScriptedSource, compare, corpus, corpus_bytes, corpus_path, fnv1a};
 
 /// The pixels of `corpus/c.png` as RGBA.
@@ -395,6 +395,16 @@ fn the_index_of_a_jpeg_names_larger_previews() {
     let expected = golden("mpf-preview.png");
     let difference = compare_colors(preview.base.bytes(), expected.bytes());
     assert!(difference.max <= 2, "{difference:?}");
+}
+
+#[test]
+fn every_file_can_be_uploaded() {
+    for entry in index() {
+        let name = value(&entry, "path").unwrap();
+        let found = decode_named(name, DecodeReq::FULL).unwrap().base;
+        let prepared = Prepared::new(&found).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(!prepared.profile_ignored, "{name}");
+    }
 }
 
 #[test]
