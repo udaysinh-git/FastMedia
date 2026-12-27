@@ -11,3 +11,4 @@ Problems found during development. They get fixed after the first working build.
 | 5 | Workspace | The Cargo lints `unused_dependencies` and `unused_workspace_dependencies` are off, because the manifests are ahead of the code. Turn them on after M6. | M0.1 | Open |
 | 6 | Licences | `deny.toml` does not cover three crates of the plan yet: `libbz2-rs-sys` is `bzip2-1.0.6`, `bincode-next` declares `MIT or Apache-2.0` with a lower case `or`, and `nom-exif` has only a licence file. The tasks that bring them in need an entry. | M0.1 | Open |
 | 7 | Dependencies | With every crate of the plan in one graph, `windows-sys`, `windows`, `rustix` and `objc2` exist in more than one version. `deny.toml` only warns about these. | M0.1 | Open |
+| 8 | CI | Section 13 puts the `quick` job on `ubuntu-slim`, which has no Rust toolchain. It runs on `ubuntu-24.04` instead. | M0.1 | Open |
