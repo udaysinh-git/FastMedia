@@ -1,21 +1,22 @@
 # Native libraries fetched by `cargo xtask fetch-native <set>` into target/native/.
-# Second source for Windows libmpv: https://github.com/zhongfly/mpv-winbuild (LGPL archives).
+# The full builds of the mpv project. Second sources for Windows, whose old releases go away:
+# https://github.com/shinchiro/mpv-winbuild-cmake and https://github.com/zhongfly/mpv-winbuild
 
 [[file]]
 set = "libmpv-windows-x64"
 version = "0.42.0"
-license = "LGPL-2.1-or-later"
-url = "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip"
-size = 56277779
-sha256 = "8e5f77430efc53ef175804ba6618527e3af0448a0dcabf04d3cc72659d1a6fce"
+license = "GPL-3.0-or-later"
+url = "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-gpl.zip"
+size = 65742725
+sha256 = "b99e0d183024ae479d1b36a93fa262c0297dfb025b99715b98da377ffb6c2913"
 
 [[file]]
 set = "libmpv-windows-arm64"
 version = "0.42.0"
-license = "LGPL-2.1-or-later"
-url = "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-aarch64-w64-mingw32-lgpl.zip"
-size = 40252796
-sha256 = "e5092a8ec0878127fcac2c33d15c566c569bd9dcf13cee4829ae91a2770abbcb"
+license = "GPL-3.0-or-later"
+url = "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-aarch64-w64-mingw32-gpl.zip"
+size = 47456595
+sha256 = "839e0f93492f2d4e66e6f2db3058000158de5935a4606863d419f5934d183932"
 
 [[file]]
 set = "mesa-ci"

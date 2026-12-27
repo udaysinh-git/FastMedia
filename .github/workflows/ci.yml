@@ -83,6 +83,7 @@ jobs:
       - run: cargo nextest run --workspace --features fastmedia/full,fastmedia/automation --locked --no-fail-fast
         env:
           FM_GPU_TESTS: required
+          FM_VIDEO_TESTS: required
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -115,9 +116,11 @@ jobs:
         with:
           tool: nextest@0.9.154
       - run: cargo clippy --workspace --all-targets --features fastmedia/full,fastmedia/automation --locked
+      - run: cargo xtask fetch-native libmpv-windows-x64
       - run: cargo nextest run --workspace --features fastmedia/full,fastmedia/automation --locked --no-fail-fast
         env:
           FM_GPU_TESTS: required
+          FM_VIDEO_TESTS: required
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -150,7 +153,14 @@ jobs:
         with:
           tool: nextest@0.9.154
       - run: cargo clippy --workspace --all-targets --features fastmedia/full,fastmedia/automation --locked
+      - run: brew install mpv
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
       - run: cargo nextest run --workspace --features fastmedia/full,fastmedia/automation --locked --no-fail-fast
+        env:
+          FM_VIDEO_TESTS: required
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

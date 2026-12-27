@@ -9,8 +9,15 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+fm-core.workspace = true
+fm-gpu.workspace = true
 fm-scene.workspace = true
 fm-mpv-sys.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+fm-gpu-test.workspace = true
 
 [lints]
 workspace = true

@@ -7,6 +7,8 @@ use std::{env, fs};
 
 use serde_json::Value;
 
+use crate::native;
+
 /// All crates share the workspace version.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MIN_MACOS: &str = "13.0";
@@ -31,6 +33,13 @@ pub fn run() -> Result<(), String> {
     empty_dir(&stage)?;
     for file in TEXTS.iter().map(|text| root.join(text)).chain([program]) {
         copy_into(&file, &stage)?;
+    }
+
+    if let Some(set) = native::libmpv() {
+        let folder = native::fetch(set)?;
+        copy_into(&folder.join("libmpv-2.dll"), &stage)?;
+        let licence = stage.join("LICENSE-libmpv");
+        fs::copy(folder.join("LICENSE.GPL"), &licence).map_err(|e| at(&licence, &e))?;
     }
 
     let packaging = root.join("packaging");

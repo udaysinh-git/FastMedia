@@ -1,0 +1,173 @@
+//! Plays a generated clip through the software path: two seconds of red, then two of blue, with a
+//! white square that moves, HEVC and AAC at 20 frames per second.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+use std::{env, fs};
+
+use fm_gpu::GpuContext;
+use fm_scene::SurfaceFrame;
+use fm_video::{Command, Options, Playback, Player, Stage};
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+const SIZE: [u32; 2] = [320, 180];
+/// Set to `required` where libmpv must exist, so that CI cannot skip by accident.
+const VARIABLE: &str = "FM_VIDEO_TESTS";
+
+struct Bench {
+    gpu: GpuContext,
+    player: Player,
+    woken: Receiver<()>,
+}
+
+impl Bench {
+    /// `None` without a GPU or without libmpv.
+    fn open(file: &Path) -> Option<Self> {
+        let gpu = fm_gpu_test::headless()?;
+        let (sender, woken) = channel();
+        let options = Options {
+            mpv: vec![("ao".into(), "null".into())],
+        };
+        let wake = Arc::new(move || {
+            let _ = sender.send(());
+        });
+        let player = Player::new(options, wake).expect("a thread");
+        player.set_output(&gpu, SIZE);
+        player.load(file);
+        let bench = Self { gpu, player, woken };
+        let playback = bench.until("the clip opens", |now| {
+            !matches!(now.stage, Stage::Idle | Stage::Opening)
+        });
+        if let Stage::Failed(reason) = &playback.stage
+            && reason.contains("was not found")
+        {
+            let required = env::var(VARIABLE).is_ok_and(|value| value == "required");
+            assert!(!required, "{reason}");
+            eprintln!("skipped, {reason}");
+            return None;
+        }
+        Some(bench)
+    }
+
+    fn until(&self, what: &str, done: impl Fn(&Playback) -> bool) -> Playback {
+        let start = Instant::now();
+        loop {
+            let now = self.player.playback();
+            if done(&now) {
+                return now;
+            }
+            assert!(
+                start.elapsed() < TIMEOUT,
+                "waited too long: {what}, {now:?}"
+            );
+            // The position changes without a call.
+            let _ = self.woken.recv_timeout(Duration::from_millis(20));
+        }
+    }
+
+    fn frame_after(&self, revision: u64) -> SurfaceFrame {
+        let is_new = |frame: &SurfaceFrame| frame.revision > revision;
+        self.until("a new frame", |_| {
+            self.player.frame().is_some_and(|f| is_new(&f))
+        });
+        self.player.frame().expect("a frame")
+    }
+
+    /// The colour at the lower left, where the square never comes.
+    fn color(&self, frame: &SurfaceFrame) -> [u8; 3] {
+        let image = fm_gpu_test::read_back(&self.gpu, frame.view.texture());
+        let [r, g, b, _] = image.pixels[(image.width * (image.height - 5) + 5) as usize];
+        [r, g, b]
+    }
+
+    fn until_color(&self, what: &str, is_right: impl Fn([u8; 3]) -> bool) {
+        self.until(what, |_| {
+            let frame = self.player.frame();
+            frame.is_some_and(|frame| is_right(self.color(&frame)))
+        });
+    }
+}
+
+fn is_red([r, g, b]: [u8; 3]) -> bool {
+    r > 200 && g < 60 && b < 60
+}
+
+fn is_blue([r, g, b]: [u8; 3]) -> bool {
+    r < 60 && g < 60 && b > 200
+}
+
+#[test]
+fn a_clip_plays_pauses_and_seeks() {
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clip.mp4");
+    // A name that is not plain ASCII, next to other files.
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("video");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("Käse 猫.mp4");
+    fs::copy(clip, &file).unwrap();
+    let Some(bench) = Bench::open(&file) else {
+        return;
+    };
+    let player = &bench.player;
+
+    let playback = bench.until("the size", |now| now.size.is_some());
+    assert_eq!(playback.stage, Stage::Ready);
+    assert_eq!(playback.size, Some(SIZE));
+    let length = playback.duration.unwrap().as_secs_f64();
+    assert!((3.9..4.2).contains(&length), "{length}");
+
+    let mut frame = bench.frame_after(0);
+    assert_eq!(frame.size, SIZE);
+    assert!(is_red(bench.color(&frame)), "{:?}", bench.color(&frame));
+    for _ in 0..5 {
+        frame = bench.frame_after(frame.revision);
+    }
+    bench.until("time passes", |now| {
+        now.position > Duration::from_millis(200)
+    });
+
+    player.command(Command::Pause(true));
+    bench.until("the pause", |now| now.paused);
+    let seek = |to| player.command(Command::SeekTo { to, exact: true });
+    seek(3.0);
+    bench.until_color("blue after a seek", is_blue);
+    bench.until("the position", |now| {
+        (now.position.as_secs_f64() - 3.0).abs() < 0.1
+    });
+    seek(0.5);
+    bench.until_color("red after a seek back", is_red);
+
+    // Nothing is drawn while the clip rests.
+    std::thread::sleep(Duration::from_millis(500));
+    let rest = player.frame().unwrap().revision;
+    while bench.woken.try_recv().is_ok() {}
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(player.frame().unwrap().revision, rest);
+    assert!(bench.woken.try_recv().is_err(), "woken without a reason");
+
+    // Another size is drawn at once, also while paused.
+    player.set_output(&bench.gpu, [160, 90]);
+    let small = bench.frame_after(rest);
+    assert_eq!(small.size, [160, 90]);
+    assert!(is_red(bench.color(&small)));
+
+    seek(3.5);
+    player.command(Command::TogglePause);
+    bench.until("the end", |now| now.ended);
+    assert!(is_blue(bench.color(&player.frame().unwrap())));
+    player.command(Command::TogglePause);
+    bench.until("the start again", |now| now.is_playing());
+
+    player.stop();
+    assert_eq!(player.playback().stage, Stage::Idle);
+    assert!(player.frame().is_none());
+
+    let broken = folder.join("broken.mp4");
+    fs::write(&broken, b"no film").unwrap();
+    player.load(&broken);
+    bench.until("an error", |now| matches!(now.stage, Stage::Failed(_)));
+    player.load(&file);
+    bench.until("the clip after an error", |now| now.is_playing());
+    bench.frame_after(0);
+}
