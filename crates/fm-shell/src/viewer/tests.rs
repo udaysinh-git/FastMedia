@@ -17,6 +17,8 @@ use crate::state::Origin;
 const SIZE: [f32; 2] = [1000.0, 400.0];
 
 struct Shown {
+    /// The harness runs its first pass before it hands out the context for the fonts.
+    has_fonts: bool,
     engine: Engine,
     window: WindowState,
     theme: Theme,
@@ -34,6 +36,7 @@ fn shown(kind: ThemeKind) -> Shown {
     let mut window = WindowState::new(ViewId(0), Mode::Viewer { from });
     window.viewer.zoomed = Some(Instant::now());
     Shown {
+        has_fonts: false,
         engine: Engine::start(config, Arc::new(|| ())),
         window,
         theme: Theme::new(kind),
@@ -52,6 +55,9 @@ fn shown(kind: ThemeKind) -> Shown {
 }
 
 fn draw_all(ui: &mut egui::Ui, shown: &mut Shown) {
+    if !shown.has_fonts {
+        return;
+    }
     let ctx = ui.ctx().clone();
     let canvas = if shown.window.full_screen {
         [0; 3]
@@ -87,6 +93,7 @@ fn harness(shown: Shown, size: [f32; 2]) -> Harness<'static, Shown> {
         .build_ui_state(draw_all, shown);
     install_bundled_fonts(&harness.ctx);
     theme.apply(&harness.ctx);
+    harness.state_mut().has_fonts = true;
     harness.run_steps(3);
     harness
 }
