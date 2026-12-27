@@ -188,7 +188,8 @@ fn every_zoom_matches_its_reference() {
     let mut problems = Vec::new();
     for (id, (name, [width, height], zoom, has_alpha, limit)) in [
         ("zoom-25", [480, 320], 0.25, false, 2),
-        ("zoom-100", [120, 80], 1.0, true, 1),
+        // Two steps: premultiplied 8 bits round once more. An opaque picture has a test of its own.
+        ("zoom-100", [120, 80], 1.0, true, 2),
         ("zoom-200", [60, 40], 2.0, true, 3),
         ("zoom-300", [40, 27], 3.0, true, 3),
         ("zoom-800", [15, 10], 8.0, true, 2),
