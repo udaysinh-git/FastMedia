@@ -107,6 +107,22 @@ pub fn go(
     step(window, &set, to, now, is_repeat)
 }
 
+/// Goes to the item at this position of the set, for instance after a click on it.
+pub fn go_to(window: &mut WindowState, engine: &Engine, index: usize, now: Instant) -> Outcome {
+    let set = window.set.and_then(|set| engine.snapshot(set));
+    let item = set.and_then(|set| find(&set, std::iter::once(index)));
+    let Some(item) = item.filter(|_| window.mode != Mode::Browser) else {
+        return Outcome::Ignored;
+    };
+    window.viewer.moves.end = None;
+    if window.focus != Some(item) {
+        window.focus = Some(item);
+        window.viewer.name_shown(now);
+        window.dirty |= Dirty::CHROME | Dirty::MEDIA;
+    }
+    Outcome::Done
+}
+
 fn is_too_early(window: &WindowState, set: &SetSnapshot, now: Instant) -> bool {
     let since = window.viewer.moves.since;
     matches!(set.state, ListState::Listing { .. })

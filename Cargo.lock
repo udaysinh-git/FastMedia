@@ -1893,6 +1893,7 @@ dependencies = [
  "fm-gpu",
  "fm-gpu-test",
  "fm-instance",
+ "fm-meta",
  "fm-model",
  "fm-motion",
  "fm-platform",

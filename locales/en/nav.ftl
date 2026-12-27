@@ -3,3 +3,4 @@ cmd-nav-next = Next
 cmd-nav-previous = Previous
 cmd-nav-first = First
 cmd-nav-last = Last
+cmd-nav-go-to = Go to a position

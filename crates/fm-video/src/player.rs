@@ -93,6 +93,21 @@ pub struct About {
     /// Sound and subtitles, in the order of the file.
     pub tracks: Vec<Track>,
     pub chapters: Vec<Chapter>,
+    /// Pictures and sound, in the order of the file.
+    pub streams: Vec<StreamFacts>,
+}
+
+/// How a part of the file is stored. What the file does not say is `None`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StreamFacts {
+    pub is_sound: bool,
+    /// The short name of FFmpeg, for instance `h264`.
+    pub codec: Option<String>,
+    /// Pictures per second.
+    pub frame_rate: Option<f64>,
+    /// In Hz.
+    pub sample_rate: Option<i64>,
+    pub channels: Option<i64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -641,12 +656,35 @@ impl Control {
                 title: text(&name("title")),
             })
         };
+        let stream = |index: i64| {
+            let name = |part: &str| format!("track-list/{index}/{part}");
+            let is_sound = match text(&name("type"))?.as_str() {
+                "audio" => true,
+                "video" => false,
+                _ => return None,
+            };
+            // The cover of an album counts as a video track.
+            if handle.get(&name("albumart"), Format::Flag) == Value::Flag(true) {
+                return None;
+            }
+            Some(StreamFacts {
+                is_sound,
+                codec: text(&name("codec")),
+                frame_rate: match handle.get(&name("demux-fps"), Format::Float) {
+                    Value::Float(rate) if rate > 0.0 => Some(rate),
+                    _ => None,
+                },
+                sample_rate: int(&name("demux-samplerate")).filter(|rate| *rate > 0),
+                channels: int(&name("demux-channel-count")).filter(|count| *count > 0),
+            })
+        };
         let about = Arc::new(About {
             title: tag("title"),
             artist: tag("artist").or_else(|| tag("album_artist")),
             album: tag("album"),
             tracks: (0..count("track-list")).filter_map(track).collect(),
             chapters: (0..count("chapter-list")).filter_map(chapter).collect(),
+            streams: (0..count("track-list")).filter_map(stream).collect(),
         });
         self.shared
             .update(session.serial, |playback| playback.about = about);

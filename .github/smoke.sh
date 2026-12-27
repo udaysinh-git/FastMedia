@@ -119,6 +119,20 @@ echo "The script used the controller"
 limited 300 "$program" --script "$(dirname "$script")/morph-film.script" --data-dir data films
 echo "The script flew a video between the grid and the viewer"
 
+rm -rf panels
+mkdir -p panels
+cp "$corpus/../crates/fm-meta/tests/photo.jpg" panels/01.jpg
+cp "$corpus/b.jpg" panels/02.jpg
+cp "$corpus/c.png" panels/03.png
+cp "$corpus/icc.jpg" panels/04.jpg
+for number in $(seq -w 5 18); do
+  cp "$corpus/$([ $((10#$number % 3)) = 0 ] && echo b || echo a).jpg" "panels/$number.jpg"
+done
+cp "$corpus/models/spheres.glb" panels/19.glb
+cp "$corpus/../crates/fm-video/tests/clip.mp4" panels/20.mp4
+limited 300 "$program" --script "$(dirname "$script")/panels.script" --data-dir data panels/01.jpg
+echo "The script used the panels at the edges"
+
 rm -rf models
 mkdir -p models
 cp "$corpus/models/"*.{glb,stl,ply,obj,mtl} models

@@ -4,6 +4,7 @@
 mod audio;
 mod camera;
 pub(crate) mod controls;
+pub(crate) mod edges;
 mod image;
 #[cfg(feature = "model3d")]
 pub(crate) mod model;
@@ -39,6 +40,7 @@ use fm_ui::theme::Canvas;
 use fm_ui::widgets::{Notice, Notices};
 
 use crate::commands::CommandId;
+use crate::info::{Info, InfoCx};
 use crate::media::MediaView;
 use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
@@ -79,6 +81,8 @@ pub struct ViewerState {
     pub(crate) model: model::Models,
     pub(crate) moves: moves::Moves,
     pub(crate) controls: controls::Controls,
+    pub(crate) panels: edges::Panels,
+    pub(crate) info: Info,
     pub(crate) options: ViewOptions,
     pub(crate) notices: Notices,
     /// Notices that no frame has seen yet.
@@ -280,6 +284,7 @@ impl ViewerState {
         let at_top = at[1] < strip::height(scale);
         let look = *look;
         self.controls.pointer_moved(at, now)
+            || self.panels.notices(Some(at), scale)
             || look.calm
             || look.no_pointer
             || (!self.options.strip && at_top != look.strip_over)
@@ -377,7 +382,8 @@ pub(crate) fn canvas_region(window: &WindowState, size: [f32; 2], scale: f32) ->
     } else {
         strip::height(scale)
     };
-    Rect::new(0.0, top, size[0], (size[1] - top).max(1.0))
+    let all = Rect::new(0.0, top, size[0], (size[1] - top).max(1.0));
+    window.viewer.panels.cut(all, scale)
 }
 
 /// Runs inside a pass of egui, in every mode with a viewer. Everything it shows is an
@@ -397,9 +403,10 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
         controls::readout(&ctx, cx, region);
         controls::show(&ctx, cx, region, out);
     }
+    let has_title = cx.window.mode != Mode::Browser && edges::show(&ctx, cx, &item, &facts, out);
     if cx.window.full_screen {
-        overlay::status(&ctx, cx, &facts);
-    } else {
+        overlay::status(&ctx, cx, &facts, region);
+    } else if !has_title {
         strip::show(&ctx, cx, &facts, out);
     }
     let look = &cx.window.viewer.look;
@@ -414,12 +421,12 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Facts {
     pub name: String,
-    folder: String,
+    pub folder: String,
     pub counter: Option<String>,
     /// As it is on screen, after a turn of the user.
-    size: Option<Size>,
+    pub size: Option<Size>,
     zoom: Option<f64>,
-    bytes: Option<u64>,
+    pub bytes: Option<u64>,
     /// What a model consists of, in place of size and zoom.
     pub stats: Vec<String>,
     gone: bool,
@@ -513,6 +520,11 @@ pub fn event(window: &mut WindowState, event: &Event, _engine: &Engine) {
                 window.dirty |= Dirty::CHROME;
             }
         }
+        Event::ThumbsReady { set } => {
+            if window.set == Some(*set) && window.viewer.panels.visible().is_some() {
+                window.dirty |= Dirty::CHROME;
+            }
+        }
         Event::Notice(fm_engine::Notice::SubsystemFailed { name }) => {
             window
                 .viewer
@@ -560,6 +572,7 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
         video::leave(&mut window.viewer);
     }
     sync_controls(window, cx, &mut wake);
+    sync_info(window, cx, &mut wake);
     let old = window.viewer.look;
     let look = look(window, cx, &mut wake);
     let viewer = &mut window.viewer;
@@ -611,6 +624,25 @@ fn sync_controls(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
     }
     if fades {
         window.dirty |= Dirty::FLIGHT;
+    }
+}
+
+/// Reads more about the item while the info panel shows.
+fn sync_info(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
+    wake.at(window.viewer.panels.wake);
+    let viewer = &mut window.viewer;
+    if viewer.info.poll() {
+        window.dirty |= Dirty::CHROME;
+    }
+    let is_open = viewer.panels.edges.is_open(fm_ui::edge::Side::Right);
+    if let Some(focused) = viewer.focused
+        && is_open
+        && matches!(window.mode, Mode::Viewer { .. })
+    {
+        let set = window.set.and_then(|set| cx.engine.snapshot(set));
+        let engine = cx.engine;
+        let set = set.as_deref();
+        wake.at(viewer.info.follow(InfoCx { engine, set }, focused, cx.now));
     }
 }
 
@@ -777,7 +809,8 @@ fn look(window: &WindowState, cx: &SyncCx<'_>, wake: &mut Wake) -> Look {
             && !moved
             && !at_top
             && viewer.notices.is_empty()
-            && !viewer.controls.is_shown(),
+            && !viewer.controls.is_shown()
+            && !pointer.is_some_and(|pointer| viewer.panels.holds(pointer.at, cx.scale)),
         named: full_screen && named,
         loading,
         full_screen,
@@ -814,7 +847,7 @@ pub fn demand(window: &WindowState, canvas: Size) -> Option<Demand> {
         .collect(),
         canvas,
         nav: viewer.moves.nav(held),
-        visible: Default::default(),
+        visible: viewer.panels.visible().into_iter().collect(),
         media_playing,
     })
 }

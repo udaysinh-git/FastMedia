@@ -22,6 +22,7 @@ fm-color.workspace = true
 fm-motion.workspace = true
 fm-config.workspace = true
 fm-instance.workspace = true
+fm-meta.workspace = true
 fm-model = { workspace = true, optional = true }
 fm-engine.workspace = true
 fm-gpu.workspace = true

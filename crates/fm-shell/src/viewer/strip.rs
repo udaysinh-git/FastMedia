@@ -82,7 +82,6 @@ pub fn show(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts, out: &mut ScreenOut
         return;
     }
     let width = ctx.content_rect().width();
-    out.strip = strip_layout(width * cx.scale, cx.scale, cx.ends);
     let canvas = options.canvas.color(cx.theme);
     let theme = theme_on(canvas, cx.theme);
     let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height(cx.scale) / cx.scale));
@@ -97,27 +96,40 @@ pub fn show(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts, out: &mut ScreenOut
             let [r, g, b] = canvas;
             let fill = Color32::from_rgba_premultiplied(r, g, b, 255);
             ui.painter().rect_filled(area, 0.0, fill);
-            let [left, right] = cx.ends.insets.map(|inset| inset / cx.scale);
-            let mut inside = area;
-            inside.min.x += left.max(space::S12);
-            inside.max.x -= right + space::S12;
-            let taken = out
-                .strip
-                .buttons
-                .iter()
-                .map(|(_, rect)| rect.width)
-                .sum::<f32>()
-                / cx.scale;
-            if cx.ends.buttons_on_left {
-                inside.min.x += taken;
-            } else {
-                inside.max.x -= taken;
-            }
-            if !look.calm {
-                window_buttons(ui, cx, &theme, &out.strip);
-            }
-            texts(ui, cx, &theme, facts, inside, area.center().x, out);
+            contents(ui, cx, &theme, area, facts, out);
         });
+}
+
+/// Texts and buttons without the ground they stand on.
+pub(super) fn contents(
+    ui: &Ui,
+    cx: &ScreenCx<'_>,
+    theme: &Theme,
+    area: Rect,
+    facts: &Facts,
+    out: &mut ScreenOut,
+) {
+    out.strip = strip_layout(area.width() * cx.scale, cx.scale, cx.ends);
+    let [left, right] = cx.ends.insets.map(|inset| inset / cx.scale);
+    let mut inside = area;
+    inside.min.x += left.max(space::S12);
+    inside.max.x -= right + space::S12;
+    let taken = out
+        .strip
+        .buttons
+        .iter()
+        .map(|(_, rect)| rect.width)
+        .sum::<f32>()
+        / cx.scale;
+    if cx.ends.buttons_on_left {
+        inside.min.x += taken;
+    } else {
+        inside.max.x -= taken;
+    }
+    if !cx.window.viewer.look.calm {
+        window_buttons(ui, cx, theme, &out.strip);
+    }
+    texts(ui, cx, theme, facts, inside, area.center().x, out);
 }
 
 pub(crate) fn window_buttons(ui: &Ui, cx: &ScreenCx<'_>, theme: &Theme, strip: &StripLayout) {

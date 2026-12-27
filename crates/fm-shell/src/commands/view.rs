@@ -2,13 +2,14 @@
 
 use fm_canvas::FitMode;
 use fm_engine::Command as EngineCommand;
+use fm_ui::edge::Side as Panel;
 
 use super::{
     CommandCx, CommandDef, CommandState, Contexts, MenuPath, Outcome, Repeat, StateCx, menus,
 };
 use crate::redraw::Dirty;
 use crate::state::Mode;
-use crate::viewer::{Camera, NOTCH, PAN, Side};
+use crate::viewer::{Camera, NOTCH, PAN, Side, edges};
 
 /// Logical pixels of one press of an arrow key. A held key goes on evenly.
 const PAN_STEP: f32 = 80.0;
@@ -173,6 +174,38 @@ pub const COMMANDS: &[CommandDef] = &[
         },
         |cx| CommandState::Checked(cx.window.viewer.controls.is_pinned()),
     ),
+    toggling(
+        "view.info",
+        |cx| toggle(cx, Panel::Right),
+        |cx| is_open(cx, Panel::Right),
+    ),
+    toggling(
+        "view.filmstrip",
+        |cx| toggle(cx, Panel::Top),
+        |cx| is_open(cx, Panel::Top),
+    ),
+    toggling(
+        "view.tools",
+        |cx| toggle(cx, Panel::Left),
+        |cx| is_open(cx, Panel::Left),
+    ),
+    // With the name of a panel: `filmstrip`, `tools` or `info`.
+    CommandDef {
+        name: "view.pin_panel",
+        contexts: Contexts::VIEWER,
+        repeat: Repeat::Ignored,
+        menu: None,
+        palette: true,
+        run: |cx| {
+            let Some(side) = cx.arg.and_then(edges::parse) else {
+                return Outcome::Ignored;
+            };
+            cx.window.viewer.panels.edges.toggle_pin(side);
+            cx.window.dirty |= Dirty::CHROME | Dirty::MEDIA;
+            Outcome::Done
+        },
+        state: enabled,
+    },
     command(
         "view.strip",
         Contexts::VIEWER,
@@ -215,6 +248,24 @@ pub const COMMANDS: &[CommandDef] = &[
         enabled,
     ),
 ];
+
+const fn toggling(
+    name: &'static str,
+    run: fn(&mut CommandCx<'_>) -> Outcome,
+    state: fn(&StateCx<'_>) -> CommandState,
+) -> CommandDef {
+    command(name, Contexts::VIEWER, 3, Repeat::Ignored, run, state)
+}
+
+fn toggle(cx: &mut CommandCx<'_>, side: Panel) -> Outcome {
+    cx.window.viewer.panels.edges.toggle(side);
+    cx.window.dirty |= Dirty::CHROME | Dirty::MEDIA;
+    Outcome::Done
+}
+
+fn is_open(cx: &StateCx<'_>, side: Panel) -> CommandState {
+    CommandState::Checked(cx.window.viewer.panels.edges.is_open(side))
+}
 
 fn is(cx: &StateCx<'_>, mode: FitMode) -> CommandState {
     CommandState::Checked(cx.window.viewer.stage.borrow().camera.fit() == mode)

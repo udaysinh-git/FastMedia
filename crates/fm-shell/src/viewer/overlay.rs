@@ -16,7 +16,7 @@ use crate::screen::ScreenCx;
 /// More labels than any window shows at the lowest zoom that has them.
 const MOST_PIXELS: usize = 20_000;
 
-pub fn status(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts) {
+pub fn status(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts, region: Rect) {
     let viewer = &cx.window.viewer;
     let status = match viewer.options.status {
         Status::Off if viewer.look.named => Status::Name,
@@ -43,12 +43,15 @@ pub fn status(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts) {
     }
     egui::Area::new(Id::unique("viewer status"))
         .order(Order::Middle)
-        .anchor(Align2::LEFT_BOTTOM, vec2(space::S12, -space::S12))
+        .anchor(
+            Align2::LEFT_BOTTOM,
+            vec2(region.x / cx.scale + space::S12, -space::S12),
+        )
         .interactable(false)
         .fade_in(false)
         .show(ctx, |ui| {
             // The area remembers its width, and the next text may be longer.
-            ui.set_max_width(ctx.content_rect().width() - space::S24);
+            ui.set_max_width(region.width / cx.scale - space::S24);
             text_plate(ui, &parts.join("    "));
         });
 }

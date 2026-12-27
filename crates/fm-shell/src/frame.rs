@@ -143,7 +143,11 @@ impl AppWindow {
         // A pass that opens or closes an item shows it in this same frame.
         for again in [false, true] {
             let mode = self.state.mode;
-            let (viewport, scale) = (self.viewport(), self.scale());
+            let sides = size.map(|side| side as f32);
+            // The pinned panels decide how much room the media has.
+            let scale = self.scale();
+            viewer::edges::step(&mut self.state, sides, scale, step, now);
+            let viewport = self.viewport();
             let cx = SyncCx {
                 engine,
                 textures: gpu.pool.as_deref(),
@@ -154,7 +158,6 @@ impl AppWindow {
                 now,
             };
             let wake = viewer::sync(&mut self.state, &cx);
-            let sides = size.map(|side| side as f32);
             browser::sync(&mut self.state, engine, sides, scale);
             let cx = transition::SyncCx {
                 engine,
@@ -219,6 +222,10 @@ impl AppWindow {
             // The next pass knows the shape of the new ones.
             if layered && self.shows_browser() && pool.thumb_revision() != self.painted.0 {
                 self.state.dirty |= Dirty::BROWSER;
+            }
+            let is_old = self.state.viewer.panels.is_old(pool.thumb_revision());
+            if layered && !self.shows_browser() && is_old {
+                self.state.dirty |= Dirty::CHROME;
             }
         }
         let next = if layered {
@@ -479,6 +486,10 @@ impl AppWindow {
                 placeholder: [r, g, b, a],
             })
             .collect();
+        if let (Some(painter), Some(pool)) = (&self.thumbs, gpu.pool.as_deref()) {
+            let panels = &mut self.state.viewer.panels;
+            panels.prepare(painter, context, size, pool);
+        }
         let mut below = self
             .thumbs
             .as_mut()

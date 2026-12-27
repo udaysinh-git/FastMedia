@@ -7,6 +7,7 @@ mod player;
 mod port;
 mod software;
 
+pub use player::StreamFacts;
 pub use player::{
     About, Chapter, Command, Options, Playback, Player, Stage, Track, TrackKind, Wake,
 };

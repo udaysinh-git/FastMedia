@@ -20,8 +20,8 @@ pub fn profile_name(profile: &[u8]) -> Option<String> {
         b"mluc" => {
             let (len, at) = (long(tag, 20)?.min(512), long(tag, 24)?);
             let text = tag.get(at..at.checked_add(len)?)?;
-            let units = text.chunks_exact(2);
-            let units = units.map(|unit| u16::from_be_bytes([unit[0], unit[1]]));
+            let (units, _) = text.as_chunks::<2>();
+            let units = units.iter().map(|unit| u16::from_be_bytes(*unit));
             char::decode_utf16(units).filter_map(Result::ok).collect()
         }
         _ => return None,

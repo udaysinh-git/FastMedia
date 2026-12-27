@@ -288,7 +288,7 @@ fn physical(rect: egui::Rect, scale: f32) -> Rect {
     )
 }
 
-fn bucket(edge: f32) -> ThumbBucket {
+pub(crate) fn bucket(edge: f32) -> ThumbBucket {
     match edge {
         ..=128.0 => ThumbBucket::Px128,
         ..=256.0 => ThumbBucket::Px256,
@@ -299,7 +299,7 @@ fn bucket(edge: f32) -> ThumbBucket {
 
 /// The thumbnail of an item when it can be drawn, with its shape in points. `edge` is in physical
 /// pixels.
-fn thumb(
+pub(crate) fn thumb(
     engine: &Engine,
     textures: Option<&TexturePool>,
     item: ItemId,

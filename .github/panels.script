@@ -1,0 +1,78 @@
+# Replayed by smoke.sh in target/smoke, where panels/ holds 20 files: 01.jpg with the EXIF data of a
+# photograph, more pictures, 19.glb and 20.mp4
+move 600 420
+wait idle
+expect name "01.jpg"
+expect panels "none"
+
+# The pointer calls the info panel and pins it, so the picture makes room.
+move edge info
+expect panels "info"
+wait idle
+shot 90-info.png
+run view.pin_panel info
+move 500 500
+wait idle
+wait 500
+expect panels "info"
+shot 91-info-pinned.png
+
+move edge filmstrip
+expect panels "filmstrip, info"
+wait idle
+shot 92-filmstrip.png
+move frame 4
+press
+release
+expect name "04.jpg"
+wait idle
+shot 93-filmstrip-clicked.png
+# Over the strip the wheel does not go to the next item.
+wheel -4
+wait idle
+expect name "04.jpg"
+shot 94-filmstrip-scrolled.png
+move 500 500
+expect panels "info"
+
+move edge tools
+expect panels "tools, info"
+wait idle
+shot 95-tools.png
+move 500 500
+expect panels "info"
+
+# Nothing is pinned in full screen yet, and the title strip comes with the filmstrip.
+run window.full_screen
+wait 1200
+move 500 400
+expect panels "none"
+move edge filmstrip
+expect panels "filmstrip"
+wait idle
+shot 96-full-screen.png
+move 500 400
+expect panels "none"
+run window.full_screen
+wait 1200
+expect panels "info"
+
+run nav.last
+expect name "20.mp4"
+wait 1500
+shot 97-video-info.png
+run nav.previous
+expect name "19.glb"
+wait idle
+shot 98-model-info.png
+
+# By key it stays until the key or Esc.
+run view.info
+expect panels "none"
+run view.info
+expect panels "info"
+wait 600
+expect panels "info"
+run window.back
+expect panels "none"
+expect mode "viewer"

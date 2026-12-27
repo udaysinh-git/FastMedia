@@ -182,6 +182,8 @@ pub struct Edges {
     /// The pointer rests in the zone of a panel.
     dwell: Option<(Side, Instant)>,
     quiet: Option<Instant>,
+    /// The pointer was in this zone when the viewer opened, and did not go there to call a panel.
+    stale: Option<Side>,
     seen: Seen,
 }
 
@@ -384,7 +386,13 @@ impl Edges {
         }
 
         let at = cx.pointer.filter(|_| cx.active);
-        let mut zone = self.look(at).zone.filter(|_| cx.free);
+        let zone = self.look(cx.pointer).zone;
+        if jumps {
+            self.stale = zone;
+        } else if self.stale != zone {
+            self.stale = None;
+        }
+        let mut zone = zone.filter(|_| at.is_some() && cx.free && self.stale.is_none());
         if let Some(until) = self.quiet.filter(|until| cx.now < *until) {
             if zone.take().is_some() {
                 wake_at(until);
@@ -494,6 +502,7 @@ pub fn side_panel(
             pinned,
         );
         let mut body = ui.new_child(UiBuilder::new().id_salt("contents").max_rect(body));
+        body.spacing_mut().item_spacing.y = 0.0;
         body.set_clip_rect(
             body.clip_rect()
                 .intersect(body.max_rect().expand(space::S8)),

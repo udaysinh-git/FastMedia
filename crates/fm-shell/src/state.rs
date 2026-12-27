@@ -56,11 +56,20 @@ impl WindowState {
         let full_screen = self.full_screen.then_some(Layer::FullScreen);
         let viewer = (self.mode != Mode::Browser).then_some(Layer::Viewer);
         let open = self.layers.iter().copied();
-        open.chain(full_screen).chain(viewer).min()
+        // One that was opened by key and not pinned.
+        let panel = self.viewer.panels.edges.is_open_by_key();
+        let panel = panel.then_some(Layer::PinnedPanel);
+        open.chain(panel).chain(full_screen).chain(viewer).min()
     }
 
     /// Removes the newest layer of this kind.
     pub fn remove_layer(&mut self, layer: Layer) {
+        let edges = &mut self.viewer.panels.edges;
+        if layer == Layer::PinnedPanel && edges.is_open_by_key() {
+            edges.close_unpinned();
+            self.dirty |= Dirty::UI;
+            return;
+        }
         if let Some(index) = self.layers.iter().rposition(|open| *open == layer) {
             self.layers.remove(index);
             self.dirty |= Dirty::UI;

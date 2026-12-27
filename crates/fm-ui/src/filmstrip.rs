@@ -17,6 +17,8 @@ const HEIGHT: f32 = 72.0;
 const WIDTH: Range<f32> = 48.0..128.0;
 const GAP: f32 = space::S8;
 const BAR: f32 = 2.0;
+/// Free at both ends, for the pin and so that the middle stays in the middle.
+const ENDS: f32 = 40.0;
 /// The bar never gets shorter.
 const MARK: f32 = space::S24;
 /// The wheel goes further than in a list, since the row is long.
@@ -139,6 +141,7 @@ impl Filmstrip {
         };
         self.settle(&row, focus, wheel);
         let room = area.with_max_y(area.bottom() - BAR);
+        let room = room.shrink2(vec2(ENDS, 0.0));
         let middle = pos2(room.center().x + self.offset, room.center().y);
         let mut frames: Vec<(usize, ItemId, MediaKind, Rect)> = Vec::new();
         let frame = |index: usize, left: Option<f32>, right: Option<f32>| {

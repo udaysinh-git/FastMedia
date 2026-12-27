@@ -82,7 +82,7 @@ fn draw_all(ui: &mut egui::Ui, shown: &mut Shown) {
     let out = &mut shown.out;
     page::show(&ctx, &cx, &shown.item, &shown.facts, region, out);
     if cx.window.full_screen {
-        overlay::status(&ctx, &cx, &shown.facts);
+        overlay::status(&ctx, &cx, &shown.facts, region);
     } else {
         strip::show(&ctx, &cx, &shown.facts, out);
     }

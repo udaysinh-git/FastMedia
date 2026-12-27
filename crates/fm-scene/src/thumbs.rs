@@ -1,6 +1,7 @@
 //! Many thumbnails at once, for grid, list and filmstrip.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 
 use fm_core::SurfaceKey;
 use fm_gpu::{
@@ -42,9 +43,18 @@ pub struct ThumbPainter {
     sampler: wgpu::Sampler,
     /// Page of the cells that have no picture yet.
     blank: Page,
+    /// The texture of `blank`.
+    nothing: wgpu::TextureView,
     /// By `ThumbLayer::page_id`.
     pages: HashMap<u64, Page>,
     instances: Option<wgpu::Buffer>,
+}
+
+/// Thumbnails that are ready to be drawn inside of a pass, for a panel over the picture.
+pub struct ThumbDraw {
+    pipeline: wgpu::RenderPipeline,
+    instances: wgpu::Buffer,
+    draws: Vec<(wgpu::BindGroup, Range<u32>)>,
 }
 
 struct Page {
@@ -164,9 +174,23 @@ impl ThumbPainter {
             pipeline,
             group,
             sampler,
+            nothing: view,
             pages: HashMap::new(),
             instances: None,
         })
+    }
+
+    /// A second one with buffers of its own, since one can draw only once per submit.
+    pub fn another(&self, gpu: &GpuContext) -> Self {
+        Self {
+            pipeline: self.pipeline.clone(),
+            group: self.group.clone(),
+            sampler: self.sampler.clone(),
+            blank: Page::new(gpu, &self.group, &self.sampler, &self.nothing, 1),
+            nothing: self.nothing.clone(),
+            pages: HashMap::new(),
+            instances: None,
+        }
     }
 
     /// Records one pass into `target`, the view that `Compositor::layer` gives for the browser
@@ -189,6 +213,40 @@ impl ThumbPainter {
         quads: &[ThumbQuad],
     ) -> usize {
         let size = [target.texture().width(), target.texture().height()];
+        let (draw, missing) = self.prepare(gpu, size, pool, quads);
+        let load = clear.map_or(wgpu::LoadOp::Load, |color| {
+            let [r, g, b] = color.map(|value| f64::from(value) / 255.0);
+            wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 })
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("thumbs"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        if let Some([x, y, width, height]) = scissor(clip, size) {
+            pass.set_scissor_rect(x, y, width, height);
+            draw.record(&mut pass);
+        }
+        missing
+    }
+
+    /// The same for a pass that someone else begins, on a target of `size` with the viewport over
+    /// all of it. The result is valid until the next call.
+    pub fn prepare(
+        &mut self,
+        gpu: &GpuContext,
+        size: [u32; 2],
+        pool: &TexturePool,
+        quads: &[ThumbQuad],
+    ) -> (ThumbDraw, usize) {
         let layers = pool.thumb_layers(quads.iter().map(|quad| quad.key));
         let mut missing = 0;
         let mut plates: Vec<Instance> = Vec::new();
@@ -249,39 +307,32 @@ impl ThumbPainter {
             gpu.queue.write_buffer(&buffer, 0, bytes);
         }
 
-        let load = clear.map_or(wgpu::LoadOp::Load, |color| {
-            let [r, g, b] = color.map(|value| f64::from(value) / 255.0);
-            wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 })
-        });
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("thumbs"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        if let Some([x, y, width, height]) = scissor(clip, size)
-            && !all.is_empty()
-        {
-            pass.set_scissor_rect(x, y, width, height);
-            pass.set_pipeline(&self.pipeline);
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            for (page, instances) in draws {
-                if !instances.is_empty() {
-                    pass.set_bind_group(0, &page.group, &[]);
-                    pass.draw(0..4, instances);
-                }
-            }
+        let draws = draws
+            .into_iter()
+            .filter(|(_, instances)| !instances.is_empty())
+            .map(|(page, instances)| (page.group.clone(), instances))
+            .collect();
+        self.instances = Some(buffer.clone());
+        let draw = ThumbDraw {
+            pipeline: self.pipeline.clone(),
+            instances: buffer,
+            draws,
+        };
+        (draw, missing)
+    }
+}
+
+impl ThumbDraw {
+    pub fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.draws.is_empty() {
+            return;
         }
-        drop(pass);
-        self.instances = Some(buffer);
-        missing
+        pass.set_pipeline(&self.pipeline);
+        pass.set_vertex_buffer(0, self.instances.slice(..));
+        for (group, instances) in &self.draws {
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(0..4, instances.clone());
+        }
     }
 }
 

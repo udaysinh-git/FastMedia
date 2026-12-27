@@ -121,20 +121,28 @@ impl Models {
         };
     }
 
+    /// Triangles, vertices, meshes and textures.
+    pub fn counts(&self) -> Option<[String; 4]> {
+        let stage = self.open.as_ref()?.stage.borrow();
+        let scene = stage.scene()?;
+        Some([
+            grouped(scene.triangles()),
+            grouped(scene.vertices()),
+            grouped(scene.meshes.len()),
+            grouped(scene.textures.len()),
+        ])
+    }
+
     /// For the title strip, the most important one last.
     pub fn stats(&self) -> Vec<String> {
-        let Some(open) = &self.open else {
-            return Vec::new();
-        };
-        let stage = open.stage.borrow();
-        let Some(scene) = stage.scene() else {
+        let Some([triangles, vertices, meshes, textures]) = self.counts() else {
             return Vec::new();
         };
         vec![
-            t!("model-triangles", count = grouped(scene.triangles())),
-            t!("model-vertices", count = grouped(scene.vertices())),
-            t!("model-meshes", count = grouped(scene.meshes.len())),
-            t!("model-textures", count = grouped(scene.textures.len())),
+            t!("model-triangles", count = triangles),
+            t!("model-vertices", count = vertices),
+            t!("model-meshes", count = meshes),
+            t!("model-textures", count = textures),
         ]
     }
 

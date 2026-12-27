@@ -10,6 +10,7 @@ mod strip;
 #[cfg_attr(target_os = "macos", path = "macos/mod.rs")]
 #[cfg_attr(not(any(windows, target_os = "macos")), path = "linux/mod.rs")]
 mod system;
+mod time;
 
 use winit::window::{Window, WindowAttributes};
 
@@ -21,6 +22,7 @@ pub use strip::{
     EventSink, FrameError, MenuItem, PlatformEvent, StripButton, StripLayout, StripRect,
     WindowFrame,
 };
+pub use time::local_time;
 
 /// Hooks into the program: files that the system opens, and the menu bar on macOS.
 ///

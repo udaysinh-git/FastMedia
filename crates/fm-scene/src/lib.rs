@@ -15,7 +15,7 @@ pub use surface::{
     DrawCx, EyeLayout, FrameCx, FrameLease, GainMapRef, MediaSurface, Next, SourceEncoding,
     SurfaceFrame, SurfaceStore,
 };
-pub use thumbs::{ThumbFit, ThumbPainter, ThumbQuad, thumb_rect};
+pub use thumbs::{ThumbDraw, ThumbFit, ThumbPainter, ThumbQuad, thumb_rect};
 
 /// Adds the shaders of this crate. Call it once per library, before [`Compositor::new`].
 pub fn add_shaders(library: &mut fm_gpu::ShaderLibrary) {

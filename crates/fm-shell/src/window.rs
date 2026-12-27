@@ -193,6 +193,10 @@ impl AppWindow {
             let waker = shared.waker.clone();
             opened.state.viewer.model.set_wake(move || waker.media());
         }
+        {
+            let waker = shared.waker.clone();
+            opened.state.viewer.info.set_wake(move || waker.media());
+        }
         opened.set_frame_theme();
         opened.set_first_strip();
         Ok(opened)
@@ -351,6 +355,7 @@ impl AppWindow {
     pub fn device_lost(&mut self) {
         self.state.viewer.view = None;
         self.state.viewer.canvas = None;
+        self.state.viewer.panels.device_lost();
         self.state.flights.device_lost();
         self.flying = None;
         #[cfg(feature = "video")]
@@ -407,9 +412,15 @@ impl AppWindow {
                     self.state.dirty |= Dirty::MEDIA;
                 }
             }
+            WindowEvent::MouseInput { state, .. } => {
+                let panels = &mut self.state.viewer.panels;
+                panels.press(*state == ElementState::Pressed);
+            }
             WindowEvent::CursorLeft { .. } => {
                 self.state.viewer.pointer_left();
-                if !self.state.viewer.options.strip {
+                let scale = self.scale();
+                let is_seen = self.state.viewer.panels.notices(None, scale);
+                if !self.state.viewer.options.strip || is_seen {
                     self.state.dirty |= Dirty::MEDIA;
                 }
             }

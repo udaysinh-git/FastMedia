@@ -6,6 +6,7 @@ pub mod commands;
 mod event_loop;
 mod frame;
 pub mod host;
+mod info;
 pub mod input;
 pub mod media;
 mod menu;

@@ -20,9 +20,11 @@
 //! | `move <x> <y>` | the pointer, in physical pixels |
 //! | `move bottom` | near the lower edge, where the controller comes from |
 //! | `move timeline <percent>`, `move play` | a part of the controller |
+//! | `move edge <panel>` | where the pointer calls `filmstrip`, `tools` or `info` |
+//! | `move frame <n>` | the item with this position in the filmstrip, counted from 1 |
 //! | `wheel <notches> [ctrl]` | above zero is up |
 //! | `press`, `release` | the left button |
-//! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats "<text>"` | asks again for a while |
+//! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats\|panels "<text>"` | asks again for a while |
 //! | `keep`, `kept` | notes the place in the grid, and checks that it is the same |
 //! | `shot <path>` | writes the frame as a PNG file |
 
@@ -31,6 +33,7 @@ use std::time::{Duration, Instant};
 
 use fm_core::{DecodeError, GridSource as _, ItemId, ListState, Quality};
 use fm_engine::Engine;
+use fm_ui::edge::Side;
 use fm_ui::grid::Selection;
 use winit::dpi::PhysicalPosition;
 use winit::event::{
@@ -40,7 +43,7 @@ use winit::keyboard::ModifiersState;
 
 use crate::commands::{self, Command, Outcome};
 use crate::state::{Mode, WindowState};
-use crate::viewer::Facts;
+use crate::viewer::{Facts, edges};
 
 /// No step takes longer, so a script always ends.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -86,6 +89,8 @@ enum Place {
     Bottom,
     Timeline(f32),
     Play,
+    Edge(Side),
+    Frame(usize),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -108,6 +113,8 @@ enum What {
     Controller,
     /// What the title strip says about a model.
     Stats,
+    /// The open panels at the edges: `filmstrip, tools, info` or `none`.
+    Panels,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -168,7 +175,7 @@ impl Script {
             Step::Pause(_) => true,
             Step::Flight(part) => window.flights.has_come(part),
             // The controller may still be on its way.
-            Step::MoveTo(to) => match find_place(to, window) {
+            Step::MoveTo(to) => match find_place(to, window, engine) {
                 Some([x, y]) => {
                     self.advance();
                     return ScriptStep::Input(vec![pointer(x.into(), y.into())]);
@@ -241,13 +248,19 @@ fn pointer(x: f64, y: f64) -> WindowEvent {
     }
 }
 
-fn find_place(place: Place, window: &WindowState) -> Option<[f32; 2]> {
+fn find_place(place: Place, window: &WindowState, engine: &Engine) -> Option<[f32; 2]> {
     let controls = &window.viewer.controls;
     let (rect, part) = match place {
         // A little above the bar, so that nothing is under the pointer.
         Place::Bottom => return controls.zone().map(|zone| [300.0, zone + 4.0]),
         Place::Timeline(part) => (controls.parts().timeline?, part),
         Place::Play => (controls.parts().play?, 0.5),
+        Place::Edge(side) => return Some(window.viewer.panels.caller(side)),
+        Place::Frame(position) => {
+            let set = window.set.and_then(|set| engine.snapshot(set))?;
+            let item = set.item_at(position.checked_sub(1)?)?;
+            return window.viewer.panels.frame_of(item);
+        }
     };
     Some([rect.x + rect.width * part, rect.y + rect.height / 2.0])
 }
@@ -286,6 +299,12 @@ fn step(line: &str) -> Option<Step> {
         "move" if let Some(part) = rest.strip_prefix("timeline ") => {
             Step::MoveTo(Place::Timeline(part.trim().parse::<f32>().ok()? / 100.0))
         }
+        "move" if let Some(name) = rest.strip_prefix("edge ") => {
+            Step::MoveTo(Place::Edge(edges::parse(name.trim())?))
+        }
+        "move" if let Some(position) = rest.strip_prefix("frame ") => {
+            Step::MoveTo(Place::Frame(position.trim().parse().ok()?))
+        }
         "move" => Step::Move(words.next()?.parse().ok()?, words.next()?.parse().ok()?),
         "wheel" => {
             let notches = words.next()?.parse().ok()?;
@@ -309,6 +328,7 @@ fn step(line: &str) -> Option<Step> {
                 "time" => What::Time,
                 "controller" => What::Controller,
                 "stats" => What::Stats,
+                "panels" => What::Panels,
                 _ => return None,
             };
             let text = text.trim().strip_prefix('"')?.strip_suffix('"')?;
@@ -335,6 +355,7 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         What::Zoom => facts.percent(),
         What::Size => facts.dimensions(),
         What::Stats => Some(facts.stats.join(", ")).filter(|stats| !stats.is_empty()),
+        What::Panels => Some(window.viewer.panels.names()),
         What::Mode => Some(match window.mode {
             Mode::Browser => "browser".into(),
             Mode::Viewer { .. } | Mode::Look => "viewer".into(),
@@ -392,6 +413,7 @@ fn is_idle(window: &WindowState, engine: &Engine) -> bool {
         && (is_good || item.error.is_some())
         && window.viewer.view.is_some()
         && !window.viewer.is_loading()
+        && !window.viewer.info.is_waiting()
         && !window.viewer.is_moving()
         && !window.flights.is_active()
         && window.dirty.is_empty()

@@ -17,6 +17,12 @@ cmd-view-strip = Title strip
 cmd-view-canvas-color = Background colour
 cmd-view-reload = Reload
 cmd-view-browser = Show in the folder
+cmd-view-info = Info panel
+cmd-view-filmstrip = Filmstrip
+cmd-view-tools = Tools panel
+cmd-view-pin-panel = Pin a panel
+
+view-tools = Tools
 
 # Title strip and status line
 view-percent = { $value }%

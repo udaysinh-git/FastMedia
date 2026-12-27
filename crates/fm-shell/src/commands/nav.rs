@@ -30,6 +30,16 @@ pub const COMMANDS: &[CommandDef] = &[
     }),
     command("nav.first", 1, Repeat::Ignored, |cx| go(cx, To::First)),
     command("nav.last", 1, Repeat::Ignored, |cx| go(cx, To::Last)),
+    // With the position in the set, counted from 0. The filmstrip calls it.
+    CommandDef {
+        menu: None,
+        ..command("nav.go_to", 1, Repeat::Ignored, |cx| {
+            let index = cx.arg.and_then(|arg| arg.trim().parse().ok());
+            index.map_or(Outcome::Ignored, |index| {
+                moves::go_to(cx.window, cx.engine, index, cx.now)
+            })
+        })
+    },
 ];
 
 fn go(cx: &mut CommandCx<'_>, to: To) -> Outcome {
