@@ -15,6 +15,25 @@ gpu-trace = []
 [dependencies]
 fm-core.workspace = true
 fm-color.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { workspace = true, features = ["dx12", "vulkan"] }
+windows = { workspace = true, features = ["Win32_Graphics_Dxgi", "Win32_Graphics_Gdi"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { workspace = true, features = ["metal"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ash.workspace = true
+wgpu = { workspace = true, features = ["gles", "vulkan"] }
+
+[dev-dependencies]
+fm-gpu-test.workspace = true
 
 [lints]
 workspace = true

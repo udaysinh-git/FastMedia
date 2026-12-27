@@ -1,1 +1,25 @@
 //! GPU device, surface, staging memory, budget, shader library and first pipeline.
+//!
+//! The only crate that names wgpu in its manifest. Others use [`fm_gpu::wgpu`](wgpu).
+
+mod color;
+mod context;
+mod first;
+mod native;
+mod picture;
+mod rect;
+mod shader;
+mod surface;
+
+pub use wgpu;
+
+pub use color::{
+    DisplayTransform, Encoding, Mat3, P3_TO_REC2020, REC2020, REC2020_TO_P3, REC2020_TO_SRGB,
+    SRGB_TO_REC2020,
+};
+pub use context::{DeviceLost, GpuCaps, GpuContext, GpuError, GpuOptions, GpuPreference, Software};
+pub use first::{FirstFrame, FirstPipeline, PictureDraw, Sampling, Strip};
+pub use picture::{PictureAlpha, PictureData, PictureError, PictureFormat, PictureTexture};
+pub use rect::Rect;
+pub use shader::{ShaderError, ShaderLibrary};
+pub use surface::{Acquired, SDR_FORMAT, SkipReason, SurfaceError, SurfaceOptions, WindowSurface};

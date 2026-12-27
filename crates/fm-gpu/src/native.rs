@@ -1,0 +1,110 @@
+//! Facts about an adapter that wgpu does not report, read from the driver API below it.
+
+use std::path::PathBuf;
+
+use wgpu::Adapter;
+
+pub use system::{drives_monitor, drm_render_node, luid};
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod system {
+    use wgpu::hal::api::Dx12;
+    use windows::Win32::Graphics::Dxgi::IDXGIAdapter3;
+
+    use super::*;
+
+    fn dxgi(adapter: &Adapter) -> Option<IDXGIAdapter3> {
+        // SAFETY: the clone holds its own reference, and nothing destroys the adapter.
+        let hal = unsafe { adapter.as_hal::<Dx12>() }?;
+        Some(hal.as_raw().clone())
+    }
+
+    pub fn luid(adapter: &Adapter) -> Option<[u8; 8]> {
+        // SAFETY: a plain query on a live COM object.
+        let luid = unsafe { dxgi(adapter)?.GetDesc() }.ok()?.AdapterLuid;
+        let mut bytes = [0; 8];
+        bytes[..4].copy_from_slice(&luid.LowPart.to_le_bytes());
+        bytes[4..].copy_from_slice(&luid.HighPart.to_le_bytes());
+        Some(bytes)
+    }
+
+    pub fn drives_monitor(adapter: &Adapter, monitor: Option<isize>) -> bool {
+        let Some(dxgi) = dxgi(adapter) else {
+            return false;
+        };
+        // SAFETY: plain queries on live COM objects. An index past the end returns an error.
+        let outputs = (0..).map_while(|index| unsafe { dxgi.EnumOutputs(index) }.ok());
+        outputs
+            // SAFETY: as above.
+            .filter_map(|output| unsafe { output.GetDesc() }.ok())
+            .any(|output| match monitor {
+                Some(monitor) => output.Monitor.0 as isize == monitor,
+                // The primary monitor holds the origin of the desktop.
+                None => {
+                    let area = output.DesktopCoordinates;
+                    output.AttachedToDesktop.as_bool() && area.left == 0 && area.top == 0
+                }
+            })
+    }
+
+    pub fn drm_render_node(_: &Adapter) -> Option<PathBuf> {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+mod system {
+    use ash::vk;
+    use wgpu::hal::api::Vulkan;
+
+    use super::*;
+
+    pub fn luid(_: &Adapter) -> Option<[u8; 8]> {
+        None
+    }
+
+    pub fn drives_monitor(_: &Adapter, _: Option<isize>) -> bool {
+        false
+    }
+
+    pub fn drm_render_node(adapter: &Adapter) -> Option<PathBuf> {
+        // SAFETY: the guard outlives the handles read from it, and nothing is destroyed.
+        let hal = unsafe { adapter.as_hal::<Vulkan>() }?;
+        let instance = hal.shared_instance();
+        let known = hal
+            .physical_device_capabilities()
+            .supports_extension(ash::ext::physical_device_drm::NAME);
+        if !known || instance.instance_api_version() < vk::API_VERSION_1_1 {
+            return None;
+        }
+        let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
+        let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
+        // SAFETY: the instance has Vulkan 1.1 and the device the extension, both checked above.
+        unsafe {
+            instance
+                .raw_instance()
+                .get_physical_device_properties2(hal.raw_physical_device(), &mut properties);
+        }
+        (drm.has_render == vk::TRUE)
+            .then(|| PathBuf::from(format!("/dev/dri/renderD{}", drm.render_minor)))
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+mod system {
+    use super::*;
+
+    pub fn luid(_: &Adapter) -> Option<[u8; 8]> {
+        None
+    }
+
+    pub fn drives_monitor(_: &Adapter, _: Option<isize>) -> bool {
+        false
+    }
+
+    pub fn drm_render_node(_: &Adapter) -> Option<PathBuf> {
+        None
+    }
+}

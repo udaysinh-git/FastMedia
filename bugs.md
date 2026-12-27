@@ -17,3 +17,8 @@ Problems found during development. They get fixed after the first working build.
 | 11 | Packages | The application id is still open (plan section 17). Linux uses `io.github.udaysinh_git.FastMedia`. macOS uses `io.github.udaysinh-git.FastMedia`, because a bundle identifier may not hold an underscore. | M0.5 | Open |
 | 12 | CI | `package.yml` checks the structure of the dmg and the AppImage but starts only the Windows packages. Starting the other two needs the display and driver setup of the smoke job (M0.6). | M0.5 | Open |
 | 13 | CI | On `main`, `package.yml` runs only when its own files, `packaging/` or `xtask/` change. The plan runs it on every push. Remove the path filter after M0.6. | M0.5 | Open |
+| 14 | CI | The Linux job uses the lavapipe of Ubuntu's `mesa-vulkan-drivers`, so its version is not pinned. The Mesa build in `native/lock.toml` needs `libLLVM.so.22.1`, which Ubuntu 24.04 does not have. The pictures of an update can differ by a few steps. | M0.3 | Open |
+| 15 | GPU | On Linux the adapter is chosen before the window exists. If it cannot present to that window, `WindowSurface::new` returns `Unsupported` and nothing tries the next adapter. | M0.3 | Open |
+| 16 | GPU | Nothing tests `WindowSurface` against a real window yet: resize, occlusion, lost surfaces, HDR and Display P3 are checked by unit tests of the format choice only. The smoke job (M0.6) covers the SDR path. | M0.3 | Open |
+| 17 | GPU | The `shader-reload` and `gpu-trace` features of `fm-gpu` exist but do nothing. | M0.3 | Open |
+| 18 | GPU | `first.wgsl` filters straight alpha without premultiplying it, so an enlarged or reduced picture with transparent edges can show fringes. The decoder or the canvas (M1) has to premultiply. | M0.3 | Open |

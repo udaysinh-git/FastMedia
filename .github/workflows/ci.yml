@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libdbus-1-dev libmpv2 xvfb
+      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libdbus-1-dev libmpv2 xvfb mesa-vulkan-drivers
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: linux
@@ -80,6 +80,15 @@ jobs:
           tool: nextest@0.9.154
       - run: cargo clippy --workspace --all-targets --features fastmedia/full --locked
       - run: cargo nextest run --workspace --features fastmedia/full --locked
+        env:
+          FM_GPU_TESTS: required
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gpu-test-linux
+          path: target/gpu-test/
+          if-no-files-found: ignore
+          retention-days: 3
 
   windows:
     needs: changes
@@ -99,6 +108,15 @@ jobs:
           tool: nextest@0.9.154
       - run: cargo clippy --workspace --all-targets --features fastmedia/full --locked
       - run: cargo nextest run --workspace --features fastmedia/full --locked
+        env:
+          FM_GPU_TESTS: required
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gpu-test-windows
+          path: target/gpu-test/
+          if-no-files-found: ignore
+          retention-days: 3
 
   macos:
     needs: changes

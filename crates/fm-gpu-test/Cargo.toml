@@ -10,6 +10,9 @@ publish.workspace = true
 
 [dependencies]
 fm-gpu.workspace = true
+naga.workspace = true
+nv-flip.workspace = true
+png.workspace = true
 
 [lints]
 workspace = true
