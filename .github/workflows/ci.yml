@@ -200,6 +200,12 @@ jobs:
       - run: cargo build --package fastmedia --features full,automation --locked
       - if: matrix.name == 'windows'
         run: cargo xtask fetch-native libmpv-windows-x64
+      - if: matrix.name == 'macos'
+        run: brew install mpv
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
       - if: matrix.name != 'linux'
         run: .github/smoke.sh target/debug/fastmedia
       - if: matrix.name == 'linux'
