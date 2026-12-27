@@ -95,9 +95,9 @@ impl MediaView for ImageView {
         let camera = &mut stage.camera;
         let overflows = camera.overflows();
         match event.kind {
-            PointerKind::HoldStart if camera.hold(event.position) => {}
+            PointerKind::HoldStart if camera.hold(event.position) => *cx.dirty |= Dirty::CHROME,
             PointerKind::HoldMove if camera.is_holding() => camera.hold_move(event.position),
-            PointerKind::HoldEnd if camera.release() => {}
+            PointerKind::HoldEnd if camera.release() => *cx.dirty |= Dirty::CHROME,
             PointerKind::DragStart(MouseButton::Left) if overflows != [false; 2] => {}
             PointerKind::Drag {
                 button: MouseButton::Left,

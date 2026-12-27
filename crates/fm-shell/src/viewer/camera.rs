@@ -118,7 +118,11 @@ impl Camera {
 
     /// Where the zoom is going, which the interface shows at once.
     pub fn zoom(&self) -> f64 {
-        self.goal.zoom
+        if self.held.is_some() {
+            self.view.zoom
+        } else {
+            self.goal.zoom
+        }
     }
 
     pub fn picture(&self) -> Size {

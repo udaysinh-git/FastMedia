@@ -46,6 +46,8 @@ pub fn status(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts) {
         .interactable(false)
         .fade_in(false)
         .show(ctx, |ui| {
+            // The area remembers its width, and the next text may be longer.
+            ui.set_max_width(ctx.content_rect().width() - space::S24);
             text_plate(ui, &parts.join("    "));
         });
 }

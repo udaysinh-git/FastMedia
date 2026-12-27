@@ -13,6 +13,9 @@ use super::{Facts, is_light};
 use crate::commands::Command;
 use crate::screen::{ScreenCx, ScreenOut};
 
+/// Room for one line, in points.
+const SHORT: f32 = 240.0;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Action {
     /// Lists the folder again and tries the file again.
@@ -37,7 +40,7 @@ pub fn show(
     let page = match &item.error {
         Some(error) if item.surface.is_none() => page(error, item, facts),
         _ if viewer.look.loading => {
-            centred(ctx, cx, region, |ui| {
+            centred(ctx, cx, region, SHORT, |ui| {
                 ui.add(Text::new(t!("view-loading")));
             });
             return;
@@ -54,13 +57,18 @@ pub fn show(
                 actions: Vec::new(),
             },
             _ if is_empty(cx) => {
-                centred(ctx, cx, region, |ui| ui.add(Text::new(t!("view-empty"))));
+                centred(ctx, cx, region, SHORT, |ui| {
+                    ui.add(Text::new(t!("view-empty")))
+                });
                 return;
             }
             _ => return,
         },
     };
-    let pressed = centred(ctx, cx, region, |ui| page.message.show(ui)).flatten();
+    let pressed = centred(ctx, cx, region, size::MESSAGE + space::S32, |ui| {
+        page.message.show(ui)
+    })
+    .flatten();
     match pressed.and_then(|index| page.actions.get(index)) {
         Some(Action::Reload) => out.commands.push(Command::new("view.reload")),
         Some(Action::Copy) => {
@@ -90,6 +98,7 @@ fn centred<R>(
     ctx: &Context,
     cx: &ScreenCx<'_>,
     region: Rect,
+    width: f32,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
     let middle = egui::pos2(
@@ -98,7 +107,7 @@ fn centred<R>(
     ) / cx.scale;
     let id = Id::unique("viewer message");
     let height: f32 = ctx.data(|data| data.get_temp(id)).unwrap_or(0.0);
-    let width = (size::MESSAGE + space::S32).min(region.width / cx.scale);
+    let width = width.min(region.width / cx.scale);
     let canvas = cx.window.viewer.options.canvas.color(cx.theme);
     // The colours of the message are those of the theme, which may not suit the canvas.
     let on_plate =
@@ -115,7 +124,11 @@ fn centred<R>(
                 let builder = egui::UiBuilder::new()
                     .max_rect(place)
                     .layout(egui::Layout::top_down(egui::Align::Center));
-                let shown = ui.scope_builder(builder, contents);
+                let shown = ui.scope_builder(builder, |ui| {
+                    // Otherwise the area ends where the text does, and is not centred.
+                    ui.set_min_width(width);
+                    contents(ui)
+                });
                 (shown.response.rect.height(), shown.inner)
             };
             if on_plate {

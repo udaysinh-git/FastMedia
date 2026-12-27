@@ -64,6 +64,9 @@ pub struct ViewerState {
     pub(crate) notices: Notices,
     /// Notices that no frame has seen yet.
     told: Vec<Notice>,
+    /// What is wrong with the item, before it is shown and afterwards. It goes with the item.
+    about_item: Option<Notice>,
+    about_shown: Option<u64>,
     /// Several files were opened together.
     pub(crate) selection: bool,
     /// The button of the strip under the pointer, where the system watches it.
@@ -477,6 +480,10 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
         viewer.notices.push(notice, now);
         window.dirty |= Dirty::CHROME;
     }
+    if let Some(notice) = viewer.about_item.take() {
+        viewer.about_shown = Some(viewer.notices.push(notice, now));
+        window.dirty |= Dirty::CHROME;
+    }
     let was_empty = viewer.notices.is_empty();
     let sleep = viewer.notices.step(now, cx.step);
     let fades = sleep == Some(Duration::ZERO);
@@ -503,6 +510,10 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
         (_, Some(item)) => {
             viewer.focused = Some((item, cx.now));
             viewer.reported = None;
+            viewer.about_item = None;
+            if let Some(number) = viewer.about_shown.take() {
+                viewer.notices.dismiss(number);
+            }
             cx.now
         }
         (_, None) => {
@@ -578,7 +589,7 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
             DecodeError::Damaged { .. } => t!("view-damaged-part"),
             _ => t!("view-no-detail"),
         };
-        viewer.say(Notice::new(text));
+        viewer.about_item = Some(Notice::new(text));
     }
 }
 

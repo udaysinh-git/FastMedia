@@ -157,10 +157,8 @@ fn texts(ui: &Ui, cx: &ScreenCx<'_>, theme: &Theme, facts: &Facts, room: Rect, m
     });
     // From the right, the least important one last.
     let mut right = vec![];
-    if !calm {
-        right.extend(facts.percent().map(|text| (text, second)));
-        right.extend(facts.dimensions().map(|text| (text, second)));
-    }
+    right.extend(facts.percent().map(|text| (text, second)));
+    right.extend(facts.dimensions().map(|text| (text, second)));
     match end {
         Some(end) => right.push((end, first)),
         None => right.extend(facts.counter.clone().map(|text| (text, second))),
@@ -176,7 +174,7 @@ fn texts(ui: &Ui, cx: &ScreenCx<'_>, theme: &Theme, facts: &Facts, room: Rect, m
         let (text, _) = right.remove(right.len() - 2);
         wide -= figure(&text) + GAP;
     }
-    let mut folder = Some(facts.folder.as_str()).filter(|folder| !calm && !folder.is_empty());
+    let mut folder = Some(facts.folder.as_str()).filter(|folder| !folder.is_empty());
     let mut left = 0.0;
     if let Some(name) = folder {
         left = measure(name, TextStyle::Small).min(room.width() / 4.0) + GAP;
@@ -187,18 +185,21 @@ fn texts(ui: &Ui, cx: &ScreenCx<'_>, theme: &Theme, facts: &Facts, room: Rect, m
     }
 
     let mut x = room.right();
-    for (text, color) in &right {
+    // The name and the counter stay where they are when the others leave.
+    for (index, (text, color)) in right.iter().enumerate() {
         let width = figure(text);
-        label(
-            ui,
-            pos2(x - width, room.center().y),
-            text,
-            TextStyle::Figure,
-            *color,
-        );
+        if !calm || index + 1 == right.len() {
+            label(
+                ui,
+                pos2(x - width, room.center().y),
+                text,
+                TextStyle::Figure,
+                *color,
+            );
+        }
         x -= width + GAP;
     }
-    if let Some(name) = folder {
+    if let Some(name) = folder.filter(|_| !calm) {
         let row = Rect::from_min_max(
             pos2(room.left(), room.top()),
             pos2(room.left() + left - GAP, room.bottom()),

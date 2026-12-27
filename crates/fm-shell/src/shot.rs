@@ -88,7 +88,7 @@ pub(crate) fn read(gpu: &GpuContext, texture: &wgpu::Texture) -> Result<Shot, St
     let bytes = bytes.map_err(|error| error.to_string())?;
     let mut pixels = Vec::with_capacity(size[0] as usize * size[1] as usize * 3);
     for row in bytes.chunks_exact(row as usize) {
-        for [a, g, b, _] in &row[..size[0] as usize * 4].as_chunks::<4>().0[..] {
+        for [a, g, b, _] in row[..size[0] as usize * 4].as_chunks::<4>().0 {
             pixels.extend(if swapped { [*b, *g, *a] } else { [*a, *g, *b] });
         }
     }
@@ -189,7 +189,7 @@ mod tests {
             .reader;
         let request = fm_core::DecodeReq::fit(fm_core::Size::new(200, 150));
         let image = reader.decode(&request, &ctx).unwrap();
-        let first = image.base.row(149).chunks_exact(4).next().unwrap();
+        let first = image.base.row(149).as_chunks::<4>().0[0];
         assert_eq!(first[..3], shot.pixels[149 * 600..][..3]);
     }
 }
