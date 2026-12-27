@@ -18,6 +18,10 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// How long the end of the program waits for mpv.
 const LEAVE: Duration = Duration::from_secs(2);
+/// A seek that says nothing for this long has failed.
+const SEEK: Duration = Duration::from_secs(1);
+/// More tracks or chapters than any menu can show.
+const MOST_ENTRIES: i64 = 500;
 
 /// Set before the start of mpv, in this order.
 const OPTIONS: &[(&str, &str)] = &[
@@ -73,6 +77,45 @@ pub struct Playback {
     pub volume: f32,
     pub muted: bool,
     pub speed: f32,
+    /// The ends of the A-B loop.
+    pub loop_points: [Option<Duration>; 2],
+    /// A chosen subtitle track can be hidden all the same.
+    pub subtitles_shown: bool,
+    pub about: Arc<About>,
+}
+
+/// What the file says about itself.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct About {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// Sound and subtitles, in the order of the file.
+    pub tracks: Vec<Track>,
+    pub chapters: Vec<Chapter>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Track {
+    pub kind: TrackKind,
+    /// Counts from 1 for each kind.
+    pub id: i64,
+    pub title: Option<String>,
+    /// As the file has it, mostly a code of three letters.
+    pub language: Option<String>,
+    pub chosen: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TrackKind {
+    Audio,
+    Subtitle,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Chapter {
+    pub at: Duration,
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -91,6 +134,7 @@ impl Playback {
         Self {
             volume: 100.0,
             speed: 1.0,
+            subtitles_shown: true,
             ..Self::default()
         }
     }
@@ -136,6 +180,10 @@ pub enum Command {
     SetVolume(f64),
     ToggleMute,
     NextAudio,
+    /// By [`Track::id`].
+    SetAudio(i64),
+    /// `None` for no subtitles.
+    SetSubtitle(Option<i64>),
     NextSubtitle {
         back: bool,
     },
@@ -149,10 +197,15 @@ pub enum Command {
 }
 
 enum Message {
-    Load(u64, Vec<u8>),
+    Load(u64, File),
     Stop,
     Command(Command),
     Quit,
+}
+
+struct File {
+    name: Vec<u8>,
+    start: Duration,
 }
 
 /// One player for a window. All methods return at once.
@@ -174,6 +227,9 @@ struct State {
     serial: u64,
     /// `None` until mpv runs.
     handle: Option<Handle>,
+    /// When the last seek began. Until its end the playback has the position it leads to, or a
+    /// timeline would jump back for a moment.
+    seeking: Option<Instant>,
 }
 
 impl Shared {
@@ -210,6 +266,7 @@ impl Player {
                 playback: Playback::new(),
                 serial: 0,
                 handle: None,
+                seeking: None,
             }),
             exchange: Arc::default(),
             wake,
@@ -229,13 +286,18 @@ impl Player {
 
     /// Opens a file in place of the last one and plays it.
     pub fn load(&self, file: &Path) {
+        self.load_at(file, Duration::ZERO);
+    }
+
+    /// The same, but not from the start of the file.
+    pub fn load_at(&self, file: &Path, start: Duration) {
         let serial = self.forget(Stage::Opening);
         // mpv takes UTF-8 on Windows and the plain bytes elsewhere.
         #[cfg(unix)]
         let name = std::os::unix::ffi::OsStrExt::as_bytes(file.as_os_str()).to_vec();
         #[cfg(not(unix))]
         let name = file.to_string_lossy().into_owned().into_bytes();
-        self.send(Message::Load(serial, name));
+        self.send(Message::Load(serial, File { name, start }));
     }
 
     /// Closes the file. The player stays ready for the next one.
@@ -245,6 +307,17 @@ impl Player {
     }
 
     pub fn command(&self, command: Command) {
+        if let Command::SeekTo { to, .. } = command {
+            let mut state = self.shared.lock();
+            let playback = &mut state.playback;
+            if playback.stage == Stage::Ready
+                && let Some(length) = playback.duration
+                && let Ok(to) = Duration::try_from_secs_f64(to.max(0.0))
+            {
+                playback.position = to.min(length);
+                state.seeking = Some(Instant::now());
+            }
+        }
         self.send(Message::Command(command));
     }
 
@@ -266,6 +339,7 @@ impl Player {
     fn forget(&self, stage: Stage) -> u64 {
         let mut state = self.shared.lock();
         state.serial += 1;
+        state.seeking = None;
         state.playback = Playback {
             stage,
             volume: state.playback.volume,
@@ -310,7 +384,7 @@ impl Drop for Player {
 }
 
 /// The properties that are watched. The number of one is its index here.
-const WATCHED: [(&str, Format); 10] = [
+const WATCHED: [(&str, Format); 13] = [
     ("time-pos", Format::Float),
     ("duration", Format::Float),
     ("pause", Format::Flag),
@@ -321,7 +395,15 @@ const WATCHED: [(&str, Format); 10] = [
     ("volume", Format::Float),
     ("mute", Format::Flag),
     ("speed", Format::Float),
+    ("ab-loop-a", Format::Float),
+    ("ab-loop-b", Format::Float),
+    ("sub-visibility", Format::Flag),
 ];
+
+/// A change in one of these means that [`About`] has to be read again.
+const LISTS: [&str; 5] = ["track-list", "aid", "sid", "metadata", "chapter-list"];
+/// The number of the first one.
+const LISTS_FROM: u64 = 100;
 
 /// The thread that talks to mpv.
 struct Control {
@@ -345,7 +427,7 @@ impl Control {
         while let Ok(message) = self.inbox.recv() {
             match message {
                 Message::Quit => return,
-                Message::Load(serial, name) => match self.open(options) {
+                Message::Load(serial, file) => match self.open(options) {
                     Ok((mpv, frames)) => {
                         self.shared.lock().handle = Some(mpv.handle().clone());
                         let mut session = Session {
@@ -355,7 +437,7 @@ impl Control {
                             started: false,
                             size: [0; 2],
                         };
-                        self.load(&mut session, serial, name);
+                        self.load(&mut session, serial, file);
                         self.play(&mut session);
                         self.shared.exchange.quit();
                         self.shared.lock().handle = None;
@@ -397,6 +479,9 @@ impl Control {
         for (number, (name, format)) in (0..).zip(WATCHED) {
             handle.observe(number, name, format).map_err(failed)?;
         }
+        for (number, name) in (LISTS_FROM..).zip(LISTS) {
+            handle.observe(number, name, Format::Text).map_err(failed)?;
+        }
         let exchange = Arc::clone(&self.shared.exchange);
         let context = {
             let exchange = Arc::clone(&exchange);
@@ -412,7 +497,7 @@ impl Control {
         loop {
             loop {
                 match self.inbox.try_recv() {
-                    Ok(Message::Load(serial, name)) => self.load(session, serial, name),
+                    Ok(Message::Load(serial, file)) => self.load(session, serial, file),
                     Ok(Message::Stop) => {
                         session.started = false;
                         session.name.clear();
@@ -431,18 +516,21 @@ impl Control {
         }
     }
 
-    fn load(&self, session: &mut Session, serial: u64, name: Vec<u8>) {
+    fn load(&self, session: &mut Session, serial: u64, file: File) {
         if !self.shared.is_current(serial) {
             return;
         }
         session.serial = serial;
         session.started = false;
         session.size = [0; 2];
-        let result = session
-            .mpv
-            .handle()
-            .command(&[b"loadfile", &name, b"replace"]);
-        session.name = name;
+        let handle = session.mpv.handle();
+        let start = match file.start {
+            Duration::ZERO => "none".to_owned(),
+            start => format!("{:.3}", start.as_secs_f64()),
+        };
+        report(handle.set("start", &start), "start");
+        let result = handle.command(&[b"loadfile", &file.name, b"replace"]);
+        session.name = file.name;
         if let Err(error) = result {
             self.fail(session, &error.to_string());
         }
@@ -477,6 +565,7 @@ impl Control {
             }
             Event::FileLoaded => {
                 self.refresh(session);
+                self.read_about(session);
                 self.shared.update(session.serial, |playback| {
                     playback.stage = Stage::Ready;
                 });
@@ -489,10 +578,74 @@ impl Control {
                 self.fail(session, &error.to_string());
             }
             // An unchanged value is not reported again for the next file.
-            Event::VideoReconfig | Event::PlaybackRestart => self.refresh(session),
+            Event::VideoReconfig => self.refresh(session),
+            Event::PlaybackRestart => {
+                self.shared.lock().seeking = None;
+                self.refresh(session);
+                // The end of a seek. While the file is paused, nobody asks for the new position.
+                (self.shared.wake)();
+            }
+            Event::Property(LISTS_FROM.., _) => self.read_about(session),
+            Event::Property(0, _) if self.is_seeking() => {}
             Event::Property(number, value) => self.changed(session, number, &value),
             _ => {}
         }
+    }
+
+    fn is_seeking(&self) -> bool {
+        let since = self.shared.lock().seeking;
+        since.is_some_and(|since| since.elapsed() < SEEK)
+    }
+
+    fn read_about(&self, session: &Session) {
+        let handle = session.mpv.handle();
+        let text = |name: &str| match handle.get(name, Format::Text) {
+            Value::Text(text) if !text.trim().is_empty() => Some(text),
+            _ => None,
+        };
+        let int = |name: &str| match handle.get(name, Format::Int) {
+            Value::Int(value) => Some(value),
+            _ => None,
+        };
+        let count = |list: &str| {
+            let count = int(&format!("{list}/count"));
+            count.unwrap_or(0).clamp(0, MOST_ENTRIES)
+        };
+        let tag = |name: &str| text(&format!("metadata/by-key/{name}"));
+        let track = |index: i64| {
+            let name = |part: &str| format!("track-list/{index}/{part}");
+            let kind = match text(&name("type"))?.as_str() {
+                "audio" => TrackKind::Audio,
+                "sub" => TrackKind::Subtitle,
+                _ => return None,
+            };
+            Some(Track {
+                kind,
+                id: int(&name("id"))?,
+                title: text(&name("title")),
+                language: text(&name("lang")),
+                chosen: handle.get(&name("selected"), Format::Flag) == Value::Flag(true),
+            })
+        };
+        let chapter = |index: i64| {
+            let name = |part: &str| format!("chapter-list/{index}/{part}");
+            let Value::Float(at) = handle.get(&name("time"), Format::Float) else {
+                return None;
+            };
+            Some(Chapter {
+                at: Duration::try_from_secs_f64(at.max(0.0)).ok()?,
+                title: text(&name("title")),
+            })
+        };
+        let about = Arc::new(About {
+            title: tag("title"),
+            artist: tag("artist").or_else(|| tag("album_artist")),
+            album: tag("album"),
+            tracks: (0..count("track-list")).filter_map(track).collect(),
+            chapters: (0..count("chapter-list")).filter_map(chapter).collect(),
+        });
+        self.shared
+            .update(session.serial, |playback| playback.about = about);
     }
 
     fn refresh(&self, session: &mut Session) {
@@ -530,6 +683,13 @@ impl Control {
                 (7, Value::Float(volume)) => playback.volume = *volume as f32,
                 (8, Value::Flag(muted)) => playback.muted = *muted,
                 (9, Value::Float(speed)) => playback.speed = *speed as f32,
+                (10 | 11, value) => {
+                    playback.loop_points[number as usize - 10] = match value {
+                        Value::Float(at) => time(*at),
+                        _ => None,
+                    };
+                }
+                (12, Value::Flag(shown)) => playback.subtitles_shown = *shown,
                 _ => {}
             });
     }
@@ -573,6 +733,14 @@ impl Control {
             Command::SetVolume(to) => report(handle.set("volume", &number(to)), "volume"),
             Command::ToggleMute => run(&["cycle", "mute"]),
             Command::NextAudio => run(&["cycle", "audio"]),
+            Command::SetAudio(id) => report(handle.set("aid", &id.to_string()), "aid"),
+            Command::SetSubtitle(id) => {
+                let track = id.map_or_else(|| "no".to_owned(), |id| id.to_string());
+                report(handle.set("sid", &track), "sid");
+                if id.is_some() {
+                    report(handle.set("sub-visibility", "yes"), "sub-visibility");
+                }
+            }
             Command::NextSubtitle { back } => {
                 run(&["cycle", "sub", if back { "down" } else { "up" }]);
             }

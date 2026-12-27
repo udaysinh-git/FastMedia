@@ -12,6 +12,7 @@ cmd-view-fit-height = Fit height
 cmd-view-toggle-actual = Switch between 100% and fit
 cmd-view-zoom-lock = Lock zoom
 cmd-view-status = Status line in full screen
+cmd-view-controller = Controller
 cmd-view-strip = Title strip
 cmd-view-canvas-color = Background colour
 cmd-view-reload = Reload

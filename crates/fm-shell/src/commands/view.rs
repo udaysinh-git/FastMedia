@@ -156,6 +156,23 @@ pub const COMMANDS: &[CommandDef] = &[
         },
         enabled,
     ),
+    // With `show` it comes for a moment, as after a click on a film.
+    command(
+        "view.controller",
+        Contexts::VIEWER,
+        3,
+        Repeat::Ignored,
+        |cx| {
+            let controls = &mut cx.window.viewer.controls;
+            match cx.arg {
+                Some("show") => controls.call(cx.now),
+                _ => controls.toggle(),
+            }
+            cx.window.dirty |= Dirty::CHROME;
+            Outcome::Done
+        },
+        |cx| CommandState::Checked(cx.window.viewer.controls.is_pinned()),
+    ),
     command(
         "view.strip",
         Contexts::VIEWER,

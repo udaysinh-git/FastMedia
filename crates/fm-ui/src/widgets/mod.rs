@@ -54,7 +54,7 @@ fn shows_focus(response: &Response, preview: Preview) -> bool {
     preview == Preview::Focus || response.has_focus() && last_input_was_key(&response.ctx)
 }
 
-fn last_input_was_key(ctx: &Context) -> bool {
+pub(crate) fn last_input_was_key(ctx: &Context) -> bool {
     #[derive(Clone, Copy, Default)]
     struct LastInput {
         pass: u64,
@@ -94,7 +94,7 @@ fn focus_ring(ui: &Ui, rect: Rect, color: egui::Color32) {
         .rect_stroke(ring, radius, stroke, StrokeKind::Outside);
 }
 
-fn accent(ui: &Ui) -> egui::Color32 {
+pub(crate) fn accent(ui: &Ui) -> egui::Color32 {
     Theme::of(ui.ctx()).on(surface(ui)).accent
 }
 

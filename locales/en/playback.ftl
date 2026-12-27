@@ -27,3 +27,32 @@ cmd-playback-previous-subtitle = Previous subtitle track
 cmd-playback-subtitle-delay = Change the subtitle delay
 cmd-playback-loop-file = Repeat the file
 cmd-playback-loop-point = Set a point of the A-B loop
+cmd-playback-set-speed = Set the speed
+cmd-playback-set-audio = Choose an audio track
+cmd-playback-set-subtitle = Choose a subtitle track
+
+# The controller
+playback-position = Position
+playback-length = Length
+playback-volume = Volume
+playback-speed = Speed
+# $value is a number such as 1.25
+playback-times = { $value }x
+playback-subtitles = Subtitles
+playback-audio = Audio
+playback-chapters = Chapters
+playback-off = Off
+playback-no-subtitles = No subtitles in this file
+playback-no-sound = No sound in this file
+playback-track = Track { $number }
+playback-track-language = { $title } ({ $language })
+playback-chapter = Chapter { $number }
+
+# Shown for a moment after a key or the wheel
+playback-volume-now = Volume { $value }%
+playback-muted = Muted
+playback-speed-now = Speed { $value }x
+playback-time-now = { $position } / { $length }
+playback-audio-now = Audio: { $track }
+playback-subtitles-now = Subtitles: { $track }
+playback-resumed = Resumed at { $time }. Press Home to start over.

@@ -18,9 +18,11 @@
 //! | `speed <factor>` | of all movements, from 0.1 to 2 |
 //! | `run <command>` | as in `keys.toml`, for instance `view.pan right` |
 //! | `move <x> <y>` | the pointer, in physical pixels |
+//! | `move bottom` | near the lower edge, where the controller comes from |
+//! | `move timeline <percent>`, `move play` | a part of the controller |
 //! | `wheel <notches> [ctrl]` | above zero is up |
 //! | `press`, `release` | the left button |
-//! | `expect name\|counter\|zoom\|size\|error\|mode\|selected "<text>"` | asks again for a while |
+//! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller "<text>"` | asks again for a while |
 //! | `keep`, `kept` | notes the place in the grid, and checks that it is the same |
 //! | `shot <path>` | writes the frame as a PNG file |
 
@@ -69,12 +71,21 @@ enum Step {
     Speed(f32),
     Run(Command),
     Move(f64, f64),
+    MoveTo(Place),
     Wheel(f32, bool),
     Button(ElementState),
     Expect(What, String),
     Shot(PathBuf),
     Keep,
     Kept,
+}
+
+/// Parts of the window whose place depends on its size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    Bottom,
+    Timeline(f32),
+    Play,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -89,6 +100,12 @@ enum What {
     Mode,
     /// How many cells of the grid are chosen.
     Selected,
+    /// `playing` or `paused`.
+    Playback,
+    /// The position as the timeline writes it: `0:03`.
+    Time,
+    /// `shown` or `hidden`.
+    Controller,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -148,6 +165,14 @@ impl Script {
             }
             Step::Pause(_) => true,
             Step::Flight(part) => window.flights.has_come(part),
+            // The controller may still be on its way.
+            Step::MoveTo(to) => match find_place(to, window) {
+                Some([x, y]) => {
+                    self.advance();
+                    return ScriptStep::Input(vec![pointer(x.into(), y.into())]);
+                }
+                None => false,
+            },
             Step::Keep => {
                 self.kept = Some(place(window));
                 true
@@ -173,10 +198,7 @@ impl Script {
                     Step::Open(path) => ScriptStep::Open(path),
                     Step::Shot(path) => ScriptStep::Shot(path),
                     Step::Speed(speed) => ScriptStep::Speed(speed),
-                    Step::Move(x, y) => ScriptStep::Input(vec![WindowEvent::CursorMoved {
-                        device_id: DeviceId::dummy(),
-                        position: PhysicalPosition::new(x, y),
-                    }]),
+                    Step::Move(x, y) => ScriptStep::Input(vec![pointer(x, y)]),
                     Step::Wheel(notches, ctrl) => ScriptStep::Input(wheel(notches, ctrl)),
                     Step::Button(state) => ScriptStep::Input(vec![WindowEvent::MouseInput {
                         device_id: DeviceId::dummy(),
@@ -210,6 +232,24 @@ impl Script {
     }
 }
 
+fn pointer(x: f64, y: f64) -> WindowEvent {
+    WindowEvent::CursorMoved {
+        device_id: DeviceId::dummy(),
+        position: PhysicalPosition::new(x, y),
+    }
+}
+
+fn find_place(place: Place, window: &WindowState) -> Option<[f32; 2]> {
+    let controls = &window.viewer.controls;
+    let (rect, part) = match place {
+        // A little above the bar, so that nothing is under the pointer.
+        Place::Bottom => return controls.zone().map(|zone| [300.0, zone + 4.0]),
+        Place::Timeline(part) => (controls.parts().timeline?, part),
+        Place::Play => (controls.parts().play?, 0.5),
+    };
+    Some([rect.x + rect.width * part, rect.y + rect.height / 2.0])
+}
+
 fn wheel(notches: f32, ctrl: bool) -> Vec<WindowEvent> {
     let modifiers = |state: ModifiersState| WindowEvent::ModifiersChanged(state.into());
     let turn = WindowEvent::MouseWheel {
@@ -239,6 +279,11 @@ fn step(line: &str) -> Option<Step> {
         "speed" => Step::Speed(rest.parse().ok()?),
         "wait" => Step::Pause(Duration::from_millis(rest.parse().ok()?)),
         "run" => Step::Run(commands::parse(rest)?),
+        "move" if rest == "bottom" => Step::MoveTo(Place::Bottom),
+        "move" if rest == "play" => Step::MoveTo(Place::Play),
+        "move" if let Some(part) = rest.strip_prefix("timeline ") => {
+            Step::MoveTo(Place::Timeline(part.trim().parse::<f32>().ok()? / 100.0))
+        }
         "move" => Step::Move(words.next()?.parse().ok()?, words.next()?.parse().ok()?),
         "wheel" => {
             let notches = words.next()?.parse().ok()?;
@@ -258,6 +303,9 @@ fn step(line: &str) -> Option<Step> {
                 "error" => What::Error,
                 "mode" => What::Mode,
                 "selected" => What::Selected,
+                "playback" => What::Playback,
+                "time" => What::Time,
+                "controller" => What::Controller,
                 _ => return None,
             };
             let text = text.trim().strip_prefix('"')?.strip_suffix('"')?;
@@ -286,6 +334,26 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
             Mode::Browser => "browser".into(),
             Mode::Viewer { .. } | Mode::Look => "viewer".into(),
         }),
+        What::Controller => Some(if window.viewer.controls.is_shown() {
+            "shown".into()
+        } else {
+            "hidden".into()
+        }),
+        #[cfg(feature = "video")]
+        What::Playback => window.viewer.film.playback().map(|now| {
+            if now.is_playing() {
+                "playing".into()
+            } else {
+                "paused".into()
+            }
+        }),
+        #[cfg(feature = "video")]
+        What::Time => {
+            let now = window.viewer.film.playback();
+            now.map(|now| fm_ui::text::duration(now.position))
+        }
+        #[cfg(not(feature = "video"))]
+        What::Playback | What::Time => None,
         What::Selected => Some(window.browser.grid.selection.len().to_string()),
         What::Error => item.error.map(|error| {
             let kind = match &*error {

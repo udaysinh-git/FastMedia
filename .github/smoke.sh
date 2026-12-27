@@ -109,5 +109,12 @@ cp "$corpus/../crates/fm-video/tests/clip.mp4" films/2.mp4
 cp "$corpus/c.png" films/3.png
 limited 300 "$program" --script "$(dirname "$script")/video.script" --data-dir data films/1.jpg
 echo "The script went through a video"
+# A folder of its own, since the scripts count the files of films.
+rm -rf player
+mkdir -p player
+cp "$corpus/../crates/fm-video/tests/clip.mp4" player/1.mp4
+cp "$corpus/../crates/fm-video/tests/song.mp3" player/2.mp3
+limited 300 "$program" --script "$(dirname "$script")/player.script" --data-dir data player/1.mp4
+echo "The script used the controller"
 limited 300 "$program" --script "$(dirname "$script")/morph-film.script" --data-dir data films
 echo "The script flew a video between the grid and the viewer"

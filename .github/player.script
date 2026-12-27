@@ -1,0 +1,65 @@
+# Replayed by smoke.sh in target/smoke: a clip of 4 seconds and a song with a cover. The parts of the
+# controller are named, since their places depend on the size of the window.
+expect name "1.mp4"
+expect playback "playing"
+run playback.loop_file
+expect controller "hidden"
+
+# The pointer near the lower edge brings the controller. A click on the line seeks.
+move bottom
+expect controller "shown"
+wait 600
+shot 50-controller.png
+move play
+press
+release
+expect playback "paused"
+move timeline 85
+wait 300
+shot 51-timeline-hover.png
+press
+release
+expect time "0:03"
+wait 500
+shot 52-seeked.png
+
+# A drag goes along with the pointer.
+press
+wait 100
+move timeline 60
+wait 300
+move timeline 30
+wait 300
+shot 53-drag.png
+release
+expect time "0:01"
+
+move play
+press
+release
+expect playback "playing"
+run playback.pause
+expect playback "paused"
+
+# It leaves by itself, also while the film is paused.
+move 600 300
+expect controller "hidden"
+wait 500
+shot 54-hidden.png
+wheel -5
+wait 300
+shot 55-volume.png
+run view.controller
+expect controller "shown"
+wait 300
+shot 56-pinned.png
+run view.controller
+
+run nav.next
+expect name "2.mp3"
+expect playback "playing"
+expect controller "shown"
+wait 1500
+run playback.pause
+wait 1200
+shot 57-song.png

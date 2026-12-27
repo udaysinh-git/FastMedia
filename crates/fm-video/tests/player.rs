@@ -9,7 +9,7 @@ use std::{env, fs};
 
 use fm_gpu::GpuContext;
 use fm_scene::SurfaceFrame;
-use fm_video::{Command, Options, Playback, Player, Stage};
+use fm_video::{Command, Options, Playback, Player, Stage, TrackKind};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const SIZE: [u32; 2] = [320, 180];
@@ -117,6 +117,10 @@ fn a_clip_plays_pauses_and_seeks() {
     let length = playback.duration.unwrap().as_secs_f64();
     assert!((3.9..4.2).contains(&length), "{length}");
 
+    let tracks = &playback.about.tracks;
+    assert_eq!(tracks.len(), 1, "{tracks:?}");
+    assert!(tracks[0].kind == TrackKind::Audio && tracks[0].chosen);
+
     let mut frame = bench.frame_after(0);
     assert_eq!(frame.size, SIZE);
     assert!(is_red(bench.color(&frame)), "{:?}", bench.color(&frame));
@@ -170,4 +174,23 @@ fn a_clip_plays_pauses_and_seeks() {
     player.load(&file);
     bench.until("the clip after an error", |now| now.is_playing());
     bench.frame_after(0);
+}
+
+#[test]
+fn a_song_has_a_cover_and_goes_on_where_it_was_left() {
+    let song = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/song.mp3");
+    let Some(bench) = Bench::open(&song) else {
+        return;
+    };
+    let playback = bench.until("the cover", |now| {
+        now.stage == Stage::Ready && now.size.is_some()
+    });
+    assert_eq!(playback.size, Some([400, 400]));
+    assert_eq!(playback.about.title.as_deref(), Some("Night Train"));
+    assert_eq!(playback.about.artist.as_deref(), Some("The Test Tones"));
+    assert_eq!(playback.about.album.as_deref(), Some("Six Seconds"));
+    bench.player.load_at(&song, Duration::from_secs(4));
+    bench.until("the later start", |now| {
+        now.position >= Duration::from_millis(3900)
+    });
 }

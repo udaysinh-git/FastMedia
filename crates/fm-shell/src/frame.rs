@@ -386,7 +386,7 @@ impl AppWindow {
             } else {
                 viewer::draw(ui, &cx, out);
             }
-            notices.show(ui.ctx(), fm_ui::theme::space::S24);
+            notices.show(ui.ctx(), cx.window.viewer.controls.height());
         });
         ui.host.keep_browser = false;
         if !in_browser {

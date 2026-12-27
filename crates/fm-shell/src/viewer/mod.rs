@@ -1,6 +1,9 @@
 //! The viewer: title strip contents, canvas, status line and error states.
 
+#[cfg(feature = "video")]
+mod audio;
 mod camera;
+pub(crate) mod controls;
 mod image;
 pub(crate) mod morph;
 pub(crate) mod moves;
@@ -66,6 +69,7 @@ pub struct ViewerState {
     #[cfg(feature = "video")]
     pub(crate) film: video::Film,
     pub(crate) moves: moves::Moves,
+    pub(crate) controls: controls::Controls,
     pub(crate) options: ViewOptions,
     pub(crate) notices: Notices,
     /// Notices that no frame has seen yet.
@@ -263,7 +267,11 @@ impl ViewerState {
         });
         let look = &self.look;
         let at_top = at[1] < strip::height(scale);
-        look.calm || look.no_pointer || (!self.options.strip && at_top != look.strip_over)
+        let look = *look;
+        self.controls.pointer_moved(at, now)
+            || look.calm
+            || look.no_pointer
+            || (!self.options.strip && at_top != look.strip_over)
     }
 
     pub(crate) fn pointer_left(&mut self) {
@@ -355,6 +363,8 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     if cx.window.mode != Mode::Browser {
         overlay::pixels(&ctx, cx, &item, region);
         page::show(&ctx, cx, &item, &facts, region, out);
+        controls::readout(&ctx, cx, region);
+        controls::show(&ctx, cx, region, out);
     }
     if cx.window.full_screen {
         overlay::status(&ctx, cx, &facts);
@@ -412,6 +422,9 @@ impl Facts {
         });
         let stage = window.viewer.stage.borrow();
         let shown = window.viewer.has_picture();
+        // The size of a cover says nothing about the song.
+        #[cfg(feature = "video")]
+        let shown = shown && window.viewer.film.kind() != Some(fm_core::MediaKind::Audio);
         Self {
             name: row.map(|row| row.name.to_owned()).unwrap_or_default(),
             folder: folder.unwrap_or_default(),
@@ -503,6 +516,7 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
         #[cfg(feature = "video")]
         video::leave(&mut window.viewer);
     }
+    sync_controls(window, cx, &mut wake);
     let old = window.viewer.look;
     let look = look(window, cx, &mut wake);
     let viewer = &mut window.viewer;
@@ -531,6 +545,30 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
     wake.at(sleep.map(|sleep| now + sleep));
     window.viewer.look = look;
     wake.0
+}
+
+fn sync_controls(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
+    #[cfg(feature = "video")]
+    let playing = window.viewer.film.playing();
+    #[cfg(not(feature = "video"))]
+    let playing = controls::Playing::default();
+    let playing = controls::Playing {
+        any: playing.any && window.mode != Mode::Browser && !window.flights.is_active(),
+        ..playing
+    };
+    let viewer = &mut window.viewer;
+    let pointer = viewer.pointer_at();
+    let time = (cx.now, cx.step);
+    let (changed, fades) =
+        viewer
+            .controls
+            .step(playing, pointer, cx.viewport, cx.scale, time, wake);
+    if changed {
+        window.dirty |= Dirty::CHROME;
+    }
+    if fades {
+        window.dirty |= Dirty::FLIGHT;
+    }
 }
 
 fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
@@ -663,10 +701,19 @@ fn look(window: &WindowState, cx: &SyncCx<'_>, wake: &mut Wake) -> Look {
             .is_some_and(|item| cx.engine.view(item).error.is_none());
     let stage = viewer.stage.borrow();
     let view = stage.camera.view();
+    #[cfg(feature = "video")]
+    let runs = viewer.film.is_playing();
+    #[cfg(not(feature = "video"))]
+    let runs = false;
+    let is_watching = full_screen || runs && viewer.hover.is_none();
     Look {
         calm: !moved && !zoomed && !at_top && viewer.hover.is_none(),
         strip_over: !viewer.options.strip && (at_top || viewer.hover.is_some()),
-        no_pointer: full_screen && !moved && viewer.notices.is_empty(),
+        no_pointer: is_watching
+            && !moved
+            && !at_top
+            && viewer.notices.is_empty()
+            && !viewer.controls.is_shown(),
         named: full_screen && named,
         loading,
         full_screen,

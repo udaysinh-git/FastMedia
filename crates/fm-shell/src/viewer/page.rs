@@ -38,15 +38,8 @@ pub fn show(
 ) {
     let viewer = &cx.window.viewer;
     #[cfg(feature = "video")]
-    if viewer.film.is_sound() {
-        let message = Message {
-            icon: Some(icon::MUSIC_NOTE),
-            title: facts.name.clone(),
-            ..Message::default()
-        };
-        centred(ctx, cx, region, size::MESSAGE + space::S32, |ui| {
-            message.show(ui)
-        });
+    if viewer.film.kind() == Some(fm_core::MediaKind::Audio) && item.error.is_none() {
+        super::audio::show(ctx, cx, facts, region);
         return;
     }
     let page = match &item.error {

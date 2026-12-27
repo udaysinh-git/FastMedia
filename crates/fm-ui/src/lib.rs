@@ -2,10 +2,12 @@
 //!
 //! Components take plain data and return what the user did. This crate does not know the engine.
 
+pub mod audio;
 pub mod controller;
 pub mod grid;
 pub mod text;
 pub mod theme;
+pub mod timeline;
 pub mod widgets;
 
 pub use controller::ControllerModel;

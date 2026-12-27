@@ -13,6 +13,8 @@ mod films {
     use fm_video::Command as Order;
 
     use crate::commands::{CommandCx, CommandDef, CommandState, Contexts, Outcome, Repeat};
+    use crate::redraw::Dirty;
+    use crate::viewer::controls::Readout;
 
     const fn command(
         name: &'static str,
@@ -48,10 +50,12 @@ mod films {
         once("playback.play", |cx| order(cx, Order::Pause(false))),
         once("playback.pause", |cx| order(cx, Order::Pause(true))),
         held("playback.seek", |cx| {
-            with(cx, 5.0, |by| Order::Seek { by, exact: false })
+            let done = with(cx, 5.0, |by| Order::Seek { by, exact: false });
+            say(cx, done, Readout::Time)
         }),
         held("playback.seek_exact", |cx| {
-            with(cx, 1.0, |by| Order::Seek { by, exact: true })
+            let done = with(cx, 1.0, |by| Order::Seek { by, exact: true });
+            say(cx, done, Readout::Time)
         }),
         // The next two are for a timeline: while it is dragged, and for a click or its release.
         once("playback.scrub_to", |cx| {
@@ -65,7 +69,8 @@ mod films {
                 to: 0.0,
                 exact: true,
             };
-            order(cx, start)
+            let done = order(cx, start);
+            say(cx, done, Readout::Time)
         }),
         held("playback.next_frame", |cx| {
             order(cx, Order::Frame { back: false })
@@ -73,36 +78,71 @@ mod films {
         held("playback.previous_frame", |cx| {
             order(cx, Order::Frame { back: true })
         }),
-        once("playback.next_chapter", |cx| order(cx, Order::Chapter(1))),
+        once("playback.next_chapter", |cx| {
+            let done = order(cx, Order::Chapter(1));
+            say(cx, done, Readout::Time)
+        }),
         once("playback.previous_chapter", |cx| {
-            order(cx, Order::Chapter(-1))
+            let done = order(cx, Order::Chapter(-1));
+            say(cx, done, Readout::Time)
         }),
         held("playback.slower", |cx| {
-            order(cx, Order::MultiplySpeed(1.0 / 1.1))
+            let done = order(cx, Order::MultiplySpeed(1.0 / 1.1));
+            say(cx, done, Readout::Speed)
         }),
-        held("playback.faster", |cx| order(cx, Order::MultiplySpeed(1.1))),
+        held("playback.faster", |cx| {
+            let done = order(cx, Order::MultiplySpeed(1.1));
+            say(cx, done, Readout::Speed)
+        }),
         once("playback.half_speed", |cx| {
-            order(cx, Order::MultiplySpeed(0.5))
+            let done = order(cx, Order::MultiplySpeed(0.5));
+            say(cx, done, Readout::Speed)
         }),
         once("playback.double_speed", |cx| {
-            order(cx, Order::MultiplySpeed(2.0))
+            let done = order(cx, Order::MultiplySpeed(2.0));
+            say(cx, done, Readout::Speed)
         }),
         once("playback.normal_speed", |cx| {
-            order(cx, Order::SetSpeed(1.0))
+            let done = order(cx, Order::SetSpeed(1.0));
+            say(cx, done, Readout::Speed)
         }),
-        held("playback.volume", |cx| with(cx, 2.0, Order::AddVolume)),
+        once("playback.set_speed", |cx| needs(cx, Order::SetSpeed)),
+        held("playback.volume", |cx| {
+            let done = with(cx, 2.0, Order::AddVolume);
+            say(cx, done, Readout::Volume)
+        }),
         once("playback.set_volume", |cx| needs(cx, Order::SetVolume)),
-        once("playback.mute", |cx| order(cx, Order::ToggleMute)),
-        once("playback.next_audio", |cx| order(cx, Order::NextAudio)),
+        once("playback.mute", |cx| {
+            let done = order(cx, Order::ToggleMute);
+            say(cx, done, Readout::Volume)
+        }),
+        once("playback.next_audio", |cx| {
+            let done = order(cx, Order::NextAudio);
+            say(cx, done, Readout::Audio)
+        }),
+        // Tracks have numbers from 1. Zero is for no subtitles.
+        once("playback.set_audio", |cx| {
+            needs(cx, |id| Order::SetAudio(id as i64))
+        }),
+        once("playback.set_subtitle", |cx| {
+            needs(cx, |id| {
+                Order::SetSubtitle(Some(id as i64).filter(|id| *id > 0))
+            })
+        }),
         held("playback.audio_delay", |cx| {
             with(cx, 0.1, Order::AddAudioDelay)
         }),
-        once("playback.subtitles", |cx| order(cx, Order::ToggleSubtitles)),
+        once("playback.subtitles", |cx| {
+            let done = order(cx, Order::ToggleSubtitles);
+            say(cx, done, Readout::Subtitles)
+        }),
         once("playback.next_subtitle", |cx| {
-            order(cx, Order::NextSubtitle { back: false })
+            let done = order(cx, Order::NextSubtitle { back: false });
+            say(cx, done, Readout::Subtitles)
         }),
         once("playback.previous_subtitle", |cx| {
-            order(cx, Order::NextSubtitle { back: true })
+            let done = order(cx, Order::NextSubtitle { back: true });
+            say(cx, done, Readout::Subtitles)
         }),
         held("playback.subtitle_delay", |cx| {
             with(cx, 0.1, Order::AddSubtitleDelay)
@@ -113,6 +153,15 @@ mod films {
 
     fn order(cx: &mut CommandCx<'_>, order: Order) -> Outcome {
         cx.window.viewer.film.order(order)
+    }
+
+    /// Shows the new value for a moment. Not for the controller, which has it in its place.
+    fn say(cx: &mut CommandCx<'_>, done: Outcome, what: Readout) -> Outcome {
+        if done == Outcome::Done {
+            cx.window.viewer.controls.read_out(what, cx.now);
+            cx.window.dirty |= Dirty::CHROME;
+        }
+        done
     }
 
     fn number(cx: &CommandCx<'_>) -> Option<f64> {
