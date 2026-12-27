@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Draft until the final app icon exists. -->
+  <rect x="44" y="52" width="168" height="152" rx="14" fill="#1b1b1d"/>
+  <path d="M34 48 C90 36 160 42 222 40 C230 90 224 150 226 212 C160 220 90 212 32 216 C24 160 32 100 30 42" fill="none" stroke="#f0b429" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

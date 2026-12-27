@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=FastMedia
+GenericName=Media Viewer
+Comment=View pictures, videos and 3D models
+Exec=fastmedia %F
+Icon=io.github.udaysinh_git.FastMedia
+Terminal=false
+Categories=Graphics;Viewer;
