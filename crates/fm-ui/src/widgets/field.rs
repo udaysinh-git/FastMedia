@@ -63,11 +63,14 @@ impl<'a> TextField<'a> {
                 Some(_) => color.danger,
                 None => color.line_strong,
             };
+            // The line of text decides the height, so the rest of a control goes around it.
+            let above = (theme.control_height() - TextStyle::Body.line_height()) / 2.0;
+            let above = (above - theme.line_width()).round() as i8;
             let frame = Frame::NONE
                 .fill(color.window)
                 .stroke(Stroke::new(theme.line_width(), border))
                 .corner_radius(radius::CONTROL)
-                .inner_margin(Margin::symmetric(space::S8 as i8, 0));
+                .inner_margin(Margin::symmetric(space::S8 as i8, above));
             let hint = egui::RichText::new(self.hint)
                 .font(TextStyle::Body.font())
                 .color(color.text_muted);
