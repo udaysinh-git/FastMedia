@@ -77,6 +77,7 @@ struct Core {
     library: &'static Library,
     ctx: NonNull<mpv_handle>,
     /// mpv has their addresses. They are dropped after it has ended.
+    #[expect(clippy::vec_box, reason = "libmpv keeps the address of each")]
     streams: Mutex<Vec<Box<OpenStream>>>,
 }
 
