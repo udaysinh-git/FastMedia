@@ -14,7 +14,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{NSArray, NSURL};
+use objc2_foundation::{NSArray, NSString, NSURL, NSURLNameKey};
 
 use crate::{EventSink, FrameError, PlatformEvent};
 
@@ -49,15 +49,29 @@ pub fn listen(mtm: MainThreadMarker, sink: &EventSink) -> Result<(), FrameError>
 ///
 /// Only for the runtime, which passes the arguments of `application:openURLs:`.
 unsafe extern "C-unwind" fn open_urls(_: &AnyObject, _: Sel, _: &AnyObject, urls: &NSArray<NSURL>) {
-    // `NSURL::to_file_path` takes accents apart (ö becomes o and a sign), and the name would differ
-    // from the one in the list of the folder.
-    let path = |url: Retained<NSURL>| {
-        let path = url.isFileURL().then(|| url.path()).flatten()?;
-        Some(PathBuf::from(path.to_string()))
-    };
-    let paths: Vec<PathBuf> = urls.iter().filter_map(path).collect();
+    let paths: Vec<PathBuf> = urls.iter().filter_map(|url| path_of(&url)).collect();
     let sink = SINK.lock().unwrap_or_else(PoisonError::into_inner).clone();
     if let Some(sink) = sink.filter(|_| !paths.is_empty()) {
         sink(PlatformEvent::OpenFiles(paths));
     }
+}
+
+/// Finder and `NSURL::to_file_path` take accents apart, so ö comes as o and a sign. That opens the
+/// file, but its name has to be the one in the list of the folder.
+fn path_of(url: &NSURL) -> Option<PathBuf> {
+    let path = url.isFileURL().then(|| url.path()).flatten()?.to_string();
+    let is_plain = path.is_ascii();
+    let mut path = PathBuf::from(path);
+    let mut name: Option<Retained<AnyObject>> = None;
+    if !is_plain {
+        // SAFETY: a constant of Foundation. The type of the value is checked below.
+        let found = unsafe { url.getResourceValue_forKey_error(&mut name, NSURLNameKey) };
+        if let Err(error) = found {
+            tracing::debug!(%error, "no name of an opened file");
+        }
+    }
+    if let Some(Ok(name)) = name.map(Retained::downcast::<NSString>) {
+        path.set_file_name(name.to_string());
+    }
+    Some(path)
 }
