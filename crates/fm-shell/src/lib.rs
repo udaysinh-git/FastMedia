@@ -3,7 +3,7 @@
 mod args;
 pub mod commands;
 mod event_loop;
-pub mod frame;
+mod frame;
 pub mod host;
 pub mod input;
 pub mod media;
@@ -16,11 +16,10 @@ pub mod script;
 mod startup;
 pub mod state;
 pub mod viewer;
-pub mod window;
+mod window;
 
 pub use args::{Args, ArgsError};
-pub use event_loop::{FrameCounter, Options, Shell, ShellError, Waker};
-pub use present::{Frame, PresentError, Presented, Presenter};
+pub use event_loop::{Counters, Options, Shell, ShellError, Waker};
 pub use redraw::Dirty;
 pub use startup::Startup;
 

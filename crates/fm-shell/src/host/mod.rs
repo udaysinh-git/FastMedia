@@ -1,4 +1,344 @@
-//! egui inside our own frame: input, one pass, the split at the marker, painting into the two
-//! layers of `fm_scene::Compositor`. M1.8 fills this folder.
+//! egui inside our own frame: one pass, the split at the marker, and painting into the two layers
+//! of `fm_scene::Compositor`.
 
 pub mod media_slot;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use egui::epaint::textures::{TextureOptions, TexturesDelta};
+use egui::epaint::{ClippedShape, ImageDelta, Shape};
+use egui::{Context, LayerId, Order, PlatformOutput, RawInput, TextureId, ViewportId};
+use egui_wgpu::{RendererOptions, ScreenDescriptor};
+use fm_gpu::{GpuContext, wgpu};
+use fm_scene::{Compositor, Layer};
+use fm_ui::theme::{FontStage, Theme, install_fonts};
+
+/// Stands between the shapes of the browser and those of the chrome. No renderer ever sees it.
+struct Marker;
+
+/// Runs egui for one window and keeps its two draw lists. Knows no window, so tests can drive it.
+pub struct EguiHost {
+    ctx: Context,
+    renderers: Option<Renderers>,
+    browser: DrawList,
+    chrome: DrawList,
+    /// Changes of the font texture that the renderers have not seen.
+    textures: TexturesDelta,
+    pixels_per_point: f32,
+}
+
+/// The part that belongs to one device. Two renderers, since each has one vertex buffer that is
+/// filled once per submit. Both hold the font texture.
+pub struct Renderers {
+    browser: egui_wgpu::Renderer,
+    chrome: egui_wgpu::Renderer,
+}
+
+#[derive(Default)]
+struct DrawList {
+    shapes: Vec<ClippedShape>,
+    /// The texture of the layer is older than `shapes`.
+    stale: bool,
+    /// The texture exists.
+    kept: bool,
+}
+
+/// What a pass gives to the window.
+pub struct Pass {
+    pub platform: PlatformOutput,
+    /// egui wants the next pass after this time. `None` until something changes.
+    pub again: Option<Duration>,
+}
+
+/// Which layers the frame shows.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Visible {
+    pub browser: bool,
+    pub chrome: bool,
+}
+
+impl Renderers {
+    /// Compiles the pipelines. Works on any thread.
+    pub fn new(gpu: &GpuContext) -> Self {
+        let options = RendererOptions::default();
+        let new = || egui_wgpu::Renderer::new(&gpu.device, Compositor::LAYER_FORMAT, options);
+        Self {
+            browser: new(),
+            chrome: new(),
+        }
+    }
+}
+
+/// A context with fonts whose first pass is done, so that the first real one is fast. Works on any
+/// thread.
+pub fn prepare(theme: &Theme) -> Context {
+    let ctx = Context::default();
+    install_fonts(&ctx, FontStage::First);
+    theme.apply(&ctx);
+    ctx.options_mut(|options| {
+        // Zoom and quit are commands.
+        options.zoom_with_keyboard = false;
+        options.quit_shortcuts.clear();
+    });
+    let mut output = ctx.run_ui(RawInput::default(), |_| {});
+    // `EguiHost::attach` uploads the whole texture.
+    output.textures_delta.clear();
+    ctx
+}
+
+impl Visible {
+    pub fn any(self) -> bool {
+        self.browser || self.chrome
+    }
+}
+
+impl EguiHost {
+    pub fn new(ctx: Context) -> Self {
+        Self {
+            ctx,
+            renderers: None,
+            browser: DrawList::default(),
+            chrome: DrawList::default(),
+            textures: TexturesDelta::default(),
+            pixels_per_point: 1.0,
+        }
+    }
+
+    pub fn ctx(&self) -> &Context {
+        &self.ctx
+    }
+
+    /// Takes the renderers of a new device. egui sends only changes of its font texture, so they
+    /// get all of it here.
+    pub fn attach(&mut self, gpu: &GpuContext, mut renderers: Renderers) {
+        self.textures.clear();
+        let font = self.ctx.fonts(|fonts| fonts.image());
+        let font = ImageDelta::full(font, TextureOptions::LINEAR);
+        for renderer in [&mut renderers.browser, &mut renderers.chrome] {
+            renderer.update_texture(&gpu.device, &gpu.queue, TextureId::default(), &font);
+        }
+        self.renderers = Some(renderers);
+        self.invalidate();
+    }
+
+    /// The device is gone.
+    pub fn detach(&mut self) {
+        self.renderers = None;
+        self.textures.clear();
+    }
+
+    /// The layers have lost their contents.
+    pub fn invalidate(&mut self) {
+        for list in [&mut self.browser, &mut self.chrome] {
+            list.stale = true;
+            list.kept = false;
+        }
+    }
+
+    /// The layers that keep a texture although the frame does not show them.
+    pub fn hidden(&self, visible: Visible) -> Visible {
+        Visible {
+            browser: self.browser.kept && !visible.browser,
+            chrome: self.chrome.kept && !visible.chrome,
+        }
+    }
+
+    /// The texture of a layer has been freed.
+    pub fn released(&mut self, layer: Layer) {
+        let list = match layer {
+            Layer::Browser => &mut self.browser,
+            Layer::Chrome => &mut self.chrome,
+        };
+        list.stale = true;
+        list.kept = false;
+    }
+
+    /// Runs one pass of egui. `show` draws the browser into the given `Ui` and everything else into
+    /// areas of order `Middle` or higher. egui may call it twice to correct a layout.
+    pub fn run(&mut self, input: RawInput, mut show: impl FnMut(&mut egui::Ui)) -> Pass {
+        let mut output = self.ctx.run_ui(input, |ui| {
+            show(ui);
+            let marker = egui::PaintCallback {
+                rect: egui::Rect::NOTHING,
+                callback: Arc::new(Marker),
+            };
+            ui.layer_painter(LayerId::background()).add(marker);
+        });
+        let (browser, chrome) = split(std::mem::take(&mut output.shapes));
+        // A new font texture moves the glyphs of shapes that look the same.
+        let mut deltas = output.textures_delta.set.values().flatten();
+        let moved =
+            deltas.any(ImageDelta::is_whole) || self.pixels_per_point != output.pixels_per_point;
+        self.pixels_per_point = output.pixels_per_point;
+        self.browser.replace(browser, moved);
+        self.chrome.replace(chrome, moved);
+        if self.renderers.is_some() {
+            self.textures
+                .append(std::mem::take(&mut output.textures_delta));
+        } else {
+            output.textures_delta.clear();
+        }
+        let delay = output.viewport_output.get(&ViewportId::ROOT);
+        Pass {
+            platform: std::mem::take(&mut output.platform_output),
+            again: delay
+                .map(|viewport| viewport.repaint_delay)
+                .filter(|delay| *delay < Duration::MAX),
+        }
+    }
+
+    /// Whether the chrome layer has any contents.
+    pub fn has_chrome(&self) -> bool {
+        !self.chrome.shapes.is_empty()
+    }
+
+    /// Whether the interface is at this place, in points. The background layer counts only while
+    /// the browser is open, since the picture lies over it otherwise.
+    pub fn covers(&self, position: egui::Pos2, browser: bool) -> bool {
+        self.ctx
+            .layer_id_at(position)
+            .is_some_and(|layer| browser || layer.order > Order::Background)
+    }
+
+    /// A click elsewhere or a key means something to egui.
+    pub fn is_active(&self) -> bool {
+        self.ctx.egui_is_using_pointer()
+            || self.ctx.egui_wants_keyboard_input()
+            || self.ctx.any_popup_open()
+    }
+
+    /// Paints the visible layers whose contents have changed. The result has to be submitted before
+    /// the encoder.
+    pub fn paint(
+        &mut self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        compositor: &mut Compositor,
+        size: [u32; 2],
+        canvas: [u8; 3],
+        visible: Visible,
+    ) -> Vec<wgpu::CommandBuffer> {
+        let mut before = Vec::new();
+        for (layer, visible) in [
+            (Layer::Browser, visible.browser),
+            (Layer::Chrome, visible.chrome),
+        ] {
+            let list = match layer {
+                Layer::Browser => &self.browser,
+                Layer::Chrome => &self.chrome,
+            };
+            if visible
+                && list.stale
+                && let Some(target) = compositor.layer(gpu, layer)
+            {
+                before.extend(self.paint_layer(gpu, encoder, layer, &target, size, canvas));
+            }
+        }
+        self.sync_textures(gpu);
+        before
+    }
+
+    /// Paints one layer into `target`.
+    pub fn paint_layer(
+        &mut self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        layer: Layer,
+        target: &wgpu::TextureView,
+        size: [u32; 2],
+        canvas: [u8; 3],
+    ) -> Vec<wgpu::CommandBuffer> {
+        self.sync_textures(gpu);
+        let Some(renderers) = &mut self.renderers else {
+            return Vec::new();
+        };
+        let (list, renderer, clear) = match layer {
+            Layer::Browser => {
+                let [r, g, b] = canvas.map(|value| f64::from(value) / 255.0);
+                // The plates and thumbnails of M2 are drawn first. The pass has to load them then.
+                let clear = wgpu::Color { r, g, b, a: 1.0 };
+                (&mut self.browser, &mut renderers.browser, clear)
+            }
+            Layer::Chrome => (
+                &mut self.chrome,
+                &mut renderers.chrome,
+                wgpu::Color::TRANSPARENT,
+            ),
+        };
+        list.stale = false;
+        list.kept = true;
+        let primitives = self
+            .ctx
+            .tessellate(list.shapes.clone(), self.pixels_per_point);
+        let screen = ScreenDescriptor {
+            size_in_pixels: size,
+            pixels_per_point: self.pixels_per_point,
+        };
+        let before =
+            renderer.update_buffers(&gpu.device, &gpu.queue, encoder, &primitives, &screen);
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("egui"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            })
+            .forget_lifetime();
+        renderer.render(&mut pass, &primitives, &screen);
+        before
+    }
+
+    /// Both renderers get every change, also when only one of them paints.
+    fn sync_textures(&mut self, gpu: &GpuContext) {
+        let mut textures = std::mem::take(&mut self.textures);
+        if let Some(renderers) = &mut self.renderers {
+            for renderer in [&mut renderers.browser, &mut renderers.chrome] {
+                for (id, deltas) in &textures.set {
+                    for delta in deltas {
+                        renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
+                    }
+                }
+                for id in &textures.free {
+                    renderer.free_texture(id);
+                }
+            }
+        }
+        textures.clear();
+    }
+}
+
+impl DrawList {
+    fn replace(&mut self, mut shapes: Vec<ClippedShape>, moved: bool) {
+        shapes.retain(|shape| !matches!(shape.shape, Shape::Noop));
+        if moved || self.shapes != shapes {
+            self.shapes = shapes;
+            self.stale = true;
+        }
+    }
+}
+
+/// Shapes before the marker, and those after it. egui sorts them by the order of their layer.
+fn split(mut shapes: Vec<ClippedShape>) -> (Vec<ClippedShape>, Vec<ClippedShape>) {
+    let marker = |shape: &ClippedShape| match &shape.shape {
+        Shape::Callback(callback) => callback.callback.is::<Marker>(),
+        _ => false,
+    };
+    let Some(at) = shapes.iter().position(marker) else {
+        tracing::error!("the marker between the layers is missing");
+        return (Vec::new(), shapes);
+    };
+    let chrome = shapes.split_off(at + 1);
+    shapes.pop();
+    (shapes, chrome)
+}
+
+#[cfg(test)]
+mod tests;

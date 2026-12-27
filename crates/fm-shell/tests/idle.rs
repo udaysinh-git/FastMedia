@@ -1,74 +1,45 @@
-//! A window whose picture arrives late, from another thread, and then rests.
+//! Real windows: they rest, play, lose their device, and come and go.
 //!
 //! The event loop must run on the main thread, which the test harness does not give, so this file
-//! has its own `main` that speaks the part of the harness protocol nextest needs.
+//! has its own `main` that speaks the part of the harness protocol nextest needs. nextest starts
+//! one process for each test.
 
 use std::path::Path;
 use std::process::{Command, ExitCode, exit};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
-use fm_shell::{Dirty, Frame, Options, PresentError, Presented, Presenter, Shell, Startup};
-use winit::window::Window;
+use fm_shell::{Counters, Options, Shell, Startup, Waker};
 
-const NAME: &str = "no_frames_at_rest";
+/// Longer than the window waits for a picture before it appears without one.
 const PICTURE_AFTER: Duration = Duration::from_millis(400);
-const SETTLE: Duration = Duration::from_secs(2);
+/// Pipelines are built, layers freed and staging buffers dropped in this time.
+const SETTLE: Duration = Duration::from_secs(7);
 const REST: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(60);
+const STEP: Duration = Duration::from_millis(20);
+/// Turns of the loop while it rests. The system sends a window a few messages of its own.
+const TURNS_AT_REST: u64 = 25;
 
-struct Late {
-    inner: Startup,
-    window: Option<Arc<Window>>,
-    ready: Arc<AtomicBool>,
-}
+type Check = fn(&Waker, &Counters) -> Result<(), String>;
 
-impl Presenter for Late {
-    fn attach(&mut self, window: Arc<Window>) -> Result<(), PresentError> {
-        assert_ne!(
-            window.is_visible(),
-            Some(true),
-            "the window must start hidden"
-        );
-        self.window = Some(window.clone());
-        self.inner.attach(window)
-    }
-
-    fn poll(&mut self) -> Result<Dirty, PresentError> {
-        if self.ready.load(Ordering::Acquire) {
-            self.inner.poll()
-        } else {
-            Ok(Dirty::empty())
-        }
-    }
-
-    fn present(&mut self, frame: &Frame) -> Result<Presented, PresentError> {
-        if !self.ready.load(Ordering::Acquire) {
-            return Ok(Presented::NotReady);
-        }
-        // X11 reports visibility only after the server has answered.
-        if cfg!(any(windows, target_os = "macos")) {
-            let visible = self.window.as_ref().and_then(|window| window.is_visible());
-            assert_eq!(
-                visible,
-                Some(true),
-                "the window must not wait for the picture"
-            );
-        }
-        self.inner.present(frame)
-    }
-}
+const TESTS: [(&str, Check); 4] = [
+    ("no_frames_at_rest", rest),
+    ("a_film_redraws_without_a_pass_of_egui", film),
+    ("the_picture_comes_back_after_a_lost_device", lost),
+    ("a_second_window_opens_and_closes", second),
+];
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
     if has("--list") {
         if !has("--ignored") {
-            #[expect(clippy::print_stdout)]
-            {
-                println!("{NAME}: test");
+            for (name, _) in TESTS {
+                #[expect(clippy::print_stdout)]
+                {
+                    println!("{name}: test");
+                }
             }
         }
         return ExitCode::SUCCESS;
@@ -76,55 +47,109 @@ fn main() -> ExitCode {
     let no_display = ["DISPLAY", "WAYLAND_DISPLAY"]
         .iter()
         .all(|v| env::var_os(v).is_none());
-    if cfg!(target_os = "linux") && no_display {
-        let program = env::current_exe().expect("path of the test");
-        let status = Command::new("xvfb-run")
-            .arg("-a")
-            .arg(program)
-            .args(&args)
-            .status();
-        let passed = status.expect("xvfb-run").success();
-        return if passed {
+    let program = env::current_exe().expect("path of the test");
+    let passed = |mut command: Command| command.status().expect("start of the test").success();
+    let code = |passed| {
+        if passed {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
-        };
+        }
+    };
+    if cfg!(target_os = "linux") && no_display {
+        let mut command = Command::new("xvfb-run");
+        command.arg("-a").arg(program).args(&args);
+        return code(passed(command));
     }
-    run();
+    let Some((_, check)) = TESTS.into_iter().find(|(name, _)| has(name)) else {
+        // `cargo test` names no test. A process can have one event loop only.
+        return code(TESTS.iter().all(|(name, _)| {
+            let mut command = Command::new(&program);
+            command.args(["--exact", name]);
+            passed(command)
+        }));
+    };
+    run(check);
     ExitCode::FAILURE
 }
 
-fn run() {
+fn run(check: Check) {
     let picture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/a.jpg");
-    let mut startup = Startup::new(Some(picture), true).expect("decoder");
+    let startup = Startup::delayed(vec![picture], true, PICTURE_AFTER).expect("threads");
     let shell = Shell::new().expect("event loop");
-    startup.open_gpu(&shell).expect("GPU thread");
-    let ready = Arc::new(AtomicBool::new(false));
-    let presenter = Late {
-        inner: startup,
-        window: None,
-        ready: ready.clone(),
-    };
-    let (waker, frames) = (shell.waker(), shell.frames());
+    let (waker, counters) = (shell.waker(), shell.counters());
     thread::spawn(move || {
-        thread::sleep(PICTURE_AFTER);
-        ready.store(true, Ordering::Release);
-        waker.wake();
-        let start = Instant::now();
-        while frames.get() == 0 {
-            if start.elapsed() > TIMEOUT {
-                eprintln!("the wake led to no frame");
-                exit(1);
-            }
-            thread::sleep(Duration::from_millis(20));
+        let result = until("the first pass", || counters.passes() > 0)
+            .and_then(|()| check(&waker, &counters));
+        if let Err(error) = &result {
+            eprintln!("{error}");
         }
-        thread::sleep(SETTLE);
-        let before = frames.get();
-        thread::sleep(REST);
-        let after = frames.get();
-        eprintln!("{before} frames before the rest, {after} after it");
-        exit(i32::from(before != after));
+        exit(i32::from(result.is_err()));
     });
-    let result = shell.run(Options::default(), presenter);
+    let result = shell.run(Options::default(), startup);
     eprintln!("the loop ended early: {result:?}");
+}
+
+fn until(what: &str, done: impl Fn() -> bool) -> Result<(), String> {
+    let start = Instant::now();
+    while !done() {
+        if start.elapsed() > TIMEOUT {
+            return Err(format!("waited too long for {what}"));
+        }
+        thread::sleep(STEP);
+    }
+    Ok(())
+}
+
+fn rest(_: &Waker, counters: &Counters) -> Result<(), String> {
+    thread::sleep(SETTLE);
+    let now = || (counters.frames(), counters.passes(), counters.turns());
+    let before = now();
+    thread::sleep(REST);
+    let after = now();
+    eprintln!("frames, passes and turns: {before:?} before the rest, {after:?} after it");
+    if (before.0, before.1) != (after.0, after.1) {
+        return Err("a window at rest was drawn".into());
+    }
+    if after.2 - before.2 > TURNS_AT_REST {
+        return Err("the loop does not sleep".into());
+    }
+    Ok(())
+}
+
+fn film(waker: &Waker, counters: &Counters) -> Result<(), String> {
+    thread::sleep(SETTLE);
+    let passes = counters.passes();
+    for _ in 0..30 {
+        let frames = counters.frames();
+        waker.media();
+        until("the next frame of the film", || counters.frames() > frames)?;
+    }
+    match counters.passes() - passes {
+        0 => Ok(()),
+        more => Err(format!("{more} passes of egui during the film")),
+    }
+}
+
+fn lost(waker: &Waker, counters: &Counters) -> Result<(), String> {
+    for devices in 2..4 {
+        let passes = counters.passes();
+        waker.lose_device();
+        until("another device", || counters.devices() == devices)?;
+        // The layers come only after the picture, so a pass proves that both are back.
+        until("the interface", || counters.passes() > passes)?;
+    }
+    rest(waker, counters)
+}
+
+fn second(waker: &Waker, counters: &Counters) -> Result<(), String> {
+    let passes = counters.passes();
+    waker.open_window();
+    until("the second window", || counters.windows() == 2)?;
+    until("its interface", || counters.passes() > passes)?;
+    waker.close_window();
+    until("the end of the second window", || counters.windows() == 1)?;
+    let frames = counters.frames();
+    waker.media();
+    until("a frame of the first window", || counters.frames() > frames)
 }

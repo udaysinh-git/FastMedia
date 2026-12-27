@@ -1,28 +1,46 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
-use fm_core::{Mark, Timeline};
+use fm_core::{Location, Mark, PlaceId, Timeline, VPath, ViewId};
+use fm_engine::{Command as EngineCommand, Engine, Event, FolderView};
+use fm_gpu::{Software, SurfaceError};
+use fm_platform::{EventSink, PlatformEvent};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{
     ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle,
 };
-use winit::window::{Theme, Window, WindowId};
+use winit::window::WindowId;
 
-use crate::present::{Frame, PresentError, Presented, Presenter};
-use crate::redraw::{Dirty, Timer, Timers};
+use crate::commands::{self, Request};
+use crate::open::{OpenRequest, Placement, WindowSummary, place_open};
+use crate::present::{Presented, Screen};
+use crate::redraw::{Dirty, Timer};
+#[cfg(feature = "automation")]
+use crate::script::{Script, ScriptStep};
+use crate::startup::{FatalError, Gpu, Message, Startup, build_layers, leave, spawn};
+use crate::state::{Mode, Origin};
+use crate::viewer;
+use crate::window::AppWindow;
 
 /// The window appears after this time even if no picture is ready.
 const SHOW_AFTER: Duration = Duration::from_millis(100);
+/// A busy swapchain is asked again after this time, then after twice as long each time.
 const RETRY_AFTER: Duration = Duration::from_millis(100);
 const RETRY_OCCLUDED_AFTER: Duration = Duration::from_secs(1);
+const RETRY_AT_MOST: Duration = Duration::from_secs(5);
+/// For the threads of the engine at the end.
+const SHUTDOWN: Duration = Duration::from_secs(1);
 
-pub(crate) const SIZE: LogicalSize<f64> = LogicalSize::new(1200.0, 800.0);
-const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(480.0, 320.0);
+const WAKE: u32 = 1;
+const WAKE_MEDIA: u32 = 2;
+const WAKE_LOST: u32 = 4;
+const WAKE_OPEN: u32 = 8;
+const WAKE_CLOSE: u32 = 16;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ShellError {
@@ -35,12 +53,14 @@ pub enum ShellError {
     #[error("cannot start a thread: {0}")]
     Thread(io::Error),
     #[error("{0}")]
-    Present(PresentError),
+    Fatal(FatalError),
     #[error("cannot write the timing file: {0}")]
     Timing(io::Error),
+    #[error("the script failed: {0}")]
+    Script(String),
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Options {
     /// A preview does not count.
     pub exit_after_first_frame: bool,
@@ -48,45 +68,118 @@ pub struct Options {
     pub timing_json: Option<PathBuf>,
     /// Commands to replay, see `script`. Does nothing without the `automation` feature.
     pub script: Option<PathBuf>,
+    /// Prints the times of the last frames of each window when it closes.
+    pub frame_log: bool,
 }
 
 #[derive(Debug)]
-enum UserEvent {
-    Wake,
-}
+struct Wake;
 
 /// Wakes the event loop from any thread. Never blocks. Calls before the loop runs are kept, and
 /// several calls between two turns of the loop count as one.
 #[derive(Clone)]
 pub struct Waker {
-    proxy: EventLoopProxy<UserEvent>,
-    pending: Arc<AtomicBool>,
+    proxy: EventLoopProxy<Wake>,
+    pending: Arc<AtomicU32>,
 }
 
 impl Waker {
-    pub fn wake(&self) {
-        if !self.pending.swap(true, Ordering::AcqRel) {
+    /// Something waits in the mailbox.
+    pub(crate) fn wake(&self) {
+        self.send(WAKE);
+    }
+
+    /// The media of the windows has changed, for example by a new video frame. The next frame draws
+    /// it between the layers as they are, without a pass of egui.
+    pub fn media(&self) {
+        self.send(WAKE_MEDIA);
+    }
+
+    /// For tests: behaves as if the driver had been reset.
+    #[doc(hidden)]
+    pub fn lose_device(&self) {
+        self.send(WAKE_LOST);
+    }
+
+    /// For tests: opens an empty window.
+    #[doc(hidden)]
+    pub fn open_window(&self) {
+        self.send(WAKE_OPEN);
+    }
+
+    /// For tests: closes the newest window.
+    #[doc(hidden)]
+    pub fn close_window(&self) {
+        self.send(WAKE_CLOSE);
+    }
+
+    fn send(&self, what: u32) {
+        if self.pending.fetch_or(what, Ordering::AcqRel) == 0 {
             // The loop has ended if this fails, and then nobody is left to wake.
-            let _ = self.proxy.send_event(UserEvent::Wake);
+            let _ = self.proxy.send_event(Wake);
         }
     }
 }
 
-/// Counts presented frames. At rest the number stays the same.
+/// What the loop has done so far, over all windows. At rest the numbers stay the same.
 #[derive(Clone, Default)]
-pub struct FrameCounter(Arc<AtomicU64>);
+pub struct Counters(Arc<Counts>);
 
-impl FrameCounter {
-    pub fn get(&self) -> u64 {
-        self.0.load(Ordering::Relaxed)
+#[derive(Default)]
+struct Counts {
+    frames: AtomicU64,
+    passes: AtomicU64,
+    turns: AtomicU64,
+    windows: AtomicU32,
+    devices: AtomicU32,
+}
+
+impl Counters {
+    /// Presented frames.
+    pub fn frames(&self) -> u64 {
+        self.0.frames.load(Ordering::Relaxed)
+    }
+
+    /// Passes of egui.
+    pub fn passes(&self) -> u64 {
+        self.0.passes.load(Ordering::Relaxed)
+    }
+
+    /// How often the loop was about to sleep.
+    pub fn turns(&self) -> u64 {
+        self.0.turns.load(Ordering::Relaxed)
+    }
+
+    /// Open windows.
+    pub fn windows(&self) -> u32 {
+        self.0.windows.load(Ordering::Relaxed)
+    }
+
+    /// GPU devices that were opened, the first one included.
+    pub fn devices(&self) -> u32 {
+        self.0.devices.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn passed(&self) {
+        self.0.passes.fetch_add(1, Ordering::Relaxed);
     }
 }
 
 /// The event loop before it runs. Create it on the main thread, once per process.
 pub struct Shell {
-    event_loop: EventLoop<UserEvent>,
+    event_loop: EventLoop<Wake>,
     waker: Waker,
-    frames: FrameCounter,
+    counters: Counters,
+}
+
+/// What all windows use.
+pub(crate) struct Shared {
+    pub engine: Engine,
+    pub gpu: Option<Box<Gpu>>,
+    /// The texture pool has copies that no encoder has recorded.
+    pub uploads: bool,
+    pub sink: EventSink,
+    pub counters: Counters,
 }
 
 impl Shell {
@@ -102,7 +195,7 @@ impl Shell {
         Ok(Self {
             event_loop,
             waker,
-            frames: FrameCounter::default(),
+            counters: Counters::default(),
         })
     }
 
@@ -110,8 +203,8 @@ impl Shell {
         self.waker.clone()
     }
 
-    pub fn frames(&self) -> FrameCounter {
-        self.frames.clone()
+    pub fn counters(&self) -> Counters {
+        self.counters.clone()
     }
 
     /// OpenGL on Wayland needs it to make a surface.
@@ -119,171 +212,676 @@ impl Shell {
         self.event_loop.owned_display_handle()
     }
 
-    /// Returns when the window is closed, or after the first frame if the options say so.
-    pub fn run(self, options: Options, presenter: impl Presenter) -> Result<(), ShellError> {
+    /// Returns when the last window is closed, or after the first frame if the options say so.
+    pub fn run(self, options: Options, mut startup: Startup) -> Result<(), ShellError> {
+        #[cfg(feature = "automation")]
+        let script = options.script.clone().map(Script::load).transpose();
+        #[cfg(feature = "automation")]
+        let script = script.map_err(ShellError::Script)?;
+        startup.connect(&self)?;
+        let mailbox = startup.mailbox.clone();
+        let sink: EventSink = Arc::new(move |event| mailbox.send(Message::Platform(event)));
+        if let Err(error) = fm_platform::install(&sink) {
+            tracing::warn!(%error, "files opened by the system do not arrive");
+        }
         let mut app = App {
             options,
-            presenter,
-            wake_pending: self.waker.pending,
-            frames: self.frames,
-            window: None,
-            shown: false,
-            occluded: false,
+            shared: Shared {
+                engine: startup.engine.clone(),
+                gpu: None,
+                uploads: false,
+                sink,
+                counters: self.counters,
+            },
+            startup,
+            windows: Vec::new(),
+            views: 0,
+            uses: 0,
+            pending: self.waker.pending,
+            fonts: None,
+            losses: Losses::default(),
             pictured: false,
             finished: false,
-            dirty: Dirty::empty(),
-            timers: Timers::default(),
+            threads: Vec::new(),
+            #[cfg(feature = "automation")]
+            script,
             result: Ok(()),
         };
-        self.event_loop.run_app(&mut app)?;
+        let ran = self.event_loop.run_app(&mut app);
+        app.windows.clear();
+        app.shared.gpu = None;
+        app.threads.drain(..).for_each(leave);
+        app.shared.engine.shutdown(SHUTDOWN);
+        ran?;
         app.result
     }
 }
 
-struct App<P> {
+struct App {
     options: Options,
-    presenter: P,
-    wake_pending: Arc<AtomicBool>,
-    frames: FrameCounter,
-    window: Option<Arc<Window>>,
-    shown: bool,
-    occluded: bool,
+    shared: Shared,
+    startup: Startup,
+    windows: Vec<AppWindow>,
+    /// Views given out so far.
+    views: u32,
+    /// Counts how often a window got the focus.
+    uses: u64,
+    pending: Arc<AtomicU32>,
+    /// A context with fonts that no window has taken yet.
+    fonts: Option<egui::Context>,
+    losses: Losses,
     /// A frame with a picture or its preview has been presented.
     pictured: bool,
-    /// The final frame has been presented.
+    /// The final frame of the start has been presented.
     finished: bool,
-    dirty: Dirty,
-    timers: Timers,
+    /// They use the driver, so the program waits for them.
+    threads: Vec<JoinHandle<()>>,
+    #[cfg(feature = "automation")]
+    script: Option<Script>,
     result: Result<(), ShellError>,
 }
 
-impl<P: Presenter> App<P> {
-    fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ShellError> {
-        let attributes = Window::default_attributes()
-            .with_title("FastMedia")
-            .with_inner_size(SIZE)
-            .with_min_inner_size(MIN_SIZE)
-            .with_visible(false);
-        // The desktop finds the icon by the name of the desktop file.
-        #[cfg(target_os = "linux")]
-        let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
-            attributes,
-            "io.github.udaysinh_git.FastMedia",
-            "fastmedia",
-        );
-        self.timers.set(Timer::Show, Instant::now() + SHOW_AFTER);
-        let window = Arc::new(event_loop.create_window(attributes)?);
-        self.presenter
-            .attach(window.clone())
-            .map_err(ShellError::Present)?;
-        self.window = Some(window);
-        self.poll()
+impl App {
+    fn open_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        mode: Mode,
+        activation: Option<String>,
+    ) -> Result<usize, ShellError> {
+        let first = self.views == 0;
+        let title = if first { &self.startup.title } else { "" };
+        let view = ViewId(self.views);
+        let mut window = AppWindow::open(event_loop, &self.shared, view, mode, title, activation)?;
+        self.views += 1;
+        window.first = first;
+        window.timers.set(Timer::Show, Instant::now() + SHOW_AFTER);
+        self.windows.push(window);
+        let count = &self.shared.counters.0.windows;
+        count.fetch_add(1, Ordering::Relaxed);
+        let index = self.windows.len() - 1;
+        self.attach_screen(index)?;
+        Ok(index)
     }
 
-    fn poll(&mut self) -> Result<(), ShellError> {
-        self.dirty |= self.presenter.poll().map_err(ShellError::Present)?;
+    fn close_window(&mut self, event_loop: &ActiveEventLoop, index: usize) {
+        let window = self.windows.remove(index);
+        // The rest can take a while.
+        window.window.set_visible(false);
+        if self.options.frame_log {
+            eprint!("{}", window.log);
+        }
+        let engine = &self.shared.engine;
+        engine.close_view(window.state.view);
+        if let Some(set) = window.state.set
+            && self.windows.iter().all(|w| w.state.set != Some(set))
+        {
+            engine.send(EngineCommand::CloseSet(set));
+        }
+        let count = &self.shared.counters.0.windows;
+        count.fetch_sub(1, Ordering::Relaxed);
+        if self.windows.is_empty() {
+            event_loop.exit();
+        }
+    }
+
+    /// Makes the swapchain of a window once there is a device.
+    fn attach_screen(&mut self, index: usize) -> Result<(), ShellError> {
+        let Some(gpu) = &self.shared.gpu else {
+            return Ok(());
+        };
+        let window = &mut self.windows[index];
+        match Screen::new(&gpu.context, window.window.clone()) {
+            Ok(screen) => {
+                window.screen = Some(screen);
+                window.slow_queue = false;
+                window.state.dirty |= Dirty::DISPLAY;
+                Ok(())
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the device does not suit the window");
+                let Some(gpu) = self.drop_device() else {
+                    return Ok(());
+                };
+                // The adapter was chosen before the window existed.
+                let window = self.windows[index].window.clone();
+                match error {
+                    SurfaceError::Unsupported(_) if self.losses.is_first_misfit() => self
+                        .startup
+                        .adopt(&gpu.context, window)
+                        .map_err(ShellError::Fatal),
+                    // A device that was lost a moment ago refuses new surfaces too.
+                    _ if gpu.context.is_lost() => self.reopen(),
+                    error => Err(ShellError::Fatal(error.into())),
+                }
+            }
+        }
+    }
+
+    /// Drops every object of the device and returns the device itself.
+    fn drop_device(&mut self) -> Option<Box<Gpu>> {
+        for window in &mut self.windows {
+            window.device_lost();
+        }
+        self.shared.uploads = false;
+        let gpu = self.shared.gpu.take()?;
+        self.shared.engine.gpu_lost();
+        Some(gpu)
+    }
+
+    fn reopen(&mut self) -> Result<(), ShellError> {
+        let software = match self.losses.next(Instant::now()) {
+            Recovery::Reopen => Software::LastResort,
+            Recovery::Software => {
+                tracing::warn!("the GPU fails again and again, drawing without it");
+                Software::Only
+            }
+            Recovery::GiveUp => {
+                let error = "the GPU device was lost too often";
+                return Err(ShellError::Fatal(error.into()));
+            }
+        };
+        self.startup.device_lost(software);
         Ok(())
     }
 
-    /// Shows the window and decides whether the next frame is due and how long to sleep.
-    fn turn(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ShellError> {
-        let now = Instant::now();
-        let Some(window) = self.window.clone() else {
-            return Ok(());
-        };
-        if self.timers.take_due(Timer::Retry, now) {
-            self.dirty |= Dirty::GEOMETRY;
+    fn device_lost(&mut self) -> Result<(), ShellError> {
+        match self.drop_device() {
+            Some(_) => self.reopen(),
+            // Another report of the same loss.
+            None => Ok(()),
         }
-        if !self.shown
-            && (self.timers.take_due(Timer::Show, now) || self.dirty.contains(Dirty::MEDIA))
-        {
-            // Hidden windows get no `RedrawRequested` on Windows, so the first frame is drawn here.
-            let drawn = self.draw(&window)?;
-            if !drawn {
-                // Enough on macOS. Windows keeps nothing that is painted while hidden.
-                fm_platform::paint_canvas(&window, canvas(&window));
-            }
-            window.set_visible(true);
-            self.shown = true;
-            self.timers.clear(Timer::Show);
-            if !drawn {
-                // Some systems have no swapchain image for a hidden window. Now they have.
-                if self.timers.is_set(Timer::Retry) {
-                    self.timers.clear(Timer::Retry);
-                    self.dirty |= Dirty::GEOMETRY;
+    }
+
+    /// Takes in what other threads have finished.
+    fn receive(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ShellError> {
+        for message in self.startup.mailbox.take() {
+            match message {
+                Message::Picture(picture) => {
+                    // One of the last device can still be on its way after a loss.
+                    if self.is_current(picture.generation) {
+                        self.startup.picture(*picture);
+                        self.dirty_first(Dirty::MEDIA);
+                    }
                 }
-                fm_platform::paint_canvas(&window, canvas(&window));
+                Message::Damaged => {
+                    self.startup.damaged();
+                    self.show_notice();
+                }
+                Message::Failed(error) => {
+                    self.startup.failed(error).map_err(ShellError::Fatal)?;
+                    self.show_notice();
+                }
+                Message::Gpu(opened) => {
+                    self.shared.gpu = Some(opened.map_err(ShellError::Fatal)?);
+                    let devices = &self.shared.counters.0.devices;
+                    devices.fetch_add(1, Ordering::Relaxed);
+                    for index in 0..self.windows.len() {
+                        self.attach_screen(index)?;
+                    }
+                }
+                Message::Pool(pool, generation) => {
+                    if self.is_current(generation)
+                        && let Some(gpu) = &mut self.shared.gpu
+                    {
+                        self.shared.engine.gpu_ready(pool.clone());
+                        gpu.pool = Some(pool);
+                    }
+                }
+                Message::Lost(lost) => {
+                    if self.is_current(lost.generation) {
+                        tracing::warn!(lost.message, "the GPU device was lost");
+                        self.device_lost()?;
+                    }
+                }
+                Message::Fonts(ctx) => self.fonts = Some(ctx),
+                Message::Layers(id, layers) => {
+                    if let Some(window) = self.windows.iter_mut().find(|w| w.window.id() == id) {
+                        window.attach_layers(&self.shared, *layers);
+                    }
+                }
+                Message::LayersFailed(error) => {
+                    let lost = self.shared.gpu.as_ref();
+                    // Then the next device builds them again.
+                    if !lost.is_none_or(|gpu| gpu.context.is_lost()) {
+                        return Err(ShellError::Fatal(error));
+                    }
+                }
+                Message::Engine => self.engine_events(),
+                Message::Upload => {
+                    self.shared.uploads = true;
+                    self.dirty_all(Dirty::MEDIA);
+                }
+                Message::Platform(event) => self.platform_event(event),
+                Message::Open(request, is_folder) => {
+                    self.open(event_loop, &request, is_folder)?;
+                }
             }
-            self.after_picture(event_loop)?;
         }
-        if self.wants_frame(&window) {
-            window.request_redraw();
+        Ok(())
+    }
+
+    fn is_current(&self, generation: u64) -> bool {
+        let gpu = self.shared.gpu.as_ref();
+        gpu.is_some_and(|gpu| gpu.context.generation == generation)
+    }
+
+    fn dirty_all(&mut self, dirty: Dirty) {
+        for window in &mut self.windows {
+            window.state.dirty |= dirty;
         }
-        event_loop.set_control_flow(match self.timers.next() {
+    }
+
+    fn dirty_first(&mut self, dirty: Dirty) {
+        for window in self.windows.iter_mut().filter(|window| window.first) {
+            window.state.dirty |= dirty;
+        }
+    }
+
+    fn show_notice(&mut self) {
+        for window in self.windows.iter_mut().filter(|window| window.first) {
+            window.notice.clone_from(&self.startup.notice);
+            window.window.set_title(&self.startup.title);
+            window.state.dirty |= Dirty::CHROME | Dirty::MEDIA;
+        }
+    }
+
+    fn engine_events(&mut self) {
+        let mut events = Vec::new();
+        self.shared.engine.drain(&mut events);
+        for event in &events {
+            match event {
+                Event::SetOpened { op, set, focus } => {
+                    let window = self.windows.iter_mut().find(|w| w.opening == Some(*op));
+                    if let Some(old) = window.and_then(|window| window.set_opened(*set, *focus))
+                        && self.windows.iter().all(|w| w.state.set != Some(old))
+                    {
+                        self.shared.engine.send(EngineCommand::CloseSet(old));
+                    }
+                }
+                Event::OpenFailed { op, error } => {
+                    for window in &mut self.windows {
+                        if window.opening == Some(*op) {
+                            window.opening = None;
+                            // The first picture has its own message.
+                            window.notice.get_or_insert_with(|| error.to_string());
+                            window.state.dirty |= Dirty::CHROME;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            for window in &mut self.windows {
+                viewer::event(&mut window.state, event, &self.shared.engine);
+            }
+        }
+    }
+
+    fn platform_event(&mut self, event: PlatformEvent) {
+        match event {
+            PlatformEvent::OpenFiles(paths) => self.ask_to_open(OpenRequest {
+                paths,
+                ..OpenRequest::default()
+            }),
+            PlatformEvent::Menu(command) => {
+                let window = self
+                    .windows
+                    .iter_mut()
+                    .max_by_key(|window| window.last_used);
+                if let (Some(window), Some(command)) = (window, commands::parse(&command)) {
+                    window.run(&self.shared.engine, vec![command], Instant::now());
+                }
+            }
+            PlatformEvent::StripClick(id, button) => {
+                if let Some(window) = self.windows.iter_mut().find(|w| w.window.id() == id) {
+                    window.click_strip(button);
+                }
+            }
+            PlatformEvent::StripHover(id, _) => {
+                if let Some(window) = self.windows.iter_mut().find(|w| w.window.id() == id) {
+                    window.state.dirty |= Dirty::CHROME;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Looks at the paths on another thread, since a network folder can take seconds to answer.
+    fn ask_to_open(&mut self, request: OpenRequest) {
+        let mailbox = self.startup.mailbox.clone();
+        let asked = spawn("open", move || {
+            let is_folder = matches!(&request.paths[..], [path] if path.is_dir());
+            mailbox.send(Message::Open(request, is_folder));
+        });
+        if let Err(error) = asked {
+            tracing::error!(%error, "cannot open the files");
+        }
+    }
+
+    fn open(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        request: &OpenRequest,
+        is_folder: bool,
+    ) -> Result<(), ShellError> {
+        let windows: Vec<_> = self
+            .windows
+            .iter()
+            .map(|window| WindowSummary {
+                view: window.state.view,
+                mode: window.state.mode,
+                busy: false,
+                last_used: window.last_used,
+            })
+            .collect();
+        let placement = place_open(request, is_folder, &windows, Default::default());
+        let index = match placement {
+            Placement::New { mode } => {
+                self.open_window(event_loop, mode, request.activation.clone())?
+            }
+            Placement::Reuse(view) => {
+                let index = self.windows.iter().position(|w| w.state.view == view);
+                let Some(index) = index else { return Ok(()) };
+                self.windows[index].window.focus_window();
+                index
+            }
+        };
+        self.send_open(index, &request.paths, is_folder);
+        Ok(())
+    }
+
+    /// Asks the engine for the set. The answer comes as an event.
+    fn send_open(&mut self, index: usize, paths: &[PathBuf], is_folder: bool) {
+        // Only the working folder is needed for this, not the disk.
+        let paths = paths
+            .iter()
+            .map(|path| std::path::absolute(path).unwrap_or_else(|_| path.clone()));
+        let mut files: Vec<_> = paths.collect();
+        if files.is_empty() {
+            return;
+        }
+        let command = if is_folder {
+            EngineCommand::OpenFolder {
+                at: Location {
+                    place: PlaceId::LOCAL,
+                    path: VPath::local(files.swap_remove(0)),
+                    member: None,
+                },
+                view: FolderView::default(),
+            }
+        } else {
+            EngineCommand::OpenFiles { files, focus: 0 }
+        };
+        self.windows[index].opening = Some(self.shared.engine.send(command));
+    }
+
+    /// Carries out what the commands of a window have asked for.
+    fn serve_requests(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ShellError> {
+        let mut index = 0;
+        while index < self.windows.len() {
+            let requests = std::mem::take(&mut self.windows[index].requests);
+            let view = self.windows[index].state.view;
+            for request in requests {
+                match request {
+                    Request::Quit => event_loop.exit(),
+                    Request::CloseWindow => {
+                        self.close_window(event_loop, index);
+                        break;
+                    }
+                    Request::NewWindow => {
+                        self.open_window(event_loop, Mode::Browser, None)?;
+                    }
+                    Request::SetFullScreen(on) => self.windows[index].set_full_screen(on),
+                    Request::SetOnTop(on) => self.windows[index].set_on_top(on),
+                    Request::Open(request) => self.ask_to_open(request),
+                }
+            }
+            // A closed window leaves its place to the next one.
+            let still_there = self
+                .windows
+                .get(index)
+                .is_some_and(|window| window.state.view == view);
+            index += usize::from(still_there);
+        }
+        Ok(())
+    }
+
+    /// Shows windows, serves timers, asks for frames and returns when to wake up again.
+    fn turn(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ShellError> {
+        self.shared.counters.0.turns.fetch_add(1, Ordering::Relaxed);
+        self.serve_requests(event_loop)?;
+        for index in 0..self.windows.len() {
+            self.turn_window(event_loop, index)?;
+            if event_loop.exiting() {
+                return Ok(());
+            }
+        }
+        let now = Instant::now();
+        let drawing = self.windows.iter().any(AppWindow::wants_frame);
+        let mut next = self.windows.iter().filter_map(|w| w.timers.next()).min();
+        if let Some(gpu) = &self.shared.gpu
+            && let Some(pool) = &gpu.pool
+        {
+            // Decoders wait for staging memory even when no window can be drawn.
+            if self.shared.uploads && !drawing {
+                let mut encoder = gpu
+                    .context
+                    .device
+                    .create_command_encoder(&fm_gpu::wgpu::CommandEncoderDescriptor::default());
+                self.shared.uploads = pool.record(&gpu.context, &mut encoder, u64::MAX);
+                gpu.context.queue.submit([encoder.finish()]);
+                pool.submitted(&gpu.context);
+            }
+            next = next.into_iter().chain(pool.idle(now)).min();
+        }
+        event_loop.set_control_flow(match next {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         });
         Ok(())
     }
 
-    fn wants_frame(&self, window: &Window) -> bool {
-        let size = window.inner_size();
-        self.shown
-            && !self.dirty.is_empty()
-            && !self.timers.is_set(Timer::Retry)
-            && (!self.occluded || !self.finished)
-            && size.width > 0
-            && size.height > 0
+    fn turn_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        index: usize,
+    ) -> Result<(), ShellError> {
+        let now = Instant::now();
+        let window = &mut self.windows[index];
+        window.timers.take_due(Timer::Retry, now);
+        window.timers.take_due(Timer::Linger, now);
+        if window.timers.take_due(Timer::Ui, now) {
+            window.state.dirty |= Dirty::CHROME;
+        }
+        if window.timers.take_due(Timer::Media, now) {
+            window.state.dirty |= Dirty::MEDIA;
+        }
+        if window.timers.take_due(Timer::Input, now) {
+            window.tick(&self.shared.engine);
+        }
+        if window.timers.take_due(Timer::Release, now) {
+            window.release_layers();
+        }
+        let ready = window.screen.is_some()
+            && (!window.first || self.startup.progress() != Presented::Canvas);
+        if !window.shown && (window.timers.take_due(Timer::Show, now) || ready) {
+            self.show(event_loop, index)?;
+        }
+        self.build_layers(index)?;
+        #[cfg(feature = "automation")]
+        if self.windows[index].timers.take_due(Timer::Script, now) {
+            self.step_script(event_loop);
+        }
+        let window = &self.windows[index];
+        if window.wants_frame() {
+            window.window.request_redraw();
+        }
+        Ok(())
     }
 
-    /// Returns whether a frame was presented.
-    fn draw(&mut self, window: &Window) -> Result<bool, ShellError> {
-        let size = window.inner_size();
-        if size.width == 0 || size.height == 0 {
-            return Ok(false);
+    fn show(&mut self, event_loop: &ActiveEventLoop, index: usize) -> Result<(), ShellError> {
+        // Hidden windows get no `RedrawRequested` on Windows, so the first frame is drawn here.
+        let drawn = self.draw(event_loop, index)?;
+        let window = &mut self.windows[index];
+        let paint = |window: &AppWindow| fm_platform::paint_canvas(&window.window, window.canvas());
+        if !drawn {
+            // Enough on macOS. Windows keeps nothing that is painted while hidden.
+            paint(window);
         }
-        let frame = Frame {
-            size,
-            scale: window.scale_factor(),
-            canvas: canvas(window),
+        window.window.set_visible(true);
+        window.shown = true;
+        window.timers.clear(Timer::Show);
+        if !drawn {
+            // Some systems have no swapchain image for a hidden window. Now they have.
+            window.retry_now();
+            paint(window);
+        }
+        Ok(())
+    }
+
+    /// Starts the later pipelines after the first picture, so that they do not delay it.
+    fn build_layers(&mut self, index: usize) -> Result<(), ShellError> {
+        let window = &mut self.windows[index];
+        let (Some(gpu), Some(screen)) = (&self.shared.gpu, &window.screen) else {
+            return Ok(());
         };
-        let presented = self
-            .presenter
-            .present(&frame)
-            .map_err(ShellError::Present)?;
-        self.dirty = Dirty::empty();
-        match presented {
-            Presented::Busy => self.timers.set(Timer::Retry, Instant::now() + RETRY_AFTER),
-            Presented::Occluded => {
-                self.timers
-                    .set(Timer::Retry, Instant::now() + RETRY_OCCLUDED_AFTER);
-            }
-            Presented::NotReady => {}
-            Presented::Canvas | Presented::Preview | Presented::Picture => {
-                self.frames.0.fetch_add(1, Ordering::Relaxed);
-                self.pictured |= presented != Presented::Canvas;
-                self.finished |= presented == Presented::Picture;
-                return Ok(true);
-            }
+        if !self.finished
+            || self.options.exit_after_first_frame
+            || window.compositor.is_some()
+            || window.layers_asked
+        {
+            return Ok(());
         }
-        Ok(false)
+        // Later windows have no context that is ready.
+        let ctx = if window.ui.is_none() {
+            self.fonts.take()
+        } else {
+            Some(egui::Context::default())
+        };
+        window.layers_asked = true;
+        self.threads.retain(|thread| !thread.is_finished());
+        self.threads.push(build_layers(
+            self.startup.mailbox.clone(),
+            window.window.id(),
+            gpu,
+            screen.surface.format(),
+            ctx,
+            window.theme.clone(),
+        )?);
+        Ok(())
     }
 
-    fn after_picture(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ShellError> {
-        if !self.pictured {
+    /// Draws a frame and decides what follows. Returns whether one was presented.
+    fn draw(&mut self, event_loop: &ActiveEventLoop, index: usize) -> Result<bool, ShellError> {
+        let window = &mut self.windows[index];
+        let presented = window.draw(&mut self.shared, &mut self.startup);
+        match presented {
+            Presented::Busy | Presented::Occluded => {
+                let first = match presented {
+                    Presented::Occluded => RETRY_OCCLUDED_AFTER,
+                    _ => RETRY_AFTER,
+                };
+                let after = first.saturating_mul(1 << window.busy.min(8));
+                window.busy += 1;
+                let at = Instant::now() + after.min(RETRY_AT_MOST);
+                window.timers.set(Timer::Retry, at);
+                Ok(false)
+            }
+            Presented::Held | Presented::NotReady => Ok(false),
+            Presented::Lost => {
+                self.device_lost()?;
+                Ok(false)
+            }
+            Presented::Canvas | Presented::Preview | Presented::Picture => {
+                self.shared
+                    .counters
+                    .0
+                    .frames
+                    .fetch_add(1, Ordering::Relaxed);
+                window.drawn = true;
+                window.finished |= presented == Presented::Picture;
+                if window.first {
+                    self.pictured |= presented != Presented::Canvas;
+                    self.after_picture(event_loop, presented == Presented::Picture)?;
+                }
+                #[cfg(feature = "automation")]
+                if index == 0 && self.finished {
+                    self.step_script(event_loop);
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    fn after_picture(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        is_final: bool,
+    ) -> Result<(), ShellError> {
+        if self.pictured {
+            Timeline::global().mark(Mark::FirstPresent);
+        }
+        if !is_final || self.finished {
             return Ok(());
         }
-        Timeline::global().mark(Mark::FirstPresent);
-        if !self.finished {
-            return Ok(());
-        }
+        self.finished = true;
         if let Some(path) = self.options.timing_json.take() {
             fs::write(path, Timeline::global().to_json()).map_err(ShellError::Timing)?;
         }
         if self.options.exit_after_first_frame {
             event_loop.exit();
+            return Ok(());
         }
+        // The listing of the folder waits until the picture is there.
+        let files = std::mem::take(&mut self.startup.files);
+        self.send_open(0, &files, false);
+        self.startup.files = files;
         Ok(())
+    }
+
+    #[cfg(feature = "automation")]
+    fn step_script(&mut self, event_loop: &ActiveEventLoop) {
+        let (Some(script), Some(window)) = (&mut self.script, self.windows.first_mut()) else {
+            return;
+        };
+        let now = Instant::now();
+        match script.next(&window.state, now) {
+            ScriptStep::Run(command) => {
+                let outcome = window.run(&self.shared.engine, vec![command], now);
+                script.ran(outcome);
+                // The next step comes also when the command changed nothing.
+                window.timers.set(Timer::Script, now);
+            }
+            ScriptStep::Wait(until) => window.timers.put(Timer::Script, until),
+            ScriptStep::End(result) => {
+                self.script = None;
+                if let Err(error) = result {
+                    self.result = Err(ShellError::Script(error));
+                }
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn woken(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ShellError> {
+        // Before the mailbox is read, so that work finished meanwhile wakes the loop again.
+        let what = self.pending.swap(0, Ordering::AcqRel);
+        if self.windows.is_empty() {
+            return Ok(());
+        }
+        if what & WAKE_MEDIA != 0 {
+            self.dirty_all(Dirty::MEDIA);
+        }
+        if what & WAKE_LOST != 0 {
+            self.device_lost()?;
+        }
+        if what & WAKE_OPEN != 0 {
+            let from = Origin::System;
+            self.open_window(event_loop, Mode::Viewer { from }, None)?;
+        }
+        if what & WAKE_CLOSE != 0 {
+            self.close_window(event_loop, self.windows.len() - 1);
+        }
+        self.receive(event_loop)
     }
 
     fn check(&mut self, event_loop: &ActiveEventLoop, result: Result<(), ShellError>) {
@@ -298,54 +896,83 @@ impl<P: Presenter> App<P> {
     }
 }
 
-impl<P: Presenter> ApplicationHandler<UserEvent> for App<P> {
+impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_none() {
-            let result = self.open(event_loop);
-            self.check(event_loop, result);
+        if self.windows.is_empty() && !event_loop.exiting() {
+            let from = Origin::System;
+            let opened = self
+                .open_window(event_loop, Mode::Viewer { from }, None)
+                // Threads may have finished before there was a window.
+                .and_then(|_| self.receive(event_loop));
+            self.check(event_loop, opened);
         }
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
-        match event {
-            UserEvent::Wake => {
-                // Before the poll, so that work finished during it wakes the loop again.
-                self.wake_pending.store(false, Ordering::Release);
-                if self.window.is_some() {
-                    let result = self.poll();
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, _: Wake) {
+        if !event_loop.exiting() {
+            let result = self.woken(event_loop);
+            self.check(event_loop, result);
+            // Windows leaves out `about_to_wait` while the user moves a window.
+            for window in self.windows.iter().filter(|window| window.wants_frame()) {
+                window.window.request_redraw();
+            }
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(index) = self.windows.iter().position(|w| w.window.id() == id) else {
+            return;
+        };
+        if event_loop.exiting() {
+            return;
+        }
+        let window = &mut self.windows[index];
+        match &event {
+            WindowEvent::CloseRequested => {
+                self.close_window(event_loop, index);
+                return;
+            }
+            WindowEvent::RedrawRequested => {
+                if window.shown {
+                    let result = self.draw(event_loop, index).map(|drawn| {
+                        if !drawn
+                            && let Some(window) = self.windows.get(index)
+                            && !window.drawn
+                        {
+                            fm_platform::paint_canvas(&window.window, window.canvas());
+                        }
+                    });
                     self.check(event_loop, result);
                 }
+                return;
             }
-        }
-    }
-
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                self.dirty |= Dirty::GEOMETRY;
-            }
-            WindowEvent::ThemeChanged(_) => self.dirty |= Dirty::DISPLAY,
-            WindowEvent::Occluded(occluded) => {
-                self.occluded = occluded;
-                if !occluded {
-                    self.timers.clear(Timer::Retry);
-                    self.dirty |= Dirty::DISPLAY;
+                if let Some(screen) = &mut window.screen {
+                    screen.release();
+                }
+                window.resized = true;
+                window.retry_now();
+                window.monitor_changed = true;
+                window.state.dirty |= Dirty::GEOMETRY;
+                if window.wants_frame() {
+                    window.window.request_redraw();
                 }
             }
-            WindowEvent::RedrawRequested if self.shown && !event_loop.exiting() => {
-                let Some(window) = self.window.clone() else {
-                    return;
-                };
-                let result = self.draw(&window).and_then(|drawn| {
-                    if !drawn && !self.pictured {
-                        fm_platform::paint_canvas(&window, canvas(&window));
-                    }
-                    self.after_picture(event_loop)
-                });
-                self.check(event_loop, result);
+            WindowEvent::Occluded(occluded) => {
+                window.occluded = *occluded;
+                if !occluded {
+                    window.retry_now();
+                    window.state.dirty |= Dirty::DISPLAY;
+                }
+            }
+            WindowEvent::Focused(true) => {
+                self.uses += 1;
+                window.last_used = self.uses;
             }
             _ => {}
+        }
+        if !matches!(event, WindowEvent::Resized(_)) {
+            window.event(&self.shared.engine, &event);
         }
     }
 
@@ -357,10 +984,53 @@ impl<P: Presenter> ApplicationHandler<UserEvent> for App<P> {
     }
 }
 
-/// The token `canvas` of the UI spec, section 11.
-fn canvas(window: &Window) -> [u8; 3] {
-    match window.theme() {
-        Some(Theme::Light) => [0xE6; 3],
-        _ => [0x18; 3],
+/// Decides what follows the loss of a device: 02 section 2.
+#[derive(Debug, Default)]
+struct Losses {
+    times: Vec<Instant>,
+    misfit: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Recovery {
+    Reopen,
+    Software,
+    GiveUp,
+}
+
+impl Losses {
+    const WINDOW: Duration = Duration::from_secs(60);
+
+    fn next(&mut self, now: Instant) -> Recovery {
+        self.times.retain(|at| now - *at < Self::WINDOW);
+        self.times.push(now);
+        match self.times.len() {
+            0..3 => Recovery::Reopen,
+            3..6 => Recovery::Software,
+            _ => Recovery::GiveUp,
+        }
+    }
+
+    /// Looking for another adapter helps once, or it never does.
+    fn is_first_misfit(&mut self) -> bool {
+        !std::mem::replace(&mut self.misfit, true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn three_losses_in_a_minute_lead_to_software() {
+        let mut losses = Losses::default();
+        let start = Instant::now();
+        let mut at = |seconds| losses.next(start + Duration::from_secs(seconds));
+        assert_eq!(at(0), Recovery::Reopen);
+        assert_eq!(at(10), Recovery::Reopen);
+        assert_eq!(at(65), Recovery::Reopen);
+        assert_eq!(at(66), Recovery::Software);
+        assert_eq!(at(67), Recovery::Software);
+        assert_eq!(at(200), Recovery::Reopen);
     }
 }

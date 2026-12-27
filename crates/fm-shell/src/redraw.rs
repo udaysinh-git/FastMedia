@@ -10,6 +10,11 @@ bitflags::bitflags! {
         const GEOMETRY = 8;
         const FLIGHT = 16;
         const DISPLAY = 32;
+        /// Everything that needs a pass of egui. A video frame or a flight does not.
+        const UI = Self::BROWSER.bits()
+            | Self::CHROME.bits()
+            | Self::GEOMETRY.bits()
+            | Self::DISPLAY.bits();
     }
 }
 
@@ -17,13 +22,25 @@ bitflags::bitflags! {
 pub enum Timer {
     /// The window appears now, with or without a picture.
     Show,
-    /// Ask a busy presenter again.
+    /// Ask a busy swapchain again.
     Retry,
+    /// egui wants a pass, for a tooltip or a caret.
+    Ui,
+    /// The next picture of an animation.
+    Media,
+    /// The input router waits for a hold.
+    Input,
+    /// Free the textures of layers that nobody sees.
+    Release,
+    /// The end of the frames after a flight.
+    Linger,
+    /// The next step of a script.
+    Script,
 }
 
-/// The deadlines the loop sleeps towards, one per kind.
+/// The deadlines a window sleeps towards, one per kind.
 #[derive(Debug, Default)]
-pub struct Timers([Option<Instant>; 2]);
+pub struct Timers([Option<Instant>; Timer::Script as usize + 1]);
 
 impl Timers {
     pub fn set(&mut self, timer: Timer, at: Instant) {
@@ -43,6 +60,10 @@ impl Timers {
         self.0[timer as usize].take_if(|at| *at <= now).is_some()
     }
 
+    pub fn put(&mut self, timer: Timer, at: Option<Instant>) {
+        self.0[timer as usize] = at;
+    }
+
     pub fn next(&self) -> Option<Instant> {
         self.0.iter().flatten().min().copied()
     }
@@ -53,6 +74,12 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn a_video_frame_and_a_flight_need_no_pass_of_egui() {
+        assert!(!(Dirty::MEDIA | Dirty::FLIGHT).intersects(Dirty::UI));
+        assert_eq!(Dirty::MEDIA | Dirty::FLIGHT | Dirty::UI, Dirty::all());
+    }
 
     #[test]
     fn the_nearest_deadline_wins() {

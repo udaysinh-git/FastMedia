@@ -25,14 +25,14 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Args) -> Result<(), ShellError> {
-    // The order matters: the decoder works while the event loop and the GPU start.
-    let mut startup = Startup::new(args.files.into_iter().next(), args.exit_after_first_frame)?;
+    // The order matters: the decoder and the GPU work while the event loop starts.
+    let startup = Startup::new(args.files, args.exit_after_first_frame)?;
     let shell = Shell::new()?;
-    startup.open_gpu(&shell)?;
     let options = Options {
         exit_after_first_frame: args.exit_after_first_frame,
         timing_json: args.timing_json,
         script: args.script,
+        frame_log: std::env::var_os("FASTMEDIA_FRAME_LOG").is_some(),
     };
     shell.run(options, startup)
 }
