@@ -1,5 +1,7 @@
 //! A folder of 100,000 files. The exact times are measured by `fm-bench/benches/listing.rs`.
 
+#![allow(clippy::unwrap_used)] // Clippy allows it only inside functions marked as tests.
+
 use std::fs::File;
 use std::path::Path;
 use std::thread;

@@ -1,5 +1,7 @@
 //! Real files and folders. What only one system has is tested on that system.
 
+#![allow(clippy::unwrap_used)] // Clippy allows it only inside functions marked as tests.
+
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
