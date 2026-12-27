@@ -18,10 +18,20 @@ pub struct ScreenCx<'a> {
     pub theme: &'a Theme,
     /// Physical pixels per point of egui.
     pub scale: f32,
-    /// The system draws the window buttons.
-    pub system_buttons: bool,
+    pub ends: StripEnds,
     /// Time of the frame. Read no other clock.
     pub now: Instant,
+}
+
+/// What stands at the two ends of the title strip.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StripEnds {
+    /// The system draws the window buttons.
+    pub system_buttons: bool,
+    /// Ours stand at the left, close first.
+    pub buttons_on_left: bool,
+    /// Physical pixels at the left and at the right that belong to the system.
+    pub insets: [f32; 2],
 }
 
 /// What a view needs to build its pipelines. There is none before the device exists and between a

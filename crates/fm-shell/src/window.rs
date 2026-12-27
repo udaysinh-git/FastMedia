@@ -3,29 +3,33 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use fm_config::{Motion, ThemeChoice};
 use fm_core::{Demand, ItemId, SetId, ViewId};
 use fm_engine::{Engine, OpId};
 use fm_gpu::Rect;
-use fm_motion::MotionClock;
+use fm_motion::{MotionClock, MotionMode};
 use fm_platform::{StripButton, WindowFrame};
 use fm_scene::Compositor;
 use fm_ui::Theme;
 use fm_ui::theme::ThemeKind;
+use fm_ui::widgets::Notice;
 use winit::dpi::LogicalSize;
-use winit::event::WindowEvent;
+use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
+use winit::keyboard::{Key, NamedKey};
 use winit::window::{Fullscreen, Window, WindowLevel};
 
 use crate::commands::{self, Command, CommandCx, Contexts, Outcome, Request};
 use crate::event_loop::{Shared, ShellError};
 use crate::host::EguiHost;
 use crate::input::{RouteCx, Routed, Router};
-use crate::media::{Handled, ViewCx};
+use crate::media::{Handled, PointerKind, ViewCx};
 use crate::present::{FrameLog, Screen};
 use crate::redraw::{Dirty, Timer, Timers};
-use crate::screen::ScreenOut;
-use crate::startup::Layers;
+use crate::screen::{ScreenOut, StripEnds};
+use crate::startup::{Config, Layers, Mailbox, Message};
 use crate::state::{Mode, WindowState};
+use crate::viewer::{canvas_region, strip_layout};
 
 /// The first window in logical pixels, when the monitor has room for it.
 pub(crate) const SIZE: LogicalSize<f64> = LogicalSize::new(1200.0, 800.0);
@@ -64,13 +68,17 @@ pub(crate) struct AppWindow {
     /// Tries in a row that gave no swapchain image.
     pub busy: u32,
     pub demand: Option<Demand>,
-    /// Text over the canvas.
-    pub notice: Option<String>,
+    /// The wheel has moved on since the last frame. A fast one would jump over pictures.
+    pub wheeled: bool,
     /// The open command whose answer belongs to this window.
     pub opening: Option<OpId>,
     /// Work for the event loop.
     pub requests: Vec<Request>,
     pub theme: Theme,
+    theme_choice: ThemeChoice,
+    /// Points of the interface per logical pixel.
+    ui_scale: f32,
+    title: String,
     /// Rises with every focus, over all windows.
     pub last_used: u64,
     pub shown: bool,
@@ -146,10 +154,13 @@ impl AppWindow {
             slow_queue: false,
             busy: 0,
             demand: None,
-            notice: None,
+            wheeled: false,
             opening: None,
             requests: Vec::new(),
-            theme: theme(&window),
+            theme: theme(&window, ThemeChoice::default()),
+            theme_choice: ThemeChoice::default(),
+            ui_scale: 1.0,
+            title: String::new(),
             last_used: 0,
             shown: false,
             occluded: false,
@@ -158,7 +169,9 @@ impl AppWindow {
             finished: false,
             window,
         };
+        opened.state.viewer.title = title.to_owned();
         opened.set_frame_theme();
+        opened.set_first_strip();
         Ok(opened)
     }
 
@@ -166,14 +179,69 @@ impl AppWindow {
         if self.state.full_screen {
             self.theme.color.canvas_full
         } else {
-            self.theme.color.canvas
+            self.state.viewer.options.canvas.color(&self.theme)
         }
     }
 
-    pub fn system_buttons(&self) -> bool {
-        self.frame
-            .as_ref()
-            .is_none_or(|frame| !frame.draws_buttons())
+    /// Takes over the settings and the keys of the user.
+    pub fn configure(&mut self, config: &Config) {
+        let settings = &config.settings;
+        self.state.viewer.configure(settings);
+        self.router.set_keymap(config.keymap.clone());
+        self.clock.speed = settings.appearance.motion_speed;
+        self.clock.mode = match settings.appearance.motion {
+            Motion::System | Motion::On => MotionMode::On,
+            Motion::Reduced => MotionMode::Reduced,
+            Motion::Off => MotionMode::Off,
+        };
+        self.ui_scale = settings.appearance.ui_scale;
+        if let Some(ui) = &self.ui {
+            ui.host.ctx().set_zoom_factor(self.ui_scale);
+        }
+        self.theme_choice = settings.appearance.theme;
+        self.set_theme();
+        self.state.dirty |= Dirty::all() - Dirty::FLIGHT;
+    }
+
+    fn set_theme(&mut self) {
+        self.theme = theme(&self.window, self.theme_choice);
+        self.set_frame_theme();
+        if let Some(ui) = &self.ui {
+            self.theme.apply(ui.host.ctx());
+        }
+        self.state.dirty |= Dirty::DISPLAY;
+    }
+
+    pub fn strip_ends(&self) -> StripEnds {
+        let Some(frame) = &self.frame else {
+            return StripEnds {
+                system_buttons: true,
+                ..StripEnds::default()
+            };
+        };
+        StripEnds {
+            system_buttons: !frame.draws_buttons(),
+            buttons_on_left: false,
+            insets: frame.insets(),
+        }
+    }
+
+    /// The window can be moved and closed before egui has drawn the strip.
+    pub fn set_first_strip(&mut self) {
+        if self.ui.is_none() {
+            let width = self.window.inner_size().width as f32;
+            self.out.strip = strip_layout(width, self.scale(), self.strip_ends());
+            self.set_strip();
+        }
+    }
+
+    /// Shows the name of the item in the title of the system.
+    pub fn set_title(&mut self) {
+        let title = &self.state.viewer.title;
+        if *title != self.title {
+            self.title.clone_from(title);
+            self.window.set_title(title);
+        }
     }
 
     /// Hands the strip of the last pass to the system, which needs it for its hit test.
@@ -197,12 +265,13 @@ impl AppWindow {
     /// Area of the media in physical pixels.
     pub fn viewport(&self) -> Rect {
         let size = self.window.inner_size();
-        let whole = Rect::new(0.0, 0.0, size.width as f32, size.height as f32);
-        self.out.regions.canvas.unwrap_or(whole)
+        let size = [size.width as f32, size.height as f32];
+        canvas_region(&self.state, size, self.scale())
     }
 
+    /// Physical pixels per point of the interface.
     pub fn scale(&self) -> f32 {
-        self.window.scale_factor() as f32
+        self.window.scale_factor() as f32 * self.ui_scale
     }
 
     fn contexts(&self) -> Contexts {
@@ -211,30 +280,45 @@ impl AppWindow {
             Mode::Viewer { .. } | Mode::Look => Contexts::VIEWER,
         };
         let view = self.state.viewer.view.as_ref();
-        mode | Contexts::EVERYWHERE | view.map_or(Contexts::empty(), |view| view.contexts())
+        // Until the first item is there, the keys behave as they do for a picture.
+        let empty = match self.state.mode {
+            Mode::Browser => Contexts::empty(),
+            Mode::Viewer { .. } | Mode::Look => Contexts::IMAGE,
+        };
+        mode | Contexts::EVERYWHERE | view.map_or(empty, |view| view.contexts())
     }
 
     /// The later pipelines are ready.
-    pub fn attach_layers(&mut self, shared: &Shared, layers: Layers) {
+    pub fn attach_layers(&mut self, shared: &Shared, mailbox: &Arc<Mailbox>, layers: Layers) {
         self.layers_asked = false;
         let Some(gpu) = &shared.gpu else { return };
         // They belong to a device that was lost in the meantime.
         if layers.generation != gpu.context.generation {
             return;
         }
-        let ui = self
-            .ui
-            .get_or_insert_with(|| Interface::new(&self.window, layers.ctx, &self.theme));
+        if self.ui.is_none()
+            && let Some(ctx) = layers.ctx
+        {
+            ctx.set_zoom_factor(self.ui_scale);
+            let ui = Interface::new(&self.window, ctx, &self.theme);
+            let (mailbox, id) = (mailbox.clone(), self.window.id());
+            ui.host
+                .on_repaint(move || mailbox.send(Message::Repaint(id)));
+            self.ui = Some(ui);
+        }
+        let Some(ui) = &mut self.ui else { return };
         ui.input
             .set_max_texture_side(gpu.context.caps.max_texture_2d as usize);
         ui.host.attach(&gpu.context, layers.renderers);
         self.compositor = Some(layers.compositor);
+        self.state.viewer.canvas = Some(layers.canvas);
         self.state.dirty |= Dirty::UI;
     }
 
     /// Drops everything that belongs to the device.
     pub fn device_lost(&mut self) {
         self.state.viewer.view = None;
+        self.state.viewer.canvas = None;
         self.compositor = None;
         self.layers_asked = false;
         self.screen = None;
@@ -248,14 +332,7 @@ impl AppWindow {
     pub fn event(&mut self, engine: &Engine, event: &WindowEvent) {
         let now = Instant::now();
         match event {
-            WindowEvent::ThemeChanged(_) => {
-                self.theme = theme(&self.window);
-                self.set_frame_theme();
-                if let Some(ui) = &self.ui {
-                    self.theme.apply(ui.host.ctx());
-                }
-                self.state.dirty |= Dirty::DISPLAY;
-            }
+            WindowEvent::ThemeChanged(_) => self.set_theme(),
             WindowEvent::Moved(_) => self.monitor_changed = true,
             WindowEvent::Focused(true) => self.monitor_changed = true,
             WindowEvent::KeyboardInput { .. }
@@ -269,7 +346,24 @@ impl AppWindow {
             }
             _ => {}
         }
-        let routed = self.route(now, |router, cx| router.route(event, cx));
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let at = [position.x as f32, position.y as f32];
+                let scale = self.scale();
+                if self.state.viewer.pointer_moved(at, scale, now) {
+                    self.state.dirty |= Dirty::MEDIA;
+                }
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.state.viewer.pointer_left();
+                if !self.state.viewer.options.strip {
+                    self.state.dirty |= Dirty::MEDIA;
+                }
+            }
+            _ => {}
+        }
+        let wants_keys = self.ui.as_ref().is_some_and(|ui| ui.wants(event));
+        let routed = self.route(now, wants_keys, |router, cx| router.route(event, cx));
         // egui needs these for its own records, whoever acts on them.
         let record = matches!(
             event,
@@ -288,19 +382,20 @@ impl AppWindow {
     /// The time the router has asked for has come.
     pub fn tick(&mut self, engine: &Engine) {
         let now = Instant::now();
-        let routed = self.route(now, Router::tick);
+        let routed = self.route(now, false, Router::tick);
         self.serve(engine, routed, now);
     }
 
     fn route(
         &mut self,
         now: Instant,
+        egui_wants_keys: bool,
         ask: impl FnOnce(&mut Router, &RouteCx<'_>) -> Routed,
     ) -> Routed {
         let cx = RouteCx {
             contexts: self.contexts(),
             regions: &self.out.regions,
-            egui_wants_keys: self.ui.as_ref().is_some_and(Interface::wants_keys),
+            egui_wants_keys,
             egui_wants_pointer: self
                 .ui
                 .as_ref()
@@ -314,8 +409,8 @@ impl AppWindow {
     }
 
     fn serve(&mut self, engine: &Engine, routed: Routed, now: Instant) {
-        let mut commands = Vec::new();
         for event in &routed.pointer {
+            let mut commands = Vec::new();
             let (viewport, scale) = (self.viewport(), self.scale());
             let handled = match &mut self.state.viewer.view {
                 Some(view) => view.pointer(
@@ -331,12 +426,27 @@ impl AppWindow {
                 ),
                 None => Handled::No,
             };
-            if handled == Handled::No {
-                commands.extend(self.router.unhandled(event, self.contexts()));
+            let is_wheel = matches!(event.kind, PointerKind::Wheel { .. });
+            let is_waiting = is_wheel && self.wheeled;
+            if handled == Handled::No
+                && let Some(command) = self.router.unhandled(event, self.contexts())
+                && !(is_waiting && moves_on(&command))
+            {
+                // Each notch counts for the zoom.
+                let notches = match event.kind {
+                    PointerKind::Wheel { y, .. } if !moves_on(&command) => y.unsigned_abs(),
+                    _ => 1,
+                };
+                commands.extend(std::iter::repeat_n(command, notches.clamp(1, 8) as usize));
             }
+            let focus = self.state.focus;
+            self.state.viewer.anchor = Some(event.position);
+            self.run(engine, commands, now);
+            self.state.viewer.anchor = None;
+            // The frame that shows the item allows the next one.
+            self.wheeled |= is_wheel && focus != self.state.focus;
         }
-        commands.extend(routed.commands);
-        self.run(engine, commands, now);
+        self.run(engine, routed.commands, now);
     }
 
     /// Runs commands and those that they start. Returns the outcome of the first.
@@ -379,7 +489,8 @@ impl AppWindow {
                 }
             }
             if let Outcome::Refused(reason) = outcome {
-                tracing::info!(?command, ?reason, "refused");
+                self.state.viewer.say(Notice::new(reason.text()));
+                self.state.dirty |= Dirty::CHROME;
             }
             first.get_or_insert(outcome);
         }
@@ -442,6 +553,7 @@ impl AppWindow {
 
     pub fn set_opened(&mut self, set: SetId, focus: Option<ItemId>) -> Option<SetId> {
         self.opening = None;
+        self.state.viewer.opened();
         self.state.focus = focus;
         self.state.dirty = Dirty::all();
         self.state.set.replace(set).filter(|old| *old != set)
@@ -451,6 +563,7 @@ impl AppWindow {
         self.window
             .set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
         self.state.full_screen = on;
+        self.state.viewer.name_shown(Instant::now());
         self.state.dirty |= Dirty::DISPLAY;
     }
 
@@ -506,15 +619,34 @@ impl Interface {
         }
     }
 
-    fn wants_keys(&self) -> bool {
+    /// A text field and a menu take every key. A button that has the focus takes those that press
+    /// it and move on, so the arrows still go to the next picture.
+    fn wants(&self, event: &WindowEvent) -> bool {
+        let WindowEvent::KeyboardInput { event, .. } = event else {
+            return false;
+        };
         let ctx = self.host.ctx();
-        ctx.egui_wants_keyboard_input() || ctx.any_popup_open()
+        if ctx.text_edit_focused() || ctx.any_popup_open() {
+            return true;
+        }
+        let key = [NamedKey::Tab, NamedKey::Enter, NamedKey::Space].map(Key::Named);
+        event.state == ElementState::Pressed
+            && ctx.egui_wants_keyboard_input()
+            && key.contains(&event.logical_key)
     }
 }
 
-fn theme(window: &Window) -> Theme {
-    Theme::new(match window.theme() {
-        Some(winit::window::Theme::Light) => ThemeKind::Light,
+/// Whether the command, or one of those that a key or the wheel may stand for, shows another item.
+fn moves_on(command: &Command) -> bool {
+    let list = command.arg.as_deref().unwrap_or_default();
+    command.id.0.starts_with("nav.") || list.lines().any(|line| line.starts_with("nav."))
+}
+
+fn theme(window: &Window, choice: ThemeChoice) -> Theme {
+    Theme::new(match (choice, window.theme()) {
+        (ThemeChoice::Light, _) | (ThemeChoice::System, Some(winit::window::Theme::Light)) => {
+            ThemeKind::Light
+        }
         _ => ThemeKind::Dark,
     })
 }

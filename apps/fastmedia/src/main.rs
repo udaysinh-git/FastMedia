@@ -45,6 +45,7 @@ fn run(args: Args) -> Result<(), ShellError> {
     }
     // The order matters: the decoder and the GPU work while the event loop starts.
     let mut startup = Startup::new(files, args.exit_after_first_frame)?;
+    startup.set_data_dir(args.data_dir.clone());
     let openings = owner
         .map(|(channel, request)| Openings::start(&mut startup, channel, request))
         .transpose()?;

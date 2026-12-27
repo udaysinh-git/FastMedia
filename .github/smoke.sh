@@ -1,12 +1,30 @@
 #!/usr/bin/env bash
 # Usage: smoke.sh <program>
-# Opens pictures of the corpus in a real window and checks the timing file of each start.
+# Opens pictures of the corpus in a real window and checks the timing file of each start. Then a
+# script goes through a folder and saves what the window shows in target/smoke.
 set -euo pipefail
 
 program=$1
 corpus=$(dirname "$0")/../corpus
 out=$(dirname "$0")/../target/smoke
 mkdir -p "$out"
+
+# limited <seconds> <command...>: macOS has no `timeout`.
+limited() {
+  local seconds=$1 code=0
+  shift
+  "$@" &
+  local running=$!
+  (
+    sleep "$seconds"
+    echo "no end after $seconds s: $*" >&2
+    kill -9 "$running"
+  ) &
+  local guard=$!
+  wait "$running" || code=$?
+  kill "$guard" 2>/dev/null || true
+  return "$code"
+}
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 
 {
@@ -17,7 +35,7 @@ summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 for picture in a.jpg b.jpg c.png a.jpg; do
   timing="$out/$picture.json"
   rm -f "$timing"
-  "$program" "$corpus/$picture" --exit-after-first-frame --timing-json "$timing"
+  limited 120 "$program" "$corpus/$picture" --exit-after-first-frame --timing-json "$timing"
   jq -e 'length == 6 and all(.[]; . != null)' "$timing" >/dev/null || {
     echo "$picture: a mark is missing in $(cat "$timing")"
     exit 1
@@ -27,7 +45,7 @@ for picture in a.jpg b.jpg c.png a.jpg; do
      | "| " + (map(tostring) | join(" | ")) + " |"' "$timing" | tr -d '\r' | tee -a "$summary"
 done
 
-if "$program" "$corpus/missing.jpg" --exit-after-first-frame; then
+if limited 120 "$program" "$corpus/missing.jpg" --exit-after-first-frame; then
   echo "A missing file was opened"
   exit 1
 fi
@@ -38,9 +56,36 @@ if [ "${RUNNER_OS:-}" = Linux ]; then
   trap 'kill $!' EXIT
   sleep 5
   import -window root -crop 1200x800+0+0 +repage "$out/window.png"
+  kill $!
+  trap - EXIT
   reference=$(dirname "$0")/../crates/fm-shell/tests/reference/a-1200x800.png
   # JPEG decoders differ by a few steps, which is below the 3% allowed here.
-  different=$(compare -metric AE -fuzz 3% "$out/window.png" "$reference" "$out/difference.png" 2>&1) || true
+  # The reference has no texts in its title strip.
+  below=1200x768+0+32
+  convert "$out/window.png" -crop "$below" +repage "$out/below.png"
+  convert "$reference" -crop "$below" +repage "$out/reference.png"
+  different=$(compare -metric AE -fuzz 3% "$out/below.png" "$out/reference.png" "$out/difference.png" 2>&1) || true
   echo "Pixels of the window that differ from the reference: $different"
   awk -v n="${different%% *}" 'BEGIN { exit !(n ~ /^[0-9]/ && n + 0 <= 960) }'
 fi
+
+program=$(cd "$(dirname "$program")" && pwd)/$(basename "$program")
+script=$(cd "$(dirname "$0")" && pwd)/viewer.script
+corpus=$(cd "$corpus" && pwd)
+cd "$out"
+rm -rf pictures broken data
+mkdir -p pictures broken
+cp "$corpus/a.jpg" pictures/1.jpg
+cp "$corpus/b.jpg" pictures/2.jpg
+cp "$corpus/c.png" pictures/3.png
+{
+  printf 'P5\n3000 2000\n255\n'
+  # Lines of 997 bytes against rows of 3000, so the picture has slanted stripes.
+  awk 'BEGIN { for (i = 0; i < 996; i++) line = line sprintf("%c", 65 + i / 16); for (;;) print line }' |
+    head -c 6000000
+} >pictures/4.pgm || true
+head -c "$(($(wc -c <"$corpus/a.jpg") / 2))" "$corpus/a.jpg" >pictures/5.jpg
+printf '\377\330\377\340 no picture follows' >broken/notes.jpg
+printf '8BPS\0\001 no decoder reads this' >broken/poster.psd
+limited 300 "$program" --script "$script" --data-dir data pictures/1.jpg
+echo "The script went through the viewer"

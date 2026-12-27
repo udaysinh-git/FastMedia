@@ -48,7 +48,9 @@ pub(crate) fn run(command: &Command, cx: &mut CommandCx<'_>) -> Option<Outcome> 
     match command.id {
         FIRST => Some(run_first(list, cx).1),
         REPEAT => {
+            cx.window.viewer.is_repeat = true;
             let (id, outcome) = run_first(list, cx);
+            cx.window.viewer.is_repeat = false;
             let held = id.filter(|_| outcome == Outcome::Done);
             hold(cx.window, held);
             Some(outcome)

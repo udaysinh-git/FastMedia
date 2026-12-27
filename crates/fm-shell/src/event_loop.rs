@@ -5,10 +5,13 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
+use fm_config::OpenRule;
 use fm_core::{Location, Mark, PlaceId, Timeline, VPath, ViewId};
 use fm_engine::{Command as EngineCommand, Engine, Event, FolderView};
 use fm_gpu::{Software, SurfaceError};
 use fm_platform::{EventSink, PlatformEvent};
+use fm_ui::t;
+use fm_ui::widgets::Notice;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{
@@ -22,7 +25,7 @@ use crate::present::{Presented, Screen};
 use crate::redraw::{Dirty, Timer};
 #[cfg(feature = "automation")]
 use crate::script::{Script, ScriptStep};
-use crate::startup::{FatalError, Gpu, Message, Startup, build_layers, leave, spawn};
+use crate::startup::{Config, FatalError, Gpu, Message, Startup, build_layers, leave, spawn};
 use crate::state::{Mode, Origin};
 use crate::viewer;
 use crate::window::AppWindow;
@@ -239,6 +242,7 @@ impl Shell {
             uses: 0,
             pending: self.waker.pending,
             fonts: None,
+            config: None,
             losses: Losses::default(),
             pictured: false,
             finished: false,
@@ -269,6 +273,8 @@ struct App {
     pending: Arc<AtomicU32>,
     /// A context with fonts that no window has taken yet.
     fonts: Option<egui::Context>,
+    /// `None` until the files are read.
+    config: Option<Box<Config>>,
     losses: Losses,
     /// A frame with a picture or its preview has been presented.
     pictured: bool,
@@ -294,6 +300,9 @@ impl App {
         let mut window = AppWindow::open(event_loop, &self.shared, view, mode, title, activation)?;
         self.views += 1;
         window.first = first;
+        if let Some(config) = &self.config {
+            window.configure(config);
+        }
         window.timers.set(Timer::Show, Instant::now() + SHOW_AFTER);
         self.windows.push(window);
         let count = &self.shared.counters.0.windows;
@@ -405,11 +414,30 @@ impl App {
                 }
                 Message::Damaged => {
                     self.startup.damaged();
-                    self.show_notice();
                 }
                 Message::Failed(error) => {
                     self.startup.failed(error).map_err(ShellError::Fatal)?;
-                    self.show_notice();
+                    self.dirty_first(Dirty::MEDIA);
+                }
+                Message::Folder => {
+                    self.startup.folder();
+                    self.dirty_first(Dirty::MEDIA);
+                }
+                Message::Config(config) => {
+                    for window in &mut self.windows {
+                        window.configure(&config);
+                    }
+                    if let Some(window) = self.windows.first_mut() {
+                        for problem in &config.problems {
+                            window.state.viewer.say(Notice::new(problem.as_str()));
+                        }
+                    }
+                    self.config = Some(config);
+                }
+                Message::Repaint(id) => {
+                    if let Some(window) = self.windows.iter_mut().find(|w| w.window.id() == id) {
+                        window.state.dirty |= Dirty::CHROME;
+                    }
                 }
                 Message::Gpu(opened) => {
                     self.shared.gpu = Some(opened.map_err(ShellError::Fatal)?);
@@ -436,7 +464,7 @@ impl App {
                 Message::Fonts(ctx) => self.fonts = Some(ctx),
                 Message::Layers(id, layers) => {
                     if let Some(window) = self.windows.iter_mut().find(|w| w.window.id() == id) {
-                        window.attach_layers(&self.shared, *layers);
+                        window.attach_layers(&self.shared, &self.startup.mailbox, *layers);
                     }
                 }
                 Message::LayersFailed(error) => {
@@ -477,14 +505,6 @@ impl App {
         }
     }
 
-    fn show_notice(&mut self) {
-        for window in self.windows.iter_mut().filter(|window| window.first) {
-            window.notice.clone_from(&self.startup.notice);
-            window.window.set_title(&self.startup.title);
-            window.state.dirty |= Dirty::CHROME | Dirty::MEDIA;
-        }
-    }
-
     fn engine_events(&mut self) {
         let mut events = Vec::new();
         self.shared.engine.drain(&mut events);
@@ -502,8 +522,12 @@ impl App {
                     for window in &mut self.windows {
                         if window.opening == Some(*op) {
                             window.opening = None;
-                            // The first picture has its own message.
-                            window.notice.get_or_insert_with(|| error.to_string());
+                            let text = t!("view-not-opened", reason = error.to_string());
+                            if window.state.set.is_some() {
+                                window.state.viewer.say(Notice::new(text));
+                            } else {
+                                window.state.viewer.failed = Some(text);
+                            }
                             window.state.dirty |= Dirty::CHROME;
                         }
                     }
@@ -536,8 +560,9 @@ impl App {
                     window.click_strip(button);
                 }
             }
-            PlatformEvent::StripHover(id, _) => {
+            PlatformEvent::StripHover(id, button) => {
                 if let Some(window) = self.windows.iter_mut().find(|w| w.window.id() == id) {
+                    window.state.viewer.hover = button;
                     window.state.dirty |= Dirty::CHROME;
                 }
             }
@@ -573,9 +598,18 @@ impl App {
                 last_used: window.last_used,
             })
             .collect();
-        let placement = place_open(request, is_folder, &windows, Default::default());
+        let config = self.config.as_ref();
+        let rule = config.map_or(OpenRule::default(), |config| config.settings.open);
+        let placement = place_open(request, is_folder, &windows, rule);
         let index = match placement {
             Placement::New { mode } => {
+                // Until M2 has the browser, a folder begins with its first item.
+                let from = Origin::System;
+                let mode = if is_folder {
+                    Mode::Viewer { from }
+                } else {
+                    mode
+                };
                 self.open_window(event_loop, mode, request.activation.clone())?
             }
             Placement::Reuse(view) => {
@@ -598,6 +632,13 @@ impl App {
         let mut files: Vec<_> = paths.collect();
         if files.is_empty() {
             return;
+        }
+        let state = &mut self.windows[index].state;
+        state.viewer.selection = files.len() > 1;
+        if state.mode == Mode::Browser {
+            state.mode = Mode::Viewer {
+                from: Origin::System,
+            };
         }
         let command = if is_folder {
             EngineCommand::OpenFolder {
@@ -692,7 +733,7 @@ impl App {
         if window.timers.take_due(Timer::Ui, now) {
             window.state.dirty |= Dirty::CHROME;
         }
-        if window.timers.take_due(Timer::Media, now) {
+        if window.timers.take_due(Timer::Media, now) || window.timers.take_due(Timer::Viewer, now) {
             window.state.dirty |= Dirty::MEDIA;
         }
         if window.timers.take_due(Timer::Input, now) {
@@ -752,11 +793,7 @@ impl App {
             return Ok(());
         }
         // Later windows have no context that is ready.
-        let ctx = if window.ui.is_none() {
-            self.fonts.take()
-        } else {
-            Some(egui::Context::default())
-        };
+        let ctx = window.ui.is_none().then(|| self.fonts.take());
         window.layers_asked = true;
         self.threads.retain(|thread| !thread.is_finished());
         self.threads.push(build_layers(
@@ -831,9 +868,13 @@ impl App {
             event_loop.exit();
             return Ok(());
         }
+        // Without a picture nothing else makes the pool, and the engine waits for it.
+        if !self.startup.has_picture() {
+            self.startup.forget();
+        }
         // The listing of the folder waits until the picture is there.
         let files = std::mem::take(&mut self.startup.files);
-        self.send_open(0, &files, false);
+        self.send_open(0, &files, self.startup.is_folder);
         self.startup.files = files;
         Ok(())
     }
@@ -844,12 +885,29 @@ impl App {
             return;
         };
         let now = Instant::now();
-        match script.next(&window.state, now) {
+        match script.next(&window.state, &self.shared.engine, now) {
             ScriptStep::Run(command) => {
                 let outcome = window.run(&self.shared.engine, vec![command], now);
                 script.ran(outcome);
                 // The next step comes also when the command changed nothing.
                 window.timers.set(Timer::Script, now);
+            }
+            ScriptStep::Input(events) => {
+                for event in &events {
+                    window.event(&self.shared.engine, event);
+                }
+                window.timers.set(Timer::Script, now);
+            }
+            ScriptStep::Shot(file) => {
+                window.timers.set(Timer::Script, now);
+                if let Err(error) = window.shoot(&self.shared, &file) {
+                    self.result = Err(ShellError::Script(error));
+                    event_loop.exit();
+                }
+            }
+            ScriptStep::Open(path) => {
+                window.timers.set(Timer::Script, now);
+                self.send_open(0, std::slice::from_ref(&path), path.is_dir());
             }
             ScriptStep::Wait(until) => window.timers.put(Timer::Script, until),
             ScriptStep::End(result) => {

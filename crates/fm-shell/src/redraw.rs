@@ -34,6 +34,8 @@ pub enum Timer {
     Release,
     /// The end of the frames after a flight.
     Linger,
+    /// The viewer hides something, or stops to wait.
+    Viewer,
     /// The next step of a script.
     Script,
 }

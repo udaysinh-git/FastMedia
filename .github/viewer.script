@@ -1,0 +1,137 @@
+# Replayed by smoke.sh in target/smoke, where pictures/ holds five files in this order:
+# 1.jpg, 2.jpg (turned by its orientation), 3.png (with alpha), 4.pgm (3000 x 2000), 5.jpg (cut off)
+wait idle
+expect name "1.jpg"
+expect counter "1 / 5"
+expect size "640 x 480"
+expect zoom "100%"
+move 600 420
+wait idle
+shot 01-strip.png
+
+run nav.next
+wait idle
+expect counter "2 / 5"
+expect size "480 x 640"
+shot 02-turned.png
+
+wheel -1
+wait idle
+expect name "3.png"
+shot 03-alpha.png
+
+wheel -1
+wait idle
+expect name "4.pgm"
+shot 04-large.png
+
+# Zoom at the pointer, then a drag.
+move 300 300
+wheel 1 ctrl
+wheel 1 ctrl
+wheel 1 ctrl
+wait idle
+shot 05-zoomed.png
+press
+move 400 350
+move 500 400
+release
+wait idle
+shot 06-dragged.png
+run view.fit.actual
+wait idle
+expect zoom "100%"
+shot 07-actual.png
+run view.fit.fill
+wait idle
+shot 08-fill.png
+run view.fit.width
+wait idle
+run view.fit.shrink
+wait idle
+
+# A press that is held shows 100% under the pointer.
+move 300 300
+press
+wait 400
+shot 09-hold.png
+release
+wait idle
+
+run image.rotate_right
+wait idle
+expect size "2000 x 3000"
+shot 10-rotated.png
+
+run nav.last
+wait idle
+expect counter "5 / 5"
+shot 11-cut-off.png
+# The first press at the end names it, the second one goes round.
+run nav.next
+wait 200
+expect name "5.jpg"
+shot 12-last-item.png
+run nav.next
+wait idle
+expect counter "1 / 5"
+run nav.previous
+wait 100
+run nav.previous
+wait idle
+expect counter "5 / 5"
+run nav.first
+wait idle
+expect counter "1 / 5"
+
+run view.canvas_color
+run view.canvas_color
+run view.canvas_color
+run view.canvas_color
+wait idle
+shot 13-light-canvas.png
+run view.canvas_color
+run view.canvas_color
+wait idle
+
+run window.full_screen
+wait 1200
+run nav.next
+wait 300
+shot 14-full-screen.png
+run view.status
+run view.status
+wait 300
+shot 15-status.png
+run window.full_screen
+wait 1200
+wait idle
+
+# Values of single pixels.
+run nav.first
+wait idle
+move 600 420
+wheel 8 ctrl
+wheel 8 ctrl
+wheel 8 ctrl
+wait idle
+shot 16-pixels.png
+
+# Only the name and the counter stay.
+run view.fit.shrink
+wait 2500
+shot 17-calm.png
+
+open broken/notes.jpg
+expect name "notes.jpg"
+expect counter "1 / 2"
+wait idle
+shot 18-damaged.png
+run nav.next
+wait idle
+shot 19-unsupported.png
+
+open pictures
+wait idle
+expect counter "1 / 5"
+expect name "1.jpg"

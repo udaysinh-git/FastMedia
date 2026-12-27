@@ -132,7 +132,7 @@ pub mod tests {
 
     /// Runs commands on a window without a window.
     pub struct Bench {
-        engine: Engine,
+        pub engine: Engine,
         pub window: WindowState,
         pub commands: Vec<Command>,
         pub requests: Vec<Request>,

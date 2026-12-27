@@ -1,1 +1,5 @@
-# Next, previous, first, last, one layer back
+# Next, previous and the ends of the folder
+cmd-nav-next = Next
+cmd-nav-previous = Previous
+cmd-nav-first = First
+cmd-nav-last = Last

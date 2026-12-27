@@ -1,34 +1,662 @@
-//! The viewer: title strip contents, canvas, status line and error states. M1.10 fills this folder.
+//! The viewer: title strip contents, canvas, status line and error states.
 
-use fm_core::{Demand, Size};
-use fm_engine::{Engine, Event};
+mod camera;
+mod image;
+pub(crate) mod moves;
+mod overlay;
+mod page;
+mod strip;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use fm_canvas::{CanvasOptions, CanvasPicture, Checkerboard, FitMode, ImageCanvas, ViewTransform};
+use fm_config::{CanvasColor, DefaultFit, Settings};
+use fm_core::{
+    DecodeError, Demand, DemandMode, FocusItem, FocusNeed, GridSource as _, ItemId, ListState,
+    Orientation, Size, VfsErrorKind,
+};
+use fm_engine::{Engine, Event, ItemView};
+use fm_gpu::{Rect, TexturePool};
+use fm_motion::Step;
+use fm_platform::StripButton;
+use fm_scene::SurfaceStore as _;
+use fm_ui::t;
+use fm_ui::theme::Canvas;
+use fm_ui::widgets::{Notice, Notices};
+
+use crate::commands::CommandId;
 use crate::media::MediaView;
-use crate::screen::{RenderCx, ScreenCx, ScreenOut};
-use crate::state::WindowState;
+use crate::redraw::Dirty;
+use crate::screen::{ScreenCx, ScreenOut};
+use crate::state::{Mode, WindowState};
+
+pub(crate) use camera::{Camera, NOTCH, Side, fit_view};
+pub(crate) use strip::{height as strip_height, strip_layout};
+
+/// The last picture stays this long while the next one is on its way.
+const KEEP_LAST: Duration = Duration::from_millis(100);
+const LOADING_AFTER: Duration = Duration::from_millis(400);
+/// Without a movement of the pointer for this long, the strip drops all but name and counter, and
+/// the pointer hides in full screen.
+const CALM_AFTER: Duration = Duration::from_secs(2);
+/// Name and counter in full screen after a change of the item.
+const NAME_FOR: Duration = Duration::from_millis(1500);
+/// Logical pixels per second while an arrow key is held.
+const PAN_SPEED: f32 = 1200.0;
+/// The values of single pixels have room from this zoom on.
+const HEX_FROM: f64 = 48.0;
+
+pub(crate) const PAN: CommandId = CommandId("view.pan");
 
 /// The part of [`WindowState`] that only the viewer changes.
 #[derive(Default)]
 pub struct ViewerState {
     /// The item on screen. `None` in the browser and before the first file is known.
     pub view: Option<Box<dyn MediaView>>,
+    /// Waits here for the first picture of the engine, then `view` owns it.
+    pub(crate) canvas: Option<ImageCanvas>,
+    pub(crate) stage: Rc<RefCell<Stage>>,
+    pub(crate) moves: moves::Moves,
+    pub(crate) options: ViewOptions,
+    pub(crate) notices: Notices,
+    /// Notices that no frame has seen yet.
+    told: Vec<Notice>,
+    /// Several files were opened together.
+    pub(crate) selection: bool,
+    /// The button of the strip under the pointer, where the system watches it.
+    pub(crate) hover: Option<StripButton>,
+    /// Where the pointer was when it asked for the command that runs now. `None` for a key.
+    pub(crate) anchor: Option<[f32; 2]>,
+    /// The way of the last pan by key, which goes on while the key is held.
+    pub(crate) pan: Option<Side>,
+    /// The command comes from a key that is held.
+    pub(crate) is_repeat: bool,
+    pub(crate) maximized: bool,
+    /// Name of the item, for the window and until the set is there.
+    pub(crate) title: String,
+    /// Why nothing was opened in an empty window.
+    pub(crate) failed: Option<String>,
+    pointer: Option<Pointer>,
+    /// The item in focus and when it came.
+    focused: Option<(ItemId, Instant)>,
+    /// The item that the camera belongs to.
+    shown: Option<ItemId>,
+    /// The item whose damage was reported.
+    reported: Option<ItemId>,
+    /// Orientations that the user has changed, until the window closes.
+    turns: HashMap<ItemId, Orientation>,
+    named: Option<Instant>,
+    zoomed: Option<Instant>,
+    look: Look,
+}
+
+/// What the commands change and the image view draws. Both live on the interface thread, and
+/// neither holds the borrow for longer than one call.
+#[derive(Default)]
+pub(crate) struct Stage {
+    pub camera: Camera,
+    pub picture: Option<CanvasPicture>,
+    pub options: CanvasOptions,
+}
+
+/// Choices that stay from item to item.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ViewOptions {
+    pub wrap: bool,
+    pub canvas: Canvas,
+    pub behind: Behind,
+    pub strip: bool,
+    pub status: Status,
+}
+
+impl Default for ViewOptions {
+    fn default() -> Self {
+        Self {
+            wrap: true,
+            canvas: Canvas::default(),
+            behind: Behind::default(),
+            strip: true,
+            status: Status::default(),
+        }
+    }
+}
+
+/// Behind transparent pixels.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Behind {
+    #[default]
+    Checkerboard,
+    Black,
+    White,
+    Canvas,
+}
+
+impl Behind {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Checkerboard => Self::Black,
+            Self::Black => Self::White,
+            Self::White => Self::Canvas,
+            Self::Canvas => Self::Checkerboard,
+        }
+    }
+
+    fn board(self, canvas: [u8; 3]) -> Checkerboard {
+        match self {
+            Self::Checkerboard if is_light(canvas) => Checkerboard::Light,
+            Self::Checkerboard => Checkerboard::Dark,
+            Self::Black => Checkerboard::Plain([0x00; 3]),
+            Self::White => Checkerboard::Plain([0xFF; 3]),
+            Self::Canvas => Checkerboard::Plain(canvas),
+        }
+    }
+}
+
+/// The text at the lower left in full screen.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Status {
+    #[default]
+    Off,
+    Name,
+    Full,
+}
+
+impl Status {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Name,
+            Self::Name => Self::Full,
+            Self::Full => Self::Off,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Pointer {
+    at: [f32; 2],
+    moved: Instant,
+    /// False in the title strip too, where the system keeps the movements for itself.
+    inside: bool,
+}
+
+/// What the interface shows by the time and not by a command. A change needs a pass of egui.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Look {
+    /// Nothing but the name and the counter in the strip.
+    calm: bool,
+    /// A hidden strip lies over the picture, since the pointer is at the upper edge.
+    strip_over: bool,
+    no_pointer: bool,
+    named: bool,
+    loading: bool,
+    full_screen: bool,
+    notice: bool,
+    /// For the values of the pixels, which move with the picture.
+    view: Option<ViewTransform>,
+}
+
+/// What a frame passes to [`sync`].
+pub(crate) struct SyncCx<'a> {
+    pub engine: &'a Engine,
+    pub textures: Option<&'a TexturePool>,
+    pub viewport: Rect,
+    /// Physical pixels per point.
+    pub scale: f32,
+    pub canvas: [u8; 3],
+    pub step: Step,
+    pub now: Instant,
+}
+
+impl ViewerState {
+    /// Takes over the settings when the program has read them.
+    pub(crate) fn configure(&mut self, settings: &Settings) {
+        self.options.wrap = settings.viewer.wrap_at_end;
+        self.options.canvas = match settings.appearance.canvas {
+            CanvasColor::Theme => Canvas::Theme,
+            CanvasColor::Black => Canvas::Black,
+            CanvasColor::Dark => Canvas::Dark,
+            CanvasColor::MidGrey => Canvas::MidGrey,
+            CanvasColor::Light => Canvas::Light,
+            CanvasColor::White => Canvas::White,
+        };
+        let mut stage = self.stage.borrow_mut();
+        stage.options.pixel_grid = settings.image.pixel_grid;
+        stage.camera.start_with(match settings.viewer.fit {
+            DefaultFit::Actual => FitMode::Actual,
+            DefaultFit::Shrink => FitMode::Shrink,
+            DefaultFit::All => FitMode::All,
+            DefaultFit::Fill => FitMode::Fill,
+            DefaultFit::Width => FitMode::Width,
+            DefaultFit::Height => FitMode::Height,
+        });
+    }
+
+    /// Says something in the next frame.
+    pub(crate) fn say(&mut self, notice: Notice) {
+        self.told.push(notice);
+    }
+
+    /// The pointer has moved. Returns true when the interface was calm and has to come back.
+    pub(crate) fn pointer_moved(&mut self, at: [f32; 2], scale: f32, now: Instant) -> bool {
+        self.pointer = Some(Pointer {
+            at,
+            moved: now,
+            inside: true,
+        });
+        let look = &self.look;
+        let at_top = at[1] < strip::height(scale);
+        look.calm || look.no_pointer || (!self.options.strip && at_top != look.strip_over)
+    }
+
+    pub(crate) fn pointer_left(&mut self) {
+        if let Some(pointer) = &mut self.pointer {
+            pointer.inside = false;
+        }
+    }
+
+    pub(crate) fn is_moving(&self) -> bool {
+        self.stage.borrow().camera.is_moving()
+    }
+
+    pub(crate) fn fit(&self) -> FitMode {
+        self.stage.borrow().camera.fit()
+    }
+
+    /// A set was opened in the window.
+    pub(crate) fn opened(&mut self) {
+        self.failed = None;
+        self.focused = None;
+    }
+
+    /// Shows the name in full screen for a moment.
+    pub(crate) fn name_shown(&mut self, now: Instant) {
+        self.named = Some(now);
+    }
+
+    /// Shows the zoom in the strip for a moment.
+    pub(crate) fn zoom_shown(&mut self, now: Instant) {
+        self.zoomed = Some(now);
+    }
+
+    /// Whether the camera shows the item in focus.
+    pub(crate) fn has_picture(&self) -> bool {
+        self.shown.is_some() && self.shown == self.focused.map(|(item, _)| item)
+    }
+
+    /// Turns or flips the picture on screen. Nothing is written to the file.
+    pub(crate) fn turn(&mut self, turn: Orientation) -> bool {
+        let Some(item) = self.shown.filter(|_| self.has_picture()) else {
+            return false;
+        };
+        let orient = self.stage.borrow_mut().camera.turn(turn);
+        self.turns.insert(item, orient);
+        true
+    }
+}
+
+pub(crate) fn is_light([r, g, b]: [u8; 3]) -> bool {
+    u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 1280
+}
+
+/// The area of the picture in a window of `size` physical pixels: all of it below the title strip.
+/// Also used for the first frame, so that the picture does not move when the interface arrives.
+pub(crate) fn canvas_region(window: &WindowState, size: [f32; 2], scale: f32) -> Rect {
+    let top = if window.full_screen || !window.viewer.options.strip {
+        0.0
+    } else {
+        strip::height(scale)
+    };
+    Rect::new(0.0, top, size[0], (size[1] - top).max(1.0))
 }
 
 /// Runs inside a pass of egui, in every mode with a viewer. Everything it shows is an
 /// `egui::Area` of order `Middle` or higher, so the marker split puts it into the chrome layer.
-pub fn draw(_ui: &mut egui::Ui, _cx: &ScreenCx<'_>, _out: &mut ScreenOut) {}
+pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
+    let ctx = ui.ctx().clone();
+    let size = ctx.content_rect().size() * cx.scale;
+    let region = canvas_region(cx.window, [size.x, size.y], cx.scale);
+    out.regions.canvas = Some(region);
+    let item = cx.window.focus.map(|item| cx.engine.view(item));
+    let item = item.unwrap_or_default();
+    let facts = Facts::new(cx.window, cx.engine, &item);
+    if cx.window.mode != Mode::Browser {
+        overlay::pixels(&ctx, cx, &item, region);
+        page::show(&ctx, cx, &item, &facts, region, out);
+    }
+    if cx.window.full_screen {
+        overlay::status(&ctx, cx, &facts);
+    } else {
+        strip::show(&ctx, cx, &facts, out);
+    }
+    let look = &cx.window.viewer.look;
+    ctx.set_cursor_icon(if look.no_pointer {
+        egui::CursorIcon::None
+    } else {
+        egui::CursorIcon::Default
+    });
+}
+
+/// What strip and status line say about the item in focus.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Facts {
+    pub name: String,
+    folder: String,
+    pub counter: Option<String>,
+    /// As it is on screen, after a turn of the user.
+    size: Option<Size>,
+    zoom: Option<f64>,
+    bytes: Option<u64>,
+    gone: bool,
+}
+
+impl Facts {
+    pub(crate) fn new(window: &WindowState, engine: &Engine, item: &ItemView) -> Self {
+        let set = window.set.and_then(|set| engine.snapshot(set));
+        let (Some(set), Some(focus)) = (set, window.focus) else {
+            return Self {
+                name: window.viewer.title.clone(),
+                ..Self::default()
+            };
+        };
+        let row = set.row(focus);
+        let location = set.store.location(focus.slot);
+        let path = location.as_ref().and_then(|at| at.path.as_local());
+        let folder = path.and_then(|path| path.parent()).map(|folder| {
+            let name = folder.file_name().unwrap_or(folder.as_os_str());
+            name.to_string_lossy().into_owned()
+        });
+        let complete = !matches!(set.state, ListState::Listing { .. });
+        let counter = set.index_of(focus).map(|index| {
+            if window.viewer.selection {
+                t!(
+                    "view-selection",
+                    position = (index + 1).to_string(),
+                    total = set.len().to_string()
+                )
+            } else {
+                fm_ui::text::counter(index + 1, set.len(), complete)
+            }
+        });
+        let stage = window.viewer.stage.borrow();
+        let shown = window.viewer.has_picture();
+        Self {
+            name: row.map(|row| row.name.to_owned()).unwrap_or_default(),
+            folder: folder.unwrap_or_default(),
+            counter,
+            size: if shown {
+                Some(stage.camera.picture())
+            } else {
+                item.full_size
+            },
+            zoom: shown.then(|| stage.camera.zoom()),
+            bytes: row.and_then(|row| row.size),
+            gone: set.index_of(focus).is_none(),
+        }
+    }
+
+    /// `6000 x 4000`
+    pub(crate) fn dimensions(&self) -> Option<String> {
+        let size = self.size?;
+        Some(fm_ui::text::dimensions(size.width, size.height))
+    }
+
+    /// `21%`, with a decimal below 10.
+    pub(crate) fn percent(&self) -> Option<String> {
+        let percent = self.zoom? * 100.0;
+        let text = if percent < 9.95 {
+            format!("{percent:.1}")
+        } else {
+            format!("{percent:.0}")
+        };
+        Some(t!("view-percent", value = text))
+    }
+}
 
 /// Takes in one event of the engine, for instance a set that was opened or better pixels. The loop
 /// calls it for every window after `Engine::drain`.
-pub fn event(_window: &mut WindowState, _event: &Event, _engine: &Engine) {}
+pub fn event(window: &mut WindowState, event: &Event, _engine: &Engine) {
+    match event {
+        Event::ItemReady { item, .. } | Event::ItemFailed { item, .. } => {
+            if window.focus == Some(*item) {
+                window.dirty |= Dirty::MEDIA | Dirty::CHROME;
+            }
+        }
+        Event::SetChanged { set, .. } => {
+            if window.set == Some(*set) {
+                window.dirty |= Dirty::CHROME;
+            }
+        }
+        Event::Notice(fm_engine::Notice::SubsystemFailed { name }) => {
+            window
+                .viewer
+                .say(Notice::new(t!("view-part-failed", name = *name)));
+            window.dirty |= Dirty::CHROME;
+        }
+        _ => {}
+    }
+}
 
-/// Makes `ViewerState::view` fit `WindowState::focus`: picks the view for the kind of the item and
-/// names the picture to draw. The loop calls it in each frame before `MediaSurface::prepare`, so it
-/// has to be cheap when nothing has changed. After a device loss the loop sets the view to `None`.
-pub fn sync(_window: &mut WindowState, _engine: &Engine, _render: Option<RenderCx<'_>>) {}
+/// The earliest of several times.
+#[derive(Default)]
+struct Wake(Option<Instant>);
+
+impl Wake {
+    fn at(&mut self, at: Option<Instant>) {
+        self.0 = self.0.into_iter().chain(at).min();
+    }
+
+    /// Whether `length` since `start` is over. Asks to be woken then.
+    fn over(&mut self, start: Instant, length: Duration, now: Instant) -> bool {
+        let end = start + length;
+        if now < end {
+            self.at(Some(end));
+        }
+        now >= end
+    }
+}
+
+/// Makes the viewer fit `WindowState::focus` and the time: names the picture to draw, moves the
+/// camera and lets things go that have been there long enough. The loop calls it in each frame
+/// before the pass of egui and before `MediaSurface::prepare`, so it is cheap when nothing has
+/// changed. Returns when it needs a pass without an input.
+pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant> {
+    let mut wake = Wake::default();
+    let now = cx.now;
+    if window.mode != Mode::Browser {
+        wake.at(moves::update(window, cx.engine, now));
+        sync_picture(window, cx, &mut wake);
+        sync_motion(window, cx);
+    }
+    let old = window.viewer.look;
+    let look = look(window, cx, &mut wake);
+    let viewer = &mut window.viewer;
+    for notice in std::mem::take(&mut viewer.told) {
+        viewer.notices.push(notice, now);
+        window.dirty |= Dirty::CHROME;
+    }
+    let was_empty = viewer.notices.is_empty();
+    let sleep = viewer.notices.step(now, cx.step);
+    let fades = sleep == Some(Duration::ZERO);
+    let look = Look {
+        notice: fades,
+        ..look
+    };
+    // The last frame of a fade has to be drawn as well.
+    if fades {
+        window.dirty |= Dirty::FLIGHT;
+    }
+    if look != old || fades || old.notice || was_empty != viewer.notices.is_empty() {
+        window.dirty |= Dirty::CHROME;
+    }
+    wake.at(sleep.map(|sleep| now + sleep));
+    window.viewer.look = look;
+    wake.0
+}
+
+fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
+    let viewer = &mut window.viewer;
+    let since = match (viewer.focused, window.focus) {
+        (Some((known, since)), Some(item)) if known == item => since,
+        (_, Some(item)) => {
+            viewer.focused = Some((item, cx.now));
+            viewer.reported = None;
+            cx.now
+        }
+        (_, None) => {
+            viewer.focused = None;
+            cx.now
+        }
+    };
+    if let (Some(set), Some(item)) = (window.set, window.focus)
+        && let Some(row) = cx
+            .engine
+            .snapshot(set)
+            .as_ref()
+            .and_then(|set| set.row(item))
+        && viewer.title != row.name
+    {
+        row.name.clone_into(&mut viewer.title);
+    }
+    let item = window.focus.map(|item| cx.engine.view(item));
+    let item = item.unwrap_or_default();
+    let mut stage = viewer.stage.borrow_mut();
+    stage.camera.set_viewport(cx.viewport);
+    stage.options.background = viewer.options.behind.board(cx.canvas);
+
+    if viewer.view.is_none()
+        && viewer.canvas.is_some()
+        && let (Some(_), Some(textures)) = (window.focus, cx.textures)
+    {
+        // Until then the first picture of the program stays on screen.
+        let ready = match &item.surface {
+            Some(key) => textures.frame(key).is_some(),
+            None => item.error.is_some(),
+        };
+        if let Some(canvas) = viewer.canvas.take_if(|_| ready) {
+            let view = image::ImageView::new(canvas, Rc::clone(&viewer.stage));
+            viewer.view = Some(Box::new(view));
+        }
+    }
+
+    match (window.focus, item.surface, item.full_size) {
+        (Some(id), Some(key), Some(full_size)) => {
+            let picture = CanvasPicture {
+                key,
+                orientation: item.orientation,
+                full_size,
+            };
+            let orient = viewer.turns.get(&id).copied();
+            let orient = orient.unwrap_or(item.orientation);
+            let is_new = viewer.shown != Some(id);
+            let size = picture.shown_size(orient);
+            stage.camera.show(size, orient, is_new);
+            stage.picture = Some(picture);
+            viewer.shown = Some(id);
+        }
+        _ if item.error.is_some() || wake.over(since, KEEP_LAST, cx.now) => {
+            stage.picture = None;
+            viewer.shown = None;
+        }
+        _ => {}
+    }
+    drop(stage);
+
+    if let (Some(id), Some(error), Some(_)) = (window.focus, &item.error, item.surface)
+        && viewer.reported != Some(id)
+    {
+        viewer.reported = Some(id);
+        let set = window.set.and_then(|set| cx.engine.snapshot(set));
+        let name = set.as_ref().and_then(|set| Some(set.row(id)?.name));
+        let name = name.unwrap_or_default();
+        let text = match &**error {
+            DecodeError::Source(error) if error.kind == VfsErrorKind::NotFound => {
+                t!("view-gone", name = name)
+            }
+            DecodeError::Damaged { .. } => t!("view-damaged-part"),
+            _ => t!("view-no-detail"),
+        };
+        viewer.say(Notice::new(text));
+    }
+}
+
+fn sync_motion(window: &mut WindowState, cx: &SyncCx<'_>) {
+    let viewer = &mut window.viewer;
+    let mut stage = viewer.stage.borrow_mut();
+    let mut moving = stage.camera.step(cx.step);
+    if window.held == Some(PAN)
+        && let Some(side) = viewer.pan
+    {
+        let distance = PAN_SPEED * cx.scale * cx.step.dt;
+        moving |= stage.camera.pan(side, distance, false);
+    }
+    if moving {
+        window.dirty |= Dirty::FLIGHT | Dirty::MEDIA;
+    }
+}
+
+fn look(window: &WindowState, cx: &SyncCx<'_>, wake: &mut Wake) -> Look {
+    let (viewer, now) = (&window.viewer, cx.now);
+    let full_screen = window.full_screen;
+    let strip = strip::height(cx.scale);
+    let pointer = viewer.pointer;
+    let mut recent =
+        |time: Option<Instant>, length| time.is_some_and(|time| !wake.over(time, length, now));
+    let moved = recent(pointer.map(|pointer| pointer.moved), CALM_AFTER);
+    // The strip takes the movements away as soon as it shows.
+    let at_top = pointer.is_some_and(|pointer| pointer.at[1] < strip && (pointer.inside || moved));
+    let zoomed = recent(viewer.zoomed, CALM_AFTER);
+    let named = recent(viewer.named, NAME_FOR);
+    let waits = viewer.view.is_some() && viewer.focused.is_some() && !viewer.has_picture();
+    let loading = waits
+        && !recent(viewer.focused.map(|(_, since)| since), LOADING_AFTER)
+        && window
+            .focus
+            .is_some_and(|item| cx.engine.view(item).error.is_none());
+    let stage = viewer.stage.borrow();
+    let view = stage.camera.view();
+    Look {
+        calm: !moved && !zoomed && !at_top && viewer.hover.is_none(),
+        strip_over: !viewer.options.strip && (at_top || viewer.hover.is_some()),
+        no_pointer: full_screen && !moved && viewer.notices.is_empty(),
+        named: full_screen && named,
+        loading,
+        full_screen,
+        notice: false,
+        view: Some(view).filter(|view| view.zoom >= HEX_FROM),
+    }
+}
 
 /// What the window wants from the engine. `canvas` is in physical pixels. The loop fills in
 /// `Demand::rev` and sends the demand when anything else in it has changed.
-pub fn demand(_window: &WindowState, _canvas: Size) -> Option<Demand> {
-    None
+pub fn demand(window: &WindowState, canvas: Size) -> Option<Demand> {
+    let item = window.focus.filter(|_| window.mode != Mode::Browser)?;
+    let viewer = &window.viewer;
+    let full = viewer.has_picture() && viewer.stage.borrow().camera.needs_full();
+    let held = window.held.is_some_and(|held| held.0.starts_with("nav."));
+    let need = if full {
+        FocusNeed::Full
+    } else {
+        FocusNeed::Fit
+    };
+    Some(Demand {
+        rev: 0,
+        mode: DemandMode::Viewer,
+        focus: [FocusItem {
+            item,
+            page: 0,
+            need,
+        }]
+        .into_iter()
+        .collect(),
+        canvas,
+        nav: viewer.moves.nav(held),
+        visible: Default::default(),
+        media_playing: false,
+    })
 }
+
+#[cfg(test)]
+mod tests;

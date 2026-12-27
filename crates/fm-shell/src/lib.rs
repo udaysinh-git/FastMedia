@@ -13,6 +13,8 @@ mod redraw;
 pub mod screen;
 #[cfg(feature = "automation")]
 pub mod script;
+#[cfg(feature = "automation")]
+mod shot;
 mod startup;
 pub mod state;
 pub mod viewer;

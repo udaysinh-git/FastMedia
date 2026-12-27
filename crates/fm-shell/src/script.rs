@@ -1,19 +1,90 @@
-//! Replays named commands from `--script <file>` for tests, 03 section 11. M1.10 fills this file.
+//! Replays named commands from `--script <file>` for tests, 03 section 11.
+//!
+//! One step per line. `#` starts a comment. Paths count from the working folder.
+//!
+//! ```text
+//! open pictures/a.jpg
+//! wait idle
+//! run nav.next
+//! expect counter "2 / 5"
+//! ```
+//!
+//! | step | meaning |
+//! | --- | --- |
+//! | `open <path>` | opens a file or a folder in the window |
+//! | `wait idle` | until folder and picture are there and nothing moves |
+//! | `wait <ms>` | a pause |
+//! | `run <command>` | as in `keys.toml`, for instance `view.pan right` |
+//! | `move <x> <y>` | the pointer, in physical pixels |
+//! | `wheel <notches> [ctrl]` | above zero is up |
+//! | `press`, `release` | the left button |
+//! | `expect name\|counter\|zoom\|size\|error "<text>"` | asks again for a while |
+//! | `shot <path>` | writes the frame as a PNG file |
 
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use crate::commands::{Command, Outcome};
+use fm_core::{DecodeError, GridSource as _, ListState, Quality};
+use fm_engine::Engine;
+use winit::dpi::PhysicalPosition;
+use winit::event::{
+    DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
+};
+use winit::keyboard::ModifiersState;
+
+use crate::commands::{self, Command, Outcome};
 use crate::state::WindowState;
+use crate::viewer::Facts;
+
+/// No step takes longer, so a script always ends.
+const PATIENCE: Duration = Duration::from_secs(20);
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
+/// Nothing changes for this long at rest.
+const QUIET: Duration = Duration::from_millis(200);
 
 /// A script that runs in the first window. The loop asks it for the next step after each frame.
 #[derive(Debug)]
-pub struct Script {}
+pub struct Script {
+    /// With their line numbers.
+    steps: Vec<(usize, Step)>,
+    next: usize,
+    /// When the step was reached.
+    since: Option<Instant>,
+    /// The window has been at rest since then.
+    quiet: Option<Instant>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Step {
+    Open(PathBuf),
+    Idle,
+    Pause(Duration),
+    Run(Command),
+    Move(f64, f64),
+    Wheel(f32, bool),
+    Button(ElementState),
+    Expect(What, String),
+    Shot(PathBuf),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum What {
+    Name,
+    Counter,
+    Zoom,
+    Size,
+    /// The kind of the error: `damaged`, `unsupported`, `source` or `other`.
+    Error,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ScriptStep {
     /// Run it, then report through [`Script::ran`].
     Run(Command),
+    Open(PathBuf),
+    /// Input as from the system.
+    Input(Vec<WindowEvent>),
+    Shot(PathBuf),
     /// Ask again after the next frame or at this time.
     Wait(Option<Instant>),
     /// End the program with this result.
@@ -22,13 +93,201 @@ pub enum ScriptStep {
 
 impl Script {
     /// Reads the whole file. The error names the line.
-    pub fn load(_file: PathBuf) -> Result<Self, String> {
-        Err("M1.10 writes the scripts".into())
+    pub fn load(file: PathBuf) -> Result<Self, String> {
+        let text = std::fs::read_to_string(&file);
+        let text = text.map_err(|error| format!("{}: {error}", file.display()))?;
+        Self::parse(&text)
     }
 
-    pub fn next(&mut self, _window: &WindowState, _now: Instant) -> ScriptStep {
-        ScriptStep::End(Ok(()))
+    fn parse(text: &str) -> Result<Self, String> {
+        let lines = (1..).zip(text.lines().map(str::trim));
+        let lines = lines.filter(|(_, line)| !line.is_empty() && !line.starts_with('#'));
+        let steps = lines.map(|(number, line)| match step(line) {
+            Some(step) => Ok((number, step)),
+            None => Err(format!("line {number} is no step: {line}")),
+        });
+        Ok(Self {
+            steps: steps.collect::<Result<_, _>>()?,
+            next: 0,
+            since: None,
+            quiet: None,
+        })
     }
 
-    pub fn ran(&mut self, _outcome: Outcome) {}
+    pub fn next(&mut self, window: &WindowState, engine: &Engine, now: Instant) -> ScriptStep {
+        let Some((line, step)) = self.steps.get(self.next).cloned() else {
+            return ScriptStep::End(Ok(()));
+        };
+        let since = *self.since.get_or_insert(now);
+        let fail = |text: String| ScriptStep::End(Err(format!("line {line}: {text}")));
+        let done = match step {
+            Step::Idle => {
+                let quiet = is_idle(window, engine).then(|| *self.quiet.get_or_insert(now));
+                self.quiet = quiet;
+                quiet.is_some_and(|quiet| now >= quiet + QUIET)
+            }
+            Step::Pause(length) if now < since + length => {
+                return ScriptStep::Wait(Some(since + length));
+            }
+            Step::Pause(_) => true,
+            Step::Expect(what, wanted) => {
+                let found = find(what, window, engine);
+                if found.as_deref() != Some(&*wanted) && now >= since + PATIENCE {
+                    return fail(format!("{what:?} is {found:?} and not {wanted:?}"));
+                }
+                found.as_deref() == Some(&*wanted)
+            }
+            step => {
+                self.advance();
+                return match step {
+                    Step::Run(command) => ScriptStep::Run(command),
+                    Step::Open(path) => ScriptStep::Open(path),
+                    Step::Shot(path) => ScriptStep::Shot(path),
+                    Step::Move(x, y) => ScriptStep::Input(vec![WindowEvent::CursorMoved {
+                        device_id: DeviceId::dummy(),
+                        position: PhysicalPosition::new(x, y),
+                    }]),
+                    Step::Wheel(notches, ctrl) => ScriptStep::Input(wheel(notches, ctrl)),
+                    Step::Button(state) => ScriptStep::Input(vec![WindowEvent::MouseInput {
+                        device_id: DeviceId::dummy(),
+                        state,
+                        button: MouseButton::Left,
+                    }]),
+                    _ => ScriptStep::Wait(Some(now)),
+                };
+            }
+        };
+        if done {
+            self.advance();
+            return ScriptStep::Wait(Some(now));
+        }
+        if now >= since + PATIENCE {
+            return fail("waited too long".into());
+        }
+        ScriptStep::Wait(Some(now + LOOK_AGAIN))
+    }
+
+    fn advance(&mut self) {
+        self.next += 1;
+        self.since = None;
+        self.quiet = None;
+    }
+
+    /// What the command of the last step has given. A command that did nothing is no error, since
+    /// scripts also try the ends of a folder.
+    pub fn ran(&mut self, outcome: Outcome) {
+        tracing::debug!(step = self.next, ?outcome, "the script ran a command");
+    }
+}
+
+fn wheel(notches: f32, ctrl: bool) -> Vec<WindowEvent> {
+    let modifiers = |state: ModifiersState| WindowEvent::ModifiersChanged(state.into());
+    let turn = WindowEvent::MouseWheel {
+        device_id: DeviceId::dummy(),
+        delta: MouseScrollDelta::LineDelta(0.0, notches),
+        phase: TouchPhase::Moved,
+    };
+    if ctrl {
+        let none = modifiers(ModifiersState::empty());
+        vec![modifiers(ModifiersState::CONTROL), turn, none]
+    } else {
+        vec![turn]
+    }
+}
+
+fn step(line: &str) -> Option<Step> {
+    let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let rest = rest.trim();
+    let mut words = rest.split_whitespace();
+    let step = match verb {
+        "open" if !rest.is_empty() => Step::Open(rest.into()),
+        "shot" if !rest.is_empty() => Step::Shot(rest.into()),
+        "wait" if rest == "idle" => Step::Idle,
+        "wait" => Step::Pause(Duration::from_millis(rest.parse().ok()?)),
+        "run" => Step::Run(commands::parse(rest)?),
+        "move" => Step::Move(words.next()?.parse().ok()?, words.next()?.parse().ok()?),
+        "wheel" => {
+            let notches = words.next()?.parse().ok()?;
+            Step::Wheel(notches, words.next() == Some("ctrl"))
+        }
+        "press" => Step::Button(ElementState::Pressed),
+        "release" => Step::Button(ElementState::Released),
+        "expect" => {
+            let (what, text) = rest.split_once(' ')?;
+            let what = match what {
+                "name" => What::Name,
+                "counter" => What::Counter,
+                "zoom" => What::Zoom,
+                "size" => What::Size,
+                "error" => What::Error,
+                _ => return None,
+            };
+            let text = text.trim().strip_prefix('"')?.strip_suffix('"')?;
+            Step::Expect(what, text.into())
+        }
+        _ => return None,
+    };
+    Some(step)
+}
+
+fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
+    let item = window.focus.map(|item| engine.view(item));
+    let item = item.unwrap_or_default();
+    let facts = Facts::new(window, engine, &item);
+    match what {
+        What::Name => Some(facts.name),
+        What::Counter => facts.counter,
+        What::Zoom => facts.percent(),
+        What::Size => facts.dimensions(),
+        What::Error => item.error.map(|error| {
+            let kind = match &*error {
+                DecodeError::Damaged { .. } => "damaged",
+                DecodeError::Unsupported { .. } => "unsupported",
+                DecodeError::Source(_) => "source",
+                _ => "other",
+            };
+            kind.into()
+        }),
+    }
+}
+
+/// The folder is listed, the item is as good as it gets for this window, and nothing moves.
+fn is_idle(window: &WindowState, engine: &Engine) -> bool {
+    let set = window.set.and_then(|set| engine.snapshot(set));
+    let is_listed =
+        set.is_some_and(|set| !matches!(set.state, ListState::Listing { .. }) && set.len() > 0);
+    let Some(item) = window.focus.map(|item| engine.view(item)) else {
+        return false;
+    };
+    let is_good = item.quality >= Some(Quality::Fit) && window.viewer.has_picture();
+    is_listed
+        && (is_good || item.error.is_some())
+        && window.viewer.view.is_some()
+        && !window.viewer.is_moving()
+        && window.dirty.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_script_is_read_line_by_line() {
+        let text = "# start\nopen a b.jpg\nwait idle\n\nrun nav.next\nwheel -1 ctrl\n\
+                    expect counter \"2 / 5\"\nwait 50\nshot out.png\n";
+        let steps = Script::parse(text).unwrap().steps;
+        assert_eq!(steps[0], (2, Step::Open("a b.jpg".into())));
+        assert_eq!(steps[2], (5, Step::Run(Command::new("nav.next"))));
+        assert_eq!(steps[3].1, Step::Wheel(-1.0, true));
+        assert_eq!(steps[4].1, Step::Expect(What::Counter, "2 / 5".into()));
+        assert_eq!(steps.len(), 7);
+    }
+
+    #[test]
+    fn mistakes_name_their_line() {
+        for line in ["jump", "run nav.nowhere", "expect colour \"red\"", "wait"] {
+            let error = Script::parse(&format!("wait idle\n{line}")).unwrap_err();
+            assert!(error.starts_with("line 2"), "{error}");
+        }
+    }
 }

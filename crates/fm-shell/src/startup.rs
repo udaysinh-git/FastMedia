@@ -12,32 +12,39 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use fm_canvas::{DVec2, FitMode, ImageCanvas};
+use fm_config::{Keys, Paths, Settings};
 use fm_core::{
-    ByteSource, Cancel, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, Limits, Location,
-    Mark, MediaKind, MemorySource, PixelBuf, PixelFormat, PlaceId, Quality, SNIFF_LEN, Size,
-    SourceKey, SurfaceKey, SurfaceStage, TextureAlpha, TextureClass, TextureDesc, Timeline,
-    UploadError, UploadFormat, Uploader, VPath, Version, VfsError, VfsErrorKind, sniff,
+    ByteSource, Cancel, DecodeCtx, DecodeError, DecodeReq, Decoded, Limits, Location, Mark,
+    MediaKind, MemorySource, PlaceId, Quality, SNIFF_LEN, Size, SourceKey, SurfaceKey,
+    SurfaceStage, TextureAlpha, TextureClass, TextureDesc, Timeline, UploadError, UploadFormat,
+    UploadLease, Uploader, VPath, Version, VfsError, VfsErrorKind, sniff,
 };
 use fm_engine::{Engine, EngineConfig};
 use fm_gpu::{
-    DeviceLost, DisplayTransform, FirstFrame, FirstPipeline, GpuContext, GpuOptions, Mat3,
-    P3_TO_REC2020, PictureAlpha, PictureData, PictureDraw, PictureError, PictureFormat,
-    PictureTexture, PoolHooks, Rect, SDR_FORMAT, SRGB_TO_REC2020, Sampling, ShaderLibrary,
-    Software, TexturePool, wgpu,
+    DeviceLost, DisplayTransform, FirstFrame, FirstPipeline, GpuContext, GpuOptions, PictureAlpha,
+    PictureData, PictureDraw, PictureError, PictureFormat, PictureTexture, PoolHooks, Rect,
+    SDR_FORMAT, Sampling, ShaderLibrary, Software, Strip, TexturePool, wgpu,
 };
 use fm_platform::PlatformEvent;
 use fm_scene::{Compositor, Filter, MediaQuad, SurfaceFrame, SurfaceStore};
 use fm_ui::Theme;
+use fm_ui::theme::{FontStage, install_fonts};
 use winit::window::WindowId;
 
 use crate::event_loop::{Shell, ShellError, Waker};
 use crate::host::{self, Renderers};
+use crate::input::Keymap;
 use crate::open::OpenRequest;
 use crate::present::Presented;
+use crate::viewer::{fit_view, strip_height};
 use crate::window::SIZE;
 
 /// How long the program waits for a driver that still loads when the last window is closed.
 const LEAVE_AFTER: Duration = Duration::from_secs(1);
+
+/// Every GPU that we support has textures of this size.
+const MAX_SIDE: u32 = 8192;
 
 /// A problem that ends the program.
 pub type FatalError = Box<dyn std::error::Error + Send + Sync>;
@@ -53,6 +60,10 @@ pub struct Startup {
     /// All files of the command line. The engine gets them after the first picture.
     pub(crate) files: Vec<PathBuf>,
     pub(crate) title: String,
+    /// The only path is a folder, which has no first picture.
+    pub(crate) is_folder: bool,
+    /// Where the settings are, instead of the usual place.
+    data_dir: Option<PathBuf>,
     /// A file that does not open ends the program instead of leaving an empty window.
     must_open: bool,
     /// Better pictures than `picture` are on their way.
@@ -60,8 +71,6 @@ pub struct Startup {
     picture: Option<Picture>,
     /// The texture that the compositor draws, and how it is placed.
     drawn: Option<(SurfaceFrame, Placed)>,
-    /// Text over the canvas: why there is no picture, or what is wrong with it.
-    pub(crate) notice: Option<String>,
     cancel: Cancel,
     /// Stops a decode whose size nobody wants any more.
     detail: Cancel,
@@ -95,6 +104,25 @@ pub(crate) struct Picture {
     quality: Quality,
 }
 
+/// Pixels in the layout of their texture.
+#[derive(Clone)]
+struct Prepared {
+    rows: Arc<[u8]>,
+    /// As stored.
+    size: Size,
+    format: UploadFormat,
+    alpha: TextureAlpha,
+    to_working: [[f32; 3]; 3],
+    placed: Placed,
+    quality: Quality,
+}
+
+impl Prepared {
+    fn row_bytes(&self) -> usize {
+        self.format.row_bytes(self.size.width) as usize
+    }
+}
+
 /// Where a picture belongs, apart from its pixels.
 #[derive(Clone, Copy, Debug)]
 struct Placed {
@@ -111,14 +139,16 @@ struct Wanted {
 
 /// What the decoder gives out.
 struct Loaded {
-    image: Decoded,
+    image: Prepared,
     /// The file ends too early or has errors, and a part of the picture is missing.
     damaged: bool,
 }
 
 /// Work for the GPU thread.
 enum Job {
-    Picture(Decoded),
+    Picture(Prepared),
+    /// Nothing needs the first picture any more, or there is none.
+    Forget,
     /// The device is lost. It opens another one and uploads the last picture again.
     Reopen(Software),
     /// The window needs the device of another adapter.
@@ -129,6 +159,11 @@ pub(crate) enum Message {
     Picture(Box<Picture>),
     Damaged,
     Failed(FatalError),
+    /// The path of the command line is a folder.
+    Folder,
+    Config(Box<Config>),
+    /// Another thread has changed what the interface of a window shows.
+    Repaint(WindowId),
     Gpu(Result<Box<Gpu>, FatalError>),
     /// With the generation of its device.
     Pool(Arc<TexturePool>, u64),
@@ -147,11 +182,39 @@ pub(crate) enum Message {
     Open(OpenRequest, bool),
 }
 
+/// What the user has set, read beside the first picture.
+pub(crate) struct Config {
+    pub settings: Settings,
+    pub keymap: Arc<Keymap>,
+    /// What is wrong with the files.
+    pub problems: Vec<String>,
+}
+
+impl Config {
+    fn load(data_dir: Option<PathBuf>) -> Self {
+        let paths = Paths::resolve(data_dir);
+        let (settings, mut problems) = Settings::load(&paths);
+        let (keys, wrong) = Keys::load(&paths);
+        problems.extend(wrong);
+        let (keymap, wrong) = Keymap::with_user(&keys);
+        for problem in wrong {
+            tracing::warn!(?problem, "keys.toml");
+        }
+        Self {
+            settings,
+            keymap: Arc::new(keymap),
+            problems,
+        }
+    }
+}
+
 /// What a window needs from the second frame on.
 pub(crate) struct Layers {
     pub compositor: Compositor,
     pub renderers: Renderers,
-    pub ctx: egui::Context,
+    pub canvas: ImageCanvas,
+    /// For a window that has none.
+    pub ctx: Option<egui::Context>,
     pub generation: u64,
 }
 
@@ -200,7 +263,8 @@ impl Startup {
         let title = files.first().map_or_else(String::new, |file| name(file));
         // The window does not exist yet. A wrong guess costs a second decode.
         let expected = SIZE.to_physical(fm_platform::expected_scale());
-        let expected = Size::new(expected.width, expected.height);
+        let strip = strip_height(fm_platform::expected_scale() as f32) as u32;
+        let expected = Size::new(expected.width, expected.height - strip);
         let cancel = Cancel::new();
         let detail = cancel.child();
         let (sizes, requests) = channel();
@@ -224,6 +288,13 @@ impl Startup {
                 let decoded =
                     catch_unwind(AssertUnwindSafe(|| decode(&file, first, &requests, send)));
                 if let Err(error) = decoded.unwrap_or(Err(DecodeError::Crashed)) {
+                    if !must_open
+                        && let DecodeError::Source(error) = &error
+                        && error.kind == VfsErrorKind::IsAFolder
+                    {
+                        mailbox.send(Message::Folder);
+                        return;
+                    }
                     mailbox.send(Message::Failed(describe(&error).into()));
                 }
             })?;
@@ -256,10 +327,11 @@ impl Startup {
             decoding: !files.is_empty(),
             files,
             title,
+            is_folder: false,
+            data_dir: None,
             must_open,
             picture: None,
             drawn: None,
-            notice: None,
             cancel,
             detail,
             sizes: Some(sizes),
@@ -277,10 +349,19 @@ impl Startup {
         Ok(startup)
     }
 
+    /// The folder of `--data-dir`.
+    pub fn set_data_dir(&mut self, folder: Option<PathBuf>) {
+        self.data_dir = folder;
+    }
+
     /// Connects the results of the threads to the event loop of `shell`.
     pub(crate) fn connect(&mut self, shell: &Shell) -> Result<(), ShellError> {
         self.mailbox.lock().waker = Some(shell.waker());
         self.options.display = Some(Arc::new(shell.display()));
+        let (mailbox, data_dir) = (self.mailbox.clone(), self.data_dir.take());
+        spawn("config", move || {
+            mailbox.send(Message::Config(Box::new(Config::load(data_dir))));
+        })?;
         self.open_gpu()
     }
 
@@ -294,6 +375,7 @@ impl Startup {
             options: self.options.clone(),
             cancel: self.cancel.clone(),
             latest: None,
+            forgotten: false,
         };
         self.gpu_thread = Some(spawn("gpu", move || worker.run(&work))?);
         Ok(())
@@ -351,7 +433,24 @@ impl Startup {
             self.title
         );
         report(&text);
-        self.notice = Some(text);
+    }
+
+    /// The engine lists the folder instead.
+    pub(crate) fn folder(&mut self) {
+        self.is_folder = true;
+        self.decoding = false;
+    }
+
+    /// The device is there without a first picture, or the viewer has a better one.
+    pub(crate) fn forget(&mut self) {
+        self.picture = None;
+        self.drawn = None;
+        self.decoding = false;
+        self.detail.cancel();
+        self.sizes = None;
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(Job::Forget);
+        }
     }
 
     /// An error when the program must end.
@@ -366,8 +465,6 @@ impl Startup {
             return Err(text.into());
         }
         report(&text);
-        self.title.clone_from(&text);
-        self.notice = Some(text);
         Ok(())
     }
 
@@ -376,20 +473,28 @@ impl Startup {
         &self,
         gpu: &Gpu,
         view: &wgpu::TextureView,
-        size: Size,
+        size: [u32; 2],
         display: &DisplayTransform,
         canvas: [u8; 3],
-        with_picture: bool,
+        place: Option<(Rect, FitMode)>,
     ) {
-        let picture = self.picture.as_ref().filter(|_| with_picture);
+        let picture = place.zip(self.picture.as_ref());
+        let strip = place
+            .map(|(region, _)| region.y)
+            .filter(|height| *height > 0.0);
         let frame = FirstFrame {
             canvas,
-            strip: None,
-            picture: picture.map(|picture| draw(&picture.texture, &picture.placed, size)),
+            strip: strip.map(|height| Strip {
+                height,
+                color: canvas,
+            }),
+            picture: picture.map(|((region, fit), picture)| {
+                let dst = placed(picture.placed.full_size, region, fit);
+                draw(&picture.texture, &picture.placed, dst)
+            }),
         };
-        let pixels = [size.width, size.height];
         gpu.pipeline
-            .render(&gpu.context, view, pixels, display, &frame);
+            .render(&gpu.context, view, size, display, &frame);
     }
 
     pub(crate) fn has_picture(&self) -> bool {
@@ -407,20 +512,24 @@ impl Startup {
         self.drawn.is_some()
     }
 
-    /// The picture for the compositor, in a window of `size`.
-    pub(crate) fn quad(&self, size: Size) -> Option<MediaQuad> {
+    /// The picture for the compositor.
+    pub(crate) fn quad(&self, region: Rect, fit: FitMode) -> Option<MediaQuad> {
         let (frame, about) = self.drawn.as_ref()?;
-        Some(quad(frame, about, size))
+        Some(quad(frame, about, placed(about.full_size, region, fit)))
     }
 
     /// Asks for more pixels when the window shows the picture larger than it was decoded.
-    pub(crate) fn ask_for_detail(&mut self, size: Size) {
+    pub(crate) fn ask_for_detail(&mut self, region: Rect) {
+        let size = Size::new(region.width as u32, region.height as u32);
         let Some(picture) = &self.picture else { return };
         if picture.quality != Quality::Fit || size == self.asked {
             return;
         }
         let have = picture.placed.shown;
-        let dst = placed(picture.placed.full_size, size);
+        let dst = region.fit([
+            picture.placed.full_size.width,
+            picture.placed.full_size.height,
+        ]);
         // The fitted size is rounded, so one pixel is no loss.
         if dst.width > have.width as f32 + 1.0 || dst.height > have.height as f32 + 1.0 {
             self.asked = size;
@@ -470,7 +579,9 @@ struct GpuWorker {
     options: GpuOptions,
     cancel: Cancel,
     /// For the upload to the next device.
-    latest: Option<Decoded>,
+    latest: Option<Prepared>,
+    /// The pool does not wait for a picture any more.
+    forgotten: bool,
 }
 
 impl GpuWorker {
@@ -488,12 +599,19 @@ impl GpuWorker {
             let mut pool = None;
             if let Some(image) = self.latest.clone() {
                 self.show(&context, &mut pool, &image);
+            } else if self.forgotten {
+                self.make_pool(&context, &mut pool);
             }
             opened = loop {
                 match work.recv() {
                     Ok(Job::Picture(image)) => {
                         self.show(&context, &mut pool, &image);
                         self.latest = Some(image);
+                    }
+                    Ok(Job::Forget) => {
+                        self.latest = None;
+                        self.forgotten = true;
+                        self.make_pool(&context, &mut pool);
                     }
                     Ok(Job::Reopen(software)) => {
                         self.options.software = software;
@@ -530,30 +648,18 @@ impl GpuWorker {
         Ok(context)
     }
 
-    fn show(&self, gpu: &GpuContext, pool: &mut Option<Arc<TexturePool>>, image: &Decoded) {
+    fn show(&self, gpu: &GpuContext, pool: &mut Option<Arc<TexturePool>>, image: &Prepared) {
         let shown = self.guarded(|worker| {
-            let reduced = reduce(&image.base, gpu.caps.max_texture_2d)?;
-            let pixels = reduced.as_ref().unwrap_or(&image.base);
-            let key = key(image.quality, pixels.size(), gpu.generation);
+            let key = key(image.quality, image.size, gpu.generation);
             worker.mailbox.send(Message::Picture(Box::new(Picture {
                 generation: gpu.generation,
-                texture: upload(gpu, pixels)?,
+                texture: upload(gpu, image)?,
                 key,
-                placed: Placed {
-                    orientation: image.orientation,
-                    full_size: image.full_size,
-                    shown: image.orientation.apply(pixels.size()),
-                },
+                placed: image.placed,
                 quality: image.quality,
             })));
-            let pool = pool.get_or_insert_with(|| {
-                let pool = worker.pool(gpu);
-                worker
-                    .mailbox
-                    .send(Message::Pool(pool.clone(), gpu.generation));
-                pool
-            });
-            if let Err(error) = to_pool(&**pool, key, pixels, &worker.cancel) {
+            let pool = worker.make_pool(gpu, pool);
+            if let Err(error) = to_pool(&*pool, key, image, &worker.cancel) {
                 // The first texture stays in use.
                 tracing::warn!(%error, "the picture did not get into the pool");
             }
@@ -565,6 +671,16 @@ impl GpuWorker {
         {
             self.mailbox.send(Message::Failed(error));
         }
+    }
+
+    fn make_pool(&self, gpu: &GpuContext, pool: &mut Option<Arc<TexturePool>>) -> Arc<TexturePool> {
+        let make = || {
+            let pool = self.pool(gpu);
+            let message = Message::Pool(pool.clone(), gpu.generation);
+            self.mailbox.send(message);
+            pool
+        };
+        Arc::clone(pool.get_or_insert_with(make))
     }
 
     fn pool(&self, gpu: &GpuContext) -> Arc<TexturePool> {
@@ -580,13 +696,14 @@ impl GpuWorker {
     }
 }
 
-/// Builds the later pipelines of a window beside the event loop.
+/// Builds the later pipelines of a window beside the event loop. `ctx` is `None` for a window that
+/// has an interface, and the inner value may be a context with fonts that is ready.
 pub(crate) fn build_layers(
     mailbox: Arc<Mailbox>,
     window: WindowId,
     gpu: &Gpu,
     format: wgpu::TextureFormat,
-    ctx: Option<egui::Context>,
+    ctx: Option<Option<egui::Context>>,
     theme: Theme,
 ) -> Result<JoinHandle<()>, ShellError> {
     let context = gpu.context.clone();
@@ -594,10 +711,21 @@ pub(crate) fn build_layers(
     spawn("layers", move || {
         fm_core::StartupGuard::global().started(fm_core::Subsystem::LaterPipelines);
         let built = catch_unwind(AssertUnwindSafe(|| -> Result<Layers, FatalError> {
+            let compositor = Compositor::new(&context, &shaders, format)?;
+            let canvas = ImageCanvas::new(&context, &shaders, format)?;
+            let renderers = Renderers::new(&context);
+            let ctx = ctx.map(|ctx| {
+                let ctx = ctx.unwrap_or_else(|| host::prepare(&theme));
+                // The first frame needed none of the icons.
+                install_fonts(&ctx, FontStage::All);
+                host::warm_up(&ctx);
+                ctx
+            });
             Ok(Layers {
-                compositor: Compositor::new(&context, &shaders, format)?,
-                renderers: Renderers::new(&context),
-                ctx: ctx.unwrap_or_else(|| host::prepare(&theme)),
+                compositor,
+                renderers,
+                canvas,
+                ctx,
                 generation: context.generation,
             })
         }));
@@ -669,7 +797,7 @@ fn decode(
     let mut reader = fm_engine::open(&source, name, &ctx)?.reader;
     match reader
         .preview(wanted.size.long_edge(), &ctx)
-        .and_then(|preview| preview.map(|image| displayable(image, &limits)).transpose())
+        .and_then(|preview| preview.map(|image| prepare(&image, &ctx)).transpose())
     {
         Ok(Some(image)) => {
             marks.mark(Mark::PreviewReady);
@@ -723,7 +851,7 @@ fn decode_fit(
         other => (other?, false),
     };
     Ok(Loaded {
-        image: displayable(image, &limits)?,
+        image: prepare(&image, &ctx)?,
         damaged,
     })
 }
@@ -771,153 +899,77 @@ fn read(path: &Path, limits: &Limits, cancel: &Cancel) -> Result<MemorySource, D
     Ok(MemorySource::new(bytes).with_path(path))
 }
 
-/// Brings the pixels into the one layout that is uploaded.
-fn displayable(mut image: Decoded, limits: &Limits) -> Result<Decoded, DecodeError> {
-    let from = &*image.base;
-    let channels = match from.format {
-        PixelFormat::Rgba8 => return Ok(image),
-        PixelFormat::Gray8 | PixelFormat::Gray16 => 1,
-        PixelFormat::Rgba16 => 4,
-        other => {
-            return Err(DecodeError::damaged(format!(
-                "cannot show {other:?} pixels"
-            )));
-        }
-    };
-    limits.check_output(PixelFormat::Rgba8.bytes(from.size()))?;
-    let mut to = PixelBuf::new(PixelFormat::Rgba8, from.size(), from.alpha)?;
-    to.color = from.color.clone();
-    to.color_assumed = from.color_assumed;
-    let row_bytes = PixelFormat::Rgba8.row_bytes(from.width) as usize;
-    let wide = from.format != PixelFormat::Gray8;
-    for (y, row) in (0..from.height).zip(to.bytes_mut().chunks_exact_mut(row_bytes)) {
-        let from = from.row(y);
-        let value = |index: usize| {
-            if wide {
-                let [a, b] = [from[index * 2], from[index * 2 + 1]];
-                ((u32::from(u16::from_ne_bytes([a, b])) * 255 + 32767) / 65535) as u8
-            } else {
-                from[index]
-            }
+/// Converts the pixels for the GPU, as the engine does for every later picture.
+fn prepare(image: &Decoded, ctx: &DecodeCtx<'_>) -> Result<Prepared, DecodeError> {
+    let mut pixels = Arc::clone(&image.base);
+    let mut quality = image.quality;
+    let edge = pixels.size().long_edge();
+    if edge > MAX_SIDE {
+        // Tiles replace this.
+        let side = |side: u32| {
+            let side = u64::from(side) * u64::from(MAX_SIDE) / u64::from(edge);
+            u32::try_from(side).unwrap_or(MAX_SIDE).max(1)
         };
-        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            *pixel = if channels == 1 {
-                let gray = value(x);
-                [gray, gray, gray, 255]
-            } else {
-                [0, 1, 2, 3].map(|channel| value(x * 4 + channel))
-            };
-        }
+        let size = Size::new(side(pixels.width), side(pixels.height));
+        pixels = Arc::new(fm_engine::resize(&pixels, size, ctx)?);
+        quality = quality.min(Quality::Fit);
     }
-    image.base = Arc::new(to);
-    Ok(image)
-}
-
-/// Pixels that no texture of the GPU can hold, reduced by a whole factor. `None` when they fit.
-/// Tiles replace this.
-fn reduce(from: &PixelBuf, max_side: u32) -> Result<Option<PixelBuf>, fm_core::AllocError> {
-    let factor = from.size().long_edge().div_ceil(max_side.max(1));
-    if factor <= 1 {
-        return Ok(None);
-    }
-    let size = Size::new(from.width.div_ceil(factor), from.height.div_ceil(factor));
-    let mut to = PixelBuf::new(PixelFormat::Rgba8, size, from.alpha)?;
-    to.color = from.color.clone();
-    to.color_assumed = from.color_assumed;
-    let decode = decode_table();
-    let step = factor as usize;
-    // Sums of linear light, weighted by alpha, and the number of pixels.
-    let mut sums = vec![[0.0f32; 5]; size.width as usize];
-    let row_bytes = PixelFormat::Rgba8.row_bytes(size.width) as usize;
-    for (y, row) in (0..from.height)
-        .step_by(step)
-        .zip(to.bytes_mut().chunks_exact_mut(row_bytes))
-    {
-        sums.fill([0.0; 5]);
-        for y in y..(y + factor).min(from.height) {
-            let pixels = from.row(y).as_chunks::<4>().0;
-            for (sum, group) in sums.iter_mut().zip(pixels.chunks(step)) {
-                for [r, g, b, a] in group {
-                    let alpha = match from.alpha {
-                        fm_core::Alpha::Opaque => 1.0,
-                        fm_core::Alpha::Straight => f32::from(*a) / 255.0,
-                    };
-                    for (sum, value) in sum.iter_mut().zip([r, g, b]) {
-                        *sum += decode[usize::from(*value)] * alpha;
-                    }
-                    sum[3] += alpha;
-                    sum[4] += 1.0;
-                }
-            }
-        }
-        for (pixel, [r, g, b, alpha, count]) in row.as_chunks_mut::<4>().0.iter_mut().zip(&sums) {
-            let weight = alpha.max(f32::MIN_POSITIVE);
-            let [r, g, b] = [r, g, b].map(|sum| encode(sum / weight));
-            *pixel = [r, g, b, (alpha / count * 255.0).round() as u8];
-        }
-    }
-    Ok(Some(to))
-}
-
-/// Multiplies the colours of a row by alpha, in linear light.
-fn premultiply(row: &mut [u8], decode: &[f32; 256]) {
-    for [r, g, b, a] in row.as_chunks_mut::<4>().0 {
-        if *a < 255 {
-            let alpha = f32::from(*a) / 255.0;
-            for value in [r, g, b] {
-                *value = encode(decode[usize::from(*value)] * alpha);
-            }
-        }
-    }
-}
-
-/// From 8 bits with the sRGB curve to linear light.
-fn decode_table() -> [f32; 256] {
-    std::array::from_fn(|value| {
-        let value = value as f32 / 255.0;
-        if value <= 0.04045 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        }
+    let converter = fm_engine::Prepared::new(&pixels)?;
+    let row_bytes = converter.format.row_bytes(pixels.width);
+    let len = row_bytes * u64::from(pixels.height);
+    ctx.limits.check_output(len)?;
+    let mut rows = Rows::default();
+    usize::try_from(len)
+        .ok()
+        .and_then(|len| rows.0.try_reserve_exact(len).ok())
+        .ok_or(fm_core::AllocError { bytes: len })?;
+    converter.write(&pixels, &mut rows, ctx.cancel)?;
+    Ok(Prepared {
+        rows: rows.0.into(),
+        size: pixels.size(),
+        format: converter.format,
+        alpha: converter.alpha,
+        to_working: converter.to_working,
+        placed: Placed {
+            orientation: image.orientation,
+            full_size: image.full_size,
+            shown: image.orientation.apply(pixels.size()),
+        },
+        quality,
     })
 }
 
-fn encode(linear: f32) -> u8 {
-    let value = if linear <= 0.003_130_8 {
-        linear * 12.92
-    } else {
-        1.055 * linear.powf(1.0 / 2.4) - 0.055
-    };
-    (value * 255.0).round() as u8
-}
+/// Keeps what the converter writes, since two textures get it.
+#[derive(Default)]
+struct Rows(Vec<u8>);
 
-/// Profiles and other curves need the converter of `fm-color`, until then they count as sRGB.
-fn to_working(color: &ColorInfo) -> Mat3 {
-    match color {
-        ColorInfo::DisplayP3
-        | ColorInfo::Cicp {
-            primaries: 12,
-            transfer: 13,
-            ..
-        } => P3_TO_REC2020,
-        _ => SRGB_TO_REC2020,
+impl UploadLease for Rows {
+    fn write(&mut self, _: u32, rows: &[u8], _: &Cancel) -> Result<(), UploadError> {
+        self.0.extend_from_slice(rows);
+        Ok(())
+    }
+
+    fn finish(self: Box<Self>) -> Result<(), UploadError> {
+        Ok(())
     }
 }
 
 /// Copies the picture into the texture of the first frame.
-fn upload(gpu: &GpuContext, pixels: &PixelBuf) -> Result<PictureTexture, PictureError> {
+fn upload(gpu: &GpuContext, pixels: &Prepared) -> Result<PictureTexture, PictureError> {
     let data = PictureData {
-        width: pixels.width,
-        height: pixels.height,
-        bytes_per_row: pixels.stride,
-        pixels: pixels.bytes(),
-        format: PictureFormat::Rgba8Srgb,
-        alpha: match pixels.alpha {
-            fm_core::Alpha::Opaque => PictureAlpha::Opaque,
-            fm_core::Alpha::Straight => PictureAlpha::Straight,
+        width: pixels.size.width,
+        height: pixels.size.height,
+        bytes_per_row: pixels.row_bytes() as u32,
+        pixels: &pixels.rows,
+        format: match pixels.format {
+            UploadFormat::Rgba16Float => PictureFormat::Rgba16Float,
+            _ => PictureFormat::Rgba8Srgb,
         },
-        to_working: to_working(&pixels.color),
+        alpha: match pixels.alpha {
+            TextureAlpha::Opaque => PictureAlpha::Opaque,
+            TextureAlpha::Premultiplied => PictureAlpha::Premultiplied,
+        },
+        to_working: pixels.to_working,
     };
     PictureTexture::upload(gpu, &data)
 }
@@ -944,42 +996,40 @@ fn key(quality: Quality, size: Size, generation: u64) -> SurfaceKey {
 fn to_pool(
     pool: &dyn Uploader,
     key: SurfaceKey,
-    pixels: &PixelBuf,
+    pixels: &Prepared,
     cancel: &Cancel,
 ) -> Result<(), UploadError> {
     const BAND: u32 = 64;
-    let opaque = pixels.alpha == fm_core::Alpha::Opaque;
     let mut lease = pool.begin(&TextureDesc {
         key,
-        size: pixels.size(),
-        format: UploadFormat::Rgba8Srgb,
-        alpha: if opaque {
-            TextureAlpha::Opaque
-        } else {
-            TextureAlpha::Premultiplied
-        },
-        to_working: to_working(&pixels.color),
+        size: pixels.size,
+        format: pixels.format,
+        alpha: pixels.alpha,
+        to_working: pixels.to_working,
         mips: true,
         class: TextureClass::Pinned,
     })?;
-    let decode = decode_table();
-    let mut band = Vec::new();
-    for first in (0..pixels.height).step_by(BAND as usize) {
-        band.clear();
-        for y in first..(first + BAND).min(pixels.height) {
-            band.extend_from_slice(pixels.row(y));
-        }
-        if !opaque {
-            premultiply(&mut band, &decode);
-        }
-        lease.write(first, &band, cancel)?;
+    let bands = pixels.rows.chunks(pixels.row_bytes() * BAND as usize);
+    for (first, band) in (0..).step_by(BAND as usize).zip(bands) {
+        lease.write(first, band, cancel)?;
     }
     lease.finish()
 }
 
-/// Where a picture appears in a window of `size`, whatever its decoded size is.
-fn placed(full: Size, size: Size) -> Rect {
-    Rect::new(0.0, 0.0, size.width as f32, size.height as f32).fit([full.width, full.height])
+/// Where a picture appears in the area of the picture, whatever its decoded size is. The same place
+/// as in the viewer, which takes over soon.
+fn placed(full: Size, region: Rect, fit: FitMode) -> Rect {
+    if fit == FitMode::Shrink {
+        return region.fit([full.width, full.height]);
+    }
+    let view = fit_view(fit, full, region);
+    let start = view.image_to_screen(DVec2::ZERO, full);
+    Rect::new(
+        start.x.round() as f32,
+        start.y.round() as f32,
+        (f64::from(full.width) * view.zoom) as f32,
+        (f64::from(full.height) * view.zoom) as f32,
+    )
 }
 
 /// One texel per physical pixel.
@@ -987,8 +1037,7 @@ fn is_exact(about: &Placed, dst: Rect) -> bool {
     [about.shown.width as f32, about.shown.height as f32] == [dst.width, dst.height]
 }
 
-fn quad(frame: &SurfaceFrame, about: &Placed, size: Size) -> MediaQuad {
-    let dst = placed(about.full_size, size);
+fn quad(frame: &SurfaceFrame, about: &Placed, dst: Rect) -> MediaQuad {
     MediaQuad {
         orient: about.orientation,
         filter: if is_exact(about, dst) {
@@ -1000,8 +1049,7 @@ fn quad(frame: &SurfaceFrame, about: &Placed, size: Size) -> MediaQuad {
     }
 }
 
-fn draw<'a>(texture: &'a PictureTexture, about: &Placed, size: Size) -> PictureDraw<'a> {
-    let dst = placed(about.full_size, size);
+fn draw<'a>(texture: &'a PictureTexture, about: &Placed, dst: Rect) -> PictureDraw<'a> {
     PictureDraw {
         orientation: about.orientation.exif(),
         sampling: if is_exact(about, dst) {
@@ -1017,7 +1065,7 @@ fn draw<'a>(texture: &'a PictureTexture, about: &Placed, size: Size) -> PictureD
 mod tests {
     use std::cell::RefCell;
 
-    use fm_core::{Alpha, Orientation};
+    use fm_core::{Alpha, Orientation, PixelBuf, PixelFormat};
     use fm_gpu_test::{Limit, assert_reference, headless, render};
     use fm_testkit::corpus_path;
 
@@ -1042,7 +1090,7 @@ mod tests {
         Ok(sent.into_inner())
     }
 
-    fn pictures(name: &str, first: Size, later: &[Size]) -> Vec<Decoded> {
+    fn pictures(name: &str, first: Size, later: &[Size]) -> Vec<Prepared> {
         let later = later.iter().copied().map(wanted).collect();
         let loaded = load(&corpus_path(name), wanted(first), later).unwrap();
         loaded.into_iter().map(|loaded| loaded.image).collect()
@@ -1059,21 +1107,25 @@ mod tests {
         pixels
     }
 
+    /// The place below the title strip.
+    fn region(size: Size) -> Rect {
+        Rect::new(0.0, 32.0, size.width as f32, size.height as f32 - 32.0)
+    }
+
     /// The first frame of a window, drawn without the window.
     fn assert_frame(name: &str, reference: &str, size: Size, limit: Limit) {
         let Some(gpu) = headless() else { return };
         let image = pictures(name, size, &[]).pop().unwrap();
-        let texture = upload(&gpu, &image.base).unwrap();
-        let placed = Placed {
-            orientation: image.orientation,
-            full_size: image.full_size,
-            shown: image.orientation.apply(image.base.size()),
-        };
+        let texture = upload(&gpu, &image).unwrap();
+        let dst = placed(image.placed.full_size, region(size), FitMode::Shrink);
         let pipeline = FirstPipeline::new(&gpu, &ShaderLibrary::new(), SDR_FORMAT).unwrap();
         let frame = FirstFrame {
             canvas: [0x18; 3],
-            strip: None,
-            picture: Some(draw(&texture, &placed, size)),
+            strip: Some(Strip {
+                height: 32.0,
+                color: [0x18; 3],
+            }),
+            picture: Some(draw(&texture, &image.placed, dst)),
         };
         let pixels = [size.width, size.height];
         let actual = render(&gpu, pixels, SDR_FORMAT, |view| {
@@ -1097,7 +1149,7 @@ mod tests {
 
     #[test]
     fn a_preview_comes_first_and_larger_windows_get_more_detail() {
-        let quality = |images: &[Decoded]| images.iter().map(|i| i.quality).collect::<Vec<_>>();
+        let quality = |images: &[Prepared]| images.iter().map(|i| i.quality).collect::<Vec<_>>();
         let small = Size::new(120, 160);
         let images = pictures("b.jpg", small, &[]);
         assert_eq!(quality(&images), [Quality::Preview, Quality::Fit]);
@@ -1142,57 +1194,31 @@ mod tests {
     }
 
     #[test]
-    fn gray_and_16_bit_pixels_become_rgba() {
-        let convert = |format, bytes: &[u8], limits: &Limits| {
-            let base = picture(format, Size::new(1, 1), Alpha::Straight, bytes);
-            let image = Decoded {
-                base: Arc::new(base),
-                gain_map: None,
-                second_eye: None,
-                orientation: Orientation::Normal,
-                full_size: Size::new(1, 1),
-                quality: Quality::Full,
-            };
-            displayable(image, limits).map(|image| image.base.bytes().to_vec())
+    fn the_colours_of_the_file_reach_the_first_frame() {
+        let image = |format, alpha, bytes: &[u8]| Decoded {
+            base: Arc::new(picture(format, Size::new(1, 1), alpha, bytes)),
+            gain_map: None,
+            second_eye: None,
+            orientation: Orientation::Normal,
+            full_size: Size::new(1, 1),
+            quality: Quality::Full,
         };
         let limits = Limits::for_open();
-        let wide =
-            |values: &[u16]| -> Vec<u8> { values.iter().flat_map(|v| v.to_ne_bytes()).collect() };
-        let gray = convert(PixelFormat::Gray8, &[7], &limits);
-        assert_eq!(gray.unwrap(), [7, 7, 7, 255]);
-        let gray = convert(PixelFormat::Gray16, &wide(&[0xffff]), &limits);
-        assert_eq!(gray.unwrap(), [255; 4]);
-        let rgba = convert(PixelFormat::Rgba16, &wide(&[0, 257, 514, 0x8080]), &limits);
-        assert_eq!(rgba.unwrap(), [0, 1, 2, 128]);
+        let cancel = Cancel::new();
+        let convert = |image: &Decoded, limits: &Limits| {
+            prepare(image, &DecodeCtx::new(&cancel, limits)).map(|pixels| pixels.rows.to_vec())
+        };
+        let gray = image(PixelFormat::Gray8, Alpha::Opaque, &[7]);
+        assert_eq!(convert(&gray, &limits).unwrap(), [7, 7, 7, 255]);
+        // Multiplied by alpha in linear light.
+        let clear = image(PixelFormat::Rgba8, Alpha::Straight, &[255, 0, 255, 128]);
+        let row = convert(&clear, &limits).unwrap();
+        assert!(row[0].abs_diff(188) <= 1 && row[1] == 0, "{row:?}");
         let tight = Limits {
             max_output_bytes: 3,
             ..limits
         };
-        assert!(convert(PixelFormat::Gray8, &[7], &tight).is_err());
-    }
-
-    #[test]
-    fn large_pictures_are_reduced_in_linear_light() {
-        let bytes = [[0, 0, 0, 255], [255, 255, 255, 255], [9, 9, 9, 255]].concat();
-        let size = Size::new(3, 1);
-        let image = picture(PixelFormat::Rgba8, size, Alpha::Opaque, &bytes);
-        assert!(reduce(&image, 3).unwrap().is_none());
-        let small = reduce(&image, 2).unwrap().unwrap();
-        assert_eq!(small.size(), Size::new(2, 1));
-        assert_eq!(small.bytes(), [188, 188, 188, 255, 9, 9, 9, 255]);
-
-        // A transparent pixel has no colour that could leak.
-        let bytes = [[255, 0, 0, 255], [0, 255, 0, 0]].concat();
-        let image = picture(PixelFormat::Rgba8, Size::new(2, 1), Alpha::Straight, &bytes);
-        let small = reduce(&image, 1).unwrap().unwrap();
-        assert_eq!(small.bytes(), [255, 0, 0, 128]);
-    }
-
-    #[test]
-    fn alpha_is_multiplied_in_linear_light() {
-        let mut row = [[255, 0, 255, 128], [255, 7, 0, 255], [255, 255, 255, 0]].concat();
-        premultiply(&mut row, &decode_table());
-        assert_eq!(row, [188, 0, 188, 128, 255, 7, 0, 255, 0, 0, 0, 0]);
+        assert!(convert(&gray, &tight).is_err());
     }
 
     /// The layers take over after the first frame, and the user must not see it.
@@ -1206,19 +1232,15 @@ mod tests {
             evicted: Arc::new(|_| {}),
         };
         let pool = TexturePool::new(&gpu, hooks);
-        let key = key(image.quality, image.base.size(), gpu.generation);
-        to_pool(&*pool, key, &image.base, &Cancel::new()).unwrap();
+        let key = key(image.quality, image.size, gpu.generation);
+        to_pool(&*pool, key, &image, &Cancel::new()).unwrap();
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         assert!(!pool.record(&gpu, &mut encoder, u64::MAX));
         gpu.queue.submit([encoder.finish()]);
         pool.submitted(&gpu);
 
-        let placed = Placed {
-            orientation: image.orientation,
-            full_size: image.full_size,
-            shown: image.orientation.apply(image.base.size()),
-        };
-        let quad = quad(&pool.frame(&key).unwrap(), &placed, size);
+        let dst = placed(image.placed.full_size, region(size), FitMode::Shrink);
+        let quad = quad(&pool.frame(&key).unwrap(), &image.placed, dst);
         let mut shaders = ShaderLibrary::new();
         fm_scene::add_shaders(&mut shaders);
         let mut compositor = Compositor::new(&gpu, &shaders, SDR_FORMAT).unwrap();

@@ -81,10 +81,15 @@ pub fn prepare(theme: &Theme) -> Context {
         options.zoom_with_keyboard = false;
         options.quit_shortcuts.clear();
     });
+    warm_up(&ctx);
+    ctx
+}
+
+/// Loads the fonts now and not in the first frame that needs them.
+pub fn warm_up(ctx: &Context) {
     let mut output = ctx.run_ui(RawInput::default(), |_| {});
     // `EguiHost::attach` uploads the whole texture.
     output.textures_delta.clear();
-    ctx
 }
 
 impl Visible {
@@ -103,6 +108,17 @@ impl EguiHost {
             textures: TexturesDelta::default(),
             pixels_per_point: 1.0,
         }
+    }
+
+    /// Calls `wake` when another thread wants a pass, for instance after it has read the fonts of
+    /// the system. What a pass itself asks for stands in [`Pass::again`].
+    pub fn on_repaint(&self, wake: impl Fn() + Send + Sync + 'static) {
+        let own = std::thread::current().id();
+        self.ctx.set_request_repaint_callback(move |_| {
+            if std::thread::current().id() != own {
+                wake();
+            }
+        });
     }
 
     pub fn ctx(&self) -> &Context {
@@ -204,10 +220,10 @@ impl EguiHost {
             .is_some_and(|layer| browser || layer.order > Order::Background)
     }
 
-    /// A click elsewhere or a key means something to egui.
+    /// A click elsewhere means something to egui.
     pub fn is_active(&self) -> bool {
         self.ctx.egui_is_using_pointer()
-            || self.ctx.egui_wants_keyboard_input()
+            || self.ctx.text_edit_focused()
             || self.ctx.any_popup_open()
     }
 
