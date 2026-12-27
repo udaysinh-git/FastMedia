@@ -31,10 +31,10 @@ fn at(path: impl Into<PathBuf>) -> Location {
     }
 }
 
-/// Mostly hard links, since Windows takes minutes to make so many files. NTFS allows 1024 links
-/// for each file.
+/// Windows takes minutes to make so many files, so most are hard links there. NTFS allows 1024
+/// links for each file. On macOS links are the slower way.
 fn fill(folder: &Path) {
-    const LINKS: usize = 1000;
+    const LINKS: usize = if cfg!(windows) { 1000 } else { 1 };
     let path = |n: usize| folder.join(format!("IMG_{n}.jpg"));
     thread::scope(|scope| {
         for part in 0..8 {
