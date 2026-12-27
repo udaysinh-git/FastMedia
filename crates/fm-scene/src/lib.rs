@@ -8,7 +8,7 @@ mod compositor;
 mod quad;
 mod surface;
 
-pub use compositor::{Compositor, Layer, Media, Scene};
+pub use compositor::{Compositor, Layer, Media, Pane, Scene};
 pub use quad::{AdjustId, Filter, MediaQuad, RoundedClip};
 pub use surface::{
     DrawCx, EyeLayout, FrameCx, FrameLease, GainMapRef, MediaSurface, Next, SourceEncoding,

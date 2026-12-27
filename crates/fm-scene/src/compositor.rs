@@ -32,11 +32,19 @@ pub struct Scene<'a> {
 
 pub enum Media<'a> {
     None,
-    /// One surface, or two to four compare panes, each with its area in physical pixels.
+    /// One surface, or two to four compare panes.
     /// `prepare` has been called on each in this frame.
-    Surfaces(&'a [(Rect, &'a dyn MediaSurface)]),
+    Surfaces(&'a [Pane<'a>]),
     /// A picture on its way between the browser and the viewer.
     Flight(&'a MediaQuad),
+}
+
+/// A surface at its place in the window.
+#[derive(Clone, Copy)]
+pub struct Pane<'a> {
+    /// Physical pixels of the window.
+    pub area: Rect,
+    pub surface: &'a dyn MediaSurface,
 }
 
 impl Compositor {

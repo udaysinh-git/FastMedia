@@ -32,7 +32,6 @@ fm-3d = { workspace = true, optional = true }
 fm-splat = { workspace = true, optional = true }
 fm-ui.workspace = true
 fm-platform.workspace = true
-accesskit_winit.workspace = true
 bitflags.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true

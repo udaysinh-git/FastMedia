@@ -42,7 +42,7 @@ fm-testkit = { path = "crates/fm-testkit" }
 fm-gpu-test = { path = "crates/fm-gpu-test" }
 # interface
 egui = { version = "=0.38.1", default-features = false }
-egui-winit = { version = "=0.38.1", default-features = false, features = ["accesskit", "wayland", "x11"] }
+egui-winit = { version = "=0.38.1", default-features = false, features = ["wayland", "x11"] }
 egui-wgpu = { version = "=0.38.1", default-features = false }
 egui_system_font_provider = "=0.38.1"
 egui_kittest = { version = "=0.38.1", features = ["wgpu", "snapshot"] }

@@ -21,13 +21,16 @@ pub struct TexturePool {
     max_side: u32,
 }
 
+/// Gets the keys of textures that are gone.
+pub type EvictedFn = dyn Fn(&[SurfaceKey]) + Send + Sync;
+
 /// How the pool reports back. Both are called from any thread and must not block.
 #[derive(Clone)]
 pub struct PoolHooks {
     /// A texture is ready to be copied, so a frame with `Dirty::MEDIA` is due.
     pub wake: Arc<dyn Fn() + Send + Sync>,
     /// Goes to `Engine::texture_evicted`.
-    pub evicted: Arc<dyn Fn(&[SurfaceKey]) + Send + Sync>,
+    pub evicted: Arc<EvictedFn>,
 }
 
 impl fmt::Debug for PoolHooks {
