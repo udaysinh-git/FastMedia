@@ -13,6 +13,7 @@
 *.pbm binary
 *.pgm binary
 *.ppm binary
+*.psd binary
 *.qoi binary
 *.raf binary
 *.rw2 binary

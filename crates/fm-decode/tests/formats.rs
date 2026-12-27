@@ -137,3 +137,11 @@ fn svg() {
     assert_decodes("drawing.svg", Size::new(100, 80));
     assert_survives("drawing.svg");
 }
+
+#[test]
+fn psd() {
+    for name in ["rgb.psd", "cmyk16.psd"] {
+        assert_decodes(name, Size::new(61, 47));
+        assert_survives(name);
+    }
+}

@@ -16,6 +16,7 @@ use crate::jpeg::ZuneJpeg;
 use crate::jxl::Jxl;
 use crate::png::Png;
 use crate::pnm::Pnm;
+use crate::psd::Psd;
 use crate::qoi::Qoi;
 use crate::raw::Raw;
 use crate::svg::Svg;
@@ -26,7 +27,7 @@ use crate::webp::WebP;
 /// All decoders. Where two know the same format, the first one is tried first.
 static DECODERS: &[&dyn Decoder] = &[
     &ZuneJpeg, &Png, &WebP, &Gif, &Bmp, &Ico, &Tga, &Pnm, &Qoi, &Hdr, &Heif, &Jxl, &Raw, &Tiff,
-    &Svg,
+    &Psd, &Svg,
 ];
 
 /// Decoders for a format, in the order to try them.

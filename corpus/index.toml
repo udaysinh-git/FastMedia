@@ -578,3 +578,23 @@ features = ["shapes"]
 orientation = 1
 origin = "generated for FastMedia"
 license = "CC0-1.0"
+
+[[file]]
+path = "rgb.psd"
+format = "psd"
+width = 61
+height = 47
+features = ["rgb", "rle"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "cmyk16.psd"
+format = "psd"
+width = 61
+height = 47
+features = ["cmyk", "16-bit"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"

@@ -323,6 +323,9 @@ drawing = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80" width=
 (CORPUS / "drawing.svg").write_text(drawing, newline="\n")
 record("drawing.svg", "svg", (100, 80), ["shapes"])
 
+magick("rgb.psd", rgb, "psd", ["rgb", "rle"], "psd", "-compress", "RLE")
+magick("cmyk16.psd", rgb, "psd", ["cmyk", "16-bit"], "psd", "-colorspace", "CMYK", "-depth", "16", "-compress", "none")
+
 index = CORPUS / "index.toml"
 marker = "# The entries from here on are written by make.py.\n"
 kept = index.read_text().split(marker)[0].rstrip("\n")

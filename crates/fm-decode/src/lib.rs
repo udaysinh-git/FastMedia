@@ -21,6 +21,7 @@ mod mpf;
 mod png;
 mod pnm;
 mod profile;
+mod psd;
 mod qoi;
 mod raw;
 mod registry;
