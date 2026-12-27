@@ -301,7 +301,9 @@ mod tests {
     #[test]
     fn a_choice_and_a_check_follow_the_pointer() {
         let mut harness = harness();
-        harness.get_by_label("Type").click();
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Type")
+            .click();
         harness.run();
         harness.get_by_label("SFTP").click();
         harness.run();
