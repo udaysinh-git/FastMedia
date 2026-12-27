@@ -31,12 +31,19 @@ fn at(path: impl Into<PathBuf>) -> Location {
     }
 }
 
+/// Mostly hard links, since Windows takes minutes to make so many files. NTFS allows 1024 links
+/// for each file.
 fn fill(folder: &Path) {
+    const LINKS: usize = 1000;
+    let path = |n: usize| folder.join(format!("IMG_{n}.jpg"));
     thread::scope(|scope| {
         for part in 0..8 {
             scope.spawn(move || {
-                for n in (part..FILES).step_by(8) {
-                    File::create(folder.join(format!("IMG_{n}.jpg"))).expect("a new file");
+                for first in (0..FILES).step_by(LINKS).skip(part).step_by(8) {
+                    File::create(path(first)).expect("a new file");
+                    for n in first + 1..first + LINKS {
+                        fs::hard_link(path(first), path(n)).expect("a new link");
+                    }
                 }
             });
         }

@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used)] // Clippy allows it only inside functions marked as tests.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,12 +30,19 @@ fn at(path: &Path) -> Location {
     }
 }
 
+/// Mostly hard links, since Windows takes minutes to make so many files. NTFS allows 1024 links
+/// for each file.
 fn fill(folder: &Path) {
+    const LINKS: usize = 1000;
+    let path = |n: usize| folder.join(format!("IMG_{n}.jpg"));
     thread::scope(|scope| {
         for part in 0..8 {
             scope.spawn(move || {
-                for n in (part..FILES).step_by(8) {
-                    File::create(folder.join(format!("IMG_{n}.jpg"))).unwrap();
+                for first in (0..FILES).step_by(LINKS).skip(part).step_by(8) {
+                    File::create(path(first)).unwrap();
+                    for n in first + 1..first + LINKS {
+                        fs::hard_link(path(first), path(n)).unwrap();
+                    }
                 }
             });
         }
