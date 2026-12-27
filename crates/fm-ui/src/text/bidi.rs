@@ -111,9 +111,7 @@ fn words(text: &str) -> Vec<&str> {
 /// digits have to go in backwards.
 fn digits_forward(word: &str) -> Cow<'_, str> {
     let native = |c: char| class(c) == Class::NativeDigit;
-    // Arabic digits alone belong to no script and run from the left. Persian ones do not.
-    let alone = word.chars().all(|c| ('\u{0660}'..='\u{0669}').contains(&c));
-    if alone || !word.contains(native) {
+    if !word.contains(native) {
         return Cow::Borrowed(word);
     }
     let mut shown = String::with_capacity(word.len());
@@ -176,7 +174,7 @@ mod tests {
             visual("\u{639} \u{6F1}\u{6F4}\u{6F0}"),
             "\u{6F0}\u{6F4}\u{6F1} \u{639}"
         );
-        assert_eq!(visual("\u{639} \u{661}\u{664}"), "\u{661}\u{664} \u{639}");
+        assert_eq!(visual("\u{639} \u{661}\u{664}"), "\u{664}\u{661} \u{639}");
         assert_eq!(visual("\u{639}\u{661}\u{664}"), "\u{639}\u{664}\u{661}");
     }
 

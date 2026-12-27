@@ -1,7 +1,7 @@
-use egui::{Frame, Margin, Response, Tooltip};
+use egui::{Frame, Margin, Response, Shadow, Tooltip};
 
 use super::{Text, last_input_was_key};
-use crate::theme::{TextRole, TextStyle, Theme, radius, space};
+use crate::theme::{SHADOW, TextRole, TextStyle, Theme, radius, space};
 
 /// Names a control, with the key that does the same. For a switched off control pass the reason.
 /// It shows after the pointer has rested for 500 ms, and at once when the keyboard gets there.
@@ -49,7 +49,10 @@ fn show(mut tooltip: Tooltip<'_>, response: &Response, text: &str, key: Option<&
 }
 
 fn frame(response: &Response) -> Frame {
+    // As high as one line at most, see `SHADOW`.
+    let shadow = Shadow { blur: 24, ..SHADOW };
     Theme::of(&response.ctx)
         .raised(Margin::symmetric(space::S8 as i8, space::S4 as i8))
         .corner_radius(radius::CONTROL)
+        .shadow(shadow)
 }
