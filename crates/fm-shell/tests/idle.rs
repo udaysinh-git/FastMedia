@@ -21,6 +21,10 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 const STEP: Duration = Duration::from_millis(20);
 /// Turns of the loop while it rests. The system sends a window a few messages of its own.
 const TURNS_AT_REST: u64 = 25;
+/// After every launch AppKit checks whether the main thread responds: once per refresh, until ten
+/// checks in a row were on time, or 500 times. Each check turns the loop, whatever the program does.
+/// A slow machine needs all 500, which is about nine seconds. The check does not come back later.
+const LAUNCH_CHECK: Duration = Duration::from_secs(if cfg!(target_os = "macos") { 30 } else { 0 });
 
 type Check = fn(&Waker, &Counters) -> Result<(), String>;
 
@@ -109,6 +113,15 @@ fn until(what: &str, done: impl Fn() -> bool) -> Result<(), String> {
 
 fn rest(_: &Waker, counters: &Counters) -> Result<(), String> {
     thread::sleep(SETTLE);
+    let start = Instant::now();
+    while start.elapsed() < LAUNCH_CHECK {
+        let turns = counters.turns();
+        thread::sleep(Duration::from_secs(1));
+        // The rate that is allowed below, so a loop that never sleeps fails there.
+        if counters.turns() - turns <= TURNS_AT_REST / REST.as_secs() {
+            break;
+        }
+    }
     let now = || (counters.frames(), counters.passes(), counters.turns());
     let mut before = now();
     thread::sleep(REST);
