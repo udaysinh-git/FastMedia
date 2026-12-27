@@ -4,6 +4,7 @@
 *.cr2 binary
 *.cr3 binary
 *.dng binary
+*.exr binary
 *.hdr binary
 *.heic binary
 *.jxl binary

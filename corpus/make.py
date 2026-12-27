@@ -326,6 +326,10 @@ record("drawing.svg", "svg", (100, 80), ["shapes"])
 magick("rgb.psd", rgb, "psd", ["rgb", "rle"], "psd", "-compress", "RLE")
 magick("cmyk16.psd", rgb, "psd", ["cmyk", "16-bit"], "psd", "-colorspace", "CMYK", "-depth", "16", "-compress", "none")
 
+half = ("-define", "exr:color-type=RGB", "-depth", "16", "-compress", "Zip")
+magick("small.exr", rgb, "exr", ["half", "zip"], "exr", *half)
+magick("rgba.exr", rgba, "exr", ["half", "piz", "alpha"], "exr", "-depth", "16", "-compress", "Piz")
+
 index = CORPUS / "index.toml"
 marker = "# The entries from here on are written by make.py.\n"
 kept = index.read_text().split(marker)[0].rstrip("\n")

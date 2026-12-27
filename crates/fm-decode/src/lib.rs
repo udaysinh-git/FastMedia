@@ -9,6 +9,7 @@ mod bmp;
 mod buffer;
 mod convert;
 mod exif;
+mod exr;
 mod gif;
 mod hdr;
 mod heif;

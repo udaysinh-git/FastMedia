@@ -21,6 +21,7 @@ heic-rust = []
 fm-core.workspace = true
 fm-color.workspace = true
 bytes.workspace = true
+exr.workspace = true
 fast_image_resize.workspace = true
 gif.workspace = true
 heifer = { workspace = true, features = ["avif", "heic"] }

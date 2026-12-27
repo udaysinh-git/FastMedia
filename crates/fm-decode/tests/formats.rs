@@ -145,3 +145,11 @@ fn psd() {
         assert_survives(name);
     }
 }
+
+#[test]
+fn exr() {
+    for name in ["small.exr", "rgba.exr"] {
+        assert_decodes(name, Size::new(61, 47));
+        assert_survives(name);
+    }
+}

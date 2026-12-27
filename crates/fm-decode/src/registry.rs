@@ -7,6 +7,7 @@ use fm_core::{
 };
 
 use crate::bmp::Bmp;
+use crate::exr::Exr;
 use crate::gif::Gif;
 use crate::hdr::Hdr;
 use crate::heif::Heif;
@@ -27,7 +28,7 @@ use crate::webp::WebP;
 /// All decoders. Where two know the same format, the first one is tried first.
 static DECODERS: &[&dyn Decoder] = &[
     &ZuneJpeg, &Png, &WebP, &Gif, &Bmp, &Ico, &Tga, &Pnm, &Qoi, &Hdr, &Heif, &Jxl, &Raw, &Tiff,
-    &Psd, &Svg,
+    &Psd, &Exr, &Svg,
 ];
 
 /// Decoders for a format, in the order to try them.

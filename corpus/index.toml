@@ -598,3 +598,23 @@ features = ["cmyk", "16-bit"]
 orientation = 1
 origin = "generated for FastMedia"
 license = "CC0-1.0"
+
+[[file]]
+path = "small.exr"
+format = "exr"
+width = 61
+height = 47
+features = ["half", "zip"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "rgba.exr"
+format = "exr"
+width = 61
+height = 47
+features = ["half", "piz", "alpha"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
