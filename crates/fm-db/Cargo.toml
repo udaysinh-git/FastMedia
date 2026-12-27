@@ -1,0 +1,18 @@
+[package]
+name = "fm-db"
+description = "SQLite helper, catalogue, journal and secrets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+sqlite-system = []
+
+[dependencies]
+fm-core.workspace = true
+
+[lints]
+workspace = true

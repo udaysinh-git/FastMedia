@@ -1,0 +1,15 @@
+[package]
+name = "fm-model"
+description = "3D scene and splat data, importers and camera maths. No GPU code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fm-core.workspace = true
+
+[lints]
+workspace = true

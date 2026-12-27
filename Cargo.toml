@@ -1,0 +1,192 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*", "xtask"]
+default-members = ["apps/fastmedia"]
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/udaysinh-git/FastMedia"
+publish = false
+
+[workspace.dependencies]
+# our crates
+fm-core = { path = "crates/fm-core" }
+fm-color = { path = "crates/fm-color" }
+fm-motion = { path = "crates/fm-motion" }
+fm-config = { path = "crates/fm-config" }
+fm-instance = { path = "crates/fm-instance" }
+fm-decode = { path = "crates/fm-decode" }
+fm-isolate = { path = "crates/fm-isolate" }
+fm-vfs = { path = "crates/fm-vfs" }
+fm-net = { path = "crates/fm-net" }
+fm-db = { path = "crates/fm-db" }
+fm-cache = { path = "crates/fm-cache" }
+fm-meta = { path = "crates/fm-meta" }
+fm-model = { path = "crates/fm-model" }
+fm-engine = { path = "crates/fm-engine" }
+fm-gpu = { path = "crates/fm-gpu" }
+fm-scene = { path = "crates/fm-scene" }
+fm-canvas = { path = "crates/fm-canvas" }
+fm-mpv-sys = { path = "crates/fm-mpv-sys" }
+fm-video = { path = "crates/fm-video" }
+fm-3d = { path = "crates/fm-3d" }
+fm-splat = { path = "crates/fm-splat" }
+fm-ui = { path = "crates/fm-ui" }
+fm-platform = { path = "crates/fm-platform" }
+fm-shell = { path = "crates/fm-shell" }
+fm-testkit = { path = "crates/fm-testkit" }
+fm-gpu-test = { path = "crates/fm-gpu-test" }
+# interface
+egui = { version = "=0.38.1", default-features = false }
+egui-winit = { version = "=0.38.1", default-features = false, features = ["accesskit", "wayland", "x11"] }
+egui-wgpu = { version = "=0.38.1", default-features = false }
+egui_system_font_provider = "=0.38.1"
+egui_kittest = { version = "=0.38.1", features = ["wgpu", "snapshot"] }
+winit = { version = "=0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+accesskit = "0.25.2"
+accesskit_winit = "0.34.3"
+raw-window-handle = "0.6.2"
+rfd = "0.18.0"
+arboard = "3.7.0"
+muda = "0.22.3"
+drag = "2.2.0"
+mundy = "0.2.3"
+souvlaki = "0.9.3"
+fluent-bundle = "0.16.0"
+fluent-langneg = "0.14.2"
+unic-langid = "0.9.6"
+sys-locale = "0.3.2"
+# gpu, named by fm-gpu only
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "parking_lot", "wgsl"] }
+glam = "0.33"
+bytemuck = "1.25.2"
+wgpu-3dgs-viewer = "=0.8.0"
+moxcms = "0.9.3"
+ash = "0.38.0"
+# platform
+windows = "0.62.2"
+windows-sys = "0.61.2"
+objc2 = "0.6.5"
+objc2-app-kit = "0.3.2"
+ashpd = "0.14.3"
+libloading = "0.9.1"
+interprocess = "2.4.11"
+# engine
+zune-jpeg = "0.5.19"
+fast_image_resize = "6.2.0"
+kamadak-exif = "0.6.2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+notify = "9.0.1"
+rayon = "1.12.0"
+crossbeam-channel = "0.5.17"
+arc-swap = "1.9.5"
+blake3 = "1.8.9"
+tokio = { version = "1.55.0", default-features = false }
+tokio-util = { version = "0.7.20", default-features = false }
+reqwest = { version = "0.13.5", default-features = false }
+rustls = "0.23.49"
+russh = "0.67.1"
+russh-sftp = "4.0.0"
+keyring = "4.2.0"
+gltf = "1.4.1"
+lofty = "0.26.0"
+trash = "5.4.2"
+png = "0.18.1"
+gif = "0.14.2"
+image-webp = "0.2.5"
+image = { version = "0.25.10", default-features = false }
+heifer = { version = "1.11.0", default-features = false }
+jxl = "0.8.0"
+tiff = "0.11.3"
+exr = "1.74.3"
+jpeg-encoder = "0.7.1"
+lz4_flex = "1.0.0"
+postcard = "1.2.0"
+rustix = "1.1.7"
+landlock = "0.4.8"
+seccompiler = "0.5.0"
+resvg = "0.51.0"
+rawler = "0.8.0"
+ufbx = "0.11.8"
+sevenz-rust2 = "0.30.0"
+chacha20poly1305 = "0.11.0"
+nom-exif = "3.8.2"
+quick-xml = "0.43.0"
+mikktspace = "0.3.0"
+meshopt = "0.7.0"
+stl_io = "0.11.1"
+tobj = "4.0.5"
+ply-rs-bw = "4.0.1"
+# general
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
+toml_edit = "0.25.22"
+directories = "6.0.0"
+thiserror = "2.0.24"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false }
+bitflags = "2.13.2"
+bytes = "1.12.2"
+smallvec = "1"
+async-trait = "0.1.95"
+pollster = "1.0.3"
+clap = { version = "4.6.10", features = ["derive"] }
+serde_json = "1.0.157"
+# tests and tools
+insta = "1.49.0"
+proptest = "1.12.0"
+criterion = "0.8.2"
+tempfile = "3.27.0"
+sha2 = "0.11.3"
+ureq = "3.6.1"
+zip = "9.10.1"
+embed-manifest = "1.5.1"
+nv-flip = "0.2.0"
+wiremock = "0.6.5"
+gungraun = "0.20.2"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+undocumented_unsafe_blocks = "deny"
+await_holding_lock = "deny"
+
+# The manifests list the dependencies of the plan before the code that needs them exists.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+unused_workspace_dependencies = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"              # the engine catches decoder panics
+debug = "line-tables-only"
+split-debuginfo = "packed"
+strip = "none"                # release.yml stores the symbols, then strips
+
+[profile.dist]                # package.yml, start-up and frame tests
+inherits = "release"
+lto = "off"
+codegen-units = 16
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package]         # tests that decode pictures need these fast
+zune-jpeg = { opt-level = 3 }
+png = { opt-level = 3 }
+fast_image_resize = { opt-level = 3 }
+moxcms = { opt-level = 3 }

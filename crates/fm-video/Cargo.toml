@@ -1,0 +1,16 @@
+[package]
+name = "fm-video"
+description = "Video player, frame port, GPU interop and frame extractor."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fm-scene.workspace = true
+fm-mpv-sys.workspace = true
+
+[lints]
+workspace = true

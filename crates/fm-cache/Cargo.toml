@@ -1,0 +1,19 @@
+[package]
+name = "fm-cache"
+description = "Decoded picture cache, thumbnail store and remote originals."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+disk = ["dep:fm-db"]
+
+[dependencies]
+fm-core.workspace = true
+fm-db = { workspace = true, optional = true }
+
+[lints]
+workspace = true

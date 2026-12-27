@@ -1,0 +1,18 @@
+[package]
+name = "fm-vfs"
+description = "Local files, listing, sorting, watching and archives."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+archive = []
+
+[dependencies]
+fm-core.workspace = true
+
+[lints]
+workspace = true

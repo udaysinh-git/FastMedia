@@ -1,0 +1,20 @@
+[package]
+name = "fm-net"
+description = "Remote protocols: copyparty, SFTP and later ones."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+copyparty = []
+sftp = []
+
+[dependencies]
+fm-core.workspace = true
+fm-vfs.workspace = true
+
+[lints]
+workspace = true

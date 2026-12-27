@@ -1,0 +1,16 @@
+[package]
+name = "fm-bench"
+description = "Benchmarks for decoding, listing and start-up. Never shipped."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fm-decode.workspace = true
+fm-engine.workspace = true
+
+[lints]
+workspace = true

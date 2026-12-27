@@ -4,3 +4,10 @@ Problems found during development. They get fixed after the first working build.
 
 | # | Area | Description | Found in | Status |
 | --- | --- | --- | --- | --- |
+| 1 | Plan | Section 12 names a Cargo profile `package`, which Cargo reserves. The root manifest calls it `dist`. `package.yml` must use `--profile dist`, and the plan text still has the old name. | M0.1 | Open |
+| 2 | Plan | Section 13 pins `Swatinem/rust-cache` to 2201cc58, the hash of the tag object. The commit of v2.9.3 is d1527c8f, which `ci.yml` uses. The plan text still has the old hash. | M0.1 | Open |
+| 3 | CI | `ci.yml` has no `smoke` job (M0.6), and no `xtask check-text` or `xtask fetch-native mesa-ci` steps, because those tasks do not exist yet. Linux has no lavapipe until the Mesa step is added, which M0.3 needs. The file and its hash are in `native/lock.toml`. | M0.1 | Open |
+| 4 | Workspace | Cargo warns that `[profile.dev.package]` matches nothing for `zune-jpeg`, `png`, `fast_image_resize` and `moxcms` until a crate depends on them. | M0.1 | Open |
+| 5 | Workspace | The Cargo lints `unused_dependencies` and `unused_workspace_dependencies` are off, because the manifests are ahead of the code. Turn them on after M6. | M0.1 | Open |
+| 6 | Licences | `deny.toml` does not cover three crates of the plan yet: `libbz2-rs-sys` is `bzip2-1.0.6`, `bincode-next` declares `MIT or Apache-2.0` with a lower case `or`, and `nom-exif` has only a licence file. The tasks that bring them in need an entry. | M0.1 | Open |
+| 7 | Dependencies | With every crate of the plan in one graph, `windows-sys`, `windows`, `rustix` and `objc2` exist in more than one version. `deny.toml` only warns about these. | M0.1 | Open |

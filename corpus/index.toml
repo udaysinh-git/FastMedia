@@ -1,0 +1,33 @@
+# Test files, under 10 MB in total. Record every file here with its origin, licence and
+# the values a decoder must report. width and height are those of the stored pixels.
+
+[[file]]
+path = "a.jpg"
+format = "jpeg"
+width = 640
+height = 480
+features = ["baseline", "4:2:0"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "b.jpg"
+format = "jpeg"
+width = 640
+height = 480
+features = ["progressive", "exif-thumbnail"]
+orientation = 6
+thumbnail = { width = 160, height = 120 }
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "c.png"
+format = "png"
+width = 320
+height = 200
+features = ["rgba8", "straight-alpha"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"

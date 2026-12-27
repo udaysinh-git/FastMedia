@@ -1,0 +1,17 @@
+[package]
+name = "fm-worker"
+description = "Separate process that decodes risky formats."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fm-core.workspace = true
+fm-isolate.workspace = true
+fm-decode.workspace = true
+
+[lints]
+workspace = true

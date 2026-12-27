@@ -1,0 +1,39 @@
+[package]
+name = "fm-engine"
+description = "Scheduler, item sets, prefetch, file operations and engine events."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+avif = ["fm-decode/avif"]
+jxl = ["fm-decode/jxl"]
+tiff = ["fm-decode/tiff"]
+exr = ["fm-decode/exr"]
+extra-formats = ["fm-decode/extra-formats"]
+heic-rust = ["fm-decode/heic-rust"]
+archive = ["fm-vfs/archive"]
+worker = ["dep:fm-isolate"]
+model3d = ["dep:fm-model"]
+copyparty = ["dep:fm-net", "fm-net/copyparty"]
+sftp = ["dep:fm-net", "fm-net/sftp"]
+sqlite-system = ["fm-db/sqlite-system"]
+
+[dependencies]
+fm-core.workspace = true
+fm-color.workspace = true
+fm-config.workspace = true
+fm-decode.workspace = true
+fm-isolate = { workspace = true, optional = true }
+fm-vfs.workspace = true
+fm-net = { workspace = true, optional = true }
+fm-db.workspace = true
+fm-cache = { workspace = true, features = ["disk"] }
+fm-meta.workspace = true
+fm-model = { workspace = true, optional = true }
+
+[lints]
+workspace = true

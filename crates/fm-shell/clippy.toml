@@ -1,0 +1,9 @@
+# Clippy reads only the nearest file, so this repeats the root settings.
+allow-unwrap-in-tests = true
+
+disallowed-methods = [
+    { path = "egui::Color32::from_rgb", reason = "take colours from fm_ui::theme" },
+    { path = "egui::RichText::size", reason = "use a text style of fm_ui::theme" },
+    { path = "egui::Ui::spacing_mut", reason = "use the spacing constants of fm_ui::theme" },
+    { path = "egui::Button::new", reason = "use the buttons of fm_ui" },
+]

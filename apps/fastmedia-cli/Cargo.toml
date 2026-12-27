@@ -1,0 +1,24 @@
+[package]
+name = "fastmedia-cli"
+description = "Command line program for scripts and batch jobs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["avif", "jxl", "tiff", "exr", "archive", "worker"]
+avif = ["fm-engine/avif"]
+jxl = ["fm-engine/jxl"]
+tiff = ["fm-engine/tiff"]
+exr = ["fm-engine/exr"]
+archive = ["fm-engine/archive"]
+worker = ["fm-engine/worker"]
+
+[dependencies]
+fm-engine.workspace = true
+
+[lints]
+workspace = true

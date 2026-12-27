@@ -1,0 +1,12 @@
+[package]
+name = "fm-motion"
+description = "Springs, the motion clock and the animation tokens."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

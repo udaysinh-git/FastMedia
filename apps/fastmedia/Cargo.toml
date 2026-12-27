@@ -1,0 +1,38 @@
+[package]
+name = "fastmedia"
+description = "The FastMedia desktop viewer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["avif", "jxl", "tiff", "exr", "archive", "worker"]
+full = ["video", "model3d", "splat", "copyparty", "sftp"]
+avif = ["fm-engine/avif"]
+jxl = ["fm-engine/jxl"]
+tiff = ["fm-engine/tiff"]
+exr = ["fm-engine/exr"]
+archive = ["fm-engine/archive"]
+worker = ["fm-engine/worker"]
+copyparty = ["fm-engine/copyparty"]
+sftp = ["fm-engine/sftp"]
+extra-formats = ["fm-engine/extra-formats"]
+heic-rust = ["fm-engine/heic-rust"]
+sqlite-system = ["fm-engine/sqlite-system"]
+video = ["fm-shell/video"]
+model3d = ["fm-shell/model3d"]
+shader-reload = ["fm-shell/shader-reload"]
+gpu-trace = ["fm-shell/gpu-trace"]
+automation = ["fm-shell/automation"]
+splat = ["model3d", "fm-shell/splat"]
+
+[dependencies]
+fm-shell.workspace = true
+fm-engine.workspace = true
+fm-instance.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "fm-splat"
+description = "Gaussian splat renderer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fm-3d.workspace = true
+
+[lints]
+workspace = true

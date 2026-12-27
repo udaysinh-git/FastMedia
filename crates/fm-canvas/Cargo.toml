@@ -1,0 +1,15 @@
+[package]
+name = "fm-canvas"
+description = "Image canvas, tiles, compare and panorama."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fm-scene.workspace = true
+
+[lints]
+workspace = true
