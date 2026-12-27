@@ -5,10 +5,12 @@ use ::png::{
     BitDepth, ColorType, DecodingError, InterlaceInfo, Reader, ScaledFloat, Transformations,
 };
 use fm_core::{
-    Alpha, ByteSource, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, Decoder, DecoderCaps,
-    DecoderId, FormatId, ImageInfo, ImageReader, PixelFormat, PixelStorage, Seekable, Size,
+    Alpha, ByteSource, Cancel, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, Decoder,
+    DecoderCaps, DecoderId, FormatId, FrameReader, ImageInfo, ImageReader, Limits, PixelFormat,
+    PixelStorage, Seekable, Size,
 };
 
+use crate::anim::PngFrames;
 use crate::exif::ExifData;
 use crate::input;
 use crate::profile::{self, MAX_PROFILE, Primaries};
@@ -183,6 +185,14 @@ impl ImageReader for PngReader {
         Ok(None)
     }
 
+    fn frames(self: Box<Self>) -> Option<Box<dyn FrameReader>> {
+        let (cancel, limits) = (Cancel::new(), Limits::for_open());
+        let ctx = DecodeCtx::new(&cancel, &limits);
+        let bytes = input::read_whole(&*self.src, &ctx).ok()?;
+        let frames = PngFrames::new(bytes, self.info, &ctx).ok()??;
+        Some(Box::new(frames))
+    }
+
     /// PNG has no reduced size, so `Target::Fit` gives the full picture unless it is too large.
     fn decode(&mut self, req: &DecodeReq, ctx: &DecodeCtx) -> Result<Decoded, DecodeError> {
         let mut rows = start(&*self.src, None, ctx)?;
@@ -267,7 +277,7 @@ fn read_interlaced(
     }
 }
 
-fn map_error(error: DecodingError, ctx: &DecodeCtx) -> DecodeError {
+pub(crate) fn map_error(error: DecodingError, ctx: &DecodeCtx) -> DecodeError {
     match error {
         DecodingError::IoError(e) => e.into(),
         DecodingError::LimitsExceeded => DecodeError::TooLarge {

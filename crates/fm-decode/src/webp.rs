@@ -3,11 +3,13 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use fm_core::{
-    Alpha, ByteSource, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, Decoder, DecoderCaps,
-    DecoderId, FormatId, ImageInfo, ImageReader, PixelBuf, PixelFormat, Size, Target,
+    Alpha, ByteSource, Cancel, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, Decoder,
+    DecoderCaps, DecoderId, FormatId, FrameReader, ImageInfo, ImageReader, Limits, PixelBuf,
+    PixelFormat, Size, Target,
 };
 use image_webp::{DecodingError, WebPDecoder};
 
+use crate::anim::WebPFrames;
 use crate::exif::ExifData;
 use crate::input;
 use crate::profile::{self, MAX_PROFILE};
@@ -124,6 +126,13 @@ impl ImageReader for WebPReader {
         Ok(None)
     }
 
+    fn frames(self: Box<Self>) -> Option<Box<dyn FrameReader>> {
+        let (cancel, limits) = (Cancel::new(), Limits::for_open());
+        let ctx = DecodeCtx::new(&cancel, &limits);
+        let frames = WebPFrames::new(self.bytes, self.info, &ctx).ok()??;
+        Some(Box::new(frames))
+    }
+
     /// Gives the first frame of an animation.
     fn decode(&mut self, req: &DecodeReq, ctx: &DecodeCtx) -> Result<Decoded, DecodeError> {
         if let Target::Region { .. } = req.target {
@@ -167,7 +176,7 @@ impl ImageReader for WebPReader {
 }
 
 /// Turns RGB at the start of the buffer into RGBA that fills it, from the last row to the first.
-fn expand(pixels: &mut PixelBuf) -> Result<(), DecodeError> {
+pub(crate) fn expand(pixels: &mut PixelBuf) -> Result<(), DecodeError> {
     let width = pixels.width as usize;
     let mut row = crate::linear::zeroed::<u8>(width * 3)?;
     for y in (0..pixels.height as usize).rev() {
@@ -181,7 +190,7 @@ fn expand(pixels: &mut PixelBuf) -> Result<(), DecodeError> {
     Ok(())
 }
 
-fn map_error(error: DecodingError, ctx: &DecodeCtx) -> DecodeError {
+pub(crate) fn map_error(error: DecodingError, ctx: &DecodeCtx) -> DecodeError {
     // The crate may have wrapped the error of `Checked`, and only the context tells what it was.
     if let Err(stopped) = ctx.check() {
         return stopped;

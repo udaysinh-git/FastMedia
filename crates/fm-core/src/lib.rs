@@ -2,6 +2,7 @@
 //!
 //! This crate has no I/O and no decoders, so every other crate can depend on it cheaply.
 
+mod anim;
 mod cancel;
 mod decode;
 mod demand;
@@ -17,6 +18,7 @@ mod startup;
 mod timeline;
 mod upload;
 
+pub use anim::{FrameStream, NextFrame, ReadyFrame};
 pub use cancel::Cancel;
 pub use decode::{
     AnimInfo, Checkpoint, DecodeCtx, DecodeReq, Decoder, DecoderCaps, DecoderId, Frame,

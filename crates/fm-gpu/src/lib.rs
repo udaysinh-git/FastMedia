@@ -25,6 +25,7 @@ pub use color::{
 };
 pub use context::{DeviceLost, GpuCaps, GpuContext, GpuError, GpuOptions, GpuPreference, Software};
 pub use first::{FirstFrame, FirstPipeline, PictureDraw, PipelineError, Sampling, Strip};
+pub use mips::{MipPipelines, level_count as mip_levels, record as record_mips};
 pub use picture::{PictureAlpha, PictureData, PictureError, PictureFormat, PictureTexture};
 pub use pool::{EvictedFn, PoolHooks, PoolTexture, TexturePool};
 pub use rect::Rect;

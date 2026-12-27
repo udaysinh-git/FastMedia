@@ -27,7 +27,7 @@ pub use view::{ItemView, ThumbState};
 
 pub use fm_core::{Demand, SetSnapshot, ViewId};
 /// The shell has no decoders of its own.
-pub use fm_decode::{Opened, Prepared, open, resize};
+pub use fm_decode::{Animation, Opened, Prepared, open, resize};
 /// Saved connections, passwords and the question about host keys, see [`Engine::net`].
 #[cfg(feature = "net")]
 pub use fm_net::{AskTrust, Net, SaveError, Secret};

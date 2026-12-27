@@ -81,6 +81,7 @@ pub(crate) struct Header {
     pub version: Version,
     pub full_size: Size,
     pub format: FormatId,
+    pub is_animated: bool,
     pub memory: Option<Memory>,
 }
 
@@ -444,6 +445,8 @@ fn open_file(
         version,
         full_size: info.full_size(),
         format: info.format,
+        // GIF files do not say it before the end.
+        is_animated: info.frames != Some(1),
         memory: bench.probe(),
     }));
     Ok(Box::new(Session { key, opened }))

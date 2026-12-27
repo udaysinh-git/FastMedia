@@ -179,6 +179,10 @@ impl AppWindow {
             window,
         };
         opened.state.viewer.title = title.to_owned();
+        {
+            let waker = shared.waker.clone();
+            opened.state.viewer.wake = Some(Arc::new(move || waker.media()));
+        }
         #[cfg(feature = "video")]
         {
             let waker = shared.waker.clone();

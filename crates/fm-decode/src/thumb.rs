@@ -155,7 +155,7 @@ fn product(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
 
 /// Collects what would go to a texture.
 #[derive(Default)]
-struct Rows(Vec<u8>);
+pub(crate) struct Rows(pub Vec<u8>);
 
 impl UploadLease for Rows {
     fn write(&mut self, _: u32, rows: &[u8], _: &Cancel) -> Result<(), UploadError> {

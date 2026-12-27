@@ -21,6 +21,8 @@ pub struct ItemView {
     pub full_size: Option<Size>,
     /// By content. Until the file has been read only the kind by name is known, see `Row::kind`.
     pub format: Option<FormatId>,
+    /// There may be more than one frame, see [`crate::Engine::animate`].
+    pub is_animated: bool,
     /// 0 to 1 while a remote file arrives.
     pub progress: Option<f32>,
     /// Why there will be nothing better.

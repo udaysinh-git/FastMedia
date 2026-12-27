@@ -1,9 +1,11 @@
 //! Image canvas, tiles, compare and panorama.
 
+mod anim;
 mod image;
 mod place;
 mod transform;
 
+pub use anim::FramePlayer;
 /// The type of the points in [`ViewTransform`].
 pub use glam::DVec2;
 pub use image::{CanvasOptions, CanvasPicture, Checkerboard, Enlarge, ImageCanvas};

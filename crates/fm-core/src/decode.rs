@@ -223,7 +223,7 @@ pub trait FrameReader: Send {
 #[derive(Clone, Debug)]
 pub struct AnimInfo {
     pub size: Size,
-    /// `None` repeats for ever.
+    /// How often all frames are shown. `None` repeats for ever.
     pub loops: Option<u32>,
     pub frames: Option<u32>,
 }

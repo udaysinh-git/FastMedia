@@ -513,6 +513,7 @@ impl Core {
                 orientation: shown.map(|layer| layer.orientation).unwrap_or_default(),
                 full_size: picture.full_size(),
                 format: picture.header.as_ref().map(|header| header.format),
+                is_animated: picture.header.as_ref().is_some_and(|h| h.is_animated),
                 progress: None,
                 error: picture.error.clone(),
             },

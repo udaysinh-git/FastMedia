@@ -6,9 +6,11 @@ use ::gif::{ColorOutput, DecodeOptions, DecodingError, MemoryLimit};
 use bytes::Bytes;
 use fm_core::{
     Alpha, ByteSource, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, Decoder, DecoderCaps,
-    DecoderId, FormatId, ImageInfo, ImageReader, PixelBuf, PixelFormat, Rect, Size, Target,
+    DecoderId, FormatId, FrameReader, ImageInfo, ImageReader, PixelBuf, PixelFormat, Rect, Size,
+    Target,
 };
 
+use crate::anim::GifFrames;
 use crate::input;
 use crate::linear::zeroed;
 use crate::rows::{cut_off, decode_whole, no_regions, still};
@@ -140,6 +142,11 @@ impl ImageReader for GifReader {
         Ok(None)
     }
 
+    fn frames(self: Box<Self>) -> Option<Box<dyn FrameReader>> {
+        let frames = GifFrames::new(self.bytes, self.info).ok()?;
+        Some(Box::new(frames))
+    }
+
     /// Gives the first frame on a transparent screen.
     fn decode(&mut self, req: &DecodeReq, ctx: &DecodeCtx) -> Result<Decoded, DecodeError> {
         if let Target::Region { .. } = req.target {
@@ -193,7 +200,7 @@ impl ImageReader for GifReader {
 }
 
 /// The rows of a frame in the order in which the file stores them.
-fn row_order(height: u32, interlaced: bool) -> impl Iterator<Item = u32> {
+pub(crate) fn row_order(height: u32, interlaced: bool) -> impl Iterator<Item = u32> {
     let passes: &[(u32, usize)] = if interlaced {
         &[(0, 8), (4, 8), (2, 4), (1, 2)]
     } else {
@@ -204,7 +211,7 @@ fn row_order(height: u32, interlaced: bool) -> impl Iterator<Item = u32> {
         .flat_map(move |(first, step)| (*first..height).step_by(*step))
 }
 
-fn map_error(error: DecodingError) -> DecodeError {
+pub(crate) fn map_error(error: DecodingError) -> DecodeError {
     match error {
         DecodingError::Io(e) => e.into(),
         DecodingError::UnexpectedEof => cut_off(),

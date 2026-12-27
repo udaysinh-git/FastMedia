@@ -140,13 +140,25 @@ impl MediaView for ImageView {
 
 impl MediaSurface for ImageView {
     fn prepare(&mut self, cx: &mut FrameCx<'_>) -> Next {
-        {
-            let stage = self.stage.borrow();
-            self.canvas.set_picture(stage.picture);
-            self.canvas.view = stage.camera.view();
-            self.canvas.options = stage.options;
+        let mut stage = self.stage.borrow_mut();
+        self.canvas.set_picture(stage.picture);
+        self.canvas.view = stage.camera.view();
+        self.canvas.options = stage.options;
+        let Some(frames) = &mut stage.frames else {
+            return self.canvas.prepare(cx);
+        };
+        let next = frames.prepare(cx);
+        let textures = frames.over(cx.textures);
+        let mut cx = FrameCx {
+            gpu: cx.gpu,
+            encoder: &mut *cx.encoder,
+            textures: &textures,
+            ..*cx
+        };
+        match self.canvas.prepare(&mut cx) {
+            Next::Idle => next,
+            sooner => sooner,
         }
-        self.canvas.prepare(cx)
     }
 
     fn frame(&self) -> Option<SurfaceFrame> {

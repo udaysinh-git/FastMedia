@@ -207,6 +207,17 @@ origin = "generated for FastMedia"
 license = "CC0-1.0"
 
 [[file]]
+path = "animated.png"
+format = "png"
+width = 61
+height = 47
+features = ["alpha", "animated"]
+orientation = 1
+frames = 2
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
 path = "rgb24.bmp"
 format = "bmp"
 width = 61

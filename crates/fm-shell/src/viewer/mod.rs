@@ -18,13 +18,16 @@ pub(crate) mod video;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fm_canvas::{CanvasOptions, CanvasPicture, Checkerboard, FitMode, ImageCanvas, ViewTransform};
+use fm_canvas::{
+    CanvasOptions, CanvasPicture, Checkerboard, FitMode, FramePlayer, ImageCanvas, ViewTransform,
+};
 use fm_config::{CanvasColor, DefaultFit, Settings};
 use fm_core::{
     DecodeError, Demand, DemandMode, FocusItem, FocusNeed, GridSource as _, ItemId, ListState,
-    Orientation, Size, VfsErrorKind,
+    Orientation, Size, Uploader as _, VfsErrorKind,
 };
 use fm_engine::{Engine, Event, ItemView};
 use fm_gpu::{Rect, TexturePool};
@@ -67,6 +70,8 @@ pub struct ViewerState {
     /// Waits here for the first picture of the engine, then `view` owns it.
     pub(crate) canvas: Option<ImageCanvas>,
     pub(crate) stage: Rc<RefCell<Stage>>,
+    /// Draws a frame when the next picture of an animation has arrived.
+    pub(crate) wake: Option<fm_engine::Wake>,
     /// The player and the video or sound that is in the viewer.
     #[cfg(feature = "video")]
     pub(crate) film: video::Film,
@@ -119,6 +124,8 @@ pub(crate) struct Stage {
     pub camera: Camera,
     pub picture: Option<CanvasPicture>,
     pub options: CanvasOptions,
+    /// Plays `picture` when it is animated.
+    pub frames: Option<FramePlayer>,
 }
 
 /// Choices that stay from item to item.
@@ -680,9 +687,23 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
             stage.camera.show(size, orient, is_new);
             stage.picture = Some(picture);
             viewer.shown = Some(id);
+            if stage.frames.as_ref().is_some_and(|f| !f.belongs_to(&key)) {
+                stage.frames = None;
+            }
+            if item.is_animated
+                && stage.frames.is_none()
+                && let (Some(wake), Some(textures)) = (&viewer.wake, cx.textures)
+                && let Some(set) = window.set.and_then(|set| cx.engine.snapshot(set))
+                && let Some(location) = set.store.location(id.slot)
+            {
+                let max_side = textures.limits().max_side;
+                let frames = cx.engine.animate(location, max_side, Arc::clone(wake));
+                stage.frames = Some(FramePlayer::new(&key, Box::new(frames)));
+            }
         }
         _ if item.error.is_some() || wake.over(since, KEEP_LAST, cx.now) => {
             stage.picture = None;
+            stage.frames = None;
             viewer.shown = None;
         }
         _ => {}

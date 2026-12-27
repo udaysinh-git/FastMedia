@@ -6,8 +6,10 @@ use std::time::Duration;
 
 use fm_cache::{FileThumbs, budget_for};
 use fm_core::{
-    Demand, ItemId, SetId, SetSnapshot, Size, SurfaceKey, ThumbBucket, Uploader, ViewId,
+    Cancel, Demand, ItemId, Location, SetId, SetSnapshot, Size, SurfaceKey, ThumbBucket, Uploader,
+    ViewId,
 };
+use fm_decode::Animation;
 
 use crate::core::{Core, Input, USUAL_MEMORY};
 use crate::job::{Bench, Outside, Rates, RealOutside};
@@ -204,6 +206,17 @@ impl Engine {
     /// `fm_scene::SurfaceStore::frame` makes the frame of a `MediaQuad` for the morph.
     pub fn thumb(&self, item: ItemId, bucket: ThumbBucket) -> ThumbState {
         self.front(|front| front.thumb(item, bucket))
+    }
+
+    /// Reads the frames of an animated picture on a thread of its own, which ends when the result is
+    /// dropped. A picture that is larger than `max_side` has no frames. `wake` is called when a
+    /// frame has arrived that somebody waits for.
+    pub fn animate(&self, location: Location, max_side: u32, wake: Wake) -> Animation {
+        let outside = Arc::clone(&self.handle.shared.bench.outside);
+        let name = location.path.to_string_lossy().into_owned();
+        let open =
+            move |max_bytes, cancel: &Cancel| Ok(outside.open(&location, max_bytes, cancel)?);
+        Animation::start(name, open, max_side, wake)
     }
 
     /// Appends all waiting events to `out`. The interface calls it once at the start of a frame.

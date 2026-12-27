@@ -182,6 +182,11 @@ save(
     save_all=True, append_images=[indexed.transpose(Image.Transpose.FLIP_LEFT_RIGHT)], duration=100,
 )
 
+save(
+    "animated.png", rgba, "png", ["alpha", "animated"], more={"frames": 2},
+    save_all=True, append_images=[second], duration=100, loop=2,
+)
+
 save("rgb24.bmp", rgb, "bmp", ["24-bit"])
 save("indexed8.bmp", indexed, "bmp", ["8-bit"])
 save("bits1.bmp", two, "bmp", ["1-bit"])
