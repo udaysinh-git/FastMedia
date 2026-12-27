@@ -264,3 +264,18 @@ Problems found during development. They get fixed after the first working build.
 | 258 | Info panel | Low. The groups for HDR, the output in use, the map link, the video path, dropped frames and the texture memory and frame time of models are missing. | M2.12 | Open |
 | 259 | Info panel | Low. The histogram counts the values of the file without its colour profile, shows brightness only, and is missing for pictures with floating point values. The two ends do not count for its height. | M2.12 | Open |
 | 260 | Tools panel | Low. Crop, resize, adjust, copy to and move to are missing, since the commands do not exist. The keys shown are the defaults, also when the user has changed them. | M2.8 | Open |
+| 261 | Animation | Low. `Reduce motion` does not start an animated picture paused, and there is no key to pause it or to step through its frames. | M3.11 | Open |
+| 262 | Animation | Low. An animation whose frames need more than 128 MiB together is decoded again on every loop. Nobody has watched a long one on a slow computer. | M3.11 | Open |
+| 263 | Animation | Low. HEIF and AVIF sequences always repeat, whatever the file says about loops. | M3.11 | Open |
+| 264 | RAW | Medium. RAW files show the JPEG of the camera. The sensor data is not developed, and the size shown is that of the JPEG. A file without a JPEG says that it is not supported. | M5 | Open |
+| 265 | RAW | Medium. The RAW samples in `corpus` are containers built by `make.py`. No file from a real camera has been tried. | M5 | Open |
+| 266 | Decoding | Medium. HEIC was tested with one file from libheif. No photo from a real iPhone has been tried. | M5 | Open |
+| 267 | Decoding | Medium. The gain maps of HEIC, AVIF and JPEG XL files are ignored, so their HDR part is missing. | M5 | Open |
+| 268 | Decoding | Low. HEIF files whose thumbnail is a JPEG (some cameras) show no quick preview. | M5 | Open |
+| 269 | Decoding | Low. TIFF shows the first page only. ICC profiles for gray and CMYK are ignored in TIFF and PSD. | M5 | Open |
+| 270 | Decoding | Low. PSD files with a ZIP packed composite, and those saved without `Maximize compatibility`, are not shown correctly. | M5 | Open |
+| 271 | Decoding | Low. TIFF, OpenEXR and SVG files cannot be cancelled in the middle of the decode, only before and after. | M5 | Open |
+| 272 | Decoding | Low. OpenEXR shows one layer. Files with brightness and reduced colour channels appear gray, and deep data is not supported. | M5 | Open |
+| 273 | Decoding | Low. SVG is drawn at the size of the window and once more with 3072 pixels on the long side. Beyond that it gets soft. `svgz` is not recognised. | M5 | Open |
+| 274 | Decoding | Low. KTX2 with Basis, ETC2 or ASTC, DDS with rare formats, and mip levels, cube sides and slices are not supported. | M5 | Open |
+| 275 | Decoding | Low. The features `avif`, `jxl`, `tiff`, `exr`, `extra-formats` and `heic-rust` of `fm-decode` do nothing: every decoder is always built in. | M5 | Open |
