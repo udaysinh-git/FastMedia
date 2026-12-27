@@ -5,6 +5,10 @@ use std::path::PathBuf;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Args {
     pub files: Vec<PathBuf>,
+    /// Another window even if one could take the files.
+    pub new_window: bool,
+    /// For `fm_config::Paths::resolve`.
+    pub data_dir: Option<PathBuf>,
     pub exit_after_first_frame: bool,
     pub timing_json: Option<PathBuf>,
     /// From `--script`, which exists only with the `automation` feature.
@@ -27,6 +31,11 @@ impl Args {
         while let Some(arg) = args.next() {
             if arg == "--exit-after-first-frame" {
                 parsed.exit_after_first_frame = true;
+            } else if arg == "--new-window" {
+                parsed.new_window = true;
+            } else if arg == "--data-dir" {
+                let folder = args.next().ok_or(ArgsError::MissingValue("--data-dir"))?;
+                parsed.data_dir = Some(folder.into());
             } else if arg == "--timing-json" {
                 let file = args
                     .next()
@@ -45,6 +54,12 @@ impl Args {
         }
         Ok(parsed)
     }
+
+    /// A start for a test or a measurement. It must show its own window, so it neither hands its
+    /// files to a running process nor takes any from others.
+    pub fn is_private(&self) -> bool {
+        self.exit_after_first_frame || self.timing_json.is_some() || self.script.is_some()
+    }
 }
 
 #[cfg(test)]
@@ -62,15 +77,27 @@ mod tests {
             "--timing-json",
             "t.json",
             "--exit-after-first-frame",
+            "--new-window",
+            "--data-dir",
+            "data",
             "b.png",
         ]);
         let expected = Args {
             files: vec!["a.jpg".into(), "b.png".into()],
+            new_window: true,
+            data_dir: Some("data".into()),
             exit_after_first_frame: true,
             timing_json: Some("t.json".into()),
             script: None,
         };
         assert_eq!(args, Ok(expected));
+    }
+
+    #[test]
+    fn only_a_plain_start_uses_the_running_process() {
+        assert!(!parse(&["a.jpg", "--new-window"]).unwrap().is_private());
+        assert!(parse(&["--exit-after-first-frame"]).unwrap().is_private());
+        assert!(parse(&["--timing-json", "t"]).unwrap().is_private());
     }
 
     #[test]

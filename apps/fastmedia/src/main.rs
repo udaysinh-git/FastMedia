@@ -1,14 +1,19 @@
 //! The FastMedia desktop viewer.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::{env, io};
 
+use fm_config::Paths;
 use fm_core::Timeline;
+use fm_instance::{Channel, Claim, Request};
+use fm_shell::open::{OpenRequest, Openings};
 use fm_shell::{Args, Options, Shell, ShellError, Startup};
 
 fn main() -> ExitCode {
     Timeline::global();
-    let args = match Args::parse(std::env::args_os().skip(1)) {
+    let args = match Args::parse(env::args_os().skip(1)) {
         Ok(args) => args,
         Err(error) => {
             eprintln!("fastmedia: {error}");
@@ -25,14 +30,59 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Args) -> Result<(), ShellError> {
+    // A running process may have another working folder.
+    let absolute = |file: PathBuf| std::path::absolute(&file).unwrap_or(file);
+    let files: Vec<_> = args.files.iter().cloned().map(absolute).collect();
+    let mut owner = None;
+    if !args.is_private() {
+        // Before everything that costs time, since the running process is much faster.
+        let request = Request::new(files.clone(), args.new_window);
+        match claim(args.data_dir.clone(), &request) {
+            Claim::HandedOver => return Ok(()),
+            Claim::Owner(channel) => owner = Some((channel, request)),
+            Claim::Alone => {}
+        }
+    }
     // The order matters: the decoder and the GPU work while the event loop starts.
-    let startup = Startup::new(args.files, args.exit_after_first_frame)?;
+    let mut startup = Startup::new(files, args.exit_after_first_frame)?;
+    let openings = owner
+        .map(|(channel, request)| Openings::start(&mut startup, channel, request))
+        .transpose()?;
     let shell = Shell::new()?;
     let options = Options {
         exit_after_first_frame: args.exit_after_first_frame,
         timing_json: args.timing_json,
         script: args.script,
-        frame_log: std::env::var_os("FASTMEDIA_FRAME_LOG").is_some(),
+        frame_log: env::var_os("FASTMEDIA_FRAME_LOG").is_some(),
     };
-    shell.run(options, startup)
+    shell.run(options, startup)?;
+    for request in openings.map(Openings::finish).unwrap_or_default() {
+        if let Err(error) = start_again(&request, args.data_dir.as_deref()) {
+            eprintln!("fastmedia: cannot open files that arrived at the end: {error}");
+        }
+    }
+    Ok(())
+}
+
+fn claim(data_dir: Option<PathBuf>, request: &Request) -> Claim {
+    match Channel::new(&Paths::resolve(data_dir).data) {
+        Ok(channel) => fm_instance::claim(&channel, request),
+        // Without a channel every start gets a process of its own.
+        Err(_) => Claim::Alone,
+    }
+}
+
+/// Another process handed these files over while this one was closing its last window.
+fn start_again(request: &OpenRequest, data_dir: Option<&Path>) -> io::Result<()> {
+    let mut command = Command::new(env::current_exe()?);
+    if let Some(folder) = data_dir {
+        command.arg("--data-dir").arg(folder);
+    }
+    if request.new_window {
+        command.arg("--new-window");
+    }
+    if let Some(token) = &request.activation {
+        command.env("XDG_ACTIVATION_TOKEN", token);
+    }
+    command.arg("--").args(&request.paths).spawn().map(|_| ())
 }
