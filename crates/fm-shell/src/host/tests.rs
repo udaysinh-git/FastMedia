@@ -29,6 +29,20 @@ fn input(events: Vec<Event>) -> RawInput {
     }
 }
 
+/// Runs passes, one second apart, until the areas have faded in and egui is at rest.
+fn settle(host: &mut EguiHost, mut show: impl FnMut(&mut Ui)) {
+    for _ in 0..30 {
+        let input = RawInput {
+            time: Some(host.ctx().input(|input| input.time) + 1.0),
+            ..input(Vec::new())
+        };
+        if host.run(input, &mut show).again.is_none() {
+            return;
+        }
+    }
+    panic!("no rest, because of {:?}", host.ctx().repaint_causes());
+}
+
 fn block(ui: &mut Ui, at: Pos2, color: Color32) {
     let rect = Rect::from_min_size(at, vec2(20.0, 20.0));
     ui.allocate_rect(rect, Sense::click());
@@ -64,9 +78,7 @@ fn fills(shapes: &[ClippedShape]) -> Vec<Color32> {
 #[test]
 fn the_marker_separates_browser_and_chrome() {
     let mut host = host();
-    // Areas are invisible in the pass that measures them.
-    host.run(input(Vec::new()), page);
-    host.run(input(Vec::new()), page);
+    settle(&mut host, page);
     assert_eq!(fills(&host.browser.shapes), [BEHIND, BROWSER]);
     assert_eq!(fills(&host.chrome.shapes), [PANEL, MENU, TOOLTIP]);
     let callbacks = host.browser.shapes.iter().chain(&host.chrome.shapes);
@@ -84,8 +96,7 @@ fn an_empty_page_has_no_chrome() {
 #[test]
 fn only_the_layer_that_changes_is_stale() {
     let mut host = host();
-    host.run(input(Vec::new()), page);
-    host.run(input(Vec::new()), page);
+    settle(&mut host, page);
     host.browser.stale = false;
     host.chrome.stale = false;
     host.run(input(Vec::new()), page);
@@ -102,8 +113,7 @@ fn only_the_layer_that_changes_is_stale() {
 #[test]
 fn the_picture_is_no_interface() {
     let mut host = host();
-    host.run(input(Vec::new()), page);
-    host.run(input(Vec::new()), page);
+    settle(&mut host, page);
     let panel = pos2(80.0, 20.0);
     let empty = pos2(20.0, 120.0);
     assert!(host.covers(panel, false) && host.covers(panel, true));
@@ -123,9 +133,7 @@ fn the_picture_is_no_interface() {
 #[test]
 fn a_pass_tells_when_the_next_is_due() {
     let mut host = host();
-    // egui asks for more at first, until all sizes are known.
-    let settled = (0..10).any(|_| host.run(input(Vec::new()), page).again.is_none());
-    assert!(settled, "a page at rest wants no pass");
+    settle(&mut host, page);
     let pass = host.run(input(Vec::new()), |ui| ui.ctx().request_repaint());
     assert_eq!(pass.again, Some(Duration::ZERO));
     let later = Duration::from_millis(500);
@@ -280,8 +288,7 @@ fn a_film_plays_between_the_layers_without_a_pass() {
             .fixed_pos(at)
             .show(ui.ctx(), |ui| block(ui, at, PANEL));
     };
-    rig.host.run(input(Vec::new()), show);
-    rig.host.run(input(Vec::new()), show);
+    settle(&mut rig.host, show);
     let passes = rig.host.ctx().cumulative_pass_nr();
     for (film, color) in films.iter().zip([[255, 0, 255], [0, 255, 255]]) {
         let image = rig.frame(film);
@@ -302,8 +309,7 @@ fn a_new_device_and_freed_layers_are_painted_again() {
         pipeline: fill(&gpu, SDR_FORMAT, [1.0; 3]),
     };
     let mut rig = Rig::new(gpu.clone());
-    rig.host.run(input(Vec::new()), page);
-    rig.host.run(input(Vec::new()), page);
+    settle(&mut rig.host, page);
     let before = rig.frame(&film).pixels;
 
     let hidden = rig.host.hidden(Visible::default());
@@ -316,7 +322,7 @@ fn a_new_device_and_freed_layers_are_painted_again() {
     assert_eq!(rig.frame(&film).pixels, before);
 
     rig.host.detach();
-    rig.host.run(input(Vec::new()), page);
+    settle(&mut rig.host, page);
     rig.host.attach(&gpu, Renderers::new(&gpu));
     assert_eq!(rig.frame(&film).pixels, before);
 }
@@ -347,8 +353,7 @@ fn a_slot_draws_between_the_shapes_of_a_panel() {
                 ui.painter().rect_filled(part(30.0, 10.0), 0.0, TOOLTIP);
             });
     };
-    rig.host.run(input(Vec::new()), show);
-    rig.host.run(input(Vec::new()), show);
+    settle(&mut rig.host, show);
     let image = rig.frame(&film);
     assert_eq!(pixel(&image, 15, 15), rgb(PANEL));
     assert_eq!(pixel(&image, 55, 45), [255, 0, 255]);

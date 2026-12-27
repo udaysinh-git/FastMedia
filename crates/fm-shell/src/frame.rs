@@ -36,6 +36,13 @@ struct Target {
     waited: Duration,
 }
 
+#[derive(Clone, Copy)]
+struct FrameTime {
+    on_screen: Instant,
+    /// A flight or drag is under way.
+    moving: bool,
+}
+
 impl AppWindow {
     /// Draws one frame, or the first half of it.
     pub fn draw(&mut self, shared: &mut Shared, startup: &mut Startup) -> Presented {
@@ -120,7 +127,7 @@ impl AppWindow {
         };
         let Target { texture, size, .. } = target;
         let extent = Size::new(size[0], size[1]);
-        let dirty = std::mem::take(&mut self.state.dirty);
+        let mut dirty = std::mem::take(&mut self.state.dirty);
         let now = Instant::now();
         let on_screen = now + self.refresh;
         let step = self.clock.begin(on_screen, dirty.contains(Dirty::FLIGHT));
@@ -133,6 +140,9 @@ impl AppWindow {
             format,
         };
         viewer::sync(&mut self.state, engine, Some(render));
+        // What it changes in the interface belongs to this frame.
+        dirty |= self.state.dirty & Dirty::UI;
+        self.state.dirty -= Dirty::UI;
 
         let pooled = match &gpu.pool {
             Some(pool) => !self.first || startup.is_pooled(&**pool),
@@ -168,7 +178,11 @@ impl AppWindow {
             }
         }
         let next = if layered {
-            self.compose(gpu, startup, encoder, &view, size, on_screen)
+            let time = FrameTime {
+                on_screen,
+                moving: dirty.contains(Dirty::FLIGHT),
+            };
+            self.compose(gpu, startup, encoder, &view, size, time)
         } else {
             // A picture that is on its way into the pool keeps the first pipeline in use.
             gpu.context.queue.submit([encoder.finish()]);
@@ -285,7 +299,7 @@ impl AppWindow {
         mut encoder: wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         size: [u32; 2],
-        time: Instant,
+        time: FrameTime,
     ) -> Next {
         let (canvas, area, scale) = (self.canvas(), self.viewport(), self.scale());
         let browser = self.shows_browser();
@@ -305,8 +319,8 @@ impl AppWindow {
                 textures: &**pool as &TexturePool,
                 viewport: area,
                 scale,
-                time,
-                moving: false,
+                time: time.on_screen,
+                moving: time.moving,
             });
             surface = Some(media);
         }
