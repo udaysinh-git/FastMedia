@@ -31,6 +31,12 @@ pub trait WindowFrame {
     /// The program has to draw minimise, maximise and close itself. False on macOS, and on Linux
     /// with decorations by the server.
     fn draws_buttons(&self) -> bool;
+
+    /// Physical pixels at the left and right end of the strip that belong to the system, such as
+    /// the traffic lights. The program draws nothing there. Zero in full screen.
+    fn insets(&self) -> [f32; 2] {
+        [0.0; 2]
+    }
 }
 
 /// The title strip in physical pixels of the client area.
