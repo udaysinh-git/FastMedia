@@ -206,13 +206,11 @@ pub(crate) fn visit(
         Way::Again => from.as_ref(),
         Way::New => None,
     };
-    let restore = known.map_or_else(
-        || Restore {
-            name: wanted,
-            scroll: None,
-        },
-        |place| place.restore.clone(),
-    );
+    let wanted = Restore {
+        name: wanted,
+        scroll: None,
+    };
+    let restore = known.map_or(wanted, |place| place.restore.clone());
     browser.pending = Some(Pending {
         to: Place { folder, restore },
         way,
@@ -606,7 +604,7 @@ mod tests {
 
     use super::*;
 
-    fn go(browser: &mut BrowserState, folder: &str, way: Way, set: u64) {
+    fn go(browser: &mut BrowserState, folder: &str, way: Way, set: u32) {
         let from = browser.folder.clone().map(|folder| Place {
             folder,
             restore: Restore::default(),
@@ -619,7 +617,7 @@ mod tests {
             way,
             from,
         });
-        browser.opened(SetId(set as _));
+        browser.opened(SetId(set));
     }
 
     #[test]
