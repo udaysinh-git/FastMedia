@@ -1,5 +1,5 @@
 use std::env;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
@@ -213,13 +213,18 @@ fn on_virtual_screen(name: &str) {
         .env("WINIT_X11_SCALE_FACTOR", "1")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("WAYLAND_SOCKET")
+        .stdout(Stdio::piped())
         .spawn()
         .map(Server)
         .unwrap();
     let begun = Instant::now();
     loop {
         if let Some(status) = test.0.try_wait().unwrap() {
-            assert!(status.success());
+            let mut text = String::new();
+            let mut output = test.0.stdout.take().unwrap();
+            output.read_to_string(&mut text).unwrap();
+            // A wrong name would run nothing and succeed.
+            assert!(status.success() && text.contains("1 passed"), "{text}");
             return;
         }
         assert!(begun.elapsed() < 3 * LONG, "the test does not end");
