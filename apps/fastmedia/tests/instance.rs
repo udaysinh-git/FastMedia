@@ -81,7 +81,6 @@ fn a_second_start_hands_over_and_ends() {
 
 /// CI keeps this folder.
 fn report(text: &str) {
-    println!("{text}");
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/gallery");
     let _ = fs::create_dir_all(&folder);
     let _ = fs::write(folder.join("handoff.txt"), text);
