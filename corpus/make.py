@@ -232,6 +232,9 @@ photo.transpose(Image.Transpose.ROTATE_90).save(
 )
 record("photo.heic", "heic", photo.size, ["hevc", "irot", "icc", "thumbnail"])
 
+magick("photo.jxl", photo, "jxl", ["lossy"], "jxl", "-quality", "85")
+magick("lossless.jxl", rgba, "jxl", ["lossless", "alpha"], "jxl", "-quality", "100")
+
 index = CORPUS / "index.toml"
 marker = "# The entries from here on are written by make.py.\n"
 kept = index.read_text().split(marker)[0].rstrip("\n")

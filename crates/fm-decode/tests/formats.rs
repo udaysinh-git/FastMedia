@@ -107,3 +107,10 @@ fn avif() {
     assert_decodes("photo.avif", Size::new(160, 120));
     assert_survives("photo.avif");
 }
+
+#[test]
+fn jxl() {
+    assert_decodes("photo.jxl", Size::new(160, 120));
+    assert_decodes("lossless.jxl", Size::new(61, 47));
+    assert_survives("photo.jxl");
+}

@@ -448,3 +448,23 @@ features = ["hevc", "irot", "icc", "thumbnail"]
 orientation = 1
 origin = "generated for FastMedia"
 license = "CC0-1.0"
+
+[[file]]
+path = "photo.jxl"
+format = "jxl"
+width = 160
+height = 120
+features = ["lossy"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "lossless.jxl"
+format = "jxl"
+width = 61
+height = 47
+features = ["lossless", "alpha"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"

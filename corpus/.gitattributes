@@ -2,6 +2,7 @@
 *.bmp binary
 *.hdr binary
 *.heic binary
+*.jxl binary
 *.pam binary
 *.pbm binary
 *.pgm binary

@@ -15,6 +15,7 @@ mod heif;
 mod ico;
 mod input;
 mod jpeg;
+mod jxl;
 mod linear;
 mod mpf;
 mod png;

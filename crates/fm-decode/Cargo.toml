@@ -26,6 +26,7 @@ gif.workspace = true
 heifer = { workspace = true, features = ["avif", "heic"] }
 heifer-isobmff.workspace = true
 image-webp.workspace = true
+jxl.workspace = true
 kamadak-exif.workspace = true
 png.workspace = true
 tracing.workspace = true
