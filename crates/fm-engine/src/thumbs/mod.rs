@@ -54,6 +54,14 @@ struct Running {
     version: Option<Version>,
 }
 
+/// A decoder reads these. The thumbnail of a comic or a document is its first page.
+fn is_decoded(kind: MediaKind) -> bool {
+    matches!(
+        kind,
+        MediaKind::Image | MediaKind::Archive | MediaKind::Document
+    )
+}
+
 impl Core {
     /// Cancels what has been scrolled past and starts what is missing.
     pub(crate) fn schedule_thumbs(&mut self) {
@@ -162,7 +170,7 @@ impl Core {
                     };
                     let absent = EntryFlags::PLACEHOLDER | EntryFlags::DELETED;
                     let entry = (item, range.bucket);
-                    if row.kind == MediaKind::Image && !row.flags.intersects(absent) {
+                    if is_decoded(row.kind) && !row.flags.intersects(absent) {
                         wanted.push((lane, entry));
                     } else if !self.thumbs.known.contains_key(&entry) {
                         hopeless.push(entry);
