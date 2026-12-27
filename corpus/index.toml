@@ -568,3 +568,13 @@ features = ["preview", "turned"]
 orientation = 6
 origin = "generated for FastMedia"
 license = "CC0-1.0"
+
+[[file]]
+path = "drawing.svg"
+format = "svg"
+width = 100
+height = 80
+features = ["shapes"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"

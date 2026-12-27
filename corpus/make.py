@@ -313,6 +313,16 @@ for extension, data in raws.items():
     else:
         record(f"photo.{extension}", extension, (120, 160), ["preview", "turned"], 6)
 
+drawing = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80" width="100" height="80">
+  <rect width="100" height="80" fill="#6a7"/>
+  <rect width="20" height="16" fill="#f00"/>
+  <rect x="80" y="64" width="20" height="16" fill="#00f"/>
+  <ellipse cx="50" cy="40" rx="17" ry="20" fill="#faf014"/>
+</svg>
+"""
+(CORPUS / "drawing.svg").write_text(drawing, newline="\n")
+record("drawing.svg", "svg", (100, 80), ["shapes"])
+
 index = CORPUS / "index.toml"
 marker = "# The entries from here on are written by make.py.\n"
 kept = index.read_text().split(marker)[0].rstrip("\n")

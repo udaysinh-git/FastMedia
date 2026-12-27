@@ -131,3 +131,9 @@ fn raw_previews() {
         assert_survives(&name);
     }
 }
+
+#[test]
+fn svg() {
+    assert_decodes("drawing.svg", Size::new(100, 80));
+    assert_survives("drawing.svg");
+}

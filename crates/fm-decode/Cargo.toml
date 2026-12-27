@@ -30,6 +30,7 @@ image-webp.workspace = true
 jxl.workspace = true
 kamadak-exif.workspace = true
 png.workspace = true
+resvg.workspace = true
 tracing.workspace = true
 zune-jpeg.workspace = true
 
