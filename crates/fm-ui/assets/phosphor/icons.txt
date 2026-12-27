@@ -1,0 +1,69 @@
+# Name in the Phosphor set, one per line. "fill" adds the filled form, which is for on states only.
+# Then run: cargo xtask gen-icons
+arrow-clockwise
+arrow-counter-clockwise
+arrow-left
+arrow-right
+arrow-square-out
+arrow-u-up-left
+arrow-up
+caret-down
+caret-left
+caret-right
+caret-up
+check
+check-circle
+cloud
+cloud-check fill
+copy
+copy-simple
+corners-in
+corners-out
+crop
+cube
+dots-three
+eye
+file
+file-x
+film-strip
+flip-horizontal
+flip-vertical
+floppy-disk
+folder
+folder-open
+frame-corners
+gear
+grid-four
+hard-drive
+image
+info
+keyboard
+list
+lock
+magnifying-glass
+magnifying-glass-minus
+magnifying-glass-plus
+minus
+music-note
+pause fill
+play fill
+plugs
+plus
+push-pin fill
+resize
+skip-back
+skip-forward
+sliders-horizontal
+slideshow
+speaker-high
+speaker-slash
+square
+square-split-horizontal
+star fill
+subtitles
+tag
+trash
+warning
+wifi-slash
+x
+x-circle
