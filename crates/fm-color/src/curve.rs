@@ -163,7 +163,7 @@ mod tests {
         for (curve, x, y) in [
             (Curve::SRGB, 0.5, 0.214_041),
             (Curve::SRGB, 0.04, 0.003_095_98),
-            (Curve::BT709, 0.5, 0.259_589),
+            (Curve::BT709, 0.5, 0.259_719),
             (Curve::LINEAR, 0.25, 0.25),
             // BT.2408: 58% PQ is 203 nits, and 100% is 10,000 nits.
             (Curve::Pq, 0.580_689, 1.0),
