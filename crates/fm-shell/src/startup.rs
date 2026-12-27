@@ -486,7 +486,7 @@ mod tests {
     }
 
     /// The first frame of a window, drawn without the window.
-    fn assert_frame(name: &str, reference: &str, size: Size) {
+    fn assert_frame(name: &str, reference: &str, size: Size, limit: Limit) {
         let Some(gpu) = headless() else { return };
         let image = pictures(name, size, &[]).pop().unwrap();
         let texture = upload(&gpu, &image.base).unwrap();
@@ -501,18 +501,19 @@ mod tests {
             pipeline.render(&gpu, view, pixels, &DisplayTransform::SRGB, &frame);
         });
         let folder = env!("CARGO_MANIFEST_DIR");
-        assert_reference(&gpu, folder, reference, &actual, Limit::SHADED);
+        assert_reference(&gpu, folder, reference, &actual, limit);
     }
 
     /// The smoke job compares its screenshot with the same reference.
     #[test]
     fn a_small_picture_is_centred_at_100_percent() {
-        assert_frame("a.jpg", "a-1200x800", Size::new(1200, 800));
+        assert_frame("a.jpg", "a-1200x800", Size::new(1200, 800), Limit::SHADED);
     }
 
     #[test]
     fn a_turned_picture_is_reduced_to_the_window() {
-        assert_frame("b.jpg", "b-300x300", Size::new(300, 300));
+        // FLIP counts rounding by a single step on this gradient as more than its limit.
+        assert_frame("b.jpg", "b-300x300", Size::new(300, 300), Limit::Steps(1));
     }
 
     #[test]
