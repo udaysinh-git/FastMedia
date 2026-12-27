@@ -146,14 +146,14 @@ fn candidates() -> Vec<PathBuf> {
             paths.push(folder.join("../Frameworks").join(NAME));
         }
         // What `cargo xtask fetch-native` has put into the target folder, for programs in
-        // `target/debug` and tests in `target/debug/deps`.
+        // `target/debug` and tests in `target/debug/build/<crate>/<hash>/out`.
         if cfg!(all(windows, debug_assertions)) {
             let set = if cfg!(target_arch = "aarch64") {
                 "native/libmpv-windows-arm64"
             } else {
                 "native/libmpv-windows-x64"
             };
-            let targets = folder.ancestors().skip(1).take(2);
+            let targets = folder.ancestors().skip(1).take(5);
             paths.extend(targets.map(|target| target.join(set).join(NAME)));
         }
     }

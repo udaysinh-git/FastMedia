@@ -199,3 +199,12 @@ Problems found during development. They get fixed after the first working build.
 | 193 | Browser | Low. A folder with hidden files only says that it is empty and does not offer to show them. | M2.7 | Open |
 | 194 | Browser | Low. Letters jump to a name by a search through all names on the interface thread, as does the return to a folder. Not measured with 100,000 files. | M2.3 | Open |
 | 195 | Browser | Low. A cell takes the shape of its picture when the thumbnail arrives. Until then the plate has 3:2, so it can change its shape once. | M2.3 | Open |
+| 196 | Video | Medium. Only the Windows package contains libmpv. Linux needs the package of the distribution (`libmpv2`, `mpv-libs`) and macOS needs `brew install mpv`. Without it a video shows an error page. | M3.1 | Open |
+| 197 | Video | Medium. Frames go through the software renderer of mpv, at most 1920x1080. Decoding is not zero-copy, so 4K and high frame rates cost much CPU time. `FramePort` is the place for the hardware path. | M3.3 | Open |
+| 198 | Video | Medium. HDR video comes out of the software renderer as 8-bit SDR. Its tone mapping was not looked at. | M3.3 | Open |
+| 199 | Video | Low. There is no plate for volume, speed and seeking by key, so these commands show nothing until the controller is there. | M3.5 | Open |
+| 200 | Video | Low. Dragging a video that fits the window does not move the window, as it does with a picture. | M3.5 | Open |
+| 201 | Video | Low. A video does not go on where it was left, and volume and speed are not saved. | M3.5 | Open |
+| 202 | Video | Low. Resizing the window scales the last frame for 100 ms until mpv draws the new size. | M3.3 | Open |
+| 203 | Video | Low. `playback.save_frame`, `playback.show_progress`, `playback.lyrics` and `playback.enqueue` have keys but do nothing. | M3.5 | Open |
+| 204 | Video | Low. Real sound output, sound files, turned videos and a lost GPU device during a film are not covered by a test. CI has no sound device. | M3.5 | Open |
