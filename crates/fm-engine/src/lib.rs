@@ -24,5 +24,5 @@ pub use view::{ItemView, ThumbState};
 
 pub use fm_core::{Demand, SetSnapshot, ViewId};
 /// The shell has no decoders of its own.
-pub use fm_decode::{Opened, open};
+pub use fm_decode::{Opened, Prepared, open, resize};
 pub use fm_vfs::FolderView;
