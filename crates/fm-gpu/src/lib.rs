@@ -18,7 +18,7 @@ pub use color::{
     SRGB_TO_REC2020,
 };
 pub use context::{DeviceLost, GpuCaps, GpuContext, GpuError, GpuOptions, GpuPreference, Software};
-pub use first::{FirstFrame, FirstPipeline, PictureDraw, Sampling, Strip};
+pub use first::{FirstFrame, FirstPipeline, PictureDraw, PipelineError, Sampling, Strip};
 pub use picture::{PictureAlpha, PictureData, PictureError, PictureFormat, PictureTexture};
 pub use rect::Rect;
 pub use shader::{ShaderError, ShaderLibrary};

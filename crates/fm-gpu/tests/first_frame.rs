@@ -3,8 +3,8 @@
 use fm_gpu::wgpu::TextureFormat;
 use fm_gpu::{
     DisplayTransform, FirstFrame, FirstPipeline, GpuContext, GpuOptions, PictureAlpha, PictureData,
-    PictureDraw, PictureError, PictureTexture, Rect, SDR_FORMAT, Sampling, ShaderLibrary, Software,
-    Strip,
+    PictureDraw, PictureError, PictureTexture, PipelineError, Rect, SDR_FORMAT, Sampling,
+    ShaderLibrary, Software, Strip,
 };
 use fm_gpu_test::{Image, Limit, assert_reference, compare, headless, render};
 
@@ -197,6 +197,14 @@ fn transparent_pixels_show_the_canvas() {
         Limit::Steps(1),
     )
     .unwrap();
+}
+
+#[test]
+fn a_pipeline_the_device_rejects_is_an_error() {
+    let Some(gpu) = headless() else { return };
+    // The shader writes floats, which an integer target cannot take.
+    let result = FirstPipeline::new(&gpu, &ShaderLibrary::new(), TextureFormat::Rgba8Uint);
+    assert!(matches!(result, Err(PipelineError::Gpu(_))));
 }
 
 #[test]

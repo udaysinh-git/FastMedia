@@ -26,6 +26,8 @@ pub enum SurfaceError {
     Create(#[from] wgpu::CreateSurfaceError),
     #[error("{0} cannot draw into this window")]
     Unsupported(String),
+    #[error("cannot set up the surface: {0}")]
+    Configure(#[source] wgpu::Error),
 }
 
 /// Why there is nothing to draw into. Ask again at the next redraw.
@@ -55,6 +57,8 @@ pub struct WindowSurface {
     window: Arc<dyn wgpu::DisplayAndWindowHandle>,
     config: SurfaceConfiguration,
     display: DisplayTransform,
+    /// A new configuration did not help, so another one would only cost time on every frame.
+    accept_suboptimal: bool,
 }
 
 impl WindowSurface {
@@ -95,8 +99,10 @@ impl WindowSurface {
             window,
             config,
             display,
+            accept_suboptimal: false,
         };
-        surface.configure(gpu);
+        gpu.checked(|| surface.configure(gpu))
+            .map_err(SurfaceError::Configure)?;
         Ok(surface)
     }
 
@@ -116,6 +122,7 @@ impl WindowSurface {
     pub fn resize(&mut self, gpu: &GpuContext, size: [u32; 2]) {
         if self.size() != size {
             [self.config.width, self.config.height] = size;
+            self.accept_suboptimal = false;
             self.configure(gpu);
         }
     }
@@ -137,7 +144,8 @@ impl WindowSurface {
             match self.surface.get_current_texture() {
                 CurrentSurfaceTexture::Success(texture) => return Acquired::Frame(texture),
                 CurrentSurfaceTexture::Suboptimal(texture) => {
-                    if !retry {
+                    if !retry || self.accept_suboptimal {
+                        self.accept_suboptimal = true;
                         return Acquired::Frame(texture);
                     }
                     // The image has to go back before the swapchain can change.

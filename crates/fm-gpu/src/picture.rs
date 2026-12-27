@@ -82,7 +82,7 @@ impl<'a> PictureData<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PictureError {
     #[error("the picture has no pixels")]
     Empty,
@@ -94,6 +94,9 @@ pub enum PictureError {
     },
     #[error("the pixel data is shorter than its size says")]
     TooShort,
+    /// Most often there is not enough GPU memory.
+    #[error("the GPU refused the picture: {0}")]
+    Gpu(String),
 }
 
 /// A picture in GPU memory.
@@ -110,6 +113,11 @@ impl PictureTexture {
     /// Copies the pixels to the GPU. Works on any thread.
     pub fn upload(gpu: &GpuContext, data: &PictureData<'_>) -> Result<Self, PictureError> {
         data.check(gpu.caps.max_texture_2d)?;
+        gpu.checked(|| Self::create(gpu, data))
+            .map_err(|e| PictureError::Gpu(e.to_string()))
+    }
+
+    fn create(gpu: &GpuContext, data: &PictureData<'_>) -> Self {
         let size = wgpu::Extent3d {
             width: data.width,
             height: data.height,
@@ -135,13 +143,13 @@ impl PictureTexture {
             },
             size,
         );
-        Ok(Self {
+        Self {
             view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
             alpha: data.alpha,
             to_working: data.to_working,
             size: [data.width, data.height],
             generation: gpu.generation,
-        })
+        }
     }
 
     /// Size as stored, before the orientation is applied.

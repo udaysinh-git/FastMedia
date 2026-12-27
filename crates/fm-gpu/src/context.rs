@@ -172,6 +172,23 @@ impl GpuContext {
         Self::open_generation(options, self.generation + 1)
     }
 
+    /// Runs `create` and returns the first error the device reports for it. Without this, errors
+    /// go to the log and the created objects are unusable.
+    pub(crate) fn checked<T>(&self, create: impl FnOnce() -> T) -> Result<T, wgpu::Error> {
+        let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let created = create();
+        let validation = pollster::block_on(validation.pop());
+        let internal = pollster::block_on(internal.pop());
+        let memory = pollster::block_on(memory.pop());
+        // A failed allocation makes everything that uses it invalid, so it comes first.
+        match memory.or(internal).or(validation) {
+            Some(error) => Err(error),
+            None => Ok(created),
+        }
+    }
+
     fn open_generation(options: &GpuOptions, generation: u64) -> Result<Self, GpuError> {
         let mut tried = Vec::new();
         if options.adapter_name.is_some() {

@@ -79,7 +79,7 @@ jobs:
         with:
           tool: nextest@0.9.154
       - run: cargo clippy --workspace --all-targets --features fastmedia/full --locked
-      - run: cargo nextest run --workspace --features fastmedia/full --locked
+      - run: cargo nextest run --workspace --features fastmedia/full --locked --no-fail-fast
         env:
           FM_GPU_TESTS: required
       - if: failure()
@@ -107,7 +107,7 @@ jobs:
         with:
           tool: nextest@0.9.154
       - run: cargo clippy --workspace --all-targets --features fastmedia/full --locked
-      - run: cargo nextest run --workspace --features fastmedia/full --locked
+      - run: cargo nextest run --workspace --features fastmedia/full --locked --no-fail-fast
         env:
           FM_GPU_TESTS: required
       - if: failure()
@@ -135,7 +135,7 @@ jobs:
         with:
           tool: nextest@0.9.154
       - run: cargo clippy --workspace --all-targets --features fastmedia/full --locked
-      - run: cargo nextest run --workspace --features fastmedia/full --locked
+      - run: cargo nextest run --workspace --features fastmedia/full --locked --no-fail-fast
 
   ci-ok:
     if: always()

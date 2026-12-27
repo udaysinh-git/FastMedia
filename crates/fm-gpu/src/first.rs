@@ -7,7 +7,7 @@ use crate::{
 };
 
 const DISPLAY_BYTES: usize = 64;
-const DRAW_BYTES: usize = 128;
+const DRAW_BYTES: usize = 112;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Sampling {
@@ -58,6 +58,14 @@ pub struct FirstFrame<'a> {
     pub picture: Option<PictureDraw<'a>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PipelineError {
+    #[error(transparent)]
+    Shader(#[from] ShaderError),
+    #[error("the GPU refused the pipeline: {0}")]
+    Gpu(String),
+}
+
 pub struct FirstPipeline {
     pipeline: wgpu::RenderPipeline,
     format: wgpu::TextureFormat,
@@ -76,6 +84,16 @@ pub struct FirstPipeline {
 impl FirstPipeline {
     /// Compiles the pipeline for surfaces of one format. Works on any thread.
     pub fn new(
+        gpu: &GpuContext,
+        shaders: &ShaderLibrary,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, PipelineError> {
+        gpu.checked(|| Self::create(gpu, shaders, format))
+            .map_err(|e| PipelineError::Gpu(e.to_string()))?
+            .map_err(PipelineError::Shader)
+    }
+
+    fn create(
         gpu: &GpuContext,
         shaders: &ShaderLibrary,
         format: wgpu::TextureFormat,
@@ -443,15 +461,47 @@ mod tests {
         assert_eq!(uv_map(Rect::UNIT, 9), uv_map(Rect::UNIT, 1));
     }
 
+    /// Word offsets of the members and the size of a struct in `first.wgsl`.
+    fn layout(name: &str) -> (Vec<usize>, usize) {
+        let source = ShaderLibrary::new().assemble("first").unwrap();
+        let module = wgpu::naga::front::wgsl::parse_str(&source).unwrap();
+        let (_, found) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some(name))
+            .unwrap();
+        let wgpu::naga::TypeInner::Struct { members, span } = &found.inner else {
+            panic!("{name} is no struct")
+        };
+        (
+            members.iter().map(|m| m.offset as usize / 4).collect(),
+            *span as usize,
+        )
+    }
+
     #[test]
     fn uniforms_have_the_layout_of_the_shader() {
+        let (offsets, bytes) = layout("Draw");
+        assert_eq!(bytes, DRAW_BYTES);
         let words = strip_words(Rect::UNIT, [1, 1], [0.25, 0.5, 0.75, 1.0]);
-        assert_eq!(words[27], 1);
+        let [.., solid, color] = offsets[..] else {
+            panic!("{offsets:?}")
+        };
+        assert_eq!(words[solid], 1);
         assert_eq!(
-            words[28..].iter().map(|w| f32::from_bits(*w)).sum::<f32>(),
+            words[color..]
+                .iter()
+                .map(|w| f32::from_bits(*w))
+                .sum::<f32>(),
             2.5
         );
-        let display = display_words(&DisplayTransform::sc_rgb(2.5));
-        assert_eq!((display[12], f32::from_bits(display[13])), (1, 2.5));
+
+        let (offsets, bytes) = layout("Display");
+        assert_eq!(bytes, DISPLAY_BYTES);
+        let words = display_words(&DisplayTransform::sc_rgb(2.5));
+        assert_eq!(
+            (words[offsets[1]], f32::from_bits(words[offsets[2]])),
+            (1, 2.5)
+        );
     }
 }
