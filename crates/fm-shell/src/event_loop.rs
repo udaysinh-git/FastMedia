@@ -933,6 +933,10 @@ impl App {
                     event_loop.exit();
                 }
             }
+            ScriptStep::Speed(speed) => {
+                window.clock.speed = speed;
+                window.timers.set(Timer::Script, now);
+            }
             ScriptStep::Open(path) => {
                 window.timers.set(Timer::Script, now);
                 self.send_open(0, std::slice::from_ref(&path), path.is_dir());

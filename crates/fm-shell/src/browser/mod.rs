@@ -4,6 +4,7 @@
 //! [`return_to_grid`]. Both change the mode at once and know the place of the cell in the window.
 
 mod header;
+pub(crate) mod morph;
 mod status;
 
 use std::cell::RefCell;
@@ -236,7 +237,8 @@ pub(crate) fn expects(window: &WindowState, folder: &Path) -> bool {
 
 /// Shows an item in the viewer. `from` is where its picture lies in the grid, in physical pixels of
 /// the window: the start of the flight.
-pub fn open_item(window: &mut WindowState, item: ItemId, _from: Option<Rect>) {
+pub fn open_item(window: &mut WindowState, item: ItemId, from: Option<Rect>) {
+    window.flights.open(item, from);
     window.mode = Mode::Viewer {
         from: Origin::Browser,
     };
@@ -255,13 +257,13 @@ pub fn return_to_grid(window: &mut WindowState, engine: &Engine, scale: f32) -> 
     let set = current(window, engine)?;
     let item = window.focus?;
     let index = set.index_of(item)?;
+    window.flights.close(item);
     let grid = &mut window.browser.grid;
     if !grid.selection.contains(item) {
         grid.selection.only(item);
     }
-    if !grid.visible().contains(&index) {
-        grid.reveal(index);
-    }
+    // A cell that is cut off would leave the end of the flight under the header.
+    grid.reveal(index);
     cell_rect(window, engine, item, scale)
 }
 

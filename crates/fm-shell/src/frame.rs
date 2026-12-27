@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use fm_core::Size;
 use fm_gpu::{Acquired, FirstPipeline, Rect, SkipReason, TexturePool, wgpu};
-use fm_scene::{FrameCx, Layer, Media, MediaSurface, Next, Pane, Scene, ThumbFit, ThumbQuad};
+use fm_scene::{FrameCx, Layer, Media, Next, Pane, Scene, ThumbFit, ThumbQuad};
 
 use crate::browser;
 use crate::event_loop::Shared;
@@ -20,6 +20,7 @@ use crate::screen::{ScreenCx, ScreenOut};
 #[cfg(feature = "automation")]
 use crate::shot;
 use crate::startup::{Gpu, Startup};
+use crate::transition;
 use crate::viewer::{self, SyncCx};
 use crate::window::AppWindow;
 
@@ -131,44 +132,57 @@ impl AppWindow {
         let mut dirty = std::mem::take(&mut self.state.dirty);
         let now = Instant::now();
         let on_screen = now + self.refresh;
-        let step = self.clock.begin(on_screen, dirty.contains(Dirty::FLIGHT));
+        let mut step = self.clock.begin(on_screen, dirty.contains(Dirty::FLIGHT));
         self.wheeled = false;
         let maximized = self.window.is_maximized();
         if maximized != self.state.viewer.maximized {
             self.state.viewer.maximized = maximized;
             self.state.dirty |= Dirty::CHROME;
         }
-        let cx = SyncCx {
-            engine,
-            textures: gpu.pool.as_deref(),
-            viewport: self.viewport(),
-            scale: self.scale(),
-            canvas: self.canvas(),
-            step,
-            now,
-        };
-        let wake = viewer::sync(&mut self.state, &cx);
-        let sides = size.map(|side| side as f32);
-        let scale = self.scale();
-        browser::sync(&mut self.state, engine, sides, scale);
-        self.timers.put(Timer::Viewer, wake);
-        self.set_title();
-        if self.first && self.state.viewer.view.is_some() {
-            self.first = false;
-            startup.forget();
-        }
-        // What it changes in the interface belongs to this frame.
-        dirty |= self.state.dirty & Dirty::UI;
-        self.state.dirty -= Dirty::UI;
+        let mut layered = false;
+        // A pass that opens or closes an item shows it in this same frame.
+        for again in [false, true] {
+            let mode = self.state.mode;
+            let (viewport, scale) = (self.viewport(), self.scale());
+            let cx = SyncCx {
+                engine,
+                textures: gpu.pool.as_deref(),
+                viewport,
+                scale,
+                canvas: self.canvas(),
+                step,
+                now,
+            };
+            let wake = viewer::sync(&mut self.state, &cx);
+            let sides = size.map(|side| side as f32);
+            browser::sync(&mut self.state, engine, sides, scale);
+            let cx = transition::SyncCx {
+                engine,
+                gpu: &gpu.context,
+                textures: gpu.pool.as_deref(),
+                viewport,
+                height: sides[1],
+                scale,
+                step,
+                plate: self.theme.color.panel.to_array(),
+            };
+            transition::sync(&mut self.state, &cx);
+            self.timers.put(Timer::Viewer, wake);
+            self.set_title();
+            if self.first && self.state.viewer.view.is_some() {
+                self.first = false;
+                startup.forget();
+            }
+            // What it changes in the interface belongs to this frame.
+            dirty |= self.state.dirty & Dirty::UI;
+            self.state.dirty -= Dirty::UI;
 
-        let pooled = match &gpu.pool {
-            Some(pool) => !self.first || startup.is_pooled(&**pool),
-            None => !self.first || !startup.has_picture(),
-        };
-        let layered = pooled && self.compositor.is_some() && self.ui.is_some();
-        if layered {
-            let scale = self.scale();
-            if let (Some(compositor), Some(ui)) = (&mut self.compositor, &mut self.ui) {
+            let pooled = match &gpu.pool {
+                Some(pool) => !self.first || startup.is_pooled(&**pool),
+                None => !self.first || !startup.has_picture(),
+            };
+            layered = pooled && self.compositor.is_some() && self.ui.is_some();
+            if layered && let (Some(compositor), Some(ui)) = (&mut self.compositor, &mut self.ui) {
                 compositor.set_scale(scale);
                 let lost = compositor.resize(&gpu.context, size);
                 if lost {
@@ -176,9 +190,18 @@ impl AppWindow {
                 }
                 if lost || dirty.intersects(Dirty::UI) {
                     counters.passed();
-                    self.lay_out(engine, gpu.pool.as_deref(), step.dt, now);
+                    let textures = gpu.pool.as_deref();
+                    let is_behind = self.sees_browser() && !self.shows_browser();
+                    if is_behind && (self.state.flights.take_back() || lost) {
+                        self.lay_out_behind(engine, textures, now);
+                    }
+                    self.lay_out(engine, textures, step.dt, now);
                 }
             }
+            if again || self.state.mode == mode {
+                break;
+            }
+            step.dt = 0.0;
         }
 
         let view = texture
@@ -204,7 +227,7 @@ impl AppWindow {
                 // Without what has come to its end in this frame, so that the picture settles.
                 moving: self.state.dirty.contains(Dirty::FLIGHT),
             };
-            self.compose(gpu, startup, encoder, &view, size, time)
+            self.compose(engine, gpu, startup, encoder, &view, size, time)
         } else {
             // A picture that is on its way into the pool keeps the first pipeline in use.
             gpu.context.queue.submit([encoder.finish()]);
@@ -280,6 +303,38 @@ impl AppWindow {
         );
     }
 
+    /// The grid behind a flight into the viewer, without the cell that flies. It stays as it is
+    /// until the picture has landed and gets no input.
+    fn lay_out_behind(
+        &mut self,
+        engine: &fm_engine::Engine,
+        textures: Option<&TexturePool>,
+        now: Instant,
+    ) {
+        let ends = self.strip_ends();
+        let Some(ui) = &mut self.ui else { return };
+        let mut input = ui.input.take_egui_input(&self.window);
+        // They belong to the viewer.
+        ui.input.egui_input_mut().events = std::mem::take(&mut input.events);
+        let mut browser = std::mem::take(&mut self.state.browser);
+        let mut focus = self.state.focus;
+        let cx = ScreenCx {
+            engine,
+            textures,
+            window: &self.state,
+            theme: &self.theme,
+            scale: egui_winit::pixels_per_point(ui.host.ctx(), &self.window),
+            ends,
+            now,
+        };
+        let out = &mut self.out;
+        ui.host.run(input, |ui| {
+            *out = ScreenOut::default();
+            browser::draw(ui, &cx, &mut browser, &mut focus, out);
+        });
+        self.state.browser = browser;
+    }
+
     /// One pass of egui, and what it asks for.
     fn lay_out(
         &mut self,
@@ -321,6 +376,9 @@ impl AppWindow {
             now,
         };
         let (out, mut notices) = (&mut self.out, notices);
+        // The layer of the browser may still be seen behind a flight.
+        let grid = (std::mem::take(&mut out.thumbs), out.grid.take());
+        ui.host.keep_browser = !in_browser;
         let pass = ui.host.run(input, |ui| {
             *out = ScreenOut::default();
             if in_browser {
@@ -330,6 +388,10 @@ impl AppWindow {
             }
             notices.show(ui.ctx(), fm_ui::theme::space::S24);
         });
+        ui.host.keep_browser = false;
+        if !in_browser {
+            (out.thumbs, out.grid) = grid;
+        }
         self.state.viewer.notices = notices;
         self.state.browser = browser;
         self.state.focus = focus;
@@ -352,8 +414,10 @@ impl AppWindow {
     }
 
     /// Paints the layers that have changed, prepares the media and records the final pass.
+    #[expect(clippy::too_many_arguments, reason = "one step of a frame")]
     fn compose(
         &mut self,
+        engine: &fm_engine::Engine,
         gpu: &Gpu,
         startup: &Startup,
         mut encoder: wgpu::CommandEncoder,
@@ -362,18 +426,12 @@ impl AppWindow {
         time: FrameTime,
     ) -> Next {
         let (canvas, area, scale) = (self.canvas(), self.viewport(), self.scale());
-        let browser = self.shows_browser();
-        let (Some(compositor), Some(ui), Some(screen)) =
-            (&mut self.compositor, &mut self.ui, &self.screen)
-        else {
-            return Next::Idle;
-        };
+        let in_browser = self.shows_browser();
         let context = &gpu.context;
         let fit = self.state.viewer.fit();
         let mut next = Next::Idle;
         let mut film = None;
-        let mut surface: Option<&dyn MediaSurface> = None;
-        if !browser && let (Some(media), Some(pool)) = (&mut self.state.viewer.view, &gpu.pool) {
+        if !in_browser && let (Some(media), Some(pool)) = (&mut self.state.viewer.view, &gpu.pool) {
             next = media.surface().prepare(&mut FrameCx {
                 gpu: context,
                 encoder: &mut encoder,
@@ -384,8 +442,22 @@ impl AppWindow {
                 moving: time.moving,
             });
             film = media.quad();
-            surface = Some(media.surface());
         }
+        if let Some(pool) = gpu.pool.as_deref().filter(|_| !in_browser) {
+            transition::compose(&mut self.state, engine, pool, area);
+        }
+        let grid = self.out.grid.unwrap_or(area);
+        self.flying = self.state.flights.flying(area, grid);
+        let browser = in_browser || self.flying.is_some();
+        let (Some(compositor), Some(ui), Some(screen)) =
+            (&mut self.compositor, &mut self.ui, &self.screen)
+        else {
+            return Next::Idle;
+        };
+        let surface = match &mut self.state.viewer.view {
+            Some(media) if !browser => Some(&*media.surface()),
+            _ => None,
+        };
         let visible = Visible {
             browser,
             chrome: ui.host.has_chrome(),
@@ -407,19 +479,19 @@ impl AppWindow {
                 placeholder: [r, g, b, a],
             })
             .collect();
-        let clip = self.out.grid.unwrap_or(area);
         let mut below = self
             .thumbs
             .as_mut()
             .zip(gpu.pool.as_deref())
             .map(|(painter, pool)| {
                 let revision = pool.thumb_revision();
-                if browser && (self.painted.0 != revision || self.painted.1 != self.out.thumbs) {
+                let is_new = in_browser && self.painted.0 != revision;
+                if browser && (is_new || self.painted.1 != self.out.thumbs) {
                     self.painted = (revision, self.out.thumbs.clone());
                     ui.host.repaint_browser();
                 }
                 move |encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView| {
-                    painter.draw(context, encoder, target, pool, Some(backdrop), clip, &quads);
+                    painter.draw(context, encoder, target, pool, Some(backdrop), grid, &quads);
                 }
             });
         let below = below.as_mut().map(|below| below as Below<'_>);
@@ -442,6 +514,7 @@ impl AppWindow {
         let pane = surface.map(|surface| [Pane { area, surface }]);
         let quad = self.first.then(|| startup.quad(area, fit)).flatten();
         let media = match (&pane, film.as_ref().or(quad.as_ref())) {
+            _ if let Some(flying) = &self.flying => Media::Flight(&flying.quad),
             (_, Some(quad)) if film.is_some() => Media::Flight(quad),
             (Some(panes), _) => Media::Surfaces(panes),
             // Not on its way anywhere, but a single quad all the same.
@@ -456,7 +529,7 @@ impl AppWindow {
             &Scene {
                 canvas,
                 browser: visible.browser,
-                scrim: 0.0,
+                scrim: self.flying.as_ref().map_or(0.0, |flying| flying.scrim),
                 media,
                 chrome: visible.chrome,
             },
@@ -470,7 +543,7 @@ impl AppWindow {
     #[cfg(feature = "automation")]
     pub fn shoot(&mut self, shared: &Shared, file: &std::path::Path) -> Result<(), String> {
         let (canvas, area) = (self.canvas(), self.viewport());
-        let browser = self.shows_browser();
+        let browser = self.shows_browser() || self.flying.is_some();
         let size = self.window.inner_size().into();
         let (Some(gpu), Some(compositor), Some(ui), Some(screen)) =
             (&shared.gpu, &mut self.compositor, &self.ui, &self.screen)
@@ -490,8 +563,9 @@ impl AppWindow {
         let scene = Scene {
             canvas,
             browser,
-            scrim: 0.0,
+            scrim: self.flying.as_ref().map_or(0.0, |flying| flying.scrim),
             media: match (&film, &pane) {
+                _ if let Some(flying) = &self.flying => Media::Flight(&flying.quad),
                 (Some(quad), _) => Media::Flight(quad),
                 (None, Some(pane)) => Media::Surfaces(pane),
                 (None, None) => Media::None,
@@ -507,7 +581,7 @@ impl AppWindow {
 
     /// Frees the textures of hidden layers.
     pub fn release_layers(&mut self) {
-        let browser = self.shows_browser();
+        let browser = self.sees_browser();
         if let (Some(compositor), Some(ui)) = (&mut self.compositor, &mut self.ui) {
             let visible = Visible {
                 browser,

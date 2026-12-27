@@ -26,6 +26,8 @@ pub struct EguiHost {
     /// Changes of the font texture that the renderers have not seen.
     textures: TexturesDelta,
     pixels_per_point: f32,
+    /// The next pass does not draw the browser, whose layer stays as it is.
+    pub keep_browser: bool,
 }
 
 /// The part that belongs to one device. Two renderers, since each has one vertex buffer that is
@@ -110,6 +112,7 @@ impl EguiHost {
             chrome: DrawList::default(),
             textures: TexturesDelta::default(),
             pixels_per_point: 1.0,
+            keep_browser: false,
         }
     }
 
@@ -198,7 +201,9 @@ impl EguiHost {
         let moved =
             deltas.any(ImageDelta::is_whole) || self.pixels_per_point != output.pixels_per_point;
         self.pixels_per_point = output.pixels_per_point;
-        self.browser.replace(browser, moved);
+        if !self.keep_browser {
+            self.browser.replace(browser, moved);
+        }
         self.chrome.replace(chrome, moved);
         if self.renderers.is_some() {
             self.textures

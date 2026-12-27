@@ -2,6 +2,7 @@
 
 mod camera;
 mod image;
+pub(crate) mod morph;
 pub(crate) mod moves;
 mod overlay;
 mod page;
@@ -92,6 +93,8 @@ pub struct ViewerState {
     focused: Option<(ItemId, Instant)>,
     /// The item that the camera belongs to.
     shown: Option<ItemId>,
+    /// Size of an item whose file nobody has read yet, from its thumbnail.
+    guess: Option<(ItemId, Size)>,
     /// The item whose damage was reported.
     reported: Option<ItemId>,
     /// Orientations that the user has changed, until the window closes.
@@ -118,6 +121,8 @@ pub(crate) struct ViewOptions {
     pub behind: Behind,
     pub strip: bool,
     pub status: Status,
+    /// See `transition::pointer`.
+    pub drag_to_close: bool,
 }
 
 impl Default for ViewOptions {
@@ -128,6 +133,7 @@ impl Default for ViewOptions {
             behind: Behind::default(),
             strip: true,
             status: Status::default(),
+            drag_to_close: false,
         }
     }
 }
@@ -222,6 +228,7 @@ impl ViewerState {
     /// Takes over the settings when the program has read them.
     pub(crate) fn configure(&mut self, settings: &Settings) {
         self.options.wrap = settings.viewer.wrap_at_end;
+        self.options.drag_to_close = settings.viewer.drag_to_close;
         self.options.canvas = match settings.appearance.canvas {
             CanvasColor::Theme => Canvas::Theme,
             CanvasColor::Black => Canvas::Black,

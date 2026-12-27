@@ -27,6 +27,9 @@ struct MediaDraw {
     uv_origin: vec2<f32>,
     uv_right: vec2<f32>, // change of uv along the width of dst
     uv_down: vec2<f32>,
+    next_origin: vec2<f32>,
+    next_right: vec2<f32>,
+    next_down: vec2<f32>,
     radius: f32,
     opacity: f32,
     amount: f32,       // of the cross fade
@@ -123,7 +126,8 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = draw.uv_origin + part.x * draw.uv_right + part.y * draw.uv_down;
     var color = sample_picture(picture, draw.picture, uv);
     if draw.amount > 0.0 {
-        color = mix(color, sample_picture(next_picture, draw.next, uv), draw.amount);
+        let next_uv = draw.next_origin + part.x * draw.next_right + part.y * draw.next_down;
+        color = mix(color, sample_picture(next_picture, draw.next, next_uv), draw.amount);
     }
     let encoded = encode_display(color.rgb / max(color.a, 0.00001));
     return vec4(encoded * color.a, color.a) * coverage;

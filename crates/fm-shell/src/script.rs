@@ -14,6 +14,8 @@
 //! | `open <path>` | opens a file or a folder in the window |
 //! | `wait idle` | until folder and picture are there and nothing moves |
 //! | `wait <ms>` | a pause |
+//! | `wait flight <percent>` | until a picture has come this far, 0 in the grid, 100 in the viewer |
+//! | `speed <factor>` | of all movements, from 0.1 to 2 |
 //! | `run <command>` | as in `keys.toml`, for instance `view.pan right` |
 //! | `move <x> <y>` | the pointer, in physical pixels |
 //! | `wheel <notches> [ctrl]` | above zero is up |
@@ -63,6 +65,8 @@ enum Step {
     Open(PathBuf),
     Idle,
     Pause(Duration),
+    Flight(f32),
+    Speed(f32),
     Run(Command),
     Move(f64, f64),
     Wheel(f32, bool),
@@ -95,6 +99,8 @@ pub enum ScriptStep {
     /// Input as from the system.
     Input(Vec<WindowEvent>),
     Shot(PathBuf),
+    /// Of all movements.
+    Speed(f32),
     /// Ask again after the next frame or at this time.
     Wait(Option<Instant>),
     /// End the program with this result.
@@ -141,6 +147,7 @@ impl Script {
                 return ScriptStep::Wait(Some(since + length));
             }
             Step::Pause(_) => true,
+            Step::Flight(part) => window.flights.has_come(part),
             Step::Keep => {
                 self.kept = Some(place(window));
                 true
@@ -165,6 +172,7 @@ impl Script {
                     Step::Run(command) => ScriptStep::Run(command),
                     Step::Open(path) => ScriptStep::Open(path),
                     Step::Shot(path) => ScriptStep::Shot(path),
+                    Step::Speed(speed) => ScriptStep::Speed(speed),
                     Step::Move(x, y) => ScriptStep::Input(vec![WindowEvent::CursorMoved {
                         device_id: DeviceId::dummy(),
                         position: PhysicalPosition::new(x, y),
@@ -225,6 +233,10 @@ fn step(line: &str) -> Option<Step> {
         "open" if !rest.is_empty() => Step::Open(rest.into()),
         "shot" if !rest.is_empty() => Step::Shot(rest.into()),
         "wait" if rest == "idle" => Step::Idle,
+        "wait" if let Some(part) = rest.strip_prefix("flight ") => {
+            Step::Flight(part.trim().parse::<f32>().ok()? / 100.0)
+        }
+        "speed" => Step::Speed(rest.parse().ok()?),
         "wait" => Step::Pause(Duration::from_millis(rest.parse().ok()?)),
         "run" => Step::Run(commands::parse(rest)?),
         "move" => Step::Move(words.next()?.parse().ok()?, words.next()?.parse().ok()?),
@@ -292,7 +304,10 @@ fn is_idle(window: &WindowState, engine: &Engine) -> bool {
     let set = window.set.and_then(|set| engine.snapshot(set));
     if window.mode == Mode::Browser {
         let is_listed = set.is_some_and(|set| !matches!(set.state, ListState::Listing { .. }));
-        return is_listed && window.browser.is_settled() && window.dirty.is_empty();
+        return is_listed
+            && window.browser.is_settled()
+            && !window.flights.is_active()
+            && window.dirty.is_empty();
     }
     let is_listed =
         set.is_some_and(|set| !matches!(set.state, ListState::Listing { .. }) && set.len() > 0);
@@ -304,6 +319,7 @@ fn is_idle(window: &WindowState, engine: &Engine) -> bool {
         && (is_good || item.error.is_some())
         && window.viewer.view.is_some()
         && !window.viewer.is_moving()
+        && !window.flights.is_active()
         && window.dirty.is_empty()
 }
 

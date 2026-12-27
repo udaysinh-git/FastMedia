@@ -16,6 +16,8 @@ pub struct MediaQuad {
     pub src: Rect,
     /// Turns the stored picture upright.
     pub orient: Orientation,
+    /// The same for `next`. Thumbnails are stored upright, the picture of the file may not be.
+    pub next_orient: Orientation,
     pub clip: RoundedClip,
     /// 0 to 1.
     pub opacity: f32,
@@ -32,6 +34,7 @@ impl MediaQuad {
             dst,
             src: Rect::UNIT,
             orient: Orientation::Normal,
+            next_orient: Orientation::Normal,
             clip: RoundedClip {
                 rect: dst,
                 radius: 0.0,
@@ -73,7 +76,7 @@ pub enum Filter {
 }
 
 /// Size of `MediaDraw` in `media.wgsl`.
-pub(crate) const MEDIA_BYTES: usize = 256;
+pub(crate) const MEDIA_BYTES: usize = 272;
 
 type Words = UniformWords<{ MEDIA_BYTES / 4 }>;
 
@@ -95,17 +98,24 @@ pub(crate) fn media_words(
         return None;
     }
     let src = quad.src;
-    let stored = |x, y| quad.orient.to_stored([x, y]);
-    let origin = stored(src.x, src.y);
-    let along = |[x, y]: [f32; 2]| [x - origin[0], y - origin[1]];
-    let (amount, next) = match next {
-        Some((frame, amount)) => (amount.clamp(0.0, 1.0), frame),
-        None => (0.0, &quad.frame),
+    let axes = |orient: Orientation| {
+        let origin = orient.to_stored([src.x, src.y]);
+        let along = |x, y| {
+            let [x, y] = orient.to_stored([x, y]);
+            [x - origin[0], y - origin[1]]
+        };
+        let right = along(src.x + src.width, src.y);
+        let down = along(src.x, src.y + src.height);
+        [origin, right, down].concat()
+    };
+    let (amount, next, next_orient) = match next {
+        Some((frame, amount)) => (amount.clamp(0.0, 1.0), frame, quad.next_orient),
+        None => (0.0, &quad.frame, quad.orient),
     };
     let radius = quad.clip.radius;
     let radius = radius.min(quad.clip.rect.width.min(quad.clip.rect.height) / 2.0);
-    let words = picture_words(Words::new(), quad, &quad.frame);
-    let words = picture_words(words, quad, next)
+    let words = picture_words(Words::new(), quad, &quad.frame, quad.orient);
+    let words = picture_words(words, quad, next, next_orient)
         .floats(&dst)
         .floats(&clip)
         .floats(&[
@@ -114,16 +124,20 @@ pub(crate) fn media_words(
             (right - left) / width * 2.0,
             (top - bottom) / height * 2.0,
         ])
-        .floats(&origin)
-        .floats(&along(stored(src.x + src.width, src.y)))
-        .floats(&along(stored(src.x, src.y + src.height)))
+        .floats(&axes(quad.orient))
+        .floats(&axes(next_orient))
         .floats(&[radius, quad.opacity.min(1.0), amount]);
     Some(words.finish())
 }
 
 /// `Picture` in `media.wgsl`.
-fn picture_words(words: Words, quad: &MediaQuad, frame: &SurfaceFrame) -> Words {
-    let [across, down] = texels_per_pixel(quad, frame);
+fn picture_words(
+    words: Words,
+    quad: &MediaQuad,
+    frame: &SurfaceFrame,
+    orient: Orientation,
+) -> Words {
+    let [across, down] = texels_per_pixel(quad, frame, orient);
     let most = across.max(down);
     let (filter, lod) = match quad.filter {
         Filter::Exact => (0, 0.0),
@@ -140,7 +154,7 @@ fn picture_words(words: Words, quad: &MediaQuad, frame: &SurfaceFrame) -> Words 
             ..
         } => (2, reference_white_nits),
     };
-    let zoom = if quad.orient.swaps_axes() {
+    let zoom = if orient.swaps_axes() {
         [1.0 / down, 1.0 / across]
     } else {
         [1.0 / across, 1.0 / down]
@@ -156,8 +170,8 @@ fn picture_words(words: Words, quad: &MediaQuad, frame: &SurfaceFrame) -> Words 
 }
 
 /// Along the width and the height of the upright picture.
-fn texels_per_pixel(quad: &MediaQuad, frame: &SurfaceFrame) -> [f32; 2] {
-    let shown = quad.orient.apply(Size::new(frame.size[0], frame.size[1]));
+fn texels_per_pixel(quad: &MediaQuad, frame: &SurfaceFrame, orient: Orientation) -> [f32; 2] {
+    let shown = orient.apply(Size::new(frame.size[0], frame.size[1]));
     [
         shown.width as f32 * quad.src.width / quad.dst.width,
         shown.height as f32 * quad.src.height / quad.dst.height,

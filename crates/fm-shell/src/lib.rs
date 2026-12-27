@@ -19,6 +19,7 @@ pub mod script;
 mod shot;
 mod startup;
 pub mod state;
+mod transition;
 pub mod viewer;
 mod window;
 

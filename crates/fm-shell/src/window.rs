@@ -29,6 +29,7 @@ use crate::redraw::{Dirty, Timer, Timers};
 use crate::screen::{ScreenOut, StripEnds};
 use crate::startup::{Config, Layers, Mailbox, Message};
 use crate::state::{Mode, WindowState};
+use crate::transition::{self, Flying};
 use crate::viewer::{canvas_region, strip_layout};
 
 /// The first window in logical pixels, when the monitor has room for it.
@@ -56,6 +57,8 @@ pub(crate) struct AppWindow {
     pub screen: Option<Screen>,
     /// Of the last pass of egui.
     pub out: ScreenOut,
+    /// The flight in the last frame.
+    pub flying: Option<Flying>,
     pub timers: Timers,
     pub clock: MotionClock,
     pub refresh: Duration,
@@ -149,6 +152,7 @@ impl AppWindow {
             layers_asked: false,
             screen: None,
             out: ScreenOut::default(),
+            flying: None,
             timers: Timers::default(),
             clock: MotionClock::new(REFRESH),
             refresh: REFRESH,
@@ -272,6 +276,11 @@ impl AppWindow {
         matches!(self.state.mode, Mode::Browser | Mode::Look)
     }
 
+    /// The same, or a picture flies between it and the viewer.
+    pub fn sees_browser(&self) -> bool {
+        self.shows_browser() || self.state.flights.is_active()
+    }
+
     /// Area of the media in physical pixels.
     pub fn viewport(&self) -> Rect {
         let size = self.window.inner_size();
@@ -333,6 +342,8 @@ impl AppWindow {
     pub fn device_lost(&mut self) {
         self.state.viewer.view = None;
         self.state.viewer.canvas = None;
+        self.state.flights.device_lost();
+        self.flying = None;
         #[cfg(feature = "video")]
         self.state.viewer.film.device_lost();
         self.compositor = None;
@@ -367,6 +378,15 @@ impl AppWindow {
                 self.retry_now();
             }
             _ => {}
+        }
+        let is_cut = matches!(
+            event,
+            WindowEvent::Moved(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Occluded(true)
+        );
+        if is_cut && self.state.flights.finish() {
+            self.state.dirty = Dirty::all();
         }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
@@ -436,7 +456,11 @@ impl AppWindow {
             let mut commands = Vec::new();
             let (viewport, scale) = (self.viewport(), self.scale());
             let in_browser = self.shows_browser();
+            let height = self.window.inner_size().height as f32;
+            let is_flight =
+                transition::pointer(&mut self.state, engine, event, height, &mut commands);
             let handled = match &mut self.state.viewer.view {
+                _ if is_flight => Handled::Yes,
                 Some(view) if !in_browser => view.pointer(
                     event,
                     &mut ViewCx {
@@ -579,6 +603,7 @@ impl AppWindow {
     pub fn set_opened(&mut self, set: SetId, focus: Option<ItemId>) -> Option<SetId> {
         self.opening = None;
         self.state.viewer.opened();
+        self.state.flights.finish();
         if self.state.mode == Mode::Browser {
             self.state.browser.opened(set);
         } else {

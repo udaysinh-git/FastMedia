@@ -1,0 +1,96 @@
+# Replayed by smoke.sh in target/smoke with the folder pictures/ in the window, see viewer.script.
+# Takes frames of the flight between the grid and the viewer, ten times slower than usual.
+wait idle
+wait 2000
+wait idle
+speed 0.1
+
+# 4.pgm has 3000 x 2000 pixels.
+run browse.move first
+run browse.move right
+run browse.move right
+run browse.move right
+wait idle
+expect name "4.pgm"
+shot 40-grid.png
+run browse.open
+shot 41-open-start.png
+wait flight 10
+shot 41-open-10.png
+wait flight 30
+shot 41-open-30.png
+wait flight 50
+shot 41-open-50.png
+wait flight 75
+shot 41-open-75.png
+wait flight 95
+shot 41-open-95.png
+wait idle
+expect mode "viewer"
+shot 42-opened.png
+
+run window.back
+wait flight 75
+shot 43-close-75.png
+wait flight 30
+shot 43-close-30.png
+wait flight 5
+shot 43-close-05.png
+wait idle
+expect mode "browser"
+shot 44-closed.png
+
+# Esc in the middle of the way, and Enter again before it is home.
+run browse.open
+wait flight 50
+shot 45-turn-50.png
+run window.back
+wait flight 48
+shot 45-turn-back-48.png
+wait flight 30
+shot 45-turn-back-30.png
+run browse.open
+wait flight 60
+shot 45-turn-again-60.png
+run window.back
+wait idle
+expect mode "browser"
+
+# Next in flight is a cut.
+run browse.open
+wait flight 30
+run nav.previous
+wait idle
+expect name "3.png"
+shot 46-next.png
+run window.back
+wait idle
+
+# Turned by its orientation, which the thumbnail is not.
+run browse.move first
+run browse.move right
+wait idle
+expect name "2.jpg"
+run browse.open
+wait flight 50
+shot 47-turned-50.png
+wait idle
+run window.back
+wait idle
+
+# Larger than the window.
+run browse.move last
+run browse.move left
+wait idle
+expect name "4.pgm"
+run browse.open
+wait idle
+run view.zoom_in
+run view.zoom_in
+wait idle
+run window.back
+wait flight 60
+shot 48-zoomed-60.png
+wait idle
+expect mode "browser"
+expect name "4.pgm"

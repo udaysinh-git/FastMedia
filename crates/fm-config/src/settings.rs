@@ -101,6 +101,7 @@ impl Settings {
         );
         see("viewer", "fit", &mut viewer.fit);
         see("viewer", "wrap_at_end", &mut viewer.wrap_at_end);
+        see("viewer", "drag_to_close", &mut viewer.drag_to_close);
         see("image", "pixel_grid", &mut image.pixel_grid);
     }
 }
@@ -258,6 +259,8 @@ pub struct ViewerSettings {
     pub fit: DefaultFit,
     /// A second press at the end of the folder goes on at the other end.
     pub wrap_at_end: bool,
+    /// A picture that fits the window can be thrown down to go back to the grid.
+    pub drag_to_close: bool,
 }
 
 impl Default for ViewerSettings {
@@ -265,6 +268,7 @@ impl Default for ViewerSettings {
         Self {
             fit: DefaultFit::default(),
             wrap_at_end: true,
+            drag_to_close: false,
         }
     }
 }

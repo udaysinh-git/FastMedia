@@ -220,7 +220,7 @@ browser    Shift+PageUp       browse.move page_up extend
 browser    Shift+Home         browse.move first extend
 browser    Shift+End          browse.move last extend
 browser    Enter              browse.open
-browser    Space              browse.look
+browser    Space              browse.open
 browser    Ctrl+Space         browse.toggle_selection
 browser    Backspace          browse.parent
 browser    Alt+Up             browse.parent

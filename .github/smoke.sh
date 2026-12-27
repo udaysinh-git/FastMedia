@@ -89,6 +89,8 @@ printf '\377\330\377\340 no picture follows' >broken/notes.jpg
 printf '8BPS\0\001 no decoder reads this' >broken/poster.psd
 limited 300 "$program" --script "$script" --data-dir data pictures/1.jpg
 echo "The script went through the viewer"
+limited 300 "$program" --script "$(dirname "$script")/morph.script" --data-dir data pictures
+echo "The script flew between the grid and the viewer"
 
 mkdir -p many/album
 for number in $(seq -w 1 60); do
