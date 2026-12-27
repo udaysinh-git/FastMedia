@@ -1,4 +1,5 @@
 //! Real processes: this program starts itself again as the callers and as the owner.
+#![allow(clippy::unwrap_used)] // Clippy spares only the test functions themselves.
 
 use std::env;
 use std::fs;

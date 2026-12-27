@@ -1,4 +1,5 @@
 //! The program hands its files to a running process. The test plays that process.
+#![allow(clippy::unwrap_used)] // Clippy spares only the test functions themselves.
 
 use std::env;
 use std::fs;

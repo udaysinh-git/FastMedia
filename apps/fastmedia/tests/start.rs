@@ -1,4 +1,5 @@
 //! Starts the program as a user would.
+#![allow(clippy::unwrap_used)] // Clippy spares only the test functions themselves.
 
 use std::env;
 use std::ffi::OsStr;
