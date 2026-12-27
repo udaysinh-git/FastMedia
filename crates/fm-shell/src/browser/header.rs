@@ -70,6 +70,11 @@ pub(super) fn show(
         let trail = browser.folder().map(places::trail).unwrap_or_default();
         for (enabled, icon, name) in [
             (
+                true,
+                icon::LIST,
+                ("browse.sidebar", text_id!("cmd-browse-sidebar")),
+            ),
+            (
                 browser.can_go(Way::Back),
                 icon::ARROW_LEFT,
                 ("browse.back", text_id!("cmd-browse-back")),
@@ -92,7 +97,7 @@ pub(super) fn show(
             used.push(response.rect);
         }
         let room = ui.available_rect_before_wrap();
-        let menu = size::STRIP_BUTTON + space::S8;
+        let menu = 2.0 * size::STRIP_BUTTON + 2.0 * space::S8;
         if !trail.is_empty() {
             let room = Rect::from_min_max(
                 pos2(room.left() + space::S8, area.top()),
@@ -100,11 +105,11 @@ pub(super) fn show(
             );
             path(ui, cx, &trail, room, &mut used, out);
         }
-        let at = pos2(inside.right() - size::STRIP_BUTTON, inside.top());
+        let at = pos2(inside.right() - menu, inside.top());
         let builder = UiBuilder::new()
             .max_rect(Rect::from_min_max(at, inside.max))
             .id_salt("view")
-            .layout(Layout::left_to_right(Align::Center));
+            .layout(Layout::right_to_left(Align::Center));
         ui.scope_builder(builder, |ui| {
             let name = t!("browse-view-menu");
             let enabled = browser.folder().is_some();
@@ -112,6 +117,12 @@ pub(super) fn show(
             used.push(response.rect);
             let entries = entries(browser);
             if let Some(chosen) = Menu::button(&response).name(&name).show(&entries) {
+                out.commands.push(chosen.clone());
+            }
+            let name = t!("browse-open-menu");
+            let response = button(ui, true, icon::FOLDER_OPEN, &name);
+            used.push(response.rect);
+            if let Some(chosen) = Menu::button(&response).name(&name).show(&open_entries()) {
                 out.commands.push(chosen.clone());
             }
         });
@@ -133,6 +144,14 @@ fn strip_rect(rect: Rect, scale: f32) -> StripRect {
 
 fn button(ui: &mut Ui, enabled: bool, icon: Icon, name: &str) -> Response {
     ui.add_enabled(enabled, IconButton::new(icon, name).small())
+}
+
+/// What opens something from outside the folder on screen.
+pub(crate) fn open_entries() -> Vec<MenuEntry<Command>> {
+    vec![
+        MenuEntry::item(Command::new("app.open"), t!("cmd-app-open")).key("Ctrl+O"),
+        MenuEntry::item(Command::new("app.open_folder"), t!("cmd-app-open-folder")),
+    ]
 }
 
 fn entries(browser: &BrowserState) -> Vec<MenuEntry<Command>> {

@@ -283,7 +283,12 @@ Problems found during development. They get fixed after the first working build.
 | 277 | Places | Medium. The program does not connect again by itself when a server comes back. The user has to press `Try again`. | M4 | Open |
 | 278 | Places | Low. A folder of a server that is offline shows nothing: the last listing is not stored. The grid has no mark for files that are in the cache, and there is no command to clear the cache of one place. | M4 | Open |
 | 279 | Places | Low. Drives and volumes are read when the program starts, so a drive that is plugged in later is missing until the next start. | M2.10 | Open |
-| 280 | Places | Low. On macOS a start without a file still shows the empty viewer in place of the browser, because the files of a double click come later as an event. | M2.10 | Open |
+| 280 | Places | Low. On macOS a start without a file still shows the empty viewer in place of the browser, because the files of a double click come later as an event. | M2.10 | fixed |
 | 281 | Places | Low. `Ctrl+G` is bound to `places.go`, which does not exist yet: an address or path cannot be typed. | M2.10 | Open |
 | 282 | Places | Low. A password lives until the program closes when the system has no key store, as on the CI runner. The key store of the three systems has not been tried from the dialog. | M4 | Open |
 | 283 | Remote places | Medium. Video and songs from a server are read with blocking requests of the player thread. Seeking on a slow server and closing during a stall have not been tried. | M4 | Open |
+| 284 | Open dialog | Low. The dialog of the system does not know the window it belongs to, so it can go behind it. Nobody has used it by hand on the three systems yet, since CI cannot click in it. | M2.10 | Open |
+| 285 | Open dialog | Low. On Linux without a desktop portal `Open files` may do nothing and says nothing. | M2.10 | Open |
+| 286 | Drop | Low. Nothing on the window shows that it takes dropped files. Dropping has only been checked to compile, because a script cannot drop. Native Wayland windows take no drops at all. | M2.10 | Open |
+| 287 | Start | Low. On macOS an empty window waits half a second for the files of a double click before the browser appears. Files that come later open a window of their own. | M2.10 | Open |
+| 288 | Viewer | Low. In full screen and with a hidden title strip, the menu with the ways out is only in the strip that the upper edge calls. | M2.10 | Open |

@@ -7,8 +7,9 @@
 mod dialog;
 mod form;
 mod local;
+mod pick;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
@@ -16,7 +17,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::Context;
-use fm_config::{Connection, Paths, RemoteUrl, Sidebar, State as Stored};
+use fm_config::{Connection, Paths, RemoteUrl, Sidebar, State as Stored, UserFolder};
 use fm_core::{Challenge, Trust, VfsError, VfsErrorKind};
 use fm_engine::{Engine, Servers};
 use fm_ui::t;
@@ -25,9 +26,10 @@ use crate::args::remote_url;
 use crate::startup::spawn;
 
 use dialog::Dialog;
-pub(crate) use dialog::show;
+pub(crate) use dialog::{PICKED, show};
 use form::{Form, Login};
 pub use local::LocalPlace;
+pub(crate) use pick::{Picked, Picks};
 
 /// A worker does not wait longer for somebody who looks at a fingerprint.
 const PATIENCE: Duration = Duration::from_secs(600);
@@ -135,9 +137,11 @@ pub(crate) fn read(engine: &Engine) {
     let read = spawn("places", move || {
         // The disks can take long to answer, and the servers do not wait for them.
         list_servers(&servers);
-        let local: Arc<[LocalPlace]> = local::find().into();
-        shared().local = local;
-        wake();
+        let show = |places: &[LocalPlace]| {
+            shared().local = places.into();
+            wake();
+        };
+        show(&local::find(show));
     });
     if let Err(error) = read {
         tracing::error!(%error, "cannot read the places");
@@ -155,6 +159,18 @@ fn list_servers(servers: &Servers) {
 
 pub(crate) fn local() -> Arc<[LocalPlace]> {
     Arc::clone(&shared().local)
+}
+
+/// Where the browser begins: the pictures of the user, or the home folder. `None` until the list is
+/// there.
+pub(crate) fn first_local() -> Option<PathBuf> {
+    let local = local();
+    let find = |wanted| {
+        let wanted = local::LocalKind::Folder(wanted);
+        local.iter().find(|place| place.kind == wanted)
+    };
+    let first = find(UserFolder::Pictures).or_else(|| find(UserFolder::Home));
+    first.map(|place| place.path.clone())
 }
 
 pub(crate) fn saved() -> Arc<[Connection]> {
@@ -392,6 +408,14 @@ pub struct WindowPlaces {
     dialog: RefCell<Option<Dialog>>,
     /// Woken when a worker is done.
     ctx: RefCell<Option<Context>>,
+    /// Files on their way from the dialog of the system or from another program.
+    pub(crate) picks: Picks,
+    /// Dropped on the window since the last pass, one event for each.
+    dropped: RefCell<Vec<PathBuf>>,
+    /// The files in the viewer were opened from the browser, so Esc leads back there.
+    pub(crate) opened_here: Cell<bool>,
+    /// The window is empty because files of a double click may still come.
+    pub(crate) waits: Cell<bool>,
     /// A button that a script has pressed.
     pressed: RefCell<Option<String>>,
     /// The middle of each server in the sidebar, in physical pixels, for scripts.
@@ -426,6 +450,10 @@ impl WindowPlaces {
     /// Whether a dialog of these places waits for an answer. It gets every key.
     pub(crate) fn asks(&self) -> bool {
         self.dialog.borrow().is_some() || !shared().questions.is_empty()
+    }
+
+    pub(crate) fn drop_file(&self, path: PathBuf) {
+        self.dropped.borrow_mut().push(path);
     }
 
     fn register(&self, ctx: &Context) {

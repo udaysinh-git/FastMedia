@@ -135,6 +135,8 @@ pub enum Request {
     SetFullScreen(bool),
     SetOnTop(bool),
     Open(OpenRequest),
+    /// Shows files in the viewer of the same window.
+    OpenHere(Vec<PathBuf>),
     /// Shows a folder in the browser of the same window.
     OpenFolder(PathBuf),
 }

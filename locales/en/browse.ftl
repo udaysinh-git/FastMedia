@@ -20,6 +20,7 @@ browse-sort-name = Name
 browse-sort-modified = Date
 browse-sort-size = Size
 browse-sort-kind = Type
+browse-open-menu = Open
 browse-view-menu = Sort and view
 browse-more-folders = Folders above
 

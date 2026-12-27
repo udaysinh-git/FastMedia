@@ -1,13 +1,16 @@
 //! The title strip over the picture: folder, name, counter, size, zoom and the window buttons.
 
-use egui::{Align2, Color32, Context, Id, Order, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{
+    Align2, Color32, Context, Id, Order, Popup, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2,
+};
 use fm_platform::{StripButton, StripLayout, StripRect};
 use fm_ui::text::fit_name;
 use fm_ui::theme::{Icon, TextStyle, Theme, ThemeKind, icon, size, space};
-use fm_ui::widgets::tooltip;
+use fm_ui::widgets::{Menu, MenuEntry, tooltip};
 use fm_ui::{TextId, t, text_id};
 
 use super::{Facts, is_light, moves};
+use crate::browser::header::open_entries;
 use crate::commands::Command;
 use crate::screen::{ScreenCx, ScreenOut, StripEnds};
 
@@ -129,7 +132,70 @@ pub(super) fn contents(
     if !cx.window.viewer.look.calm {
         window_buttons(ui, cx, theme, &out.strip);
     }
+    // They keep their room when the pointer rests, so that the texts stay where they are.
+    let [mut first, mut last] = [inside; 2];
+    first.max.x = first.min.x + size::STRIP_BUTTON;
+    last.min.x = last.max.x - size::STRIP_BUTTON;
+    inside.min.x = first.max.x + space::S8;
+    inside.max.x = last.min.x - space::S8;
+    if !cx.window.viewer.look.calm || Popup::is_any_open(ui.ctx()) {
+        ways_out(ui, cx, theme, [first, last], out);
+    }
     texts(ui, cx, theme, facts, inside, area.center().x, out);
+}
+
+/// The button that leads to the folder, and the menu with everything else that has no button.
+fn ways_out(
+    ui: &Ui,
+    cx: &ScreenCx<'_>,
+    theme: &Theme,
+    [first, last]: [Rect; 2],
+    out: &mut ScreenOut,
+) {
+    let button = |rect: Rect, icon: Icon, name: &str| {
+        let response = ui.interact(rect, ui.scope_id().with(("way out", name)), Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+        let color = &theme.color;
+        let ink = if response.hovered() {
+            color.text
+        } else {
+            color.text_secondary
+        };
+        icon.paint(ui.painter(), rect.center(), size::ICON_ROW, ink);
+        tooltip(&response, name, None);
+        response
+    };
+    if button(first, icon::GRID_FOUR, &t!("cmd-view-browser")).clicked() {
+        out.commands.push(Command::new("view.browser"));
+    }
+    let name = t!("view-menu");
+    let menu = button(last, icon::DOTS_THREE, &name);
+    let item = |name, text: TextId, key| MenuEntry::item(Command::new(name), text.text()).key(key);
+    let mut entries = open_entries();
+    entries.extend([
+        MenuEntry::item(Command::new("view.browser"), t!("cmd-view-browser")),
+        MenuEntry::Line,
+        item("view.filmstrip", text_id!("cmd-view-filmstrip"), "Shift+T"),
+        item("view.tools", text_id!("cmd-view-tools"), "Shift+E"),
+        item("view.info", text_id!("cmd-view-info"), "I"),
+        MenuEntry::Line,
+        item(
+            "window.full_screen",
+            text_id!("cmd-window-full-screen"),
+            "F11",
+        ),
+    ]);
+    if let Some(chosen) = Menu::button(&menu).name(&name).show(&entries) {
+        out.commands.push(chosen.clone());
+    }
+    for rect in [first, last] {
+        out.strip.interactive.push(StripRect {
+            x: rect.left() * cx.scale,
+            y: rect.top() * cx.scale,
+            width: rect.width() * cx.scale,
+            height: rect.height() * cx.scale,
+        });
+    }
 }
 
 pub(crate) fn window_buttons(ui: &Ui, cx: &ScreenCx<'_>, theme: &Theme, strip: &StripLayout) {

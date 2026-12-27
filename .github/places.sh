@@ -8,15 +8,17 @@ program=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 out=$here/../target/smoke
 mkdir -p "$out"
 cd "$out"
-rm -rf local places-data
-mkdir -p local
+rm -rf local places-data places-home
+mkdir -p local places-home/Pictures places-home/.config
 cp "$here/../corpus/a.jpg" local/a.jpg
+cp "$here"/../corpus/{a.jpg,b.jpg,c.png} places-home/Pictures/
+echo 'XDG_PICTURES_DIR="$HOME/Pictures"' >places-home/.config/user-dirs.dirs
 # No key store runs here, so the passwords stay in the memory of the program.
-timeout 300 "$program" --script "$here/places.script" --data-dir places-data
+HOME=$PWD/places-home XDG_CONFIG_HOME=$PWD/places-home/.config timeout 300 "$program" --script "$here/places.script" --data-dir places-data
 if grep -rlF -e "$FM_TEST_COPYPARTY_PASSWORD" -e "$FM_TEST_SFTP_PASSWORD" places-data; then
   echo "A password is in a file"
   exit 1
 fi
 grep -q 'name = "nas"' places-data/config/connections.toml
 grep -q 'host_key = "SHA256:' places-data/config/connections.toml
-rm -rf places-data
+rm -rf places-data places-home

@@ -1,7 +1,8 @@
 //! Commands of one window: full screen, always on top, close, focus of regions.
 
 use super::{
-    CommandCx, CommandDef, CommandState, Contexts, MenuPath, Outcome, Repeat, Request, menus,
+    CommandCx, CommandDef, CommandState, Contexts, MenuPath, Outcome, Repeat, Request, browse,
+    menus,
 };
 use crate::state::{Layer, Mode, Origin};
 
@@ -72,6 +73,11 @@ fn back(cx: &mut CommandCx<'_>) -> Outcome {
         Layer::Popup | Layer::Tool | Layer::PinnedPanel => cx.window.remove_layer(layer),
         Layer::FullScreen => set_full_screen(cx, false),
         Layer::Viewer => match cx.window.mode {
+            Mode::Viewer {
+                from: Origin::System,
+            } if cx.window.places.opened_here.get() => {
+                browse::show_folder(cx);
+            }
             Mode::Viewer {
                 from: Origin::System,
             } => cx.requests.push(Request::CloseWindow),

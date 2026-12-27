@@ -1,5 +1,5 @@
 # Folders, places, connections
-cmd-places-add = Add a server
+cmd-places-add = Add connection
 cmd-places-open = Open a place
 cmd-places-edit = Edit connection
 cmd-places-remove = Remove
@@ -9,6 +9,7 @@ cmd-places-retry = Connect again
 
 # Sidebar
 places-title = Places
+places-connections = Connections
 places-home = Home
 places-pictures = Pictures
 places-videos = Videos
@@ -31,7 +32,7 @@ places-status-login = { $name }: sign in needed
 places-status-trust = { $name }: host key not approved
 
 # The dialog that adds or changes a server
-places-add-title = Add a server
+places-add-title = Add a connection
 places-edit-title = Edit { $name }
 places-type = Type
 places-copyparty = copyparty

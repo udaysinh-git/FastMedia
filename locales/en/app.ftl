@@ -1,5 +1,7 @@
 # Settings, palette, undo, quit
 cmd-app-new-window = New window
+cmd-app-open = Open files
+cmd-app-open-folder = Open folder
 cmd-app-quit = Quit
 
 # Menus

@@ -49,8 +49,9 @@ impl LocalPlace {
     }
 }
 
-/// Looks at the disks, so not on the interface thread.
-pub(super) fn find() -> Vec<LocalPlace> {
+/// Looks at the disks, so not on the interface thread. `first` gets the folders of the user before
+/// a drive has had the chance to be slow.
+pub(super) fn find(first: impl FnOnce(&[LocalPlace])) -> Vec<LocalPlace> {
     let folders = user_folders().into_iter().map(|(folder, path)| LocalPlace {
         kind: LocalKind::Folder(folder),
         path,
@@ -60,14 +61,20 @@ pub(super) fn find() -> Vec<LocalPlace> {
         path,
     });
     let mut places: Vec<LocalPlace> = Vec::new();
-    for place in folders.chain(drives) {
+    add(&mut places, folders);
+    first(&places);
+    add(&mut places, drives);
+    places
+}
+
+fn add(places: &mut Vec<LocalPlace>, more: impl Iterator<Item = LocalPlace>) {
+    for place in more {
         // A system without a folder for music may name the home folder in its place.
         let is_known = places.iter().any(|known| known.path == place.path);
         if !is_known && place.path.is_dir() {
             places.push(place);
         }
     }
-    places
 }
 
 #[cfg(windows)]

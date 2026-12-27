@@ -384,6 +384,10 @@ impl AppWindow {
             WindowEvent::ThemeChanged(_) => self.set_theme(),
             WindowEvent::Moved(_) => self.monitor_changed = true,
             WindowEvent::Focused(true) => self.monitor_changed = true,
+            WindowEvent::DroppedFile(path) => {
+                self.state.places.drop_file(path.clone());
+                self.state.dirty |= Dirty::CHROME | Dirty::BROWSER;
+            }
             WindowEvent::KeyboardInput { .. }
             | WindowEvent::MouseInput { .. }
             | WindowEvent::MouseWheel { .. }

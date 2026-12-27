@@ -1,9 +1,24 @@
 # Replayed by places.sh in target/smoke, with the servers of servers.sh. The program starts without a
-# file. local/ holds one picture, and the servers have photos/ with cover.jpg and "Lisbon 2025", which
+# file, and the home folder of the test has a folder Pictures. local/ holds one picture, and the servers have photos/ with cover.jpg and "Lisbon 2025", which
 # has 1.jpg, 2.jpg, 3.png and 4.mp4.
 expect mode "browser"
-wait 1500
+expect name "Pictures"
+wait idle
+wait 3000
 shot places-70-start.png
+
+# A file that is opened from here comes back here.
+run app.open local/a.jpg
+expect mode "viewer"
+expect name "a.jpg"
+move 600 400
+wait 300
+shot places-69-opened.png
+run window.back
+expect mode "browser"
+expect name "a.jpg"
+run app.open places-home
+expect name "places-home"
 
 # A wrong password, then the right one.
 run places.add

@@ -3,7 +3,7 @@
 //! The border to the flight between a cell and the viewer is two functions, [`open_item`] and
 //! [`return_to_grid`]. Both change the mode at once and know the place of the cell in the window.
 
-mod header;
+pub(crate) mod header;
 pub(crate) mod morph;
 mod status;
 
@@ -44,6 +44,9 @@ const FOLDER: f32 = size::ICON_STATE * 2.0;
 /// The folder before stays on screen for this long while a server answers.
 const KEEP: Duration = Duration::from_millis(400);
 
+/// On macOS the files of a double click come after the start, and they belong in this window.
+const FILES_COME: Duration = Duration::from_millis(500);
+
 /// The part of [`WindowState`] that only the browser changes.
 #[derive(Default)]
 pub struct BrowserState {
@@ -65,6 +68,10 @@ pub struct BrowserState {
     /// The list of places lies over the grid of a narrow window.
     pub(crate) sidebar_over: bool,
     pub(crate) is_narrow: bool,
+    /// The time of the first frame.
+    empty: Option<Instant>,
+    /// The window has shown a folder or has been sent to the first one.
+    begun: bool,
     /// The last set that has told how its server is doing.
     marked: Option<(SetId, u64)>,
     /// What the listing still has to find.
@@ -420,7 +427,11 @@ fn look(
 /// Makes the grid fit the window and the set. The loop calls it in each frame and in every mode, so
 /// that the grid is right before the viewer goes back to it. `size` is in physical pixels.
 pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], scale: f32) {
-    if starts_empty(window) {
+    let is_empty = starts_empty(window);
+    let since = *window.browser.empty.get_or_insert_with(Instant::now);
+    let waits = is_empty && cfg!(target_os = "macos") && since.elapsed() < FILES_COME;
+    window.places.waits.set(waits);
+    if is_empty && !waits {
         window.mode = Mode::Browser;
         window.dirty = Dirty::all();
     }
@@ -487,12 +498,10 @@ pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], sc
     }
 }
 
-/// The program was started without a file, so the window shows the places. On macOS the files of a
-/// double click may still come and belong in this window.
+/// The program was started without a file, so the window becomes a browser.
 fn starts_empty(window: &WindowState) -> bool {
     let from = Origin::System;
-    !cfg!(target_os = "macos")
-        && window.view == ViewId(0)
+    window.view == ViewId(0)
         && window.mode == Mode::Viewer { from }
         && window.set.is_none()
         && window.viewer.title.is_empty()
@@ -630,6 +639,18 @@ pub(crate) fn draw(
     let room = egui::Rect::from_min_max(egui::pos2(0.0, area.top()), area.max);
     sidebar::show(ui, cx, browser, room, out);
     let bar = egui::Rect::from_min_max(room.left_bottom(), window.max);
+    let failed = cx.window.viewer.failed.is_some();
+    browser.begun |= set.is_some() || browser.target().is_some() || failed;
+    if !browser.begun
+        && cx.window.mode == Mode::Browser
+        && let Some(first) = places::first_local()
+    {
+        browser.begun = true;
+        out.commands.push(Command {
+            arg: Some(first.to_string_lossy().into()),
+            ..Command::new("places.open")
+        });
+    }
 
     let is_listing = |set: &SetSnapshot| matches!(set.state, ListState::Listing { .. });
     match &set {
@@ -685,7 +706,7 @@ pub(crate) fn draw(
                 .collect();
         }
         Some(set) if is_listing(set) => {}
-        None if browser.pending.is_some() => {}
+        None if browser.pending.is_some() || browser.target().is_none() && !failed => {}
         set => {
             let (message, actions) = message(browser, cx, set.as_deref());
             let pressed = in_middle(ui, area, &message);

@@ -5,8 +5,8 @@
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align, Area, CursorIcon, Id, Layout, Order, Rect, Response, Role, ScrollArea, Sense, Shape,
-    Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    Area, CursorIcon, Id, Order, Rect, Response, Role, ScrollArea, Sense, Shape, Stroke,
+    StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use fm_config::Sidebar;
 use fm_ui::t;
@@ -14,7 +14,7 @@ use fm_ui::text::fit_name;
 use fm_ui::theme::{
     ControlKind, ControlState, Icon, Surface, TextStyle, icon, radius, size, space,
 };
-use fm_ui::widgets::{IconButton, Menu, MenuEntry, tooltip};
+use fm_ui::widgets::{Menu, MenuEntry, tooltip};
 
 use crate::browser::BrowserState;
 use crate::commands::Command;
@@ -121,30 +121,8 @@ fn contents(
     let edge = place.right() - theme.line_width() / 2.0;
     ui.painter().vline(edge, place.y_range(), line);
 
-    let head = Rect::from_min_size(
-        place.min + vec2(0.0, space::S4),
-        vec2(place.width(), theme.control_height()),
-    );
-    let title = TextStyle::Small.line(t!("places-title"), color.text_secondary, head.width());
-    let galley = ui.painter().layout_job(title);
-    let at = pos2(
-        head.left() + space::S16,
-        head.center().y - galley.size().y / 2.0,
-    );
-    ui.painter().galley(at, galley, color.text_secondary);
-    let builder = UiBuilder::new()
-        .max_rect(head.shrink2(vec2(space::S8, 0.0)))
-        .id_salt("sidebar head")
-        .layout(Layout::right_to_left(Align::Center));
-    ui.scope_builder(builder, |ui| {
-        let name = t!("cmd-places-add");
-        if ui.add(IconButton::new(icon::PLUS, &name).small()).clicked() {
-            out.commands.push(Command::new("places.add"));
-        }
-    });
-
     let rest = Rect::from_min_max(
-        pos2(place.left(), head.bottom()),
+        pos2(place.left(), place.top() + space::S4),
         pos2(place.right() - theme.line_width(), place.bottom()),
     );
     let builder = UiBuilder::new().max_rect(rest).id_salt("sidebar rows");
@@ -171,6 +149,7 @@ fn rows(ui: &mut Ui, cx: &ScreenCx<'_>, browser: &BrowserState, out: &mut Screen
         let above = local.iter().filter(|place| folder.starts_with(&place.path));
         above.max_by_key(|place| place.path.components().count())
     });
+    title(ui, cx, &t!("places-title"));
     for place in &*local {
         let row = Row {
             icon: place.icon(),
@@ -183,6 +162,8 @@ fn rows(ui: &mut Ui, cx: &ScreenCx<'_>, browser: &BrowserState, out: &mut Screen
             out.commands.push(with("places.open", &path));
         }
     }
+    ui.add_space(space::S8);
+    title(ui, cx, &t!("places-connections"));
     for connection in &*places::saved() {
         let id = connection.id();
         let state = places::state(&id);
@@ -223,6 +204,29 @@ fn rows(ui: &mut Ui, cx: &ScreenCx<'_>, browser: &BrowserState, out: &mut Screen
             out.commands.push(chosen.clone());
         }
     }
+    let row = Row {
+        icon: icon::PLUS,
+        name: &t!("cmd-places-add"),
+        selected: false,
+        state: None,
+    };
+    if row.show(ui, cx).clicked() {
+        out.commands.push(Command::new("places.add"));
+    }
+}
+
+fn title(ui: &mut Ui, cx: &ScreenCx<'_>, text: &str) {
+    let size = vec2(ui.available_width(), cx.theme.row_height());
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    let color = cx.theme.color.text_secondary;
+    let line = TextStyle::Small.line(text, color, rect.width());
+    let galley = ui.painter().layout_job(line);
+    let at = pos2(
+        rect.left() + space::S16,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter().galley(at, galley, color);
 }
 
 struct Row<'a> {

@@ -713,6 +713,7 @@ impl App {
                     Request::SetFullScreen(on) => self.windows[index].set_full_screen(on),
                     Request::SetOnTop(on) => self.windows[index].set_on_top(on),
                     Request::Open(request) => self.ask_to_open(request),
+                    Request::OpenHere(files) => self.send_open(index, &files, false),
                     Request::OpenFolder(folder) => self.send_open(index, &[folder], true),
                 }
             }

@@ -30,6 +30,7 @@ view-percent = { $value }%
 view-selection = { $position } / { $total } selected
 view-first-item = First item
 view-last-item = Last item
+view-menu = More
 view-minimize = Minimize
 view-maximize = Maximize
 view-restore = Restore

@@ -1,5 +1,7 @@
 //! The dialogs about servers.
 
+use std::time::Duration;
+
 use egui::{Id, Key, Ui};
 use fm_config::Connection;
 use fm_core::{Challenge, Trust};
@@ -14,6 +16,11 @@ use super::{answer, disconnect, find, list_servers, question, wake};
 use crate::commands::Command;
 use crate::screen::{ScreenCx, ScreenOut};
 use crate::startup::spawn;
+
+/// While an empty window waits for files.
+const LOOK_AGAIN: Duration = Duration::from_millis(100);
+/// The argument of `app.open` for what the dialog of the system has answered.
+pub(crate) const PICKED: &str = "picked";
 
 pub(super) enum Dialog {
     Form(Box<Form>),
@@ -33,6 +40,19 @@ enum Next {
 pub(crate) fn show(ui: &Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     let places = &cx.window.places;
     places.register(ui.ctx());
+    if places.waits.get() {
+        ui.ctx().request_repaint_after(LOOK_AGAIN);
+    }
+    let dropped = places.dropped.take();
+    if !dropped.is_empty() {
+        places.picks.look(dropped);
+    }
+    if places.picks.has_some() {
+        out.commands.push(Command {
+            arg: Some(PICKED.into()),
+            ..Command::new("app.open")
+        });
+    }
     let pressed = places.pressed.take();
     let is_pressed = |name: &str| pressed.as_deref() == Some(name);
     // It holds up a connection, so it comes before anything else.
