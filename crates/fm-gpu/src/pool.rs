@@ -8,6 +8,7 @@ use fm_core::{
     UploadFormat, UploadLease, Uploader,
 };
 
+use crate::budget::{self, ThumbLayer, Thumbs};
 use crate::color::Mat3;
 use crate::mips::{self, MipPipelines};
 use crate::staging::Staging;
@@ -75,6 +76,7 @@ struct Shared {
     hooks: PoolHooks,
     staging: Arc<Staging>,
     mips: MipPipelines,
+    thumbs: Arc<Thumbs>,
     state: Mutex<State>,
 }
 
@@ -126,6 +128,7 @@ impl TexturePool {
             shared: Arc::new(Shared {
                 gpu: gpu.clone(),
                 budget,
+                thumbs: Thumbs::new(gpu, hooks.clone(), budget),
                 hooks,
                 staging: Staging::new(gpu),
                 mips: MipPipelines::default(),
@@ -148,12 +151,13 @@ impl TexturePool {
         if gpu.generation != self.shared.gpu.generation {
             return false;
         }
+        let thumbs_wait = self.shared.thumbs.record(max_bytes);
         let mut copied = 0;
         while let Some(transfer) = self.shared.next_transfer(copied, max_bytes) {
             copied += transfer.bytes();
             self.shared.record(encoder, transfer);
         }
-        !self.shared.lock().transfers.is_empty()
+        thumbs_wait || !self.shared.lock().transfers.is_empty()
     }
 
     /// Call it right after the submit of the encoder that `record` was given. It gives the staging
@@ -175,13 +179,36 @@ impl TexturePool {
 
     /// The texture once `record` has written it completely, else `None`. A call counts as a use for
     /// the eviction order.
+    ///
+    /// A thumbnail comes as a copy in a texture of its own, which stays when its page is needed.
     pub fn texture(&self, key: &SurfaceKey) -> Option<PoolTexture> {
+        if budget::bucket(key).is_some() {
+            return self.shared.thumbs.single(key);
+        }
         let mut state = self.shared.lock();
         state.clock += 1;
         let clock = state.clock;
         let entry = state.entries.get_mut(key)?;
         entry.last_used = clock;
         entry.ready.clone()
+    }
+
+    /// Rises when a thumbnail has become drawable, so the browser layer has to be painted again.
+    pub fn thumb_revision(&self) -> u64 {
+        self.shared.thumbs.revision()
+    }
+
+    /// Size in texels of a thumbnail that is there.
+    pub fn thumb_size(&self, key: &SurfaceKey) -> Option<[u32; 2]> {
+        self.shared.thumbs.size(key)
+    }
+
+    /// Where the thumbnails of one draw are, in the order of `keys`. For `ThumbPainter`.
+    pub fn thumb_layers(
+        &self,
+        keys: impl Iterator<Item = Option<SurfaceKey>>,
+    ) -> Vec<Option<ThumbLayer>> {
+        self.shared.thumbs.layers(keys)
     }
 }
 
@@ -198,6 +225,9 @@ impl Uploader for TexturePool {
     /// A second upload of the same key replaces the first.
     fn begin(&self, desc: &TextureDesc) -> Result<Box<dyn UploadLease>, UploadError> {
         let shared = &self.shared;
+        if let Some(bucket) = budget::bucket(&desc.key) {
+            return shared.thumbs.begin(desc, bucket);
+        }
         let gpu = &shared.gpu;
         let size = desc.size;
         if gpu.is_lost() {
@@ -277,10 +307,16 @@ impl Uploader for TexturePool {
     }
 
     fn resident(&self, key: &SurfaceKey) -> bool {
+        if budget::bucket(key).is_some() {
+            return self.shared.thumbs.contains(key);
+        }
         self.shared.lock().entries.contains_key(key)
     }
 
     fn retire(&self, keys: &[SurfaceKey]) {
+        for key in keys.iter().filter(|key| budget::bucket(key).is_some()) {
+            self.shared.thumbs.retire(key);
+        }
         let mut state = self.shared.lock();
         for key in keys {
             if let Some(entry) = state.entries.get_mut(key) {
@@ -313,8 +349,9 @@ impl Shared {
 
     /// Makes room for a texture and returns its revision.
     fn reserve(&self, desc: &TextureDesc, bytes: u64) -> Result<u64, UploadError> {
+        let budget = self.budget.saturating_sub(self.thumbs.bytes());
         let mut state = self.lock();
-        let evicted = state.make_room(&desc.key, bytes, self.budget)?;
+        let evicted = state.make_room(&desc.key, bytes, budget)?;
         state.revision += 1;
         state.clock += 1;
         let entry = Entry {

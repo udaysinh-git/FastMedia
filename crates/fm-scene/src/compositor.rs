@@ -376,7 +376,7 @@ fn write(gpu: &GpuContext, buffer: &wgpu::Buffer, words: &[u32]) {
         .write_buffer(buffer, 0, bytemuck::cast_slice(words));
 }
 
-fn uniform_buffer(gpu: &GpuContext, label: &str, size: usize) -> wgpu::Buffer {
+pub(crate) fn uniform_buffer(gpu: &GpuContext, label: &str, size: usize) -> wgpu::Buffer {
     gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size: size as u64,
@@ -426,7 +426,7 @@ fn layer_bind_group(
 }
 
 /// The whole pixels that `area` touches inside the target.
-fn scissor(area: Rect, target: [u32; 2]) -> Option<[u32; 4]> {
+pub(crate) fn scissor(area: Rect, target: [u32; 2]) -> Option<[u32; 4]> {
     let axis = |start: f32, length: f32, side: u32| {
         let first = start.floor().clamp(0.0, side as f32) as u32;
         let end = (start + length).ceil().clamp(0.0, side as f32) as u32;

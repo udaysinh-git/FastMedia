@@ -22,8 +22,10 @@ mod registry;
 mod resize;
 mod rows;
 mod tga;
+mod thumb;
 mod webp;
 
 pub use convert::Prepared;
 pub use registry::{Opened, decoders, open};
 pub use resize::resize;
+pub use thumb::{Thumb, decode_thumb, embedded_thumb, pack_thumb, shrink_thumb, unpack_thumb};
