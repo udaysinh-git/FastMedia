@@ -1,6 +1,7 @@
 //! All commands, one file per area. The files here never change their names, so the areas can be
-//! filled side by side. M1.9 writes the registry: search by name, titles, menus and the tests that
-//! every command has a title, a context and a way to reach it.
+//! filled side by side. An entry in the slice of an area is all that a command needs, with its title
+//! `cmd-<area>-<verb>` in the text file of the area. The default keys are in
+//! `input/default_keys.toml`, which already names the commands of the UI spec.
 
 pub mod app;
 pub mod browse;
@@ -35,14 +36,194 @@ pub static AREAS: [&[CommandDef]; 11] = [
     edit::COMMANDS,
 ];
 
+/// The part of a name before the first dot, and the name of the text file.
+pub const AREA_NAMES: [&str; 11] = [
+    "app", "window", "nav", "view", "image", "playback", "model", "browse", "files", "places",
+    "edit",
+];
+
+/// Titles for [`MenuPath`], in the order of the menu bar.
+pub mod menus {
+    use fm_ui::TextId;
+
+    pub const FILE: TextId = TextId("menu-file");
+    pub const VIEW: TextId = TextId("menu-view");
+    pub const GO: TextId = TextId("menu-go");
+    pub const IMAGE: TextId = TextId("menu-image");
+    pub const WINDOW: TextId = TextId("menu-window");
+    pub const ALL: [TextId; 5] = [FILE, VIEW, GO, IMAGE, WINDOW];
+}
+
 /// Finds a command by name and runs it. The only way to run one, for keys, menus, buttons and
 /// scripts alike. Checks `CommandDef::state` first.
-pub fn run(_command: &Command, _cx: &mut CommandCx<'_>) -> Outcome {
-    Outcome::Ignored
+///
+/// Also takes the steps that [`crate::input::Router`] makes of a key, see `crate::input::step`.
+pub fn run(command: &Command, cx: &mut CommandCx<'_>) -> Outcome {
+    if let Some(outcome) = crate::input::step::run(command, cx) {
+        return outcome;
+    }
+    let Some(def) = find(command.id.0) else {
+        tracing::warn!(?command, "there is no such command");
+        return Outcome::Ignored;
+    };
+    let state = (def.state)(&StateCx {
+        engine: cx.engine,
+        window: cx.window,
+    });
+    match state {
+        CommandState::Disabled(reason) => Outcome::Refused(reason),
+        CommandState::Enabled | CommandState::Checked(_) => (def.run)(cx),
+    }
 }
 
 /// Reads a command as `keys.toml` and scripts write it: the name, then an argument after a space.
 /// `None` when no command has this name.
-pub fn parse(_text: &str) -> Option<Command> {
-    None
+pub fn parse(text: &str) -> Option<Command> {
+    let text = text.trim();
+    let (name, arg) = match text.split_once(char::is_whitespace) {
+        Some((name, arg)) => (name, Some(arg.trim_start().into())),
+        None => (text, None),
+    };
+    let def = find(name)?;
+    Some(Command {
+        id: CommandId(def.name),
+        arg,
+    })
+}
+
+/// The form that [`parse`] reads.
+impl std::fmt::Display for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.id.0)?;
+        match &self.arg {
+            Some(arg) => write!(f, " {arg}"),
+            None => Ok(()),
+        }
+    }
+}
+
+pub fn find(name: &str) -> Option<&'static CommandDef> {
+    all().find(|def| def.name == name)
+}
+
+/// Every command, area by area.
+pub fn all() -> impl Iterator<Item = &'static CommandDef> {
+    AREAS.iter().copied().flatten()
+}
+
+/// The name of a command as part of a text id: `view.zoom_in` has the title `cmd-view-zoom-in`.
+pub fn title_id(name: &str) -> String {
+    format!("cmd-{}", name.replace(['.', '_'], "-"))
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::collections::HashSet;
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use fm_core::{Size, ViewId};
+    use fm_engine::{Engine, EngineConfig};
+    use fm_gpu::Rect;
+
+    use super::*;
+    use crate::state::{Mode, WindowState};
+
+    /// Runs commands on a window without a window.
+    pub struct Bench {
+        engine: Engine,
+        pub window: WindowState,
+        pub commands: Vec<Command>,
+        pub requests: Vec<Request>,
+    }
+
+    impl Bench {
+        pub fn new(mode: Mode) -> Self {
+            let config = EngineConfig {
+                canvas: Size::new(100, 100),
+                cache_bytes: Some(1 << 20),
+            };
+            Self {
+                engine: Engine::start(config, Arc::new(|| ())),
+                window: WindowState::new(ViewId(0), mode),
+                commands: Vec::new(),
+                requests: Vec::new(),
+            }
+        }
+
+        pub fn run(&mut self, command: &Command) -> Outcome {
+            run(
+                command,
+                &mut CommandCx {
+                    engine: &self.engine,
+                    window: &mut self.window,
+                    arg: command.arg.as_deref(),
+                    viewport: Rect::new(0.0, 0.0, 100.0, 100.0),
+                    scale: 1.0,
+                    now: Instant::now(),
+                    commands: &mut self.commands,
+                    requests: &mut self.requests,
+                },
+            )
+        }
+    }
+
+    /// The ids in the text file of an area.
+    fn texts(area: &str) -> HashSet<String> {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales/en");
+        let text = std::fs::read_to_string(folder.join(format!("{area}.ftl"))).unwrap();
+        let ids = text.lines().filter_map(|line| line.split_once(" = "));
+        ids.filter(|(id, text)| !id.starts_with([' ', '#']) && !text.trim().is_empty())
+            .map(|(id, _)| id.to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn every_command_has_a_title_a_context_and_a_way_to_reach_it() {
+        let mut names = HashSet::new();
+        for (area, commands) in AREA_NAMES.into_iter().zip(AREAS) {
+            let texts = texts(area);
+            for def in commands {
+                let name = def.name;
+                assert!(names.insert(name), "{name} exists twice");
+                assert_eq!(name.split('.').next(), Some(area), "{name}");
+                let is_plain = |c: char| c.is_ascii_lowercase() || c == '.' || c == '_';
+                assert!(name.chars().all(is_plain), "{name}");
+                assert!(texts.contains(&title_id(name)), "{name} has no title");
+                assert!(!def.contexts.is_empty(), "{name} has no context");
+                assert!(def.palette || def.menu.is_some(), "nothing leads to {name}");
+                if let Some(menu) = def.menu {
+                    let top = menu.path.first();
+                    assert!(top.is_some_and(|top| menus::ALL.contains(top)), "{name}");
+                }
+            }
+        }
+        let app = texts("app");
+        for menu in menus::ALL {
+            assert!(app.contains(menu.0), "{} has no text", menu.0);
+        }
+    }
+
+    #[test]
+    fn commands_are_read_with_their_argument() {
+        let quit = Command::new("app.quit");
+        assert_eq!(parse(" app.quit "), Some(quit.clone()));
+        let with_arg = Command {
+            arg: Some("a b".into()),
+            ..quit
+        };
+        assert_eq!(parse("app.quit  a b"), Some(with_arg.clone()));
+        assert_eq!(parse(&with_arg.to_string()), Some(with_arg));
+        assert_eq!(parse("app.explode"), None);
+        assert_eq!(parse(""), None);
+    }
+
+    #[test]
+    fn an_unknown_command_is_ignored() {
+        let mut bench = Bench::new(Mode::Browser);
+        assert_eq!(bench.run(&Command::new("app.explode")), Outcome::Ignored);
+        assert_eq!(bench.run(&Command::new("app.quit")), Outcome::Done);
+        assert_eq!(bench.requests, [Request::Quit]);
+    }
 }

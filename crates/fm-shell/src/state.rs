@@ -3,6 +3,7 @@
 
 use fm_core::{ItemId, SetId, ViewId};
 
+use crate::commands::CommandId;
 use crate::redraw::Dirty;
 use crate::viewer::ViewerState;
 
@@ -14,9 +15,14 @@ pub struct WindowState {
     pub set: Option<SetId>,
     pub focus: Option<ItemId>,
     pub viewer: ViewerState,
-    /// What Esc removes, the last one first.
+    /// What Esc removes besides full screen and the viewer, in the order in which it was opened.
     pub layers: Vec<Layer>,
     pub full_screen: bool,
+    pub on_top: bool,
+    /// The command that a held key repeats, from its first repeat to the release of the key. Empty
+    /// again as soon as the command no longer applies, for instance at the end of the folder. When
+    /// it is a `nav` command, `fm_core::Nav::held` is true.
+    pub held: Option<CommandId>,
     /// Set by everything that changes the state. The loop clears it with the frame.
     pub dirty: Dirty,
 }
@@ -31,7 +37,26 @@ impl WindowState {
             viewer: ViewerState::default(),
             layers: Vec::new(),
             full_screen: false,
+            on_top: false,
+            held: None,
             dirty: Dirty::all(),
+        }
+    }
+
+    /// What the next Esc removes: the first one in the order of [`Layer`]. Full screen and the
+    /// viewer count without an entry in `layers`.
+    pub fn top_layer(&self) -> Option<Layer> {
+        let full_screen = self.full_screen.then_some(Layer::FullScreen);
+        let viewer = (self.mode != Mode::Browser).then_some(Layer::Viewer);
+        let open = self.layers.iter().copied();
+        open.chain(full_screen).chain(viewer).min()
+    }
+
+    /// Removes the newest layer of this kind.
+    pub fn remove_layer(&mut self, layer: Layer) {
+        if let Some(index) = self.layers.iter().rposition(|open| *open == layer) {
+            self.layers.remove(index);
+            self.dirty |= Dirty::UI;
         }
     }
 }

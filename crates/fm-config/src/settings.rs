@@ -1,4 +1,10 @@
-use crate::Paths;
+use std::io;
+
+use toml_edit::{Item, Table, Value};
+
+use crate::{Paths, file};
+
+const FILE: &str = "settings.toml";
 
 /// The contents of `settings.toml`. Shared as an `Arc` and replaced as a whole after a change.
 ///
@@ -12,13 +18,178 @@ pub struct Settings {
     pub image: ImageSettings,
 }
 
+/// A value as the file writes it.
+trait Field {
+    /// Returns false and stays as it is when the value does not fit.
+    fn read(&mut self, item: &Item) -> bool;
+    fn write(&self) -> Value;
+}
+
 impl Settings {
     /// Reads the file. A missing file gives the defaults. A bad value gives its default and one
     /// line for the user with key and line number in the second result.
-    pub fn load(_paths: &Paths) -> (Self, Vec<String>) {
-        (Self::default(), Vec::new())
+    pub fn load(paths: &Paths) -> (Self, Vec<String>) {
+        match file::read(&paths.config.join(FILE)) {
+            Ok(Some(text)) => Self::parse(&text),
+            Ok(None) => (Self::default(), Vec::new()),
+            Err(message) => (Self::default(), vec![message]),
+        }
+    }
+
+    fn parse(text: &str) -> (Self, Vec<String>) {
+        match file::parse(FILE, text) {
+            Ok(document) => Self::from_table(&document, text),
+            Err(message) => (Self::default(), vec![message]),
+        }
+    }
+
+    /// Writes the values that differ from those in the file, and leaves everything else in it as
+    /// it is. Fails when the file is not valid TOML.
+    pub fn save(&self, paths: &Paths) -> io::Result<()> {
+        file::edit(&paths.config.join(FILE), |root| {
+            let mut old = Self::from_table(root, "").0;
+            let mut before = Vec::new();
+            old.fields(&mut |_, _, field| before.push(field.write().to_string()));
+            let mut before = before.into_iter();
+            self.clone().fields(&mut |section, key, field| {
+                let value = field.write();
+                if before.next() != Some(value.to_string()) {
+                    file::set(root, section, key, value);
+                }
+            });
+        })
+    }
+
+    /// `text` is the source of the table, for the line numbers.
+    fn from_table(root: &Table, text: &str) -> (Self, Vec<String>) {
+        let mut settings = Self::default();
+        let mut messages = Vec::new();
+        settings.fields(&mut |section, key, field| {
+            if let Some(item) = file::get(root, section, key)
+                && !field.read(item)
+            {
+                let line = file::line(text, item.span());
+                messages.push(format!(
+                    "{FILE}, line {line}: {section}.{key} has a value that does not fit"
+                ));
+            }
+        });
+        (settings, messages)
+    }
+
+    /// The only list of sections and keys, for reading and for writing.
+    fn fields(&mut self, see: &mut dyn FnMut(&str, &str, &mut dyn Field)) {
+        let Self {
+            open,
+            appearance,
+            viewer,
+            image,
+        } = self;
+        see("general", "open_files_in", open);
+        see("appearance", "theme", &mut appearance.theme);
+        see("appearance", "canvas", &mut appearance.canvas);
+        see(
+            "appearance",
+            "ui_scale",
+            &mut Ranged(&mut appearance.ui_scale, 0.75, 2.0),
+        );
+        see("appearance", "motion", &mut appearance.motion);
+        see(
+            "appearance",
+            "motion_speed",
+            &mut Ranged(&mut appearance.motion_speed, 0.5, 2.0),
+        );
+        see("viewer", "fit", &mut viewer.fit);
+        see("viewer", "wrap_at_end", &mut viewer.wrap_at_end);
+        see("image", "pixel_grid", &mut image.pixel_grid);
     }
 }
+
+impl Field for bool {
+    fn read(&mut self, item: &Item) -> bool {
+        item.as_bool().map(|value| *self = value).is_some()
+    }
+
+    fn write(&self) -> Value {
+        (*self).into()
+    }
+}
+
+/// A number with its least and greatest value.
+struct Ranged<'a>(&'a mut f32, f32, f32);
+
+impl Field for Ranged<'_> {
+    fn read(&mut self, item: &Item) -> bool {
+        let Self(target, least, most) = self;
+        let whole = item.as_integer().map(|value| value as f64);
+        match item.as_float().or(whole).map(|value| value as f32) {
+            Some(value) if (*least..=*most).contains(&value) => {
+                **target = value;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn write(&self) -> Value {
+        // The shortest text of the f32. A cast would write 0.9 as 0.8999999761581421.
+        let text = self.0.to_string();
+        text.parse().unwrap_or(f64::from(*self.0)).into()
+    }
+}
+
+macro_rules! choice {
+    ($type:ident { $($variant:ident = $name:literal),+ $(,)? }) => {
+        impl Field for $type {
+            fn read(&mut self, item: &Item) -> bool {
+                *self = match item.as_str() {
+                    $(Some($name) => Self::$variant,)+
+                    _ => return false,
+                };
+                true
+            }
+
+            fn write(&self) -> Value {
+                match self {
+                    $(Self::$variant => $name.into(),)+
+                }
+            }
+        }
+    };
+}
+
+choice!(OpenRule {
+    Automatic = "automatic",
+    AlwaysNew = "new_window",
+    AlwaysSame = "same_window",
+});
+choice!(ThemeChoice {
+    System = "system",
+    Dark = "dark",
+    Light = "light",
+});
+choice!(CanvasColor {
+    Theme = "theme",
+    Black = "black",
+    Dark = "dark",
+    MidGrey = "mid_grey",
+    Light = "light",
+    White = "white",
+});
+choice!(Motion {
+    System = "system",
+    On = "on",
+    Reduced = "reduced",
+    Off = "off",
+});
+choice!(DefaultFit {
+    Actual = "actual",
+    Shrink = "shrink",
+    All = "all",
+    Fill = "fill",
+    Width = "width",
+    Height = "height",
+});
 
 /// Which window takes a file while the program runs.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -119,5 +290,66 @@ pub struct ImageSettings {
 impl Default for ImageSettings {
     fn default() -> Self {
         Self { pixel_grid: true }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn a_bad_value_costs_only_itself() {
+        let text = "version = 1\n[appearance]\nui_scale = 9.5\ntheme = \"light\"\n\
+                    motion_speed = 2\n[viewer]\nfit = \"huge\"\nwrap_at_end = false\nlater = 1\n";
+        let (settings, messages) = Settings::parse(text);
+        assert_eq!(
+            messages,
+            [
+                "settings.toml, line 3: appearance.ui_scale has a value that does not fit",
+                "settings.toml, line 7: viewer.fit has a value that does not fit",
+            ]
+        );
+        let mut expected = Settings::default();
+        expected.appearance.theme = ThemeChoice::Light;
+        expected.appearance.motion_speed = 2.0;
+        expected.viewer.wrap_at_end = false;
+        assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn a_broken_file_gives_the_defaults_and_the_line() {
+        let (settings, messages) = Settings::parse("[viewer]\nfit = \n");
+        assert_eq!(settings, Settings::default());
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].starts_with("settings.toml, line 2: "));
+    }
+
+    #[test]
+    fn saving_writes_only_what_has_changed() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config: folder.path().to_owned(),
+            ..Paths::default()
+        };
+        assert_eq!(Settings::load(&paths), (Settings::default(), Vec::new()));
+        let path = folder.path().join(FILE);
+        let text = "# by hand\n[viewer]\nfit = \"huge\"\n";
+        fs::write(&path, text).unwrap();
+
+        let mut settings = Settings::load(&paths).0;
+        settings.appearance.ui_scale = 0.9;
+        settings.open = OpenRule::AlwaysSame;
+        settings.save(&paths).unwrap();
+        let written = fs::read_to_string(&path).unwrap();
+        assert!(written.starts_with(text), "{written}");
+        assert!(written.contains("ui_scale = 0.9\n"), "{written}");
+        assert!(!written.contains("theme"), "{written}");
+        assert_eq!(Settings::load(&paths).0, settings);
+
+        settings.open = OpenRule::Automatic;
+        settings.save(&paths).unwrap();
+        assert_eq!(Settings::load(&paths).0, settings);
     }
 }

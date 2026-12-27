@@ -1,0 +1,280 @@
+model      Right              model.turn right
+model      Left               model.turn left
+model      Up                 model.turn up
+model      Down               model.turn down
+model      Shift+Right        model.pan right
+model      Shift+Left         model.pan left
+model      Shift+Up           model.pan up
+model      Shift+Down         model.pan down
+model      Plus               model.closer
+model      =                  model.closer
+model      Minus              model.farther
+model      Digit1             model.view front
+model      Numpad1            model.view front
+model      Digit3             model.view right
+model      Numpad3            model.view right
+model      Digit7             model.view top
+model      Numpad7            model.view top
+model      Ctrl+Digit1        model.view back
+model      Ctrl+Numpad1       model.view back
+model      Ctrl+Digit3        model.view left
+model      Ctrl+Numpad3       model.view left
+model      Ctrl+Digit7        model.view bottom
+model      Ctrl+Numpad7       model.view bottom
+model      Digit5             model.perspective
+model      Numpad5            model.perspective
+model      Period             model.frame_part
+model      Home               model.reset
+model      M                  model.shading
+model      W                  model.wireframe
+model      E                  model.environment
+model      G                  model.ground_grid
+model      U                  model.up_axis
+model      Space              model.play
+model      WheelUp            model.closer
+model      WheelDown          model.farther
+model      Ctrl+WheelUp       model.closer
+model      Ctrl+WheelDown     model.farther
+model      DoubleClick        model.frame_part
+panorama   Right              model.turn right
+panorama   Left               model.turn left
+panorama   Up                 model.turn up
+panorama   Down               model.turn down
+panorama   Shift+Right        playback.seek 5
+panorama   Shift+Left         playback.seek -5
+panorama   Plus               model.closer
+panorama   =                  model.closer
+panorama   Minus              model.farther
+panorama   Home               model.reset
+panorama   P                  model.projection
+panorama   Shift+P            model.stereo_layout
+panorama   WheelUp            model.closer
+panorama   WheelDown          model.farther
+panorama   Ctrl+WheelUp       model.closer
+panorama   Ctrl+WheelDown     model.farther
+panorama   WheelRight         model.turn right
+panorama   WheelLeft          model.turn left
+playback   Space              playback.toggle
+playback   P                  playback.toggle
+playback   Right              playback.seek 5
+playback   Left               playback.seek -5
+playback   Up                 playback.seek 60
+playback   Down               playback.seek -60
+playback   Shift+Right        playback.seek_exact 1
+playback   Shift+Left         playback.seek_exact -1
+playback   Shift+Up           playback.seek_exact 5
+playback   Shift+Down         playback.seek_exact -5
+playback   Home               playback.start
+playback   >                  nav.next
+playback   <                  nav.previous
+playback   Ctrl+PageDown      playback.next_chapter
+playback   Ctrl+PageUp        playback.previous_chapter
+playback   Period             playback.next_frame
+playback   Comma              playback.previous_frame
+playback   [                  playback.slower
+playback   ]                  playback.faster
+playback   {                  playback.half_speed
+playback   }                  playback.double_speed
+playback   Backspace          playback.normal_speed
+playback   Digit9             playback.volume -2
+playback   Digit0             playback.volume 2
+playback   /                  playback.volume -2
+playback   *                  playback.volume 2
+playback   M                  playback.mute
+playback   J                  playback.next_subtitle
+playback   Shift+J            playback.previous_subtitle
+playback   V                  playback.subtitles
+playback   Z                  playback.subtitle_delay -0.1
+playback   X                  playback.subtitle_delay 0.1
+playback   #                  playback.next_audio
+playback   Ctrl+Plus          playback.audio_delay 0.1
+playback   Ctrl+=             playback.audio_delay 0.1
+playback   Ctrl+Minus         playback.audio_delay -0.1
+playback   L                  playback.loop_point
+playback   Shift+L            playback.loop_file
+playback   S                  playback.save_frame
+playback   O                  playback.show_progress
+playback   Y                  playback.lyrics
+playback   Digit1             view.fit.actual
+playback   Digit2             view.fit.shrink
+playback   Digit3             view.fit.all
+playback   Digit4             view.fit.fill
+playback   Digit5             view.fit.width
+playback   Digit6             view.fit.height
+playback   WheelUp            playback.volume 2
+playback   WheelDown          playback.volume -2
+playback   Ctrl+WheelUp       view.zoom_in
+playback   Ctrl+WheelDown     view.zoom_out
+playback   Shift+WheelUp      playback.seek 5
+playback   Shift+WheelDown    playback.seek -5
+playback   WheelRight         playback.seek 5
+playback   WheelLeft          playback.seek -5
+image      Space              nav.next
+image      Backspace          nav.previous
+image      Right              view.pan right, nav.next
+image      Left               view.pan left, nav.previous
+image      Down               view.pan down, nav.next
+image      Up                 view.pan up, nav.previous
+image      Shift+Right        view.pan_page right
+image      Shift+Left         view.pan_page left
+image      Shift+Down         view.pan_page down
+image      Shift+Up           view.pan_page up
+image      Home               nav.first
+image      End                nav.last
+image      Plus               view.zoom_in
+image      =                  view.zoom_in
+image      Minus              view.zoom_out
+image      Ctrl+Digit0        view.fit.actual
+image      Digit1             view.fit.actual
+image      Digit2             view.fit.shrink
+image      Digit3             view.fit.all
+image      Digit4             view.fit.fill
+image      Digit5             view.fit.width
+image      Digit6             view.fit.height
+image      Z                  view.toggle_actual
+image      Ctrl+Shift+L       view.zoom_lock
+image      L                  image.rotate_left
+image      R                  image.rotate_right
+image      H                  image.flip_horizontal
+image      V                  image.flip_vertical
+image      X                  edit.crop
+image      Ctrl+R             edit.resize
+image      A                  edit.adjust
+image      C                  files.copy_to
+image      M                  files.move_to
+image      S                  view.slideshow
+image      B                  view.compare
+image      G                  image.pause_animation
+image      Comma              image.previous_frame
+image      Period             image.next_frame
+image      Ctrl+PageDown      image.next_page
+image      Ctrl+PageUp        image.previous_page
+image      Ctrl+'             image.pixel_grid
+image      Shift+K            image.transparency
+image      Ctrl+S             edit.save
+image      Ctrl+Shift+S       edit.save_as
+image      WheelDown          nav.next
+image      WheelUp            nav.previous
+image      Ctrl+WheelUp       view.zoom_in
+image      Ctrl+WheelDown     view.zoom_out
+image      Shift+WheelUp      view.pan left
+image      Shift+WheelDown    view.pan right
+image      WheelRight         view.pan right
+image      WheelLeft          view.pan left
+viewer     PageDown           nav.next
+viewer     PageUp             nav.previous
+viewer     Ctrl+Home          nav.first
+viewer     Ctrl+End           nav.last
+viewer     Alt+Right          nav.next_folder
+viewer     Alt+Left           nav.previous_folder
+viewer     Enter              window.full_screen
+viewer     F                  window.full_screen
+viewer     F11                window.full_screen
+viewer     T                  view.browser
+viewer     Esc                window.back
+viewer     I                  view.info
+viewer     Alt+Enter          view.info
+viewer     Shift+T            view.filmstrip
+viewer     Shift+E            view.tools
+viewer     Shift+B            view.controller
+viewer     N                  view.status
+viewer     Delete             files.trash
+viewer     Shift+Delete       files.delete
+viewer     F2                 files.rename
+viewer     F5                 view.reload
+viewer     F7                 files.move_to
+viewer     F8                 files.copy_to
+viewer     Q                  files.tag
+viewer     \                  files.tag
+viewer     Alt+Digit1         files.rate 1
+viewer     Alt+Digit2         files.rate 2
+viewer     Alt+Digit3         files.rate 3
+viewer     Alt+Digit4         files.rate 4
+viewer     Alt+Digit5         files.rate 5
+viewer     Alt+Digit0         files.rate 0
+viewer     Ctrl+C             files.copy
+viewer     Ctrl+Shift+C       files.copy_path
+viewer     Ctrl+P             files.print
+viewer     Ctrl+Shift+R       files.reveal
+viewer     Shift+Enter        files.open_external
+viewer     Ctrl+Shift+H       view.strip
+viewer     Ctrl+Shift+B       view.canvas_color
+viewer     DoubleClick        window.full_screen
+viewer     Mouse3             view.browser
+viewer     Mouse4             nav.previous
+viewer     Mouse5             nav.next
+browser    Right              browse.move right
+browser    Left               browse.move left
+browser    Down               browse.move down
+browser    Up                 browse.move up
+browser    PageDown           browse.move page_down
+browser    PageUp             browse.move page_up
+browser    Home               browse.move first
+browser    End                browse.move last
+browser    Enter              browse.open
+browser    Space              browse.look
+browser    Ctrl+Space         browse.toggle_selection
+browser    Backspace          browse.parent
+browser    Alt+Up             browse.parent
+browser    Alt+Left           browse.back
+browser    Alt+Right          browse.forward
+browser    Ctrl+L             browse.edit_path
+browser    Ctrl+F             browse.filter
+browser    Ctrl+A             browse.select_all
+browser    Ctrl+Shift+A       browse.select_none
+browser    Ctrl+Digit1        browse.grid
+browser    Ctrl+Digit2        browse.list
+browser    Ctrl+Plus          browse.larger
+browser    Ctrl+=             browse.larger
+browser    Ctrl+Minus         browse.smaller
+browser    Ctrl+B             browse.subfolders
+browser    Ctrl+H             browse.hidden_files
+browser    Ctrl+I             browse.preview
+browser    F9                 browse.sidebar
+browser    \                  files.tag
+browser    F2                 files.rename
+browser    F5                 browse.reload
+browser    F7                 files.move_to
+browser    F8                 files.copy_to
+browser    Delete             files.trash
+browser    Shift+Delete       files.delete
+browser    Ctrl+X             files.cut
+browser    Ctrl+C             files.copy
+browser    Ctrl+V             files.paste
+browser    Ctrl+Shift+N       files.new_folder
+browser    Ctrl+Shift+Enter   playback.enqueue
+browser    Ctrl+WheelUp       browse.larger
+browser    Ctrl+WheelDown     browse.smaller
+browser    DoubleClick        browse.open
+browser    Mouse3             browse.open
+browser    Mouse4             browse.back
+browser    Mouse5             browse.forward
+everywhere Ctrl+K             app.palette
+everywhere Ctrl+Shift+P       app.palette
+everywhere F1                 app.keys
+everywhere ?                  app.keys
+everywhere Ctrl+O             app.open
+everywhere Ctrl+G             places.go
+everywhere Ctrl+N             app.new_window
+everywhere Ctrl+W             window.close
+everywhere Ctrl+Q             app.quit
+everywhere Ctrl+Comma         app.settings
+everywhere F12                app.settings
+everywhere F6                 window.next_region
+everywhere Shift+F6           window.previous_region
+everywhere Shift+F10          window.context_menu
+everywhere Menu               window.context_menu
+everywhere Ctrl+Z             app.undo
+everywhere Ctrl+Y             app.redo
+everywhere Ctrl+Shift+Z       app.redo
+everywhere Ctrl+Alt+Plus      app.scale_up
+everywhere Ctrl+Alt+=         app.scale_up
+everywhere Ctrl+Alt+Minus     app.scale_down
+everywhere Ctrl+Alt+Digit0    app.scale_reset
+everywhere Ctrl+T             window.on_top
+everywhere MediaPlayPause     playback.toggle
+everywhere MediaPlay          playback.play
+everywhere MediaPause         playback.pause
+everywhere MediaTrackNext     nav.next
+everywhere MediaTrackPrevious nav.previous
+everywhere Mouse2             window.context_menu
