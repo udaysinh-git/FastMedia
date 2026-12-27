@@ -237,7 +237,7 @@ impl Row<'_> {
         let theme = cx.theme;
         let size = vec2(ui.available_width(), theme.row_height());
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        let mark = self.state.and_then(|state| label(state));
+        let mark = self.state.and_then(label);
         let spoken = match &mark {
             Some(mark) => format!("{}, {mark}", self.name),
             None => self.name.to_owned(),
