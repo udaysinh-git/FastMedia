@@ -4,13 +4,13 @@ mod args;
 mod event_loop;
 mod present;
 mod redraw;
-mod stand_in;
+mod startup;
 
 pub use args::{Args, ArgsError};
 pub use event_loop::{FrameCounter, Options, Shell, ShellError, Waker};
 pub use present::{Frame, PresentError, Presented, Presenter};
 pub use redraw::Dirty;
-pub use stand_in::StandIn;
+pub use startup::Startup;
 
 /// `#[expect]` fails when a path in `clippy.toml` no longer names the function it should ban.
 #[cfg(test)]

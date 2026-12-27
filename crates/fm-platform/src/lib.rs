@@ -3,6 +3,8 @@
 
 mod canvas;
 mod libraries;
+mod scale;
 
 pub use canvas::paint_canvas;
 pub use libraries::missing_library;
+pub use scale::expected_scale;

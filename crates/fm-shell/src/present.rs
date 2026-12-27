@@ -22,8 +22,10 @@ pub struct Frame {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presented {
-    /// A frame with the picture, or with the message that replaces it.
+    /// The final frame: the picture, or what is shown when there is none.
     Picture,
+    /// A frame with a stand-in, such as the thumbnail of the file. A better one follows.
+    Preview,
     /// A frame with the canvas colour only.
     Canvas,
     /// No frame, try again soon: the swapchain timed out.

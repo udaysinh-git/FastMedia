@@ -8,7 +8,9 @@ use fm_core::{Mark, Timeline};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::event_loop::{
+    ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle,
+};
 use winit::window::{Theme, Window, WindowId};
 
 use crate::present::{Frame, PresentError, Presented, Presenter};
@@ -19,7 +21,7 @@ const SHOW_AFTER: Duration = Duration::from_millis(100);
 const RETRY_AFTER: Duration = Duration::from_millis(100);
 const RETRY_OCCLUDED_AFTER: Duration = Duration::from_secs(1);
 
-const SIZE: LogicalSize<f64> = LogicalSize::new(1200.0, 800.0);
+pub(crate) const SIZE: LogicalSize<f64> = LogicalSize::new(1200.0, 800.0);
 const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(480.0, 320.0);
 
 #[derive(Debug, thiserror::Error)]
@@ -30,7 +32,9 @@ pub enum ShellError {
     MissingLibrary(&'static str),
     #[error("cannot create the window: {0}")]
     Window(#[from] winit::error::OsError),
-    #[error("cannot draw: {0}")]
+    #[error("cannot start a thread: {0}")]
+    Thread(io::Error),
+    #[error("{0}")]
     Present(PresentError),
     #[error("cannot write the timing file: {0}")]
     Timing(io::Error),
@@ -38,8 +42,9 @@ pub enum ShellError {
 
 #[derive(Default)]
 pub struct Options {
+    /// A preview does not count.
     pub exit_after_first_frame: bool,
-    /// Receives the marks of `Timeline::global` after the first frame with a picture.
+    /// Receives the marks of `Timeline::global` at the same moment.
     pub timing_json: Option<PathBuf>,
 }
 
@@ -107,6 +112,11 @@ impl Shell {
         self.frames.clone()
     }
 
+    /// OpenGL on Wayland needs it to make a surface.
+    pub(crate) fn display(&self) -> OwnedDisplayHandle {
+        self.event_loop.owned_display_handle()
+    }
+
     /// Returns when the window is closed, or after the first frame if the options say so.
     pub fn run(self, options: Options, presenter: impl Presenter) -> Result<(), ShellError> {
         let mut app = App {
@@ -118,6 +128,7 @@ impl Shell {
             shown: false,
             occluded: false,
             pictured: false,
+            finished: false,
             dirty: Dirty::empty(),
             timers: Timers::default(),
             result: Ok(()),
@@ -135,8 +146,10 @@ struct App<P> {
     window: Option<Arc<Window>>,
     shown: bool,
     occluded: bool,
-    /// A frame with a picture has been presented.
+    /// A frame with a picture or its preview has been presented.
     pictured: bool,
+    /// The final frame has been presented.
+    finished: bool,
     dirty: Dirty,
     timers: Timers,
     result: Result<(), ShellError>,
@@ -216,7 +229,7 @@ impl<P: Presenter> App<P> {
         self.shown
             && !self.dirty.is_empty()
             && !self.timers.is_set(Timer::Retry)
-            && (!self.occluded || !self.pictured)
+            && (!self.occluded || !self.finished)
             && size.width > 0
             && size.height > 0
     }
@@ -244,11 +257,10 @@ impl<P: Presenter> App<P> {
                     .set(Timer::Retry, Instant::now() + RETRY_OCCLUDED_AFTER);
             }
             Presented::NotReady => {}
-            Presented::Canvas | Presented::Picture => {
+            Presented::Canvas | Presented::Preview | Presented::Picture => {
                 self.frames.0.fetch_add(1, Ordering::Relaxed);
-                if presented == Presented::Picture {
-                    self.pictured = true;
-                }
+                self.pictured |= presented != Presented::Canvas;
+                self.finished |= presented == Presented::Picture;
                 return Ok(true);
             }
         }
@@ -260,6 +272,9 @@ impl<P: Presenter> App<P> {
             return Ok(());
         }
         Timeline::global().mark(Mark::FirstPresent);
+        if !self.finished {
+            return Ok(());
+        }
         if let Some(path) = self.options.timing_json.take() {
             fs::write(path, Timeline::global().to_json()).map_err(ShellError::Timing)?;
         }
@@ -312,6 +327,7 @@ impl<P: Presenter> ApplicationHandler<UserEvent> for App<P> {
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
                 if !occluded {
+                    self.timers.clear(Timer::Retry);
                     self.dirty |= Dirty::DISPLAY;
                 }
             }

@@ -3,13 +3,14 @@
 //! The event loop must run on the main thread, which the test harness does not give, so this file
 //! has its own `main` that speaks the part of the harness protocol nextest needs.
 
+use std::path::Path;
 use std::process::{Command, ExitCode, exit};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
-use fm_shell::{Dirty, Frame, Options, PresentError, Presented, Presenter, Shell, StandIn};
+use fm_shell::{Dirty, Frame, Options, PresentError, Presented, Presenter, Shell, Startup};
 use winit::window::Window;
 
 const NAME: &str = "no_frames_at_rest";
@@ -19,7 +20,7 @@ const REST: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 struct Late {
-    inner: StandIn,
+    inner: Startup,
     window: Option<Arc<Window>>,
     ready: Arc<AtomicBool>,
 }
@@ -94,10 +95,13 @@ fn main() -> ExitCode {
 }
 
 fn run() {
+    let picture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/a.jpg");
+    let mut startup = Startup::new(Some(picture), true).expect("decoder");
     let shell = Shell::new().expect("event loop");
+    startup.open_gpu(&shell).expect("GPU thread");
     let ready = Arc::new(AtomicBool::new(false));
     let presenter = Late {
-        inner: StandIn::default(),
+        inner: startup,
         window: None,
         ready: ready.clone(),
     };

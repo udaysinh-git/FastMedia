@@ -4,7 +4,7 @@
 use std::process::ExitCode;
 
 use fm_core::Timeline;
-use fm_shell::{Args, Options, Shell, ShellError, StandIn};
+use fm_shell::{Args, Options, Shell, ShellError, Startup};
 
 fn main() -> ExitCode {
     Timeline::global();
@@ -24,11 +24,14 @@ fn main() -> ExitCode {
     }
 }
 
-/// Shows a generated picture. M0.6 starts the decode and GPU threads here.
 fn run(args: Args) -> Result<(), ShellError> {
+    // The order matters: the decoder works while the event loop and the GPU start.
+    let mut startup = Startup::new(args.files.into_iter().next(), args.exit_after_first_frame)?;
+    let shell = Shell::new()?;
+    startup.open_gpu(&shell)?;
     let options = Options {
         exit_after_first_frame: args.exit_after_first_frame,
         timing_json: args.timing_json,
     };
-    Shell::new()?.run(options, StandIn::default())
+    shell.run(options, startup)
 }

@@ -33,13 +33,14 @@ fm-splat = { workspace = true, optional = true }
 fm-ui.workspace = true
 fm-platform.workspace = true
 bitflags.workspace = true
-softbuffer.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 winit.workspace = true
 
 [dev-dependencies]
 egui.workspace = true
+fm-gpu-test.workspace = true
+fm-testkit.workspace = true
 
 [[test]]
 name = "idle"

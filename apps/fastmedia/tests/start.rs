@@ -2,9 +2,11 @@
 
 use std::env;
 use std::fs;
+use std::path::Path;
 use std::process::{Command, Output};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_fastmedia");
+const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus");
 
 /// A virtual screen stands in on Linux when there is none.
 fn fastmedia() -> Command {
@@ -31,22 +33,46 @@ fn describe(output: &Output) -> String {
 }
 
 #[test]
-fn one_frame_then_exit() {
+fn pictures_open_and_all_marks_are_set() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("timing.json");
-    let output = fastmedia()
-        .args(["a.jpg", "--exit-after-first-frame", "--timing-json"])
-        .arg(&file)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", describe(&output));
+    for name in ["a.jpg", "b.jpg", "c.png"] {
+        let file = dir.path().join(name).with_extension("json");
+        let output = fastmedia()
+            .arg(Path::new(CORPUS).join(name))
+            .args(["--exit-after-first-frame", "--timing-json"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{name}: {}", describe(&output));
 
-    let timing: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
-    assert_eq!(timing["t0"], 0.0);
-    assert!(timing["first_present"].as_f64().unwrap() > 0.0, "{timing}");
-    for mark in ["file_read", "preview_ready", "fit_ready", "device_ready"] {
-        assert!(timing.get(mark).is_some(), "{mark} is missing");
+        let timing: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+        assert_eq!(timing["t0"], 0.0);
+        let time = |mark: &str| {
+            let time = timing[mark].as_f64();
+            time.unwrap_or_else(|| panic!("{name}: {mark} is not set in {timing}"))
+        };
+        assert!(time("file_read") <= time("preview_ready"), "{timing}");
+        assert!(time("preview_ready") <= time("fit_ready"), "{timing}");
+        assert!(time("preview_ready") < time("first_present"), "{timing}");
+        assert!(time("device_ready") < time("first_present"), "{timing}");
+    }
+}
+
+#[test]
+fn a_file_that_does_not_open_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = dir.path().join("text.jpg");
+    fs::write(&text, "no picture").unwrap();
+    for file in [text, dir.path().join("missing.jpg")] {
+        let output = fastmedia()
+            .arg("--exit-after-first-frame")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
+        let name = file.file_name().unwrap().to_str().unwrap();
+        assert!(describe(&output).contains(name), "{}", describe(&output));
     }
 }
 

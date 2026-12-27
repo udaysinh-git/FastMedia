@@ -50,7 +50,6 @@ winit = { version = "=0.30.13", default-features = false, features = ["rwh_06", 
 accesskit = "0.25.2"
 accesskit_winit = "0.34.3"
 raw-window-handle = "0.6.2"
-softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 rfd = "0.18.0"
 arboard = "3.7.0"
 muda = "0.22.3"
