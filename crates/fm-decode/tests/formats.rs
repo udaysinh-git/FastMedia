@@ -114,3 +114,11 @@ fn jxl() {
     assert_decodes("lossless.jxl", Size::new(61, 47));
     assert_survives("photo.jxl");
 }
+
+#[test]
+fn tiff() {
+    for name in ["strips.tif", "tiles.tif"] {
+        assert_decodes(name, Size::new(61, 47));
+        assert_survives(name);
+    }
+}

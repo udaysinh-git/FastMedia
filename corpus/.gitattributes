@@ -9,3 +9,4 @@
 *.ppm binary
 *.qoi binary
 *.tga binary
+*.tif binary

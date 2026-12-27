@@ -25,6 +25,7 @@ fast_image_resize.workspace = true
 gif.workspace = true
 heifer = { workspace = true, features = ["avif", "heic"] }
 heifer-isobmff.workspace = true
+heifer-tiff.workspace = true
 image-webp.workspace = true
 jxl.workspace = true
 kamadak-exif.workspace = true

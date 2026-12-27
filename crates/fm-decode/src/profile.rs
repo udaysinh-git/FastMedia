@@ -5,6 +5,11 @@ use fm_core::ColorInfo;
 /// Larger profiles are not read. The largest printer profiles have about 4 MB.
 pub const MAX_PROFILE: u64 = 8 << 20;
 
+/// Whether a profile is for pixels of red, green and blue.
+pub fn is_rgb(profile: &[u8]) -> bool {
+    profile.get(16..20) == Some(b"RGB ")
+}
+
 /// CIE xy coordinates of the white point and of the three colours.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Primaries {

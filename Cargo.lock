@@ -1719,6 +1719,7 @@ dependencies = [
  "gif",
  "heifer",
  "heifer-isobmff",
+ "heifer-tiff",
  "image-webp",
  "jxl",
  "kamadak-exif",
@@ -2430,6 +2431,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69f566f7f2ffc36fd7b038bcef0eccbec2a1175aad786059c39c25ef67244bba"
 
 [[package]]
+name = "heifer-deflate"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65c2c58df9c6c4d0f14b03138aa9a2b329c0c773381239bc7b54cedf6177c199"
+
+[[package]]
 name = "heifer-hevc-dec"
 version = "1.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2440,6 +2447,26 @@ name = "heifer-isobmff"
 version = "1.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2740bc52818f80ac96d600fda537464079201bad0d18bacb58458dee868d9bae"
+
+[[package]]
+name = "heifer-tiff"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1aea0d8344670cfdb052172ce90688995589c03f4656075c296e18e9d1be2e2"
+dependencies = [
+ "heifer-core",
+ "heifer-deflate",
+ "heifer-webp-dec",
+]
+
+[[package]]
+name = "heifer-webp-dec"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "604cc191b1be0e3b7317ea6bbff302b971b166fc80342a285fe46ccce596a4cb"
+dependencies = [
+ "heifer-core",
+]
 
 [[package]]
 name = "hermit-abi"

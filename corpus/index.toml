@@ -468,3 +468,23 @@ features = ["lossless", "alpha"]
 orientation = 1
 origin = "generated for FastMedia"
 license = "CC0-1.0"
+
+[[file]]
+path = "strips.tif"
+format = "tiff"
+width = 61
+height = 47
+features = ["strips", "lzw"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "tiles.tif"
+format = "tiff"
+width = 61
+height = 47
+features = ["tiles", "16-bit", "deflate", "alpha"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"

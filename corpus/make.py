@@ -235,6 +235,11 @@ record("photo.heic", "heic", photo.size, ["hevc", "irot", "icc", "thumbnail"])
 magick("photo.jxl", photo, "jxl", ["lossy"], "jxl", "-quality", "85")
 magick("lossless.jxl", rgba, "jxl", ["lossless", "alpha"], "jxl", "-quality", "100")
 
+magick("strips.tif", rgb, "tiff", ["strips", "lzw"], "tiff", "-compress", "LZW")
+tiles = ("-define", "tiff:tile-geometry=32x32", "-depth", "16", "-compress", "Zip")
+magick("tiles.tif", rgba, "tiff", ["tiles", "16-bit", "deflate", "alpha"], "tiff", *tiles)
+
+
 index = CORPUS / "index.toml"
 marker = "# The entries from here on are written by make.py.\n"
 kept = index.read_text().split(marker)[0].rstrip("\n")

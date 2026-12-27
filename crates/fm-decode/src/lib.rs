@@ -27,6 +27,7 @@ mod resize;
 mod rows;
 mod tga;
 mod thumb;
+mod tiff;
 mod webp;
 
 pub use anim::Animation;
