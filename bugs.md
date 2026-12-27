@@ -208,3 +208,6 @@ Problems found during development. They get fixed after the first working build.
 | 202 | Video | Low. Resizing the window scales the last frame for 100 ms until mpv draws the new size. | M3.3 | Open |
 | 203 | Video | Low. `playback.save_frame`, `playback.show_progress`, `playback.lyrics` and `playback.enqueue` have keys but do nothing. | M3.5 | Open |
 | 204 | Video | Low. Real sound output, sound files, turned videos and a lost GPU device during a film are not covered by a test. CI has no sound device. | M3.5 | Open |
+| 205 | Tests | Medium. `no_frames_at_rest` failed once on macOS (CI run 52164221384, commit 9927d11): no frame and no pass, but 111 turns of the loop during the rest. It passed in the runs before and after. The cause is not known. | M2.7 | Open |
+| 206 | Thumbnails | Low. In the debug build of the smoke job about three thumbnails were ready after 3 s, so `.github/browser.script` waits 20 s. A release build was not measured. | M2.6 | Open |
+| 207 | Browser | Low. Row 168 is done: a folder opens in the browser, and its name in the title strip leads there. | M2.7 | Closed |
