@@ -14,6 +14,8 @@ struct Inner {
     token: CancellationToken,
     callbacks: Mutex<Vec<Callback>>,
     children: Mutex<Vec<Weak<Inner>>>,
+    /// Keeps the way from the root to this value intact, so that callbacks are always reached.
+    _parent: Option<Arc<Inner>>,
 }
 
 impl Cancel {
@@ -39,6 +41,7 @@ impl Cancel {
     pub fn child(&self) -> Cancel {
         let child = Arc::new(Inner {
             token: self.0.token.child_token(),
+            _parent: Some(Arc::clone(&self.0)),
             ..Inner::default()
         });
         let mut children = lock(&self.0.children);
@@ -109,6 +112,15 @@ mod tests {
         let count = counter(&grandchild);
         parent.cancel();
         assert!(child.is_cancelled() && grandchild.is_cancelled());
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_dropped_link_does_not_hide_its_child() {
+        let parent = Cancel::new();
+        let grandchild = parent.child().child();
+        let count = counter(&grandchild);
+        parent.cancel();
         assert_eq!(count.load(Ordering::Relaxed), 1);
     }
 

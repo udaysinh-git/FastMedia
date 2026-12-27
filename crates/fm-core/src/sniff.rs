@@ -89,6 +89,7 @@ fn by_content(head: &[u8]) -> Option<FormatId> {
         (b"OggS", FormatId::Ogg),
         (b"glTF", FormatId::Glb),
         (b"Kaydara FBX Binary", FormatId::Fbx),
+        (b"; FBX ", FormatId::Fbx),
         (b"NGSP", FormatId::Spz),
         (b"PK\x03\x04", FormatId::Zip),
         (b"PK\x05\x06", FormatId::Zip),
@@ -102,6 +103,14 @@ fn by_content(head: &[u8]) -> Option<FormatId> {
     if at(head, 4, b"ftyp") {
         return Some(iso_media(head));
     }
+    // QuickTime files from before `ftyp` start with any of these boxes, all below 16 MB or
+    // with the size 1, which announces a longer size field. `mdat` can have any size.
+    let old_quicktime: [&[u8]; 5] = [b"moov", b"wide", b"free", b"skip", b"pnot"];
+    if at(head, 4, b"mdat")
+        || (head.starts_with(b"\0") && old_quicktime.iter().any(|name| at(head, 4, name)))
+    {
+        return Some(FormatId::Mov);
+    }
     let container = |id: &[u8], names: &[(&[u8], FormatId)]| {
         let form = names.iter().find(|(name, _)| at(head, 8, name));
         form.filter(|_| head.starts_with(id)).map(|(_, f)| *f)
@@ -114,6 +123,7 @@ fn by_content(head: &[u8]) -> Option<FormatId> {
             (b"AVI ", FormatId::Avi),
         ],
     )
+    .or_else(|| container(b"RF64", &[(b"WAVE", FormatId::Wav)]))
     .or_else(|| {
         container(
             b"FORM",
@@ -171,11 +181,12 @@ fn weak_signature(head: &[u8]) -> Option<FormatId> {
     match head {
         // Sync bits, then layer 0, which only AAC uses.
         [0xff, second, ..] if second & 0xf6 == 0xf0 => Some(FormatId::Aac),
-        // Sync bits, a version, a layer, a bit rate and a sample rate that exist.
+        // Sync bits, a version, layer 2 or 3, a bit rate and a sample rate that exist. Layer 1
+        // would match the byte order mark of UTF-16 text.
         [0xff, second, third, ..]
             if second & 0xe0 == 0xe0
                 && second & 0x18 != 0x08
-                && second & 0x06 != 0
+                && matches!(second & 0x06, 0x02 | 0x04)
                 && !matches!(third >> 4, 0 | 15)
                 && third & 0x0c != 0x0c =>
         {
@@ -287,6 +298,10 @@ impl<'a> Tiff<'a> {
 
     /// Value or offset of a tag, if the directory lies inside the sniffed bytes.
     fn value(&self, tag: u16) -> Option<u32> {
+        // BigTIFF has another layout, and no camera writes it.
+        if self.head[2..4].contains(&43) {
+            return None;
+        }
         let directory = read_u32(self.head, 4, self.big_endian)? as usize;
         let count = read_u16(self.head, directory, self.big_endian)?;
         (0..usize::from(count))
@@ -378,6 +393,9 @@ mod tests {
         assert_eq!(format(&plain, "a.nef"), FormatId::Nef);
         let dng = tiff(&[(256, 100), (50706, 0x0401)], b"");
         assert_eq!(format(&dng, "a.tif"), FormatId::Dng);
+        let mut big = dng.clone();
+        big[2] = 43;
+        assert_eq!(format(&big, "a.tif"), FormatId::Tiff);
         let nikon = tiff(&[(254, 1), (271, 34)], b"NIKON CORPORATION\0");
         assert_eq!(format(&nikon, "a.tif"), FormatId::Nef);
         assert_eq!(
@@ -391,6 +409,10 @@ mod tests {
         assert_eq!(format(b"RIFF\0\0\0\0WEBPVP8 ", ""), FormatId::WebP);
         assert_eq!(format(b"RIFF\0\0\0\0WAVEfmt ", ""), FormatId::Wav);
         assert_eq!(format(b"FORM\0\0\0\0AIFFCOMM", ""), FormatId::Aiff);
+        assert_eq!(format(b"RF64\xff\xff\xff\xffWAVEds64", ""), FormatId::Wav);
+        assert_eq!(format(b"\0\0\0\x08wide\0\0\0\0mdat", ""), FormatId::Mov);
+        assert_eq!(format(b"\0\x12\x34\x56moov", "a.mov"), FormatId::Mov);
+        assert_eq!(format(b"\xff\xfea\0b\0", "a.txt"), FormatId::Unknown);
         assert_eq!(format(b"\xff\xfb\x90\x64", ""), FormatId::Mp3);
         assert_eq!(format(b"\xff\xf1\x50\x80", ""), FormatId::Aac);
         assert_eq!(format(b"P6\n1 1\n255\n", ""), FormatId::Pnm);

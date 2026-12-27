@@ -142,8 +142,9 @@ impl JpegReader {
             ColorSpace::RGB => (PixelFormat::Rgba8, ColorSpace::RGB),
             _ => (PixelFormat::Rgba8, ColorSpace::RGBA),
         };
+        let rgb_bytes = if expand { size.pixels() * 3 } else { 0 };
         ctx.limits
-            .check_output(format.bytes(size).max(self.coefficient_bytes))?;
+            .check_output(format.bytes(size) + rgb_bytes + self.coefficient_bytes)?;
 
         let mut pixels = PixelBuf::new(format, size, Alpha::Opaque)?;
         pixels.color = self.info.color.clone();
@@ -157,7 +158,7 @@ impl JpegReader {
             .map_err(|e| map_error(e, ctx))
         };
         if expand {
-            let mut rgb = PixelStorage::zeroed(size.pixels() * 3)?;
+            let mut rgb = PixelStorage::zeroed(rgb_bytes)?;
             run(rgb.as_mut_slice())?;
             let (from, _) = rgb.as_slice().as_chunks::<3>();
             let (to, _) = pixels.bytes_mut().as_chunks_mut::<4>();

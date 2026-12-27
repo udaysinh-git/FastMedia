@@ -23,10 +23,10 @@ pub fn read_whole(src: &dyn ByteSource, ctx: &DecodeCtx) -> Result<Bytes, Decode
     let known = src.len();
     ctx.limits.check_input(known.unwrap_or(0))?;
     let mut file = Vec::new();
-    reserve(&mut file, known.unwrap_or(0))?;
+    // One byte more than the known size, so that the last read reports the end.
+    reserve(&mut file, known.map_or(0, |k| k + 1))?;
     loop {
         let start = file.len();
-        // One byte more than the known size, so that the last read reports the end.
         let rest = known.map_or(CHUNK as u64, |k| (k + 1).saturating_sub(start as u64));
         let chunk = rest.clamp(1, CHUNK as u64) as usize;
         reserve(&mut file, chunk as u64)?;
