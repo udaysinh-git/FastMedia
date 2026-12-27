@@ -19,6 +19,12 @@ if grep -rlF -e "$FM_TEST_COPYPARTY_PASSWORD" -e "$FM_TEST_SFTP_PASSWORD" places
   echo "A password is in a file"
   exit 1
 fi
+# The picture itself, since the name in the strip comes without it.
+colors=$(convert places-69-opened.png -crop 400x300+400+266 +repage -format '%k' info:)
+if [ "$colors" -lt 100 ]; then
+  echo "The picture that was opened from the browser is not on screen"
+  exit 1
+fi
 grep -q 'name = "nas"' places-data/config/connections.toml
 grep -q 'host_key = "SHA256:' places-data/config/connections.toml
 rm -rf places-data places-home

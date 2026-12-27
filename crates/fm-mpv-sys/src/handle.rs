@@ -57,7 +57,8 @@ pub enum Event {
     /// Nothing has happened, or somebody has called [`Handle::wakeup`].
     None,
     Shutdown,
-    StartFile,
+    /// The number of the entry in the playlist, which no other file gets.
+    StartFile(i64),
     FileLoaded,
     /// With the error, when the file has not ended by itself or by a command.
     EndFile(Option<Error>),
@@ -277,7 +278,10 @@ unsafe fn read_event(event: &mpv_event) -> Event {
         match event.event_id {
             MPV_EVENT_NONE => Event::None,
             MPV_EVENT_SHUTDOWN => Event::Shutdown,
-            MPV_EVENT_START_FILE => Event::StartFile,
+            MPV_EVENT_START_FILE => {
+                let start = &*event.data.cast::<mpv_event_start_file>();
+                Event::StartFile(start.playlist_entry_id)
+            }
             MPV_EVENT_FILE_LOADED => Event::FileLoaded,
             MPV_EVENT_VIDEO_RECONFIG => Event::VideoReconfig,
             MPV_EVENT_PLAYBACK_RESTART => Event::PlaybackRestart,

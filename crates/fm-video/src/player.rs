@@ -488,7 +488,8 @@ struct Session {
     mpv: Mpv,
     /// Of the file that mpv was told to open last.
     serial: u64,
-    name: Vec<u8>,
+    /// Its number in the playlist of mpv.
+    entry: Option<i64>,
     /// Its events have begun. Until then they belong to the file before it.
     started: bool,
     size: [i64; 2],
@@ -506,7 +507,7 @@ impl Control {
                         let mut session = Session {
                             mpv,
                             serial,
-                            name: Vec::new(),
+                            entry: None,
                             started: false,
                             size: [0; 2],
                         };
@@ -576,7 +577,7 @@ impl Control {
                     Ok(Message::Load(serial, file)) => self.load(session, serial, file),
                     Ok(Message::Stop) => {
                         session.started = false;
-                        session.name.clear();
+                        session.entry = None;
                         report(session.mpv.handle().command(&[b"stop"]), "stop");
                     }
                     Ok(Message::Command(command)) => self.command(session, command),
@@ -610,7 +611,10 @@ impl Control {
         report(handle.set("cache", cache), "cache");
         self.shared.lock().source = file.source.map(|source| (file.name.clone(), source));
         let result = handle.command(&[b"loadfile", &file.name, b"replace"]);
-        session.name = file.name;
+        session.entry = match handle.get("playlist/0/id", Format::Int) {
+            Value::Int(entry) => Some(entry),
+            _ => None,
+        };
         if let Err(error) = result {
             self.fail(session, &error.to_string());
         }
@@ -624,14 +628,10 @@ impl Control {
     }
 
     fn event(&self, session: &mut Session, event: Event) {
-        let handle = session.mpv.handle();
         match event {
-            Event::StartFile => {
-                // Files that are opened in quick succession begin one after the other.
-                let path = handle.get("path", Format::Text);
-                let wanted = String::from_utf8_lossy(&session.name);
-                session.started = matches!(path, Value::Text(path) if path == wanted);
-            }
+            // Files that are opened in quick succession begin one after the other. A question for the
+            // path would come too late for a file that fails at once.
+            Event::StartFile(entry) => session.started = session.entry == Some(entry),
             Event::Log {
                 level,
                 prefix,

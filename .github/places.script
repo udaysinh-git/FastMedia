@@ -11,8 +11,9 @@ shot places-70-start.png
 run app.open local/a.jpg
 expect mode "viewer"
 expect name "a.jpg"
+wait idle
 move 600 400
-wait 300
+wait 1000
 shot places-69-opened.png
 run window.back
 expect mode "browser"
