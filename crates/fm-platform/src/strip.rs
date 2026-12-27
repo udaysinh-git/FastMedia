@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use winit::window::WindowId;
+use winit::event::WindowEvent;
+use winit::window::{Window, WindowId};
 
 /// Takes events of the system to the event loop. Called on any thread, must not block.
 pub type EventSink = Arc<dyn Fn(PlatformEvent) + Send + Sync>;
@@ -36,6 +37,18 @@ pub trait WindowFrame {
     /// the traffic lights. The program draws nothing there. Zero in full screen.
     fn insets(&self) -> [f32; 2] {
         [0.0; 2]
+    }
+
+    /// The buttons that the program draws go to the left end of the strip, close first. Only some
+    /// Linux desktops are set up like this. The answer can change while the window is open.
+    fn buttons_on_left(&self) -> bool {
+        false
+    }
+
+    /// Looks at input before anything else does: the strip and the borders move and resize the
+    /// window. True when the event is used up. Windows and macOS do this without the program.
+    fn event(&mut self, _window: &Window, _event: &WindowEvent) -> bool {
+        false
     }
 }
 

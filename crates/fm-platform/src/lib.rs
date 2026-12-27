@@ -46,7 +46,20 @@ pub fn attach_frame(window: &Window, sink: &EventSink) -> Result<Box<dyn WindowF
     system::attach_frame(window, sink)
 }
 
-/// Replaces the menu bar. Only macOS has one.
+/// Brings an open window to the front because the user has opened something in it. `activation` is
+/// the token of the process that was started for it. Wayland gives no focus without one.
+pub fn raise(window: &Window, activation: Option<&str>) {
+    if window.is_minimized() == Some(true) {
+        window.set_minimized(false);
+    }
+    system::raise(window, activation);
+}
+
+/// Replaces the menu bar. The first entry is the menu with the name of the program. Only macOS has
+/// a menu bar.
+///
+/// Commands that begin with `system.` are carried out by the system: `about`, `services`, `hide`,
+/// `hide_others`, `show_all`, `minimize` and `zoom`.
 pub fn set_menu(items: &[MenuItem]) {
     system::set_menu(items);
 }

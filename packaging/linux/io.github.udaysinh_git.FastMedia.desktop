@@ -7,3 +7,6 @@ Exec=fastmedia %F
 Icon=io.github.udaysinh_git.FastMedia
 Terminal=false
 Categories=Graphics;Viewer;
+MimeType=image/jpeg;image/png;image/apng;image/gif;image/webp;image/bmp;image/vnd.microsoft.icon;image/x-tga;image/x-portable-anymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/qoi;image/vnd.radiance;
+StartupNotify=true
+StartupWMClass=fastmedia

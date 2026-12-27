@@ -52,7 +52,6 @@ accesskit_winit = "0.34.3"
 raw-window-handle = "0.6.2"
 rfd = "0.18.0"
 arboard = "3.7.0"
-muda = "0.22.3"
 drag = "2.2.0"
 mundy = "0.2.3"
 souvlaki = "0.9.3"
@@ -70,10 +69,14 @@ ash = "0.38.0"
 # platform
 windows = "0.62.2"
 windows-sys = "0.61.2"
+block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-app-kit = "0.3.2"
 objc2-foundation = "0.3.2"
 ashpd = "0.14.3"
+wayland-client = { version = "0.31.15", features = ["system", "dlopen"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+x11rb = { version = "0.13.2", default-features = false }
 libloading = "0.9.1"
 interprocess = "2.4.11"
 # engine

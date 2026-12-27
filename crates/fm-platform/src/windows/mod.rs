@@ -44,6 +44,11 @@ pub fn attach_frame(window: &Window, sink: &EventSink) -> Result<Box<dyn WindowF
     }))
 }
 
+/// The process that was started has passed on its right to set the foreground window.
+pub fn raise(window: &Window, _: Option<&str>) {
+    window.focus_window();
+}
+
 pub fn set_menu(_: &[MenuItem]) {}
 
 struct Frame {
