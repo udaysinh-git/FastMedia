@@ -488,3 +488,83 @@ features = ["tiles", "16-bit", "deflate", "alpha"]
 orientation = 1
 origin = "generated for FastMedia"
 license = "CC0-1.0"
+
+[[file]]
+path = "photo.cr2"
+format = "cr2"
+width = 120
+height = 160
+features = ["preview", "turned"]
+orientation = 6
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "photo.nef"
+format = "nef"
+width = 120
+height = 160
+features = ["preview", "turned"]
+orientation = 6
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "photo.arw"
+format = "arw"
+width = 120
+height = 160
+features = ["preview", "turned"]
+orientation = 6
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "photo.dng"
+format = "dng"
+width = 120
+height = 160
+features = ["preview", "turned"]
+orientation = 6
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "photo.rw2"
+format = "rw2"
+width = 120
+height = 160
+features = ["preview", "turned"]
+orientation = 6
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "photo.orf"
+format = "orf"
+width = 120
+height = 160
+features = ["preview", "turned"]
+orientation = 6
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "photo.raf"
+format = "raf"
+width = 160
+height = 120
+features = ["preview"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "photo.cr3"
+format = "cr3"
+width = 120
+height = 160
+features = ["preview", "turned"]
+orientation = 6
+origin = "generated for FastMedia"
+license = "CC0-1.0"

@@ -5,8 +5,8 @@ use std::time::Instant;
 use bytes::Bytes;
 use fm_core::{
     Alpha, ByteSource, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, Decoder, DecoderCaps,
-    DecoderId, FormatId, ImageInfo, ImageReader, PixelBuf, PixelFormat, PixelStorage, Quality,
-    Size, Target,
+    DecoderId, FormatId, ImageInfo, ImageReader, Orientation, PixelBuf, PixelFormat, PixelStorage,
+    Quality, Size, Target,
 };
 use zune_jpeg::errors::DecodeErrors;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
@@ -42,6 +42,24 @@ impl Decoder for ZuneJpeg {
         let bytes = input::read_whole(&*src, ctx)?;
         Ok(Box::new(JpegReader::new(bytes, ctx)?))
     }
+}
+
+/// The JPEG inside a file of another `format`, with its smaller versions. The file knows the
+/// orientation unless the JPEG has its own.
+pub(crate) fn embedded(
+    bytes: Bytes,
+    smaller: Vec<Bytes>,
+    format: FormatId,
+    orientation: Orientation,
+    ctx: &DecodeCtx,
+) -> Result<Box<dyn ImageReader>, DecodeError> {
+    let mut reader = JpegReader::new(bytes, ctx)?;
+    reader.info.format = format;
+    if reader.info.orientation == Orientation::Normal {
+        reader.info.orientation = orientation;
+    }
+    reader.previews.extend(smaller);
+    Ok(Box::new(reader))
 }
 
 type Zune = JpegDecoder<Cursor<Bytes>>;

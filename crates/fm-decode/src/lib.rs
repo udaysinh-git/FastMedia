@@ -22,6 +22,7 @@ mod png;
 mod pnm;
 mod profile;
 mod qoi;
+mod raw;
 mod registry;
 mod resize;
 mod rows;

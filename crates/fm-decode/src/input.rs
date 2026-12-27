@@ -2,6 +2,7 @@ use bytes::Bytes;
 use fm_core::{AllocError, ByteSource, DecodeCtx, DecodeError, SNIFF_LEN};
 
 const CHUNK: usize = 1 << 20;
+const HEAD: usize = 512 << 10;
 
 /// Reads the first bytes of a file for sniffing.
 pub fn read_head(src: &dyn ByteSource, ctx: &DecodeCtx) -> Result<Bytes, DecodeError> {
@@ -77,6 +78,46 @@ pub fn fill(
         }
     }
     Ok(filled)
+}
+
+/// Reads parts of the file, so that most of it stays on the disk.
+pub struct Parts<'a> {
+    src: &'a dyn ByteSource,
+    ctx: &'a DecodeCtx<'a>,
+    /// Directories and small pictures stand near the start of most files.
+    pub head: Bytes,
+}
+
+impl<'a> Parts<'a> {
+    pub fn new(src: &'a dyn ByteSource, ctx: &'a DecodeCtx<'a>) -> Result<Self, DecodeError> {
+        let head = match src.whole() {
+            Some(whole) => whole,
+            None => {
+                let mut head = vec![0; HEAD];
+                let len = fill(src, 0, &mut head, ctx)?;
+                head.truncate(len);
+                head.into()
+            }
+        };
+        Ok(Self { src, ctx, head })
+    }
+
+    /// `None` when the file ends before that.
+    pub fn part(&self, offset: u64, len: usize) -> Result<Option<Bytes>, DecodeError> {
+        let start = usize::try_from(offset).unwrap_or(usize::MAX);
+        let end = start.saturating_add(len);
+        if end <= self.head.len() {
+            return Ok(Some(self.head.slice(start..end)));
+        }
+        if self.src.len().is_some_and(|len| len < end as u64) {
+            return Ok(None);
+        }
+        self.ctx.limits.check_input(len as u64)?;
+        probe(len as u64)?;
+        let mut part = vec![0; len];
+        let count = fill(self.src, offset, &mut part, self.ctx)?;
+        Ok((count == len).then(|| part.into()))
+    }
 }
 
 #[cfg(test)]

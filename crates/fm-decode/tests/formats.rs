@@ -122,3 +122,12 @@ fn tiff() {
         assert_survives(name);
     }
 }
+
+#[test]
+fn raw_previews() {
+    for kind in ["cr2", "cr3", "nef", "arw", "dng", "raf", "orf", "rw2"] {
+        let name = format!("photo.{kind}");
+        assert_decodes(&name, Size::new(160, 120));
+        assert_survives(&name);
+    }
+}

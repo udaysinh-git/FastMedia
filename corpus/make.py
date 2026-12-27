@@ -240,6 +240,79 @@ tiles = ("-define", "tiff:tile-geometry=32x32", "-depth", "16", "-compress", "Zi
 magick("tiles.tif", rgba, "tiff", ["tiles", "16-bit", "deflate", "alpha"], "tiff", *tiles)
 
 
+def tiff_file(directories, blobs, order="<", magic=b"II\x2a\0", gap=b""):
+    """Directories one after the other. A value of `("at", i)` is the offset of a blob, and
+    `("directory", i)` that of a directory."""
+    head = len(magic) + 4 + len(gap)
+    starts = []
+    for directory in directories:
+        starts.append(head)
+        head += 2 + 12 * len(directory) + 4
+    places = []
+    for blob in blobs:
+        places.append(head)
+        head += len(blob) + len(blob) % 2
+    out = magic + struct.pack(order + "I", starts[0]) + gap
+    subs = {v[1] for d in directories for _, _, _, v in d if isinstance(v, tuple) and v[0] == "directory"}
+    chain = [i for i in range(len(directories)) if i not in subs]
+    for i, directory in enumerate(directories):
+        out += struct.pack(order + "H", len(directory))
+        for tag, kind, count, value in sorted(directory, key=lambda entry: entry[0]):
+            if isinstance(value, tuple):
+                value = (places if value[0] == "at" else starts)[value[1]]
+            short = kind == 3 and count == 1
+            data = struct.pack(order + ("HH" if short else "I"), *((value, 0) if short else (value,)))
+            out += struct.pack(order + "HHI", tag, kind, count) + data
+        follower = chain[chain.index(i) + 1 :][:1] if i in chain else []
+        out += struct.pack(order + "I", starts[follower[0]] if follower else 0)
+    for blob in blobs:
+        out += blob + bytes(len(blob) % 2)
+    return out
+
+
+def box(name, data):
+    return struct.pack(">I", 8 + len(data)) + name + data
+
+
+# Containers as cameras write them, around a finished picture on its side. No sensor data.
+main = jpeg_bytes(photo.transpose(Image.Transpose.ROTATE_90), quality=85)
+upright = jpeg_bytes(photo, quality=85)
+small = jpeg_bytes(photo.transpose(Image.Transpose.ROTATE_90).resize((48, 64)), quality=85)
+turn = (0x112, 3, 1, 6)
+strip = lambda i, blob: [(0x111, 4, 1, ("at", i)), (0x117, 4, 1, len(blob))]
+thumb = lambda i, blob: [(0x201, 4, 1, ("at", i)), (0x202, 4, 1, len(blob))]
+raws = {
+    "cr2": tiff_file([[turn, *strip(0, main)], thumb(1, small)], [main, small], gap=b"CR\x02\0" + bytes(4)),
+    "nef": tiff_file(
+        [[(254, 4, 1, 1), (271, 2, 18, ("at", 0)), turn, (0x14A, 4, 1, ("directory", 1))], thumb(1, main)],
+        [b"NIKON CORPORATION\0", main], ">", b"MM\0\x2a",
+    ),
+    "arw": tiff_file(
+        [[(254, 4, 1, 1), (271, 2, 5, ("at", 0)), turn, *thumb(1, main)], thumb(2, small)],
+        [b"SONY\0", main, small],
+    ),
+    "dng": tiff_file(
+        [[(50706, 1, 4, 0x0401), turn, (0x14A, 4, 1, ("directory", 1))], strip(0, main)], [main],
+    ),
+    "rw2": tiff_file([[turn, (0x2E, 7, len(main), ("at", 0))]], [main], magic=b"IIU\0"),
+    # The directories name nothing here, so the search has to find the picture.
+    "orf": tiff_file([[turn]], [main], magic=b"IIRO"),
+}
+raf = b"FUJIFILMCCD-RAW 0201".ljust(84, b"\0") + struct.pack(">II", 160, len(upright))
+raws["raf"] = raf.ljust(160, b"\0") + upright
+cmt1 = tiff_file([[turn]], [])
+raws["cr3"] = (
+    box(b"ftyp", b"crx \0\0\0\1crx isom")
+    + box(b"moov", box(b"uuid", bytes(16) + box(b"CMT1", cmt1)))
+    + box(b"mdat", main)
+)
+for extension, data in raws.items():
+    (CORPUS / f"photo.{extension}").write_bytes(data)
+    if extension == "raf":
+        record("photo.raf", "raf", photo.size, ["preview"])
+    else:
+        record(f"photo.{extension}", extension, (120, 160), ["preview", "turned"], 6)
+
 index = CORPUS / "index.toml"
 marker = "# The entries from here on are written by make.py.\n"
 kept = index.read_text().split(marker)[0].rstrip("\n")
