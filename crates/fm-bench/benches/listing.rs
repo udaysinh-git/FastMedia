@@ -152,15 +152,16 @@ fn opening(c: &mut Criterion) {
                 |(engine, woken)| {
                     let files = vec![file.clone()];
                     engine.send(Command::OpenFiles { files, focus: 0 });
-                    let (mut events, mut item) = (Vec::new(), None);
-                    while item.is_none_or(|item| engine.view(item).quality < Some(Quality::Fit)) {
+                    // Without a GPU the pixels are only announced, `view` has no surface.
+                    let (mut events, mut shown) = (Vec::new(), false);
+                    while !shown {
                         woken.recv().expect("the engine lives");
                         engine.drain(&mut events);
-                        for event in events.drain(..) {
-                            if let Event::SetOpened { focus, .. } = event {
-                                item = focus;
-                            }
-                        }
+                        shown = events.drain(..).any(|event| match event {
+                            Event::ItemReady { quality, .. } => quality >= Quality::Fit,
+                            Event::ItemFailed { error, .. } => panic!("{error}"),
+                            _ => false,
+                        });
                     }
                     (engine, woken)
                 },
