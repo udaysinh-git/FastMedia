@@ -208,6 +208,9 @@ fn controls(ui: &mut Ui, look: &Look) {
     for (x, (_, preview, enabled)) in STATES.into_iter().enumerate() {
         cell(ui, x, y, &mut |ui| {
             ui.horizontal(|ui| {
+                if look.theme.density == Density::Touch {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                }
                 for button in [
                     IconButton::new(icon::PLAY, "Play").large(),
                     IconButton::new(icon::SKIP_FORWARD, "Next"),
@@ -246,7 +249,9 @@ fn controls(ui: &mut Ui, look: &Look) {
     });
     cell(ui, 3, y, &mut |ui| {
         ui.set_max_width(2.0 * column);
-        plate(ui, space::S4, |ui| {
+        plate(ui, space::S8, |ui| {
+            // Centres the small buttons beside the large one from the first on.
+            ui.spacing_mut().interact_size.y = size::PLAY_BUTTON;
             ui.horizontal(|ui| {
                 ui.add(IconButton::new(icon::SKIP_BACK, "Previous"));
                 ui.add(IconButton::new(icon::PAUSE_FILL, "Pause").large());
@@ -445,7 +450,7 @@ fn overlay(ui: &mut Ui, look: &Look) {
         text_plate(ui, &look.say("DSC_0412.jpg  37 / 412"));
     });
     row(ui, 72.0, &mut |ui| {
-        plate(ui, space::S4, |ui| {
+        plate(ui, space::S8, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S4;
                 ui.add(IconButton::new(icon::PLAY, "Play"));
@@ -454,7 +459,7 @@ fn overlay(ui: &mut Ui, look: &Look) {
             });
         });
     });
-    row(ui, 136.0, &mut |ui| {
+    row(ui, 152.0, &mut |ui| {
         on_surface(ui, Surface::Overlay, |ui| {
             plate(ui, space::S12, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -500,6 +505,7 @@ fn scripts(ui: &mut Ui, _: &Look) {
         ("Arabic", "رحلة إلى البحر 2025 (3).jpg"),
         ("Arabic, vowels", "مُحَمَّد.png"),
         ("Persian", "عکس‌های تابستان ۱۴۰۴.png"),
+        ("Arabic, digits", "صورة ٢٠٢٥.png"),
         ("Hebrew", "תמונה מהחוף.jpg"),
         ("Hebrew, mixed", "IMG 0412 חוף הים final.jpg"),
         ("Hindi", "हिन्दी छुट्टियाँ.jpg"),
@@ -528,7 +534,7 @@ fn scripts(ui: &mut Ui, _: &Look) {
         put(ui, x, 0.0, &mut |ui| heading(ui, title));
     }
     for (index, (script, name)) in NAMES.iter().enumerate() {
-        let y = 32.0 + 33.0 * index as f32;
+        let y = 32.0 + 32.0 * index as f32;
         put(ui, 0, y, &mut |ui| heading(ui, script));
         put(ui, 1, y, &mut |ui| {
             ui.add(NameLabel::new(name).style(TextStyle::Body));

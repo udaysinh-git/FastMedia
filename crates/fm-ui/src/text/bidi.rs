@@ -11,13 +11,18 @@ enum Class {
     Left,
     Right,
     Digit,
+    /// Those of Arabic and Persian. They read from the left too, but their words do not.
+    NativeDigit,
+    /// Belongs to the letter before it.
+    Join,
     Neutral,
 }
 
 fn class(c: char) -> Class {
     match c {
         // Hebrew, Arabic, Syriac, Thaana, N'Ko and the forms for old encodings, without digits.
-        '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}' => Class::Digit,
+        '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}' => Class::NativeDigit,
+        '\u{200C}' | '\u{200D}' => Class::Join,
         '\u{0590}'..='\u{08FF}'
         | '\u{FB1D}'..='\u{FDFF}'
         | '\u{FE70}'..='\u{FEFE}'
@@ -29,14 +34,18 @@ fn class(c: char) -> Class {
     }
 }
 
+fn starts_stretch(c: char) -> bool {
+    matches!(class(c), Class::Right | Class::NativeDigit)
+}
+
 /// The text with its words in the order in which they stand on the screen.
 pub(super) fn visual(text: &str) -> Cow<'_, str> {
-    if !text.chars().any(|c| class(c) == Class::Right) {
+    if !text.contains(starts_stretch) {
         return Cow::Borrowed(text);
     }
     let mut shown = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = rest.find(|c| class(c) == Class::Right) {
+    while let Some(start) = rest.find(starts_stretch) {
         shown.push_str(&rest[..start]);
         rest = &rest[start..];
         // Up to the last letter or digit before a letter of the other direction.
@@ -44,8 +53,8 @@ pub(super) fn visual(text: &str) -> Cow<'_, str> {
         for (at, c) in rest.char_indices() {
             match class(c) {
                 Class::Left => break,
-                Class::Right | Class::Digit => end = at + c.len_utf8(),
-                Class::Neutral => {}
+                Class::Right | Class::Digit | Class::NativeDigit => end = at + c.len_utf8(),
+                Class::Neutral | Class::Join => {}
             }
         }
         end += closing(&rest[..end], &rest[end..]);
@@ -53,7 +62,7 @@ pub(super) fn visual(text: &str) -> Cow<'_, str> {
             let mut chars = word.chars();
             match (chars.next(), chars.next()) {
                 (Some(c), None) => shown.push(mirrored(c)),
-                _ => shown.push_str(word),
+                _ => shown.push_str(&digits_forward(word)),
             }
         }
         rest = &rest[end..];
@@ -81,7 +90,13 @@ fn words(text: &str) -> Vec<&str> {
         let in_number = previous == Some(Class::Digit)
             && ".,:/-".contains(c)
             && after.chars().next().map(class) == Some(Class::Digit);
-        let this = if in_number { Class::Digit } else { this };
+        let this = match this {
+            _ if in_number => Class::Digit,
+            Class::Join => previous.unwrap_or(Class::Neutral),
+            // The font draws them together with the letters beside them.
+            Class::NativeDigit => Class::Right,
+            this => this,
+        };
         if at > start && (previous != Some(this) || this == Class::Neutral) {
             words.push(&text[start..at]);
             start = at;
@@ -90,6 +105,29 @@ fn words(text: &str) -> Vec<&str> {
     }
     words.push(&text[start..]);
     words
+}
+
+/// egui draws a word of Arabic letters and digits from the right with everything in it, so its
+/// digits have to go in backwards.
+fn digits_forward(word: &str) -> Cow<'_, str> {
+    let native = |c: char| class(c) == Class::NativeDigit;
+    // Arabic digits alone belong to no script and run from the left. Persian ones do not.
+    let alone = word.chars().all(|c| ('\u{0660}'..='\u{0669}').contains(&c));
+    if alone || !word.contains(native) {
+        return Cow::Borrowed(word);
+    }
+    let mut shown = String::with_capacity(word.len());
+    let mut digits: Vec<char> = Vec::new();
+    for c in word.chars() {
+        if native(c) {
+            digits.push(c);
+        } else {
+            shown.extend(digits.drain(..).rev());
+            shown.push(c);
+        }
+    }
+    shown.extend(digits.drain(..).rev());
+    Cow::Owned(shown)
 }
 
 fn mirrored(c: char) -> char {
@@ -124,6 +162,22 @@ mod tests {
         assert_eq!(visual(&format!("{AB} {G}")), format!("{G} {AB}"));
         assert_eq!(visual(&format!("{AB} 2025-03")), format!("2025-03 {AB}"));
         assert_eq!(visual(&format!("{AB} ({G})")), format!("({G}) {AB}"));
+    }
+
+    #[test]
+    fn a_joiner_stays_in_its_word() {
+        let word = "\u{639}\u{200C}\u{647}";
+        assert_eq!(visual(&format!("{word} {AB}")), format!("{AB} {word}"));
+    }
+
+    #[test]
+    fn native_digits_read_from_the_left() {
+        assert_eq!(
+            visual("\u{639} \u{6F1}\u{6F4}\u{6F0}"),
+            "\u{6F0}\u{6F4}\u{6F1} \u{639}"
+        );
+        assert_eq!(visual("\u{639} \u{661}\u{664}"), "\u{661}\u{664} \u{639}");
+        assert_eq!(visual("\u{639}\u{661}\u{664}"), "\u{639}\u{664}\u{661}");
     }
 
     #[test]

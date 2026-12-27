@@ -330,7 +330,8 @@ impl Canvas {
 /// The only shadow: below everything that floats.
 pub const SHADOW: Shadow = Shadow {
     offset: [0, 8],
-    blur: 24,
+    // egui counts the whole width of the soft edge, the spec counts it to one side.
+    blur: 48,
     spread: 0,
     // Black at 32%.
     color: Color32::from_black_alpha(82),

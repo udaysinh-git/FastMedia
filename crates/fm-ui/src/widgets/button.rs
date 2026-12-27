@@ -248,7 +248,6 @@ mod tests {
         harness.key_press(egui::Key::Tab);
         harness.run_steps(3);
         assert!(harness.query_by_label("Ctrl+W").is_some());
-        harness.get_by_label("Close").hover();
     }
 
     #[test]

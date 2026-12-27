@@ -113,9 +113,10 @@ fn aligned_row<R>(ui: &mut Ui, align: Align, contents: impl FnOnce(&mut Ui) -> R
         .horizontal(|ui| {
             let room = (ui.available_width() - width).max(0.0);
             // Not `add_space`, which would count as an item and add the space between items.
-            let left = ui.max_rect().left() + (room * align.to_factor()).floor();
-            let mut rect = ui.max_rect();
-            rect.min.x = left;
+            // The row keeps the whole width behind its left edge, or a wrong first width would cut
+            // the texts and never grow.
+            let left = (room * align.to_factor()).floor();
+            let rect = ui.max_rect().translate(egui::vec2(left, 0.0));
             let row = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), contents);
             (row.inner, row.response.rect.width())
         })
