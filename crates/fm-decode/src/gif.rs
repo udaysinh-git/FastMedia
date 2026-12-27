@@ -226,12 +226,8 @@ mod tests {
             file.extend([0x21, 0xf9, 4, 1, 0, 0, index, 0]);
         }
         file.extend([0x2c, left, 0, top, 0, 2, 0, 2, 0, 0]);
-        // Codes of 3 bits: clear, 0, 1, 1, then 0 and the end with 3 bits each.
-        let codes = [4_u32, 0, 1, 1, 0, 5];
-        let bits = codes
-            .iter()
-            .enumerate()
-            .fold(0_u32, |bits, (i, code)| bits | code << (3 * i));
+        // The codes clear, 0, 1 and 1 with 3 bits, then 0 and the end with 4 bits.
+        let bits = 4_u32 | 1 << 6 | 1 << 9 | 5 << 16;
         file.extend([2, 3]);
         file.extend(&bits.to_le_bytes()[..3]);
         file.extend([0, 0x3b]);

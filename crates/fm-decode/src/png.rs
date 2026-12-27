@@ -119,13 +119,13 @@ fn read_info(rows: &Rows, src: &dyn ByteSource, ctx: &DecodeCtx) -> Result<Image
 fn gamma_and_primaries(header: &::png::Info) -> Option<ColorInfo> {
     let point =
         |(x, y): (ScaledFloat, ScaledFloat)| [x, y].map(|v| f64::from(v.into_scaled()) / 100_000.0);
-    let primaries = header.source_chromaticities.map(|c| Primaries {
+    let primaries = header.chrm_chunk.map(|c| Primaries {
         white: point(c.white),
         red: point(c.red),
         green: point(c.green),
         blue: point(c.blue),
     });
-    let gamma = header.source_gamma;
+    let gamma = header.gama_chunk;
     let gamma = gamma.map(|g| f64::from(g.into_scaled()) / 100_000.0);
     if primaries.is_none() && gamma.is_none() {
         return None;
@@ -544,6 +544,12 @@ mod tests {
         let steep = info(insert(&plain, b"IDAT", b"gAMA", &55556_u32.to_be_bytes()));
         assert!(matches!(steep.color, ColorInfo::Icc { .. }));
         assert!(!steep.color_assumed);
+
+        // White, red, green and blue of Display P3.
+        let p3 = [31270, 32900, 68000, 32000, 26500, 69000, 15000, 6000_u32];
+        let wide = p3.map(u32::to_be_bytes);
+        let wide = info(insert(&plain, b"IDAT", b"cHRM", wide.as_flattened()));
+        assert!(matches!(wide.color, ColorInfo::Icc { .. }));
     }
 
     #[test]
