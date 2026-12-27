@@ -244,3 +244,13 @@ Problems found during development. They get fixed after the first working build.
 | 238 | 3D models | Medium. Buffers and textures of a model do not count towards the GPU memory budget. | M5 | Open |
 | 239 | 3D models | Low. Bump maps with heights and separate opacity maps of MTL files are ignored, and FBX files are not opened. | M5 | Open |
 | 240 | 3D models | Low. Transparent parts are sorted as a whole, so a part that overlaps itself can show its triangles in the wrong order. | M5 | Open |
+| 241 | Video | Low. Rows 199 and 201 are done for one session: a small text shows volume, speed, seeks and tracks, and a film goes on where it was left. The places, the volume and the speed are lost when the window closes. | M3.5 | Closed |
+| 242 | Player | Medium. Only videos and songs have a controller. Pictures need one with the zoom, and `view.controller` does nothing there. | M3.4 | Open |
+| 243 | Player | Low. The timeline shows no preview picture under the pointer, only the time and the chapter. The loaded part of remote files is not drawn, since `Playback` does not know it. | M3.4 | Open |
+| 244 | Player | Low. The menus have no delay, size and position of subtitles, no second subtitle track, no file to load, no output device and no slider for the speed. The keys for the delays work but show nothing. | M3.5 | Open |
+| 245 | Player | Low. Tracks show their language as the code in the file (`eng`) and not as a name. | M3.5 | Open |
+| 246 | Player | Low. After resuming, the text says that Home starts over. The spec wants a notice with a button, and `frame.rs` drops what `Notices::show` returns. | M3.5 | Open |
+| 247 | Player | Low. In full screen the controller comes from the lower 124 points and not from the outer 4 pixels after 80 ms, and it has no pin button. `Shift+B` pins it. | M3.4 | Open |
+| 248 | Player | Low. The tooltips of the controller show the default keys, also when the user has changed them. | M3.4 | Open |
+| 249 | Player | Low. A stalled stream does not say `Buffering 40%`. | M3.5 | Open |
+| 250 | Audio | Medium. The view of a song has no waveform, no queue and no lyrics, and the browser has no audio bar: the music stops there. The media keys of the system do nothing. | M3.6 | Open |

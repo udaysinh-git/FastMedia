@@ -296,7 +296,11 @@ impl Player {
         #[cfg(unix)]
         let name = std::os::unix::ffi::OsStrExt::as_bytes(file.as_os_str()).to_vec();
         #[cfg(not(unix))]
-        let name = file.to_string_lossy().into_owned().into_bytes();
+        let name = {
+            // mpv turns `/` into `\`, and its answer is compared with this name.
+            let file: std::path::PathBuf = file.components().collect();
+            file.to_string_lossy().into_owned().into_bytes()
+        };
         self.send(Message::Load(serial, File { name, start }));
     }
 

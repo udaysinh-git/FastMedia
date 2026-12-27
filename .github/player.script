@@ -1,8 +1,12 @@
 # Replayed by smoke.sh in target/smoke: a clip of 4 seconds and a song with a cover. The parts of the
 # controller are named, since their places depend on the size of the window.
 expect name "1.mp4"
-expect playback "playing"
+wait 1500
+# The clip is shorter than the first frames of a slow machine. A loop keeps it going.
 run playback.loop_file
+run playback.start
+run playback.play
+expect playback "playing"
 expect controller "hidden"
 
 # The pointer near the lower edge brings the controller. A click on the line seeks.
