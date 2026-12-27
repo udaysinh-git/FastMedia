@@ -20,6 +20,12 @@ pub(super) const ENGLISH: &[&str] = &[
 /// Every id with its arguments.
 #[rustfmt::skip]
 pub(super) const IDS: &[(&str, &[&str])] = &[
+    ("cmd-app-new-window", &[]),
+    ("cmd-app-quit", &[]),
+    ("cmd-window-back", &[]),
+    ("cmd-window-close", &[]),
+    ("cmd-window-full-screen", &[]),
+    ("cmd-window-on-top", &[]),
     ("kit-counter", &["position", "total"]),
     ("kit-counter-listing", &["position", "total"]),
     ("kit-decimal-mark", &[]),
@@ -30,4 +36,9 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("kit-size-kb", &["size"]),
     ("kit-size-mb", &["size"]),
     ("kit-size-tb", &["size"]),
+    ("menu-file", &[]),
+    ("menu-go", &[]),
+    ("menu-image", &[]),
+    ("menu-view", &[]),
+    ("menu-window", &[]),
 ];
