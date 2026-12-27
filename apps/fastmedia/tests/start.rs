@@ -20,11 +20,13 @@ fn fastmedia() -> Command {
     }
 }
 
+/// `xvfb-run` sends the errors of the program to its own standard output.
 fn describe(output: &Output) -> String {
     format!(
-        "{}: {}",
+        "{}: {}{}",
         output.status,
-        String::from_utf8_lossy(&output.stderr)
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
     )
 }
 
