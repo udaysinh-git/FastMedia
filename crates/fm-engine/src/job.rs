@@ -16,7 +16,6 @@ use fm_vfs::{FolderView, ListRequest, Lister, LocalLister};
 
 use crate::memory::{DecodeBudget, Memory, MemoryProbe};
 use crate::policy::{self, PREFETCH_INPUT};
-use crate::preview;
 
 /// A preview is not worth its time when better pixels are this close.
 const PREVIEW_WORTH: Duration = Duration::from_millis(30);
@@ -160,11 +159,7 @@ pub(crate) trait Outside: Send + Sync {
         desc: Texture<'_>,
         cancel: &Cancel,
     ) -> Result<(), UploadError> {
-        let failed = |error: DecodeError| match error {
-            DecodeError::Cancelled => UploadError::Cancelled,
-            error => UploadError::Gpu(error.to_string()),
-        };
-        let prepared = Prepared::new(desc.pixels).map_err(failed)?;
+        let prepared = Prepared::new(desc.pixels).map_err(upload_error)?;
         let mut lease = to.begin(&TextureDesc {
             key: desc.key,
             size: desc.pixels.size(),
@@ -176,8 +171,24 @@ pub(crate) trait Outside: Send + Sync {
         })?;
         prepared
             .write(desc.pixels, &mut *lease, cancel)
-            .map_err(failed)?;
+            .map_err(upload_error)?;
         lease.finish()
+    }
+}
+
+/// `Prepared::write` hides an error of the lease inside its own.
+fn upload_error(error: DecodeError) -> UploadError {
+    let source = match error {
+        DecodeError::Cancelled => return UploadError::Cancelled,
+        DecodeError::Source(VfsError {
+            source: Some(source),
+            ..
+        }) => source,
+        error => error.into(),
+    };
+    match source.downcast::<UploadError>() {
+        Ok(error) => *error,
+        Err(error) => UploadError::Gpu(error.to_string()),
     }
 }
 
@@ -286,7 +297,7 @@ fn decode(
                     tracing::debug!(%error, "no preview");
                     None
                 }
-                Ok(stored) => stored.and_then(preview::matching),
+                Ok(stored) => stored,
             };
             return Ok(match stored {
                 Some(picture) => {
@@ -477,6 +488,7 @@ fn upload(job: &Job, bench: &Bench, key: SurfaceKey, picture: &Decoded) -> Uploa
 #[cfg(test)]
 mod tests {
     use fm_core::{Alpha, ColorInfo, Orientation};
+    use fm_testkit::uploader::HeadlessUploader;
 
     use super::*;
 
@@ -504,6 +516,44 @@ mod tests {
             ..info
         };
         assert_eq!(output_bytes(&deep, true, Stage::Full), 192_000_000);
+    }
+
+    #[test]
+    fn errors_of_a_lease_keep_their_meaning() {
+        let hidden = |error: UploadError| {
+            upload_error(DecodeError::Source(VfsError {
+                source: Some(error.into()),
+                ..VfsErrorKind::Other.into()
+            }))
+        };
+        assert_eq!(hidden(UploadError::NotReady), UploadError::NotReady);
+        assert_eq!(upload_error(DecodeError::Cancelled), UploadError::Cancelled);
+        let other = upload_error(DecodeError::Crashed);
+        assert_eq!(other, UploadError::Gpu(DecodeError::Crashed.to_string()));
+    }
+
+    #[test]
+    fn a_picture_above_the_texture_limit_is_reduced() {
+        let size = Size::new(400, 20);
+        let picture = Decoded {
+            base: Arc::new(PixelBuf::new(PixelFormat::Rgba8, size, Alpha::Opaque).unwrap()),
+            gain_map: None,
+            second_eye: None,
+            orientation: Orientation::Normal,
+            full_size: size,
+            quality: Quality::Full,
+        };
+        let gpu = Gpu {
+            generation: 1,
+            uploader: Arc::new(HeadlessUploader::new(100, 1 << 20)),
+        };
+        let (cancel, limits) = (Cancel::new(), Limits::for_open());
+        let ctx = DecodeCtx::new(&cancel, &limits);
+        let small = reduce(picture.clone(), Some(&gpu), &ctx).unwrap();
+        assert_eq!(small.base.size(), Size::new(100, 5));
+        assert_eq!((small.full_size, small.quality), (size, Quality::Fit));
+        let same = reduce(picture, None, &ctx).unwrap();
+        assert_eq!((same.base.size(), same.quality), (size, Quality::Full));
     }
 
     #[test]
