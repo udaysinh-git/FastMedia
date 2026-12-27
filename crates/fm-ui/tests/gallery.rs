@@ -1,6 +1,8 @@
 //! Draws the gallery. The pictures always go to `target/gallery/`, and Linux compares them with
 //! those in `tests/snapshots/`, since each system draws edges a little differently.
 
+#![allow(clippy::unwrap_used)]
+
 #[path = "../examples/gallery/pages.rs"]
 mod pages;
 
