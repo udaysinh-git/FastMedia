@@ -3,6 +3,7 @@
 
 mod canvas;
 mod libraries;
+mod memory;
 mod scale;
 mod strip;
 #[cfg_attr(windows, path = "windows/mod.rs")]
@@ -14,6 +15,7 @@ use winit::window::{Window, WindowAttributes};
 
 pub use canvas::paint_canvas;
 pub use libraries::missing_library;
+pub use memory::{MemoryStatus, memory_status};
 pub use scale::expected_scale;
 pub use strip::{
     EventSink, FrameError, MenuItem, PlatformEvent, StripButton, StripLayout, StripRect,

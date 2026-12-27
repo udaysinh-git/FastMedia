@@ -20,7 +20,7 @@ use fm_core::{
     SurfaceStage, TextureAlpha, TextureClass, TextureDesc, Timeline, UploadError, UploadFormat,
     UploadLease, Uploader, VPath, Version, VfsError, VfsErrorKind, sniff,
 };
-use fm_engine::{Engine, EngineConfig};
+use fm_engine::{Engine, EngineConfig, Memory};
 use fm_gpu::{
     DeviceLost, DisplayTransform, FirstFrame, FirstPipeline, GpuContext, GpuOptions, PictureAlpha,
     PictureData, PictureDraw, PictureError, PictureFormat, PictureTexture, PoolHooks, Rect,
@@ -314,6 +314,16 @@ impl Startup {
             };
             Engine::start(config, Arc::new(move || mailbox.send(Message::Engine)))
         };
+        // On Linux the engine knows by itself.
+        if cfg!(any(windows, target_os = "macos")) {
+            engine.set_memory_probe(Arc::new(|| {
+                let status = fm_platform::memory_status()?;
+                Some(Memory {
+                    total: status.total,
+                    available: status.available,
+                })
+            }));
+        }
         let options = {
             let mailbox = mailbox.clone();
             GpuOptions {
