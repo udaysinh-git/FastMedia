@@ -618,3 +618,43 @@ features = ["half", "piz", "alpha"]
 orientation = 1
 origin = "generated for FastMedia"
 license = "CC0-1.0"
+
+[[file]]
+path = "bc1.dds"
+format = "dds"
+width = 64
+height = 48
+features = ["bc1"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "bc3.dds"
+format = "dds"
+width = 61
+height = 47
+features = ["bc3", "alpha", "odd-size"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "plain.dds"
+format = "dds"
+width = 61
+height = 47
+features = ["masks"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "zstd.ktx2"
+format = "ktx2"
+width = 61
+height = 47
+features = ["zstd", "alpha"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"

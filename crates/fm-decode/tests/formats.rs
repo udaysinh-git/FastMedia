@@ -153,3 +153,12 @@ fn exr() {
         assert_survives(name);
     }
 }
+
+#[test]
+fn textures() {
+    assert_decodes("bc1.dds", Size::new(64, 48));
+    for name in ["bc3.dds", "plain.dds", "zstd.ktx2"] {
+        assert_decodes(name, Size::new(61, 47));
+        assert_survives(name);
+    }
+}

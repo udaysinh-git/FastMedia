@@ -109,6 +109,8 @@ image = { version = "0.25.10", default-features = false }
 heifer = { version = "1.11.0", default-features = false }
 heifer-isobmff = "1.11.0"
 heifer-tiff = "1.0.1"
+bcdec_rs = "0.2.1"
+ruzstd = "0.9.1"
 jxl = "0.8.0"
 tiff = "0.11.3"
 exr = "1.74.3"

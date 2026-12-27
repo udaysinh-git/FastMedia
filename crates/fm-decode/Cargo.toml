@@ -20,6 +20,7 @@ heic-rust = []
 [dependencies]
 fm-core.workspace = true
 fm-color.workspace = true
+bcdec_rs.workspace = true
 bytes.workspace = true
 exr.workspace = true
 fast_image_resize.workspace = true
@@ -32,6 +33,7 @@ jxl.workspace = true
 kamadak-exif.workspace = true
 png.workspace = true
 resvg.workspace = true
+ruzstd.workspace = true
 tracing.workspace = true
 zune-jpeg.workspace = true
 

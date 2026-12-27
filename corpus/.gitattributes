@@ -3,11 +3,13 @@
 *.bmp binary
 *.cr2 binary
 *.cr3 binary
+*.dds binary
 *.dng binary
 *.exr binary
 *.hdr binary
 *.heic binary
 *.jxl binary
+*.ktx2 binary
 *.nef binary
 *.orf binary
 *.pam binary

@@ -1,7 +1,7 @@
 """Writes the small test pictures and their entries for index.toml. The files a.jpg, b.jpg and
 c.png are older and stay as they are.
 
-Needs Pillow 11.3, pillow_heif and ImageMagick 7. Run from the repository root: python corpus/make.py
+Needs Pillow 11.3, pillow_heif, zstandard and ImageMagick 7. Run from the repository root: python corpus/make.py
 The reference pictures come from crates/fm-decode/tests/golden/make.py, which runs afterwards.
 """
 
@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 
 import pillow_heif
+import zstandard
 from PIL import Image, ImageCms, ImageDraw
 
 CORPUS = Path(__file__).parent
@@ -330,6 +331,23 @@ half = ("-define", "exr:color-type=RGB", "-depth", "16", "-compress", "Zip")
 magick("small.exr", rgb, "exr", ["half", "zip"], "exr", *half)
 magick("rgba.exr", rgba, "exr", ["half", "piz", "alpha"], "exr", "-depth", "16", "-compress", "Piz")
 
+magick("bc1.dds", scene(64, 48), "dds", ["bc1"], "dds", "-define", "dds:compression=dxt1")
+magick("bc3.dds", rgba, "dds", ["bc3", "alpha", "odd-size"], "dds", "-define", "dds:compression=dxt5")
+magick("plain.dds", rgb, "dds", ["masks"], "dds", "-define", "dds:compression=none")
+
+
+def ktx2(image):
+    """sRGB with 8 bits, packed with zstd."""
+    raw = image.convert("RGBA").tobytes()
+    packed = zstandard.ZstdCompressor(level=19).compress(raw)
+    head = b"\xabKTX 20\xbb\r\n\x1a\n"
+    head += struct.pack("<9I", 43, 1, *image.size, 0, 0, 1, 1, 2)
+    head += struct.pack("<4I2Q", 0, 0, 0, 0, 0, 0)
+    return head + struct.pack("<3Q", 104, len(packed), len(raw)) + packed
+
+
+(CORPUS / "zstd.ktx2").write_bytes(ktx2(rgba))
+record("zstd.ktx2", "ktx2", rgba.size, ["zstd", "alpha"])
 index = CORPUS / "index.toml"
 marker = "# The entries from here on are written by make.py.\n"
 kept = index.read_text().split(marker)[0].rstrip("\n")

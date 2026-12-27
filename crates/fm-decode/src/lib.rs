@@ -29,6 +29,7 @@ mod registry;
 mod resize;
 mod rows;
 mod svg;
+mod texture;
 mod tga;
 mod thumb;
 mod tiff;
