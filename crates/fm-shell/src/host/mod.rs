@@ -163,7 +163,10 @@ impl EguiHost {
                 rect: egui::Rect::NOTHING,
                 callback: Arc::new(Marker),
             };
-            ui.layer_painter(LayerId::background()).add(marker);
+            // egui draws a layer without an area after all areas of its order, so this comes after
+            // the background and after the areas behind everything else.
+            let last = LayerId::new(Order::Background, egui::Id::unique("layer marker"));
+            ui.layer_painter(last).add(marker);
         });
         let (browser, chrome) = split(std::mem::take(&mut output.shapes));
         // A new font texture moves the glyphs of shapes that look the same.

@@ -431,6 +431,8 @@ impl AppWindow {
     pub fn wants_frame(&self) -> bool {
         let size = self.window.inner_size();
         self.shown
+            // The loop would spin until the device is there.
+            && self.screen.is_some()
             && !self.state.dirty.is_empty()
             && !self.timers.is_set(Timer::Retry)
             && (!self.occluded || !self.finished)

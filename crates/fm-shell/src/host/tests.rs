@@ -79,7 +79,7 @@ fn fills(shapes: &[ClippedShape]) -> Vec<Color32> {
 fn the_marker_separates_browser_and_chrome() {
     let mut host = host();
     settle(&mut host, page);
-    assert_eq!(fills(&host.browser.shapes), [BEHIND, BROWSER]);
+    assert_eq!(fills(&host.browser.shapes), [BROWSER, BEHIND]);
     assert_eq!(fills(&host.chrome.shapes), [PANEL, MENU, TOOLTIP]);
     let callbacks = host.browser.shapes.iter().chain(&host.chrome.shapes);
     let is_callback = |shape: &ClippedShape| matches!(shape.shape, Shape::Callback(_));
@@ -126,8 +126,16 @@ fn the_picture_is_no_interface() {
         pressed: true,
         modifiers: Modifiers::NONE,
     };
-    host.run(input(vec![Event::PointerMoved(panel), press]), page);
-    assert!(host.is_active(), "a drag may leave the panel");
+    host.run(input(vec![Event::PointerMoved(panel)]), page);
+    host.run(input(vec![press]), page);
+    let (hits, down) = (
+        host.ctx().viewport(|viewport| viewport.hits.clone()),
+        host.ctx().input(|input| input.pointer.clone()),
+    );
+    assert!(
+        host.is_active(),
+        "a drag may leave the panel: {hits:?}, {down:?}"
+    );
 }
 
 #[test]
@@ -136,6 +144,8 @@ fn a_pass_tells_when_the_next_is_due() {
     settle(&mut host, page);
     let pass = host.run(input(Vec::new()), |ui| ui.ctx().request_repaint());
     assert_eq!(pass.again, Some(Duration::ZERO));
+    // One request gives two passes.
+    settle(&mut host, page);
     let later = Duration::from_millis(500);
     let pass = host.run(input(Vec::new()), |ui| {
         ui.ctx().request_repaint_after(later);

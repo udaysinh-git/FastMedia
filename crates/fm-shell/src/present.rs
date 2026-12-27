@@ -32,9 +32,9 @@ pub enum Presented {
 
 /// The swapchain of one window, with the image that waits to be drawn.
 pub struct Screen {
-    pub surface: WindowSurface,
-    /// With the time it took to come.
+    /// With the time it took to come. It stands first, because it has to go before the surface.
     pub held: Option<(wgpu::SurfaceTexture, Duration)>,
+    pub surface: WindowSurface,
 }
 
 impl Screen {

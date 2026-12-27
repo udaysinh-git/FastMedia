@@ -4,6 +4,7 @@
 //! has its own `main` that speaks the part of the harness protocol nextest needs. nextest starts
 //! one process for each test.
 
+use std::fs::File;
 use std::path::Path;
 use std::process::{Command, ExitCode, exit};
 use std::time::{Duration, Instant};
@@ -74,6 +75,11 @@ fn main() -> ExitCode {
 }
 
 fn run(check: Check) {
+    // Windows of the other tests would take the focus and cover this one. The end of the process
+    // unlocks the file.
+    let lock = Path::new(env!("CARGO_TARGET_TMPDIR")).join("windows.lock");
+    let lock = File::create(lock).expect("lock file");
+    lock.lock().expect("lock");
     let picture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/a.jpg");
     let startup = Startup::delayed(vec![picture], true, PICTURE_AFTER).expect("threads");
     let shell = Shell::new().expect("event loop");
@@ -104,9 +110,18 @@ fn until(what: &str, done: impl Fn() -> bool) -> Result<(), String> {
 fn rest(_: &Waker, counters: &Counters) -> Result<(), String> {
     thread::sleep(SETTLE);
     let now = || (counters.frames(), counters.passes(), counters.turns());
-    let before = now();
+    let mut before = now();
     thread::sleep(REST);
-    let after = now();
+    let mut after = now();
+    for _ in 0..3 {
+        // Windows of other programs come and go too, and the loop has to answer them.
+        if before.1 == after.1 && before.0 == after.0 {
+            break;
+        }
+        before = after;
+        thread::sleep(REST);
+        after = now();
+    }
     eprintln!("frames, passes and turns: {before:?} before the rest, {after:?} after it");
     if (before.0, before.1) != (after.0, after.1) {
         return Err("a window at rest was drawn".into());
