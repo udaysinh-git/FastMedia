@@ -19,6 +19,7 @@ use winit::event_loop::{
 };
 use winit::window::WindowId;
 
+use crate::args::remote_url;
 use crate::browser::{self, Way};
 use crate::commands::{self, Request, StateCx};
 use crate::menu;
@@ -630,6 +631,9 @@ impl App {
 
     /// Asks the engine for the set. The answer comes as an event.
     fn send_open(&mut self, index: usize, paths: &[PathBuf], is_folder: bool) {
+        if let Some(url) = paths.first().and_then(|path| remote_url(path)) {
+            return self.send_open_url(index, url);
+        }
         // Only the working folder is needed for this, not the disk.
         let paths = paths
             .iter()
@@ -665,6 +669,29 @@ impl App {
             EngineCommand::OpenFiles { files, focus: 0 }
         };
         self.windows[index].opening = Some(self.shared.engine.send(command));
+    }
+
+    /// The browser keeps the address of a folder in the place of its path.
+    fn send_open_url(&mut self, index: usize, url: &str) {
+        let engine = &self.shared.engine;
+        let state = &mut self.windows[index].state;
+        state.viewer.selection = false;
+        state.dirty = Dirty::all();
+        if fm_engine::is_remote_file(url) {
+            state.mode = Mode::Viewer {
+                from: Origin::System,
+            };
+        } else {
+            state.mode = Mode::Browser;
+            if !browser::expects(state, url.as_ref()) {
+                browser::visit(state, engine, url.into(), Way::New, None);
+            }
+        }
+        let command = EngineCommand::OpenUrl {
+            url: url.to_owned(),
+            view: state.browser.view.clone(),
+        };
+        self.windows[index].opening = Some(engine.send(command));
     }
 
     /// Carries out what the commands of a window have asked for.

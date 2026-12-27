@@ -27,6 +27,9 @@ impl Storage for LocalStorage {
         Caps {
             stats_in_list: cfg!(windows),
             ignores_case: cfg!(any(windows, target_os = "macos")),
+            range_read: true,
+            server_thumbs: false,
+            stable_mtime: true,
         }
     }
 

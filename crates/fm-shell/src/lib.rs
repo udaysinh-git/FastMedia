@@ -23,7 +23,7 @@ mod transition;
 pub mod viewer;
 mod window;
 
-pub use args::{Args, ArgsError};
+pub use args::{Args, ArgsError, remote_url};
 pub use event_loop::{Counters, Options, Shell, ShellError, Waker};
 pub use redraw::Dirty;
 pub use startup::Startup;

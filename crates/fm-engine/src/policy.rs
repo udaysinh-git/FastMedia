@@ -184,8 +184,8 @@ mod tests {
         assert_eq!(positions(19, 20, true, Forward, (2, 1)), [0, 18, 1]);
         assert_eq!(positions(19, 20, false, Forward, (2, 1)), [18]);
         assert_eq!(positions(0, 20, true, Forward, (1, 2)), [1, 19, 18]);
-        assert_eq!(positions(0, 1, true, Forward, (3, 2)), []);
-        assert_eq!(positions(0, 0, true, Forward, (3, 2)), []);
+        assert_eq!(positions(0, 1, true, Forward, (3, 2)), [0_usize; 0]);
+        assert_eq!(positions(0, 0, true, Forward, (3, 2)), [0_usize; 0]);
     }
 
     #[test]

@@ -12,6 +12,7 @@ mod job;
 mod memory;
 mod message;
 mod policy;
+mod remotes;
 mod runtime;
 #[cfg(test)]
 mod tests;
@@ -21,9 +22,13 @@ mod view;
 pub use engine::{Engine, EngineConfig, Wake};
 pub use memory::{Memory, MemoryProbe, system_memory};
 pub use message::{Command, Event, Notice, OpId, SetChange};
+pub use remotes::{is_remote_file, is_remote_url};
 pub use view::{ItemView, ThumbState};
 
 pub use fm_core::{Demand, SetSnapshot, ViewId};
 /// The shell has no decoders of its own.
 pub use fm_decode::{Opened, Prepared, open, resize};
+/// Saved connections, passwords and the question about host keys, see [`Engine::net`].
+#[cfg(feature = "net")]
+pub use fm_net::{AskTrust, Net, SaveError, Secret};
 pub use fm_vfs::FolderView;

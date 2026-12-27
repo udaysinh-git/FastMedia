@@ -1,11 +1,14 @@
-//! What the listing needs from a place. Local disks implement it now, servers later.
+//! What the listing and the decoders need from a place. Local disks implement it directly, servers
+//! through [`crate::RemoteStorage`].
 
 use std::borrow::Cow;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fm_core::{ByteSource, Cancel, EntryFlags, Location, MediaKind, PlaceId, VPath, VfsError};
+use fm_core::{
+    ByteSource, Cancel, EntryFlags, Location, MediaKind, PlaceId, VPath, Version, VfsError,
+};
 
 /// The reading half of `Storage` in 01 section 10.1, as blocking calls. They run on listing and
 /// decode threads, never on the interface thread.
@@ -34,6 +37,28 @@ pub trait Storage: Send + Sync {
         max_bytes: u64,
         cancel: &Cancel,
     ) -> Result<Arc<dyn ByteSource>, VfsError>;
+
+    /// For readers that need parts of a file: headers, EXIF, archives and films. Reads nothing in
+    /// advance. `known` is the version from a listing and saves a request.
+    fn open_ranged(
+        &self,
+        path: &VPath,
+        _known: Option<&Version>,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        self.open(path, u64::MAX, cancel)
+    }
+
+    /// For a thumbnail. A server can answer with a small picture that it has made itself. The
+    /// version is always the one of the file.
+    fn open_thumb(
+        &self,
+        path: &VPath,
+        max_bytes: u64,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        self.open(path, max_bytes, cancel)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -42,6 +67,12 @@ pub struct Caps {
     pub stats_in_list: bool,
     /// `A.jpg` and `a.jpg` are usually the same file.
     pub ignores_case: bool,
+    /// Any part of a file can be read without the bytes before it.
+    pub range_read: bool,
+    /// The server makes thumbnails.
+    pub server_thumbs: bool,
+    /// A changed file gets another date, so size and date name a version between two sessions.
+    pub stable_mtime: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -64,7 +64,7 @@ fn make(job: &ThumbJob, bench: &Bench) -> Result<ThumbOutcome, DecodeError> {
 
     let source = bench
         .outside
-        .open(&job.location, limits.max_input_bytes, &job.cancel)?;
+        .open_thumb(&job.location, limits.max_input_bytes, &job.cancel)?;
     let version = source.version().clone();
     if listed != Some(&version)
         && let Some(done) = job.stored(&version, tier, bench)?

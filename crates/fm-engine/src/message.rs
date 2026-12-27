@@ -22,6 +22,13 @@ pub enum Command {
         at: Location,
         view: FolderView,
     },
+    /// An address of a server, such as `sftp://user@host/path`. A file opens its folder like
+    /// `OpenFiles` does, anything else opens as a folder with `view`. See
+    /// [`crate::is_remote_file`].
+    OpenUrl {
+        url: String,
+        view: FolderView,
+    },
     SetSort {
         set: SetId,
         sort: Sort,

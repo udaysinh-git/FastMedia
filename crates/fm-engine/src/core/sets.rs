@@ -11,7 +11,7 @@ use fm_core::{
 use fm_vfs::{FolderView, ListRequest, ListSource};
 
 use super::{Core, Run};
-use crate::{Command, Event, OpId, SetChange};
+use crate::{Command, Event, OpId, SetChange, is_remote_file};
 
 pub(crate) struct Set {
     pub snapshot: Arc<SetSnapshot>,
@@ -47,17 +47,32 @@ fn local(path: PathBuf) -> Location {
     }
 }
 
+/// The folder of a file on a server.
+fn remote_parent(file: &Location) -> Location {
+    let path = file.path.as_bytes();
+    let end = path.iter().rposition(|byte| *byte == b'/');
+    Location {
+        path: VPath::remote(&path[..end.unwrap_or(0).max(1)]),
+        ..file.clone()
+    }
+}
+
 impl Core {
     pub(super) fn command(&mut self, now: Duration, op: OpId, command: Command) {
         match command {
             Command::OpenFiles { files, focus } => self.open_files(now, op, files, focus),
-            Command::OpenFolder { at, view } => {
-                let set = self.add_set(op, ListSource::Folder(at), view, &[]);
-                if let Some(entry) = self.sets.get_mut(&set) {
-                    entry.opening = Some(op);
+            Command::OpenFolder { at, view } => self.open_folder(op, at, view),
+            Command::OpenUrl { url, view } => match self.outside.resolve(&url) {
+                Ok(at) if is_remote_file(&url) => {
+                    let folder = remote_parent(&at);
+                    self.open_located(now, op, vec![at], Some(folder), 0);
                 }
-                self.list(set);
-            }
+                Ok(at) => self.open_folder(op, at, view),
+                Err(error) => {
+                    let error = Arc::new(error);
+                    self.out.changes.push(Event::OpenFailed { op, error });
+                }
+            },
             Command::SetSort { set, sort } => self.change_view(set, |view| view.sort = sort),
             Command::SetFilter { set, query } => self.change_view(set, |view| view.filter = query),
             Command::Refresh { set } => {
@@ -103,9 +118,29 @@ impl Core {
             [file] => file.parent().map(|parent| local(parent.to_owned())),
             _ => None,
         };
+        let files = files.into_iter().map(local).collect();
+        self.open_located(now, op, files, parent, focus);
+    }
+
+    fn open_folder(&mut self, op: OpId, at: Location, view: FolderView) {
+        let set = self.add_set(op, ListSource::Folder(at), view, &[]);
+        if let Some(entry) = self.sets.get_mut(&set) {
+            entry.opening = Some(op);
+        }
+        self.list(set);
+    }
+
+    /// At least one file. With a folder the set is that folder, else it is these files.
+    fn open_located(
+        &mut self,
+        now: Duration,
+        op: OpId,
+        files: Vec<Location>,
+        folder: Option<Location>,
+        focus: usize,
+    ) {
         let focus = focus.min(files.len() - 1);
-        let files: Vec<Location> = files.into_iter().map(local).collect();
-        let source = match parent {
+        let source = match folder {
             Some(folder) => ListSource::Folder(folder),
             None => ListSource::Files(files.clone()),
         };

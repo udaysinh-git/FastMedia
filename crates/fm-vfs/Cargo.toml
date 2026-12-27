@@ -13,6 +13,7 @@ archive = []
 
 [dependencies]
 fm-core.workspace = true
+bytes.workspace = true
 rayon.workspace = true
 tracing.workspace = true
 

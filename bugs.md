@@ -221,3 +221,15 @@ Problems found during development. They get fixed after the first working build.
 | 215 | Morph | Low. The file is decoded when the item is opened. Starting on the press of the button would gain the time of the click. | M2.9 | Open |
 | 216 | Morph | Low. Space opens the item in the viewer, as Enter does, until the quick look `browse.look` exists (row 188). | M2.9 | Open |
 | 217 | GPU | Low. Row 110 is done: `MediaQuad` has `next_orient` for the second picture. | M2.9 | Closed |
+| 218 | Remote places | Medium. A `copypartys://` server with a certificate that the system does not trust cannot be opened: there is no way to approve a self-signed certificate, and it shows as a protocol error. | M4 | Open |
+| 219 | Remote places | Low. `copyparty://` is plain HTTP, so its password can be read on the way. The add dialog should say so. | M4 | Open |
+| 220 | Remote places | Low. SFTP uses key files only. An ssh agent is not asked. | M4 | Open |
+| 221 | Remote places | Medium. SFTP has no small copies, so each thumbnail fetches the whole original. Embedded previews could be read with ranges. | M4 | Open |
+| 222 | Remote places | Medium. The ranged reader fetches more when it is asked, not ahead of time in the background, and there is no limit for each class of work. Thumbnails can slow down an open picture. | M4 | Open |
+| 223 | Remote places | Medium. A connection has no visible state, idle connections stay open, and listings are not kept for use offline. | M4 | Open |
+| 224 | Remote places | High. Folders inside a remote folder cannot be entered from the grid: `commands/browse.rs` uses `as_local()`. It should send `Command::OpenUrl` with `Engine::remote_url`. | M4 | Open |
+| 225 | Remote places | Low. A start with the address of a server always gets its own process, since `FASTMEDIA_PASSWORD` belongs to one process. | M4 | Open |
+| 226 | Remote places | Medium. Until the dialogs exist a password comes only from `FASTMEDIA_PASSWORD` or the key store, and an unknown SFTP host key is refused unless it is in `known_hosts` or `FASTMEDIA_HOST_KEY`. | M4 | Open |
+| 227 | Remote places | Low. Without a key store (Linux without a secret service) passwords last only for the session. | M4 | Open |
+| 228 | Remote places | Low. The plan differs from the code: `Storage` stays blocking, the connection list is in `fm-config` and the key store in `fm-net`. | M4 | Open |
+| 229 | Dependencies | Low. `russh` brings `rsa` with RUSTSEC-2023-0071, which has no fix. `deny.toml` ignores it. | M4 | Open |

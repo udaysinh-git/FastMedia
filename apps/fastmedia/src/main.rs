@@ -9,7 +9,7 @@ use fm_config::Paths;
 use fm_core::Timeline;
 use fm_instance::{Channel, Claim, Request};
 use fm_shell::open::{OpenRequest, Openings};
-use fm_shell::{Args, Options, Shell, ShellError, Startup};
+use fm_shell::{Args, Options, Shell, ShellError, Startup, remote_url};
 
 fn main() -> ExitCode {
     Timeline::global();
@@ -31,7 +31,10 @@ fn main() -> ExitCode {
 
 fn run(args: Args) -> Result<(), ShellError> {
     // A running process may have another working folder.
-    let absolute = |file: PathBuf| std::path::absolute(&file).unwrap_or(file);
+    let absolute = |file: PathBuf| match remote_url(&file) {
+        Some(_) => file,
+        None => std::path::absolute(&file).unwrap_or(file),
+    };
     let files: Vec<_> = args.files.iter().cloned().map(absolute).collect();
     let mut owner = None;
     if !args.is_private() {

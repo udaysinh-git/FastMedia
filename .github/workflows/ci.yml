@@ -80,6 +80,8 @@ jobs:
         with:
           tool: nextest@0.9.154
       - run: cargo clippy --workspace --all-targets --features fastmedia/full,fastmedia/automation --locked
+      - name: Start a copyparty and an SFTP server
+        run: bash .github/servers.sh
       - run: cargo nextest run --workspace --features fastmedia/full,fastmedia/automation --locked --no-fail-fast
         env:
           FM_GPU_TESTS: required

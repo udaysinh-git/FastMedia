@@ -1,5 +1,5 @@
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The command line of the viewer. `fastmedia-cli` has the scripting options.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -56,10 +56,19 @@ impl Args {
     }
 
     /// A start for a test or a measurement. It must show its own window, so it neither hands its
-    /// files to a running process nor takes any from others.
+    /// files to a running process nor takes any from others. The same goes for an address of a
+    /// server, whose password can be in the environment of this process.
     pub fn is_private(&self) -> bool {
-        self.exit_after_first_frame || self.timing_json.is_some() || self.script.is_some()
+        self.exit_after_first_frame
+            || self.timing_json.is_some()
+            || self.script.is_some()
+            || self.files.iter().any(|file| remote_url(file).is_some())
     }
+}
+
+/// The address of a server, such as `sftp://user@host/path`, in the place of a file.
+pub fn remote_url(file: &Path) -> Option<&str> {
+    file.to_str().filter(|text| fm_engine::is_remote_url(text))
 }
 
 #[cfg(test)]
@@ -98,6 +107,7 @@ mod tests {
         assert!(!parse(&["a.jpg", "--new-window"]).unwrap().is_private());
         assert!(parse(&["--exit-after-first-frame"]).unwrap().is_private());
         assert!(parse(&["--timing-json", "t"]).unwrap().is_private());
+        assert!(parse(&["sftp://host/a.jpg"]).unwrap().is_private());
     }
 
     #[test]

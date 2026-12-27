@@ -130,6 +130,10 @@ pub enum VfsErrorKind {
     },
     AuthNeeded,
     AuthFailed,
+    /// Nobody has approved the identity of the server yet.
+    TrustNeeded(Box<Challenge>),
+    /// The server shows another identity than the approved one.
+    TrustChanged(Box<Challenge>),
     /// Size, date or ETag differs from the opened version.
     Changed,
     CrossesVolumes,
@@ -141,6 +145,19 @@ pub enum VfsErrorKind {
     Cancelled,
     /// The operating system reported something else, see `source`.
     Other,
+}
+
+/// What a server shows to prove who it is. The user compares the fingerprint and decides.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Challenge {
+    pub host: String,
+    pub port: u16,
+    /// Of the key, for example `ssh-ed25519`.
+    pub algorithm: String,
+    /// As `ssh-keygen -l` prints it, for example `SHA256:...`.
+    pub fingerprint: String,
+    /// The approved one, when it is another.
+    pub previous: Option<String>,
 }
 
 /// When repeating a failed request can help.
@@ -158,7 +175,9 @@ impl VfsErrorKind {
             Self::Busy | Self::TimedOut | Self::RateLimited { .. } => Retry::Soon,
             Self::ServerError(status) if *status >= 500 => Retry::Soon,
             Self::Offline | Self::ConnectionLost => Retry::AfterReconnect,
-            Self::AuthNeeded | Self::AuthFailed => Retry::AfterUser,
+            Self::AuthNeeded | Self::AuthFailed | Self::TrustNeeded(_) | Self::TrustChanged(_) => {
+                Retry::AfterUser
+            }
             _ => Retry::Never,
         }
     }

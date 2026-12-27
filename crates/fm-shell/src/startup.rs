@@ -32,6 +32,7 @@ use fm_ui::Theme;
 use fm_ui::theme::{FontStage, install_fonts};
 use winit::window::WindowId;
 
+use crate::args::remote_url;
 use crate::event_loop::{Shell, ShellError, Waker};
 use crate::host::{self, Renderers};
 use crate::input::Keymap;
@@ -273,7 +274,10 @@ impl Startup {
         let detail = cancel.child();
         let (sizes, requests) = channel();
         let (jobs, work) = channel();
-        if let Some(file) = files.first().cloned() {
+        // The engine opens what is on a server.
+        let local = files.first().filter(|file| remote_url(file).is_none());
+        let decoding = local.is_some();
+        if let Some(file) = local.cloned() {
             let mailbox = mailbox.clone();
             let jobs = jobs.clone();
             let first = Wanted {
@@ -338,7 +342,7 @@ impl Startup {
         let mut startup = Self {
             mailbox,
             engine,
-            decoding: !files.is_empty(),
+            decoding,
             files,
             title,
             is_folder: false,
@@ -365,6 +369,7 @@ impl Startup {
 
     /// The folder of `--data-dir`.
     pub fn set_data_dir(&mut self, folder: Option<PathBuf>) {
+        self.engine.set_data_dir(folder.clone());
         self.data_dir = folder;
     }
 

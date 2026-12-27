@@ -7,15 +7,16 @@ use std::time::{Duration, Instant};
 use fm_cache::decoded_bytes;
 use fm_core::{
     ByteSource, Cancel, DecodeCtx, DecodeError, DecodeReq, Decoded, DecoderCaps, DecoderId,
-    FormatId, ImageInfo, Limits, Location, Mark, PixelBuf, PixelFormat, Quality, Size, SourceKey,
-    SurfaceKey, SurfaceStage, Target, TextureClass, TextureDesc, Timeline, UploadError, Uploader,
-    Version, VfsError, VfsErrorKind,
+    FormatId, ImageInfo, Limits, Location, Mark, PixelBuf, PixelFormat, PlaceId, Quality, Size,
+    SourceKey, SurfaceKey, SurfaceStage, Target, TextureClass, TextureDesc, Timeline, UploadError,
+    Uploader, Version, VfsError, VfsErrorKind,
 };
 use fm_decode::{Opened, Prepared, decoders};
-use fm_vfs::{FolderView, ListRequest, Lister, LocalLister};
+use fm_vfs::{FolderView, ListRequest, ListSource, Lister, LocalLister, list_storage};
 
 use crate::memory::{DecodeBudget, Memory, MemoryProbe};
 use crate::policy::{self, PREFETCH_INPUT};
+use crate::remotes::Remotes;
 
 /// A preview is not worth its time when better pixels are this close.
 const PREVIEW_WORTH: Duration = Duration::from_millis(30);
@@ -152,6 +153,21 @@ pub(crate) trait Outside: Send + Sync {
         fm_vfs::open_local(location, max_bytes, cancel)
     }
 
+    /// Like `open`, but the picture may be a small copy that a server has made.
+    fn open_thumb(
+        &self,
+        location: &Location,
+        max_bytes: u64,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        self.open(location, max_bytes, cancel)
+    }
+
+    /// Where the address of a server leads. Must not wait for the network.
+    fn resolve(&self, _url: &str) -> Result<Location, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
     /// Converts the pixels and writes them into a texture.
     fn upload(
         &self,
@@ -199,9 +215,58 @@ pub(crate) struct Texture<'a> {
     pub class: TextureClass,
 }
 
-pub(crate) struct RealOutside;
+pub(crate) struct RealOutside(pub Arc<Remotes>);
 
-impl Outside for RealOutside {}
+impl Outside for RealOutside {
+    fn list(
+        &self,
+        request: &ListRequest,
+        cancel: &Cancel,
+        publish: &mut dyn FnMut(fm_core::SetSnapshot),
+    ) -> Result<(), VfsError> {
+        let first = match &request.source {
+            ListSource::Folder(folder) => Some(folder),
+            ListSource::Files(files) => files.first(),
+        };
+        match first.map(|first| first.place) {
+            Some(place) if place != PlaceId::LOCAL => {
+                list_storage(&*self.0.storage(place)?, request, cancel, publish)
+            }
+            _ => LocalLister.list(request, cancel, publish),
+        }
+    }
+
+    fn open(
+        &self,
+        location: &Location,
+        max_bytes: u64,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        if location.place == PlaceId::LOCAL {
+            return fm_vfs::open_local(location, max_bytes, cancel);
+        }
+        let storage = self.0.storage(location.place)?;
+        storage.open(&location.path, max_bytes, cancel)
+    }
+
+    fn open_thumb(
+        &self,
+        location: &Location,
+        max_bytes: u64,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        if location.place == PlaceId::LOCAL {
+            return fm_vfs::open_local(location, max_bytes, cancel);
+        }
+        let storage = self.0.storage(location.place)?;
+        storage.open_thumb(&location.path, max_bytes, cancel)
+    }
+
+    #[cfg(feature = "net")]
+    fn resolve(&self, url: &str) -> Result<Location, VfsError> {
+        self.0.resolve(url)
+    }
+}
 
 /// What all decode threads share.
 pub(crate) struct Bench {

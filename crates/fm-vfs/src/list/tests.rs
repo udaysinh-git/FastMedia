@@ -51,7 +51,7 @@ impl Fake {
             folders: HashMap::from([("top".to_owned(), entries)]),
             caps: Caps {
                 stats_in_list: true,
-                ignores_case: false,
+                ..Caps::default()
             },
             page: 50,
             ..Self::default()

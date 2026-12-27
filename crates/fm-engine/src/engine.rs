@@ -12,6 +12,7 @@ use fm_core::{
 use crate::core::{Core, Input, USUAL_MEMORY};
 use crate::job::{Bench, Outside, Rates, RealOutside};
 use crate::memory::{DecodeBudget, MemoryProbe, system_memory};
+use crate::remotes::Remotes;
 use crate::runtime::{self, Shared};
 use crate::{Command, Event, ItemView, OpId, ThumbState};
 
@@ -41,6 +42,7 @@ pub struct Engine {
 struct Handle {
     shared: Arc<Shared>,
     last_op: AtomicU64,
+    remotes: Arc<Remotes>,
 }
 
 impl Drop for Handle {
@@ -53,13 +55,25 @@ impl Engine {
     /// Starts the scheduler and the focus thread and nothing else. Other threads start with their
     /// first work.
     pub fn start(config: EngineConfig, wake: Wake) -> Engine {
-        Self::start_with(config, wake, Arc::new(RealOutside))
+        let remotes = Arc::<Remotes>::default();
+        let outside = Arc::new(RealOutside(Arc::clone(&remotes)));
+        Self::start_inner(config, wake, outside, remotes)
     }
 
+    #[cfg(test)]
     pub(crate) fn start_with(
         config: EngineConfig,
         wake: Wake,
         outside: Arc<dyn Outside>,
+    ) -> Engine {
+        Self::start_inner(config, wake, outside, Arc::default())
+    }
+
+    fn start_inner(
+        config: EngineConfig,
+        wake: Wake,
+        outside: Arc<dyn Outside>,
+        remotes: Arc<Remotes>,
     ) -> Engine {
         let memory = system_memory();
         let total = memory.map_or(USUAL_MEMORY, |memory| memory.total);
@@ -82,7 +96,11 @@ impl Engine {
         runtime::start(&shared, core);
         let last_op = AtomicU64::new(0);
         Engine {
-            handle: Arc::new(Handle { shared, last_op }),
+            handle: Arc::new(Handle {
+                shared,
+                last_op,
+                remotes,
+            }),
         }
     }
 
@@ -105,6 +123,27 @@ impl Engine {
     pub fn set_thumb_folder(&self, folder: impl Into<PathBuf>) {
         let store = FileThumbs::new(folder, FileThumbs::USUAL_LIMIT);
         self.handle.shared.send(Input::ThumbStore(Arc::new(store)));
+    }
+
+    /// The folder of `--data-dir`, for `connections.toml` and the files that are kept from servers.
+    /// Call it before anything opens a server.
+    pub fn set_data_dir(&self, folder: Option<PathBuf>) {
+        self.handle.remotes.set_data_dir(folder);
+    }
+
+    /// The saved servers with their passwords, and the question about unknown host keys. Its
+    /// methods read files and wait for the key store, so they do not belong on the interface
+    /// thread.
+    #[cfg(feature = "net")]
+    pub fn net(&self) -> &Arc<fm_net::Net> {
+        self.handle.remotes.net()
+    }
+
+    /// The address of something in the place of an earlier [`Command::OpenUrl`]. `None` for local
+    /// files.
+    #[cfg(feature = "net")]
+    pub fn remote_url(&self, location: &fm_core::Location) -> Option<String> {
+        self.handle.remotes.url(location)
     }
 
     /// A device exists. Pictures that were decoded before are uploaded now. Called again with a new
