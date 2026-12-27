@@ -1,0 +1,8 @@
+*.bmp binary
+*.hdr binary
+*.pam binary
+*.pbm binary
+*.pgm binary
+*.ppm binary
+*.qoi binary
+*.tga binary

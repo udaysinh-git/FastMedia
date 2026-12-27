@@ -14,7 +14,8 @@ use zune_jpeg::zune_core::options::DecoderOptions;
 use zune_jpeg::{JpegDecoder, JpegScale};
 
 use crate::exif::ExifData;
-use crate::input;
+use crate::rows::no_regions;
+use crate::{input, mpf, profile};
 
 const FORMAT: FormatId = FormatId::Jpeg;
 
@@ -48,7 +49,8 @@ type Zune = JpegDecoder<Cursor<Bytes>>;
 struct JpegReader {
     bytes: Bytes,
     info: ImageInfo,
-    exif: ExifData,
+    /// The files of the smaller versions, not checked yet.
+    previews: Vec<Bytes>,
     input: ColorSpace,
     /// Memory for coefficients that a progressive picture needs at any output size.
     coefficient_bytes: u64,
@@ -71,6 +73,12 @@ impl JpegReader {
             ));
         }
         ctx.limits.check_side(size)?;
+        // zune-jpeg reads the header of such a file and fails only when it decodes.
+        let lossless = header.sof.is_lossless();
+        if header.pixel_density != 8 && !lossless {
+            let detail = format!("{} bits per sample", header.pixel_density);
+            return Err(DecodeError::unsupported(FORMAT, detail));
+        }
         let known = [
             ColorSpace::Luma,
             ColorSpace::YCbCr,
@@ -85,9 +93,20 @@ impl JpegReader {
 
         let exif = header.exif_data.as_deref().map(ExifData::parse);
         let exif = exif.unwrap_or_default();
+        let index = header.multi_picture_information.as_deref();
+        let index = index.zip(header.multi_picture_information_offset);
+        let mut previews =
+            index.map_or_else(Vec::new, |(block, at)| mpf::previews(&bytes, block, at));
+        previews.extend(exif.thumbnail);
         // zune-jpeg turns CMYK into RGB by a fixed rule, after which a CMYK profile is wrong.
         let is_cmyk = matches!(input, ColorSpace::CMYK | ColorSpace::YCCK);
         let profile = decoder.icc_profile().filter(|_| !is_cmyk);
+        let color = match profile {
+            Some(profile) => Some(ColorInfo::icc(profile)),
+            None if is_cmyk => None,
+            None if exif.adobe_rgb => profile::adobe_rgb(),
+            None => exif.srgb.then_some(ColorInfo::Srgb),
+        };
         let coefficient_bytes = if decoder.buffers_all_coefficients() == Some(true) {
             coefficient_bytes(&mut decoder)
         } else {
@@ -100,19 +119,50 @@ impl JpegReader {
                 orientation: exif.orientation,
                 bits_per_channel: header.pixel_density,
                 alpha: Alpha::Opaque,
-                color_assumed: profile.is_none() && (is_cmyk || !exif.srgb),
-                color: profile.map_or(ColorInfo::Srgb, ColorInfo::icc),
+                color_assumed: color.is_none(),
+                color: color.unwrap_or(ColorInfo::Srgb),
                 pages: 1,
                 frames: Some(1),
                 has_gain_map: !header.gain_map_info.is_empty(),
             },
-            exif,
+            previews,
             input,
             coefficient_bytes,
-            lossless: header.sof.is_lossless(),
+            lossless,
             ends_early: !has_end_marker(&bytes),
             bytes,
         })
+    }
+
+    /// Returns `None` for a preview that is damaged or shows something else.
+    fn show_preview(
+        &self,
+        reader: &JpegReader,
+        ctx: &DecodeCtx,
+    ) -> Result<Option<Decoded>, DecodeError> {
+        let small = match reader.decode_with(Target::Full, ctx, stop(ctx)) {
+            Ok(small) => small.base,
+            Err(e @ (DecodeError::Cancelled | DecodeError::TimedOut)) => return Err(e),
+            Err(_) => return Ok(None),
+        };
+        let Some(mut pixels) = trim_bars(small, self.info.size)? else {
+            return Ok(None);
+        };
+        // Cameras store the preview in the colours of the picture and add no profile to it.
+        if pixels.color_assumed
+            && let Some(pixels) = Arc::get_mut(&mut pixels)
+        {
+            pixels.color = self.info.color.clone();
+            pixels.color_assumed = self.info.color_assumed;
+        }
+        Ok(Some(Decoded {
+            base: pixels,
+            gain_map: None,
+            second_eye: None,
+            orientation: self.info.orientation,
+            full_size: self.info.full_size(),
+            quality: Quality::Preview,
+        }))
     }
 
     /// `stop` is asked before every row of MCUs, which is 8 or 16 rows of pixels.
@@ -130,9 +180,7 @@ impl JpegReader {
                 let area = self.info.orientation.apply(Size::new(width, height));
                 pick_scale(stored, area)
             }
-            Target::Region { .. } => {
-                return Err(DecodeError::unsupported(FORMAT, "decoding of a region"));
-            }
+            Target::Region { .. } => return Err(no_regions(FORMAT)),
         };
         let size = scale.map_or(stored, |s| scaled(stored, s));
         // The conversion from RGB to RGBA is missing in zune-jpeg for all but lossless files.
@@ -196,36 +244,28 @@ impl ImageReader for JpegReader {
         &self.info
     }
 
-    fn preview(&mut self, _min_edge: u32, ctx: &DecodeCtx) -> Result<Option<Decoded>, DecodeError> {
-        let Some(bytes) = self.exif.thumbnail.clone() else {
-            return Ok(None);
-        };
-        // A broken thumbnail is no reason to refuse the picture.
-        let small = JpegReader::new(bytes, ctx)
-            .and_then(|reader| reader.decode_with(Target::Full, ctx, stop(ctx)));
-        let small = match small {
-            Ok(small) => small.base,
-            Err(e @ (DecodeError::Cancelled | DecodeError::TimedOut)) => return Err(e),
-            Err(_) => return Ok(None),
-        };
-        let Some(mut pixels) = trim_bars(small, self.info.size)? else {
-            return Ok(None);
-        };
-        // Cameras store the thumbnail in the colours of the picture and add no profile to it.
-        if pixels.color_assumed
-            && let Some(pixels) = Arc::get_mut(&mut pixels)
-        {
-            pixels.color = self.info.color.clone();
-            pixels.color_assumed = self.info.color_assumed;
+    fn preview(&mut self, min_edge: u32, ctx: &DecodeCtx) -> Result<Option<Decoded>, DecodeError> {
+        let mut readers = Vec::new();
+        for bytes in &self.previews {
+            // A broken preview is no reason to refuse the picture.
+            match JpegReader::new(bytes.clone(), ctx) {
+                Ok(reader) => readers.push(reader),
+                Err(e @ (DecodeError::Cancelled | DecodeError::TimedOut)) => return Err(e),
+                Err(_) => {}
+            }
         }
-        Ok(Some(Decoded {
-            base: pixels,
-            gain_map: None,
-            second_eye: None,
-            orientation: self.info.orientation,
-            full_size: self.info.full_size(),
-            quality: Quality::Preview,
-        }))
+        // The smallest that is large enough, then the others from large to small.
+        readers.sort_by_key(|reader| {
+            let edge = reader.info.size.long_edge();
+            let too_small = edge < min_edge;
+            (too_small, if too_small { u32::MAX - edge } else { edge })
+        });
+        for reader in readers {
+            if let Some(preview) = self.show_preview(&reader, ctx)? {
+                return Ok(Some(preview));
+            }
+        }
+        Ok(None)
     }
 
     fn decode(&mut self, req: &DecodeReq, ctx: &DecodeCtx) -> Result<Decoded, DecodeError> {
@@ -262,6 +302,10 @@ fn map_error(error: DecodeErrors, ctx: &DecodeCtx) -> DecodeError {
         DecodeErrors::Cancelled => ctx.check().err().unwrap_or(DecodeError::Cancelled),
         DecodeErrors::Unsupported(scheme) => {
             DecodeError::unsupported(FORMAT, format!("{scheme:?}"))
+        }
+        // The only form in which zune-jpeg reports a sample size that it does not know.
+        DecodeErrors::SofError(detail) if detail.starts_with("Unsupported") => {
+            DecodeError::unsupported(FORMAT, detail)
         }
         other => DecodeError::damaged(other.to_string()),
     }
@@ -506,6 +550,22 @@ mod tests {
         // 1.5 against 1.49 is rounding.
         let same = trim_bars(gray(160, 107, |_, _| 200), Size::new(6000, 4000));
         assert_eq!(same.unwrap().unwrap().height, 107);
+    }
+
+    #[test]
+    fn twelve_bits_are_unsupported_and_not_damaged() {
+        let mut bytes = corpus_bytes("a.jpg");
+        let frame = bytes.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        // Only extended sequential files may have 12 bits. Nothing may have 11.
+        for (marker, bits) in [(0xc1, 12), (0xc0, 11)] {
+            bytes[frame + 1] = marker;
+            bytes[frame + 4] = bits;
+            let (cancel, limits) = (Cancel::new(), Limits::for_open());
+            let ctx = DecodeCtx::new(&cancel, &limits);
+            let result = JpegReader::new(bytes.clone().into(), &ctx);
+            let error = result.map(|_| ()).unwrap_err();
+            assert!(matches!(error, DecodeError::Unsupported { .. }), "{error}");
+        }
     }
 
     #[test]

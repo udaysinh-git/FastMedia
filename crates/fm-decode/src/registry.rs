@@ -6,12 +6,22 @@ use fm_core::{
     FrameReader, ImageInfo, ImageReader, Sniffed, TileSource, sniff,
 };
 
+use crate::bmp::Bmp;
+use crate::gif::Gif;
+use crate::hdr::Hdr;
+use crate::ico::Ico;
 use crate::input;
 use crate::jpeg::ZuneJpeg;
 use crate::png::Png;
+use crate::pnm::Pnm;
+use crate::qoi::Qoi;
+use crate::tga::Tga;
+use crate::webp::WebP;
 
 /// All decoders. Where two know the same format, the first one is tried first.
-static DECODERS: &[&dyn Decoder] = &[&ZuneJpeg, &Png];
+static DECODERS: &[&dyn Decoder] = &[
+    &ZuneJpeg, &Png, &WebP, &Gif, &Bmp, &Ico, &Tga, &Pnm, &Qoi, &Hdr,
+];
 
 /// Decoders for a format, in the order to try them.
 pub fn decoders(format: FormatId) -> impl Iterator<Item = &'static dyn Decoder> {

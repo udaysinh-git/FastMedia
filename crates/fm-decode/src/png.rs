@@ -1,14 +1,18 @@
 use std::io::BufReader;
 use std::sync::Arc;
 
-use ::png::{BitDepth, ColorType, DecodingError, InterlaceInfo, Reader, Transformations};
+use ::png::{
+    BitDepth, ColorType, DecodingError, InterlaceInfo, Reader, ScaledFloat, Transformations,
+};
 use fm_core::{
     Alpha, ByteSource, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, Decoder, DecoderCaps,
-    DecoderId, FormatId, ImageInfo, ImageReader, PixelBuf, PixelFormat, PixelStorage, Quality,
-    Seekable, Size, Target,
+    DecoderId, FormatId, ImageInfo, ImageReader, PixelFormat, PixelStorage, Seekable, Size,
 };
 
 use crate::exif::ExifData;
+use crate::input;
+use crate::profile::{self, MAX_PROFILE, Primaries};
+use crate::rows::{Shape, decode_rows, still};
 
 const FORMAT: FormatId = FormatId::Png;
 
@@ -32,7 +36,13 @@ impl Decoder for Png {
         src: Arc<dyn ByteSource>,
         ctx: &DecodeCtx,
     ) -> Result<Box<dyn ImageReader>, DecodeError> {
-        let info = read_info(&start(&*src, ctx)?, ctx)?;
+        // A profile that is larger than any real one is left out.
+        let rows = match start(&*src, Some(MAX_PROFILE), ctx) {
+            Err(DecodeError::TooLarge { .. }) => start(&*src, None, ctx)?,
+            other => other?,
+        };
+        let info = read_info(&rows, &*src, ctx)?;
+        drop(rows);
         Ok(Box::new(PngReader { src, info }))
     }
 }
@@ -44,22 +54,34 @@ struct PngReader {
 
 type Rows<'a> = Reader<BufReader<Seekable<'a>>>;
 
-/// Reads everything in front of the pixels.
-fn start<'a>(src: &'a dyn ByteSource, ctx: &DecodeCtx<'a>) -> Result<Rows<'a>, DecodeError> {
+/// Reads everything in front of the pixels. Without `limit` the colour profile is skipped, with
+/// it the chunks may use that many bytes.
+fn start<'a>(
+    src: &'a dyn ByteSource,
+    limit: Option<u64>,
+    ctx: &DecodeCtx<'a>,
+) -> Result<Rows<'a>, DecodeError> {
     ctx.check()?;
     ctx.limits.check_input(src.len().unwrap_or(0))?;
     let file = BufReader::new(Seekable::new(src, ctx.cancel));
-    let limits = ::png::Limits {
-        bytes: usize::try_from(ctx.limits.max_output_bytes).unwrap_or(usize::MAX),
+    let bytes = |bytes: u64| ::png::Limits {
+        bytes: usize::try_from(bytes).unwrap_or(usize::MAX),
     };
-    let mut decoder = ::png::Decoder::new_with_limits(file, limits);
+    let mut decoder = ::png::Decoder::new_with_limits(file, bytes(ctx.limits.max_output_bytes));
     decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(limit.is_none());
     // Palettes become RGB, 1 to 4 bits become 8, and tRNS becomes an alpha channel.
     decoder.set_transformations(Transformations::EXPAND);
+    if let Some(limit) = limit {
+        let header = decoder.read_header_info().map_err(|e| map_error(e, ctx))?;
+        // The crate takes the memory for one row from the same limit.
+        let row = u64::from(header.width) * 8;
+        decoder.set_limits(bytes(limit + row));
+    }
     decoder.read_info().map_err(|e| map_error(e, ctx))
 }
 
-fn read_info(rows: &Rows, ctx: &DecodeCtx) -> Result<ImageInfo, DecodeError> {
+fn read_info(rows: &Rows, src: &dyn ByteSource, ctx: &DecodeCtx) -> Result<ImageInfo, DecodeError> {
     let header = rows.info();
     let size = Size::new(header.width, header.height);
     ctx.limits.check_side(size)?;
@@ -73,22 +95,76 @@ fn read_info(rows: &Rows, ctx: &DecodeCtx) -> Result<ImageInfo, DecodeError> {
         })
     } else if let Some(profile) = &header.icc_profile {
         Some(ColorInfo::icc(&**profile))
+    } else if header.srgb.is_some() {
+        Some(ColorInfo::Srgb)
     } else {
-        header.srgb.map(|_| ColorInfo::Srgb)
+        gamma_and_primaries(header)
     };
-    let exif = header.exif_metadata.as_deref().map(ExifData::parse);
+    let exif = match header.exif_metadata.as_deref() {
+        Some(block) => Some(ExifData::parse(block)),
+        None => exif_after_pixels(src, ctx)?,
+    };
     Ok(ImageInfo {
-        format: FORMAT,
         size,
         orientation: exif.map(|e| e.orientation).unwrap_or_default(),
         bits_per_channel: header.bit_depth as u8,
-        alpha: alpha(rows.output_color_type().0),
         color_assumed: color.is_none(),
         color: color.unwrap_or(ColorInfo::Srgb),
-        pages: 1,
         frames: Some(header.animation_control.map_or(1, |a| a.num_frames.max(1))),
-        has_gain_map: false,
+        ..still(FORMAT, size, alpha(rows.output_color_type().0))
     })
+}
+
+/// The colours that `gAMA` and `cHRM` describe.
+fn gamma_and_primaries(header: &::png::Info) -> Option<ColorInfo> {
+    let point =
+        |(x, y): (ScaledFloat, ScaledFloat)| [x, y].map(|v| f64::from(v.into_scaled()) / 100_000.0);
+    let primaries = header.source_chromaticities.map(|c| Primaries {
+        white: point(c.white),
+        red: point(c.red),
+        green: point(c.green),
+        blue: point(c.blue),
+    });
+    let gamma = header.source_gamma;
+    let gamma = gamma.map(|g| f64::from(g.into_scaled()) / 100_000.0);
+    if primaries.is_none() && gamma.is_none() {
+        return None;
+    }
+    profile::from_png(gamma, primaries)
+}
+
+/// The standard allows `eXIf` behind the pixels too. The search reads the header of every chunk,
+/// so it is left out for files that are not on this machine.
+fn exif_after_pixels(
+    src: &dyn ByteSource,
+    ctx: &DecodeCtx,
+) -> Result<Option<ExifData>, DecodeError> {
+    const MAX_EXIF: u32 = 1 << 20;
+    if src.whole().is_none() && src.local_path().is_none() {
+        return Ok(None);
+    }
+    let mut at = 8;
+    let mut pixels_seen = false;
+    loop {
+        let mut header = [0; 8];
+        if input::fill(src, at, &mut header, ctx)? < header.len() {
+            return Ok(None);
+        }
+        let [a, b, c, d, name @ ..] = header;
+        let len = u32::from_be_bytes([a, b, c, d]);
+        match &name {
+            b"IDAT" => pixels_seen = true,
+            b"eXIf" if pixels_seen && len <= MAX_EXIF => {
+                let mut block = vec![0; len as usize];
+                let count = input::fill(src, at + 8, &mut block, ctx)?;
+                return Ok(Some(ExifData::parse(&block[..count])));
+            }
+            b"IEND" => return Ok(None),
+            _ => {}
+        }
+        // Length, name and checksum take 12 bytes.
+        at += u64::from(len) + 12;
+    }
 }
 
 fn alpha(color: ColorType) -> Alpha {
@@ -107,74 +183,63 @@ impl ImageReader for PngReader {
         Ok(None)
     }
 
-    /// PNG has no reduced size, so `Target::Fit` gives the full picture.
+    /// PNG has no reduced size, so `Target::Fit` gives the full picture unless it is too large.
     fn decode(&mut self, req: &DecodeReq, ctx: &DecodeCtx) -> Result<Decoded, DecodeError> {
-        if let Target::Region { .. } = req.target {
-            return Err(DecodeError::unsupported(FORMAT, "decoding of a region"));
-        }
-        let mut rows = start(&*self.src, ctx)?;
+        let mut rows = start(&*self.src, None, ctx)?;
         let layout = Layout::new(rows.output_color_type());
         let size = self.info.size;
-        let interlaced = rows.info().interlaced;
-        let packed_bytes = size.pixels().saturating_mul(layout.packed_bytes as u64);
-        let extra = if interlaced { packed_bytes } else { 0 };
-        ctx.limits
-            .check_output(layout.format.bytes(size).saturating_add(extra))?;
+        let mut shape = Shape::new(layout.format);
+        if !rows.info().interlaced {
+            return decode_rows(&self.info, shape, req.target, ctx, |_, out| {
+                read_row(&mut rows, layout, out, ctx)
+            });
+        }
 
-        let mut pixels = PixelBuf::new(layout.format, size, self.info.alpha)?;
-        pixels.color = self.info.color.clone();
-        pixels.color_assumed = self.info.color_assumed;
-        let (rows_read, result) = if interlaced {
-            let mut packed = PixelStorage::zeroed(packed_bytes)?;
-            let done = read_interlaced(&mut rows, packed.as_mut_slice(), size, layout, ctx);
-            layout.convert(packed.as_slice(), pixels.bytes_mut());
-            done
-        } else {
-            read_rows(&mut rows, &mut pixels, layout, ctx)
-        };
-
-        let decoded = Decoded {
-            base: Arc::new(pixels),
-            gain_map: None,
-            second_eye: None,
-            orientation: self.info.orientation,
-            full_size: self.info.full_size(),
-            quality: Quality::Full,
+        shape.working_bytes = size.pixels().saturating_mul(layout.packed_bytes as u64);
+        ctx.limits.check_output(shape.working_bytes)?;
+        let mut packed = PixelStorage::zeroed(shape.working_bytes)?;
+        let (rows_read, result) =
+            read_interlaced(&mut rows, packed.as_mut_slice(), size, layout, ctx);
+        let stride = size.width as usize * layout.packed_bytes;
+        let decoded = |error: Option<DecodeError>| {
+            let picture = decode_rows(&self.info, shape, req.target, ctx, |y, out| {
+                layout.convert(&packed.as_slice()[y as usize * stride..][..stride], out);
+                Ok(())
+            })?;
+            match error {
+                Some(DecodeError::Damaged { detail, .. }) => Err(DecodeError::Damaged {
+                    detail,
+                    partial: Some(Box::new(picture)),
+                }),
+                Some(error) => Err(error),
+                None => Ok(picture),
+            }
         };
         match result {
-            Ok(()) => Ok(decoded),
-            Err(DecodeError::Damaged { detail, .. }) => Err(DecodeError::Damaged {
-                detail,
-                partial: (rows_read > 0).then(|| Box::new(decoded)),
-            }),
+            Ok(()) => decoded(None),
+            Err(e @ DecodeError::Damaged { .. }) if rows_read > 0 => decoded(Some(e)),
             Err(e) => Err(e),
         }
     }
 }
 
-/// Returns the number of finished rows, also after an error.
-fn read_rows(
+fn read_row(
     rows: &mut Rows,
-    pixels: &mut PixelBuf,
     layout: Layout,
+    out: &mut [u8],
     ctx: &DecodeCtx,
-) -> (u32, Result<(), DecodeError>) {
-    let stride = pixels.stride as usize;
-    for (y, out) in (0..).zip(pixels.bytes_mut().chunks_exact_mut(stride)) {
-        if let Err(e) = ctx.check() {
-            return (y, Err(e));
-        }
-        match rows.next_row() {
-            Ok(Some(row)) => layout.convert(row.data(), out),
-            Ok(None) => return (y, Err(DecodeError::damaged("rows are missing"))),
-            Err(e) => return (y, Err(map_error(e, ctx))),
-        }
+) -> Result<(), DecodeError> {
+    match rows.next_row() {
+        Ok(Some(row)) => layout.convert(row.data(), out),
+        Ok(None) => return Err(DecodeError::damaged("rows are missing")),
+        Err(e) => return Err(map_error(e, ctx)),
     }
-    (pixels.height, Ok(()))
+    Ok(())
 }
 
 /// Fills `packed` with rows in the layout of the file. Each pass is spread over the pixels that
-/// later passes refine, so a file that ends early gives a coarse picture.
+/// later passes refine, so a file that ends early gives a coarse picture. Returns the number of
+/// finished rows, also after an error.
 fn read_interlaced(
     rows: &mut Rows,
     packed: &mut [u8],
@@ -292,7 +357,7 @@ fn spread<S: Copy>(
 
 #[cfg(test)]
 mod tests {
-    use fm_core::{Cancel, Limits, MemorySource};
+    use fm_core::{Cancel, Limits, MemorySource, Orientation};
     use fm_testkit::{ScriptedSource, corpus_bytes};
 
     use super::*;
@@ -426,21 +491,88 @@ mod tests {
         assert_eq!(source.bytes_read() - before, 1600);
     }
 
-    /// The hook sits between two rows, so nothing depends on the file being read in pieces.
     #[test]
-    fn a_missed_deadline_stops_the_rows() {
+    fn a_missed_deadline_stops_the_decode() {
         let source = Arc::new(MemorySource::new(corpus_bytes("c.png")));
+        let (cancel, mut limits) = (Cancel::new(), Limits::for_open());
+        let mut reader = Png.open(source, &DecodeCtx::new(&cancel, &limits)).unwrap();
+        limits.deadline = std::time::Instant::now();
+        let late = reader.decode(&DecodeReq::FULL, &DecodeCtx::new(&cancel, &limits));
+        assert!(matches!(late, Err(DecodeError::TimedOut)));
+    }
+
+    fn info(file: Vec<u8>) -> ImageInfo {
         let (cancel, limits) = (Cancel::new(), Limits::for_open());
-        let mut pixels =
-            PixelBuf::new(PixelFormat::Rgba8, Size::new(320, 200), Alpha::Straight).unwrap();
-        let mut rows = start(&*source, &DecodeCtx::new(&cancel, &limits)).unwrap();
-        let mut late = limits.clone();
-        late.deadline = std::time::Instant::now();
-        let layout = Layout::new(rows.output_color_type());
-        let ctx = DecodeCtx::new(&cancel, &late);
-        let (count, result) = read_rows(&mut rows, &mut pixels, layout, &ctx);
-        assert_eq!(count, 0);
-        assert!(matches!(result, Err(DecodeError::TimedOut)));
+        let ctx = DecodeCtx::new(&cancel, &limits);
+        let reader = Png.open(Arc::new(MemorySource::new(file)), &ctx).unwrap();
+        reader.info().clone()
+    }
+
+    /// Puts a chunk in front of the first chunk with the name `before`. Checksums of extra chunks
+    /// have to be right.
+    fn insert(file: &[u8], before: &[u8], name: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let at = file.windows(4).position(|w| w == before).unwrap() - 4;
+        let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
+        chunk.extend(name);
+        chunk.extend(data);
+        let crc = chunk[4..].iter().fold(u32::MAX, |crc, byte| {
+            (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+                (crc >> 1) ^ if crc & 1 == 1 { 0xedb8_8320 } else { 0 }
+            })
+        });
+        chunk.extend((!crc).to_be_bytes());
+        [&file[..at], &chunk, &file[at..]].concat()
+    }
+
+    #[test]
+    fn exif_may_stand_behind_the_pixels() {
+        let plain = corpus_bytes("c.png");
+        assert_eq!(info(plain.clone()).orientation, Orientation::Normal);
+        let block = b"MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        for before in [b"IDAT", b"IEND"] {
+            let file = insert(&plain, before, b"eXIf", block);
+            assert_eq!(info(file).orientation, Orientation::Rotate90);
+        }
+    }
+
+    #[test]
+    fn gamma_and_primaries_become_a_profile() {
+        let plain = corpus_bytes("c.png");
+        let srgb = info(insert(&plain, b"IDAT", b"gAMA", &45455_u32.to_be_bytes()));
+        assert_eq!(srgb.color, ColorInfo::Srgb);
+        assert!(!srgb.color_assumed);
+        let steep = info(insert(&plain, b"IDAT", b"gAMA", &55556_u32.to_be_bytes()));
+        assert!(matches!(steep.color, ColorInfo::Icc { .. }));
+        assert!(!steep.color_assumed);
+    }
+
+    #[test]
+    fn a_huge_profile_is_left_out() {
+        // The size of the profile alone passes the limit.
+        let huge = [&b"x\0\0"[..], &vec![0; MAX_PROFILE as usize + 1000]].concat();
+        let found = info(insert(&corpus_bytes("c.png"), b"IDAT", b"iCCP", &huge));
+        assert_eq!(found.color, ColorInfo::Srgb);
+        assert!(found.color_assumed);
+    }
+
+    #[test]
+    fn a_long_picture_is_reduced_to_fit() {
+        let mut file = Vec::new();
+        let mut encoder = ::png::Encoder::new(&mut file, 80, 9000);
+        encoder.set_color(ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&vec![77; 80 * 9000 * 3]).unwrap();
+        writer.finish().unwrap();
+        let (cancel, limits) = (Cancel::new(), Limits::for_open());
+        let ctx = DecodeCtx::new(&cancel, &limits);
+        let mut reader = Png.open(Arc::new(MemorySource::new(file)), &ctx).unwrap();
+        let small = reader
+            .decode(&DecodeReq::fit(Size::new(1200, 800)), &ctx)
+            .unwrap();
+        assert_eq!(small.base.size(), Size::new(8, 819));
+        assert_eq!(small.base.row(818)[..4], [77, 77, 77, 255]);
+        let full = reader.decode(&DecodeReq::FULL, &ctx).unwrap();
+        assert_eq!(full.base.size(), Size::new(80, 9000));
     }
 
     #[test]

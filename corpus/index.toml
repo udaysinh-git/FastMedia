@@ -31,3 +31,378 @@ features = ["rgba8", "straight-alpha"]
 orientation = 1
 origin = "generated for FastMedia"
 license = "CC0-1.0"
+
+# The entries from here on are written by make.py.
+
+[[file]]
+path = "odd.jpg"
+format = "jpeg"
+width = 97
+height = 61
+features = ["baseline", "4:2:0", "odd-size"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "gray.jpg"
+format = "jpeg"
+width = 97
+height = 61
+features = ["gray", "odd-size"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "rgb.jpg"
+format = "jpeg"
+width = 97
+height = 61
+features = ["stored-as-rgb"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "cmyk.jpg"
+format = "jpeg"
+width = 97
+height = 61
+features = ["cmyk"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "icc.jpg"
+format = "jpeg"
+width = 97
+height = 61
+features = ["icc", "4:2:2"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "adobe-rgb.jpg"
+format = "jpeg"
+width = 97
+height = 61
+features = ["exif-adobe-rgb"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "mpf.jpg"
+format = "jpeg"
+width = 640
+height = 480
+features = ["mpf-preview"]
+orientation = 1
+thumbnail = { width = 320, height = 240 }
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "tile.jpg"
+format = "jpeg"
+width = 640
+height = 480
+features = ["restart-every-row", "4:2:0"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "lossy.webp"
+format = "webp"
+width = 97
+height = 61
+features = ["lossy"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "lossy-alpha.webp"
+format = "webp"
+width = 97
+height = 61
+features = ["lossy", "alpha"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "lossless.webp"
+format = "webp"
+width = 61
+height = 47
+features = ["lossless"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "lossless-alpha.webp"
+format = "webp"
+width = 61
+height = 47
+features = ["lossless", "alpha"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "turned.webp"
+format = "webp"
+width = 97
+height = 61
+features = ["lossy", "icc", "exif"]
+orientation = 6
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "animated.webp"
+format = "webp"
+width = 61
+height = 47
+features = ["lossless", "alpha", "animated"]
+orientation = 1
+frames = 2
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "still.gif"
+format = "gif"
+width = 61
+height = 47
+features = ["interlaced"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "transparent.gif"
+format = "gif"
+width = 61
+height = 47
+features = ["transparent"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "animated.gif"
+format = "gif"
+width = 61
+height = 47
+features = ["animated"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "rgb24.bmp"
+format = "bmp"
+width = 61
+height = 47
+features = ["24-bit"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "indexed8.bmp"
+format = "bmp"
+width = 61
+height = 47
+features = ["8-bit"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "bits1.bmp"
+format = "bmp"
+width = 61
+height = 47
+features = ["1-bit"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "rle8.bmp"
+format = "bmp"
+width = 61
+height = 47
+features = ["8-bit", "rle"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "rgb565.bmp"
+format = "bmp"
+width = 61
+height = 47
+features = ["16-bit", "masks"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "rgba32.bmp"
+format = "bmp"
+width = 61
+height = 47
+features = ["32-bit", "masks", "alpha"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "rgb.tga"
+format = "tga"
+width = 61
+height = 47
+features = ["24-bit"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "rgba-rle.tga"
+format = "tga"
+width = 61
+height = 47
+features = ["32-bit", "rle", "alpha"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "indexed-rle.tga"
+format = "tga"
+width = 61
+height = 47
+features = ["8-bit", "rle"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "gray.tga"
+format = "tga"
+width = 61
+height = 47
+features = ["gray"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "rgb.ppm"
+format = "pnm"
+width = 61
+height = 47
+features = ["binary"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "gray.pgm"
+format = "pnm"
+width = 61
+height = 47
+features = ["binary", "gray"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "bits.pbm"
+format = "pnm"
+width = 61
+height = 47
+features = ["binary", "1-bit"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "text.ppm"
+format = "pnm"
+width = 61
+height = 47
+features = ["text"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "rgba.pam"
+format = "pnm"
+width = 61
+height = 47
+features = ["pam", "alpha"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "rgb.qoi"
+format = "qoi"
+width = 61
+height = 47
+features = ["rgb"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "rgba.qoi"
+format = "qoi"
+width = 61
+height = 47
+features = ["alpha"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "small.hdr"
+format = "hdr"
+width = 61
+height = 47
+features = ["rle"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "icon.ico"
+format = "ico"
+width = 48
+height = 48
+features = ["bitmaps", "alpha"]
+orientation = 1
+pages = 2
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "icon-png.ico"
+format = "ico"
+width = 48
+height = 48
+features = ["png", "alpha"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"

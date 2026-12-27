@@ -47,8 +47,22 @@ fn reserve(file: &mut Vec<u8>, bytes: u64) -> Result<(), DecodeError> {
     Ok(())
 }
 
+/// Fails when `bytes` of memory are not there right now. For crates that end the process when an
+/// allocation of their own fails.
+pub fn probe(bytes: u64) -> Result<(), DecodeError> {
+    reserve(&mut Vec::new(), bytes)
+}
+
+pub fn u16_le(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(*bytes.get(at..)?.first_chunk()?))
+}
+
+pub fn u32_le(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(*bytes.get(at..)?.first_chunk()?))
+}
+
 /// Repeats short reads. Returns less than the length of `buf` only at the end of the file.
-fn fill(
+pub fn fill(
     src: &dyn ByteSource,
     offset: u64,
     buf: &mut [u8],

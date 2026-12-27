@@ -4,13 +4,25 @@
 //! straight alpha and leave the orientation to the renderer. [`Prepared`] turns them into rows of a
 //! texture.
 
+mod bmp;
 mod convert;
 mod exif;
+mod gif;
+mod hdr;
+mod ico;
 mod input;
 mod jpeg;
+mod linear;
+mod mpf;
 mod png;
+mod pnm;
+mod profile;
+mod qoi;
 mod registry;
 mod resize;
+mod rows;
+mod tga;
+mod webp;
 
 pub use convert::Prepared;
 pub use registry::{Opened, decoders, open};

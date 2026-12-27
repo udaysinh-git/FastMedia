@@ -1,9 +1,12 @@
-"""Writes the reference pictures. Needs Pillow, which decodes with libjpeg-turbo and libpng.
+"""Writes the reference pictures. Needs Pillow, which decodes with libjpeg-turbo, libpng and
+libwebp, and ImageMagick for HDR.
 
 Run from the repository root: python crates/fm-decode/tests/golden/make.py
 """
 
+import io
 import struct
+import subprocess
 import zlib
 from pathlib import Path
 
@@ -55,3 +58,42 @@ png = Image.open(CORPUS / "c.png")
 assert png.mode == "RGBA"
 print(f"c.png pixels: {fnv1a(png.tobytes()):#018x}")
 (HERE / "c-interlaced.png").write_bytes(interlaced_png(png))
+
+# Files of corpus/make.py that hold the same pixels, by the name of their reference. Animations
+# count with their first frame. Pillow cannot read rgba.pam, which belongs to "rgba".
+GROUPS = {
+    "rgb": ["rgb24.bmp", "rgb.tga", "rgb.ppm", "text.ppm", "rgb.qoi", "lossless.webp"],
+    "rgba": ["lossless-alpha.webp", "rgba.qoi", "rgba-rle.tga", "rgba32.bmp", "animated.webp"],
+    "indexed": ["indexed8.bmp", "rle8.bmp", "indexed-rle.tga", "still.gif", "animated.gif"],
+    "gray": ["gray.pgm", "gray.tga"],
+    "bits": ["bits.pbm", "bits1.bmp"],
+    "icon": ["icon.ico", "icon-png.ico"],
+    "rgb565": ["rgb565.bmp"],
+    "transparent": ["transparent.gif"],
+    "odd": ["odd.jpg", "adobe-rgb.jpg"],
+    "gray-jpg": ["gray.jpg"],
+    "rgb-jpg": ["rgb.jpg"],
+    "cmyk": ["cmyk.jpg"],
+    "icc": ["icc.jpg"],
+    "lossy": ["lossy.webp", "turned.webp"],
+    "lossy-alpha": ["lossy-alpha.webp"],
+}
+for reference, names in GROUPS.items():
+    pictures = []
+    for name in names:
+        picture = Image.open(CORPUS / name).convert("RGBA")
+        # Hidden colours are not compared.
+        hidden = picture.getchannel("A").point(lambda a: 255 if a == 0 else 0)
+        picture.paste((0, 0, 0, 0), mask=hidden)
+        pictures.append(picture)
+    assert all(p.tobytes() == pictures[0].tobytes() for p in pictures), reference
+    pictures[0].save(HERE / f"{reference}.png", optimize=True)
+
+# The values of the file are linear, the reference has the sRGB curve.
+hdr = [str(CORPUS / "small.hdr"), "-colorspace", "sRGB", "-depth", "8", "-strip"]
+subprocess.run(["magick", *hdr, f"PNG32:{HERE / 'hdr.png'}"], check=True)
+
+# The last JPEG in the file is the preview.
+mpf = (CORPUS / "mpf.jpg").read_bytes()
+preview = Image.open(io.BytesIO(mpf[mpf.rindex(b"\xff\xd8\xff") :]))
+preview.convert("RGBA").save(HERE / "mpf-preview.png", optimize=True)
