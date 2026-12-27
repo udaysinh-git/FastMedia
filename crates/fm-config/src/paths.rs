@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use directories::{BaseDirs, ProjectDirs};
+use directories::{BaseDirs, ProjectDirs, UserDirs};
 
 /// The folders of the program. The only code that knows them, 01 section 13.1.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -72,6 +72,36 @@ impl Paths {
             portable: false,
         })
     }
+}
+
+/// A folder that the system gives every user.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum UserFolder {
+    Home,
+    Pictures,
+    Videos,
+    Music,
+    Downloads,
+    Desktop,
+}
+
+/// Those that this system names, whether they exist or not.
+pub fn user_folders() -> Vec<(UserFolder, PathBuf)> {
+    let Some(folders) = UserDirs::new() else {
+        return Vec::new();
+    };
+    let all = [
+        (UserFolder::Home, Some(folders.home_dir())),
+        (UserFolder::Pictures, folders.picture_dir()),
+        (UserFolder::Videos, folders.video_dir()),
+        (UserFolder::Music, folders.audio_dir()),
+        (UserFolder::Downloads, folders.download_dir()),
+        (UserFolder::Desktop, folders.desktop_dir()),
+    ];
+    let named = all.into_iter();
+    named
+        .filter_map(|(folder, path)| Some((folder, path?.to_owned())))
+        .collect()
 }
 
 /// The attributes of a folder do not tell this on Windows.

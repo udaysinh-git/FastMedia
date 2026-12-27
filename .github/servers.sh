@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
 # Usage: servers.sh, on a Linux runner only.
-# Serves the corpus over copyparty and SFTP for crates/fm-net/tests/servers.rs and writes the
-# addresses to $GITHUB_ENV. All logins are made up here and end with the runner.
+# Serves the corpus and a folder of photos over copyparty and SFTP, for crates/fm-net/tests/servers.rs
+# and places.sh, and writes the addresses to $GITHUB_ENV. All logins are made up here and end with the runner.
 set -euo pipefail
 
 corpus=$(cd "$(dirname "$0")/../corpus" && pwd)
 work=$(mktemp -d /tmp/servers.XXXXXX)
 chmod 755 "$work"
 cp -r "$corpus" "$work/corpus"
-chmod -R a+rX "$work/corpus"
+# For places.script, which goes into a folder. The tests compare the other one with the repository.
+album="$work/photos/Lisbon 2025"
+mkdir -p "$album"
+cp "$corpus/a.jpg" "$album/1.jpg"
+cp "$corpus/b.jpg" "$album/2.jpg"
+cp "$corpus/c.png" "$album/3.png"
+cp "$corpus/../crates/fm-video/tests/clip.mp4" "$album/4.mp4"
+cp "$corpus/a.jpg" "$work/photos/cover.jpg"
+chmod -R a+rX "$work/corpus" "$work/photos"
 
 secret() {
   local value
@@ -41,6 +49,10 @@ python3 -m venv "$work/venv"
   viewer: $copyparty_password
 [/corpus]
   $work/corpus
+  accs:
+    r: viewer
+[/photos]
+  $work/photos
   accs:
     r: viewer
 EOF
@@ -76,6 +88,7 @@ wait_for 2222
   echo "FM_TEST_COPYPARTY_PASSWORD=$copyparty_password"
   echo "FM_TEST_SFTP=sftp://viewer@127.0.0.1:2222$work/corpus"
   echo "FM_TEST_SFTP_PASSWORD=$sftp_password"
+  echo "FM_TEST_SFTP_FOLDER=$work/photos"
   echo "FM_TEST_SFTP_KEY=$work/user_key"
   echo "FM_TEST_SFTP_HOST_KEY=$(ssh-keygen -l -f "$work/host_key.pub" | cut -d' ' -f2)"
 } >>"$GITHUB_ENV"

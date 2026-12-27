@@ -24,6 +24,10 @@
 //! | `move frame <n>` | the item with this position in the filmstrip, counted from 1 |
 //! | `wheel <notches> [ctrl]` | above zero is up |
 //! | `press`, `release` | the left button |
+//! | `move server <name>` | a row in the list of places |
+//! | `fill <field> <text>` | types into the open dialog about a server, `$NAME` is taken from the environment |
+//! | `choose <button>` | presses a button of that dialog, for instance `test` or `save` |
+//! | `expect dialog\|tested\|place\|folder "<text>"` | the open dialog, the last test, the state of the place, the address on screen |
 //! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats\|panels "<text>"` | asks again for a while |
 //! | `keep`, `kept` | notes the place in the grid, and checks that it is the same |
 //! | `shot <path>` | writes the frame as a PNG file |
@@ -42,6 +46,7 @@ use winit::event::{
 use winit::keyboard::ModifiersState;
 
 use crate::commands::{self, Command, Outcome};
+use crate::places::{self, PlaceState};
 use crate::state::{Mode, WindowState};
 use crate::viewer::{Facts, edges};
 
@@ -77,6 +82,8 @@ enum Step {
     MoveTo(Place),
     Wheel(f32, bool),
     Button(ElementState),
+    Fill(String, String),
+    Choose(String),
     Expect(What, String),
     Shot(PathBuf),
     Keep,
@@ -84,8 +91,9 @@ enum Step {
 }
 
 /// Parts of the window whose place depends on its size.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Place {
+    Server(String),
     Bottom,
     Timeline(f32),
     Play,
@@ -113,6 +121,14 @@ enum What {
     Controller,
     /// What the title strip says about a model.
     Stats,
+    /// `form`, `login`, `trust`, `remove` or `none`.
+    Dialog,
+    /// `works` or `failed`.
+    Tested,
+    /// `idle`, `connecting`, `connected`, `offline`, `login` or `trust`.
+    Place,
+    /// The names from the disk or the server to the folder, with ` / ` between them.
+    Folder,
     /// The open panels at the edges: `filmstrip, tools, info` or `none`.
     Panels,
 }
@@ -193,6 +209,30 @@ impl Script {
                 }
                 true
             }
+            Step::Fill(field, text) => {
+                // Never in a message: it can be a password.
+                let text = match text.strip_prefix('$') {
+                    Some(name) => match std::env::var(name) {
+                        Ok(value) => value,
+                        Err(_) => return fail(format!("{name} is not in the environment")),
+                    },
+                    None => text,
+                };
+                if !window.places.fill(&field, &text) {
+                    if now >= since + PATIENCE {
+                        return fail(format!("no dialog has the field {field}"));
+                    }
+                    return ScriptStep::Wait(Some(now + LOOK_AGAIN));
+                }
+                self.advance();
+                // The window draws the text with the next input.
+                return ScriptStep::Input(vec![pointer(1.0, 1.0)]);
+            }
+            Step::Choose(button) => {
+                window.places.press(&button);
+                self.advance();
+                return ScriptStep::Input(vec![pointer(2.0, 2.0)]);
+            }
             Step::Expect(what, wanted) => {
                 let found = find(what, window, engine);
                 if found.as_deref() != Some(&*wanted) && now >= since + PATIENCE {
@@ -253,6 +293,7 @@ fn find_place(place: Place, window: &WindowState, engine: &Engine) -> Option<[f3
     let (rect, part) = match place {
         // A little above the bar, so that nothing is under the pointer.
         Place::Bottom => return controls.zone().map(|zone| [300.0, zone + 4.0]),
+        Place::Server(name) => return window.places.row(&name),
         Place::Timeline(part) => (controls.parts().timeline?, part),
         Place::Play => (controls.parts().play?, 0.5),
         Place::Edge(side) => return Some(window.viewer.panels.caller(side)),
@@ -296,6 +337,9 @@ fn step(line: &str) -> Option<Step> {
         "run" => Step::Run(commands::parse(rest)?),
         "move" if rest == "bottom" => Step::MoveTo(Place::Bottom),
         "move" if rest == "play" => Step::MoveTo(Place::Play),
+        "move" if let Some(name) = rest.strip_prefix("server ") => {
+            Step::MoveTo(Place::Server(name.trim().into()))
+        }
         "move" if let Some(part) = rest.strip_prefix("timeline ") => {
             Step::MoveTo(Place::Timeline(part.trim().parse::<f32>().ok()? / 100.0))
         }
@@ -310,6 +354,11 @@ fn step(line: &str) -> Option<Step> {
             let notches = words.next()?.parse().ok()?;
             Step::Wheel(notches, words.next() == Some("ctrl"))
         }
+        "fill" => {
+            let (field, text) = rest.split_once(' ')?;
+            Step::Fill(field.into(), text.trim().into())
+        }
+        "choose" if !rest.is_empty() => Step::Choose(rest.into()),
         "press" => Step::Button(ElementState::Pressed),
         "keep" => Step::Keep,
         "kept" => Step::Kept,
@@ -328,6 +377,10 @@ fn step(line: &str) -> Option<Step> {
                 "time" => What::Time,
                 "controller" => What::Controller,
                 "stats" => What::Stats,
+                "dialog" => What::Dialog,
+                "tested" => What::Tested,
+                "place" => What::Place,
+                "folder" => What::Folder,
                 "panels" => What::Panels,
                 _ => return None,
             };
@@ -380,6 +433,24 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         }
         #[cfg(not(feature = "video"))]
         What::Playback | What::Time => None,
+        What::Dialog => Some(window.places.shown().into()),
+        What::Tested => window.places.tested().map(Into::into),
+        What::Place => {
+            let id = window.browser.target().and_then(places::id_of)?;
+            Some(match places::state(&id) {
+                PlaceState::Idle => "idle".into(),
+                PlaceState::Connecting(_) => "connecting".into(),
+                PlaceState::Connected => "connected".into(),
+                PlaceState::Offline => "offline".into(),
+                PlaceState::NeedsLogin => "login".into(),
+                PlaceState::Untrusted => "trust".into(),
+            })
+        }
+        What::Folder => {
+            let trail = window.browser.folder().map(places::trail)?;
+            let names: Vec<_> = trail.into_iter().rev().map(|(name, _)| name).collect();
+            Some(names.join(" / "))
+        }
         What::Selected => Some(window.browser.grid.selection.len().to_string()),
         What::Error => item.error.map(|error| {
             let kind = match &*error {

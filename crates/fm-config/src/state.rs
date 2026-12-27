@@ -14,6 +14,15 @@ pub struct State {
     pub browser: Option<WindowGeometry>,
     /// Name of the GPU backend of the last run, so that only one is tried.
     pub gpu_backend: Option<String>,
+    pub sidebar: Option<Sidebar>,
+}
+
+/// The list of places in the browser.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sidebar {
+    pub shown: bool,
+    /// In logical pixels.
+    pub width: f64,
 }
 
 impl State {
@@ -29,6 +38,7 @@ impl State {
             viewer: WindowGeometry::read(&document, "viewer"),
             browser: WindowGeometry::read(&document, "browser"),
             gpu_backend: backend.map(ToOwned::to_owned),
+            sidebar: Sidebar::read(&document),
         }
     }
 
@@ -45,6 +55,10 @@ impl State {
             if let Some(backend) = &self.gpu_backend {
                 file::set(root, "gpu", "backend", backend.into());
             }
+            if let Some(sidebar) = self.sidebar {
+                file::set(root, "sidebar", "shown", sidebar.shown.into());
+                file::set(root, "sidebar", "width", sidebar.width.into());
+            }
         };
         match file::edit(&path, change) {
             // Nobody writes this file by hand, so there is nothing to save in it.
@@ -55,6 +69,18 @@ impl State {
             }
             result => result,
         }
+    }
+}
+
+impl Sidebar {
+    fn read(root: &Table) -> Option<Self> {
+        let width = file::get(root, "sidebar", "width")?;
+        let whole = width.as_integer().map(|width| width as f64);
+        let shown = file::get(root, "sidebar", "shown").and_then(Item::as_bool);
+        Some(Self {
+            shown: shown.unwrap_or(true),
+            width: width.as_float().or(whole).filter(|width| *width > 0.0)?,
+        })
     }
 }
 
@@ -131,6 +157,10 @@ mod tests {
             }),
             browser: None,
             gpu_backend: Some("vulkan".into()),
+            sidebar: Some(Sidebar {
+                shown: false,
+                width: 312.5,
+            }),
         };
         state.save(&paths).unwrap();
         assert_eq!(State::load(&paths), state);

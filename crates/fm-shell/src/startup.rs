@@ -197,6 +197,7 @@ impl Config {
     fn load(data_dir: Option<PathBuf>) -> Self {
         let paths = Paths::resolve(data_dir);
         let (settings, mut problems) = Settings::load(&paths);
+        crate::places::load(&paths);
         let (keys, wrong) = Keys::load(&paths);
         problems.extend(wrong);
         let (keymap, wrong) = Keymap::with_user(&keys);
@@ -370,6 +371,7 @@ impl Startup {
     /// The folder of `--data-dir`.
     pub fn set_data_dir(&mut self, folder: Option<PathBuf>) {
         self.engine.set_data_dir(folder.clone());
+        crate::places::connect(&self.engine);
         self.data_dir = folder;
     }
 

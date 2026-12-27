@@ -12,7 +12,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fm_core::{DecodeError, FormatId, GridSource as _, ItemId, MediaKind, Orientation, Size};
+use fm_core::{
+    Cancel, DecodeError, FormatId, GridSource as _, ItemId, MediaKind, Orientation, SetId, Size,
+};
 use fm_engine::{Engine, ItemView};
 use fm_gpu::{Rect, wgpu};
 use fm_scene::{DrawCx, Filter, FrameCx, MediaQuad, MediaSurface, Next, RoundedClip, SurfaceFrame};
@@ -209,14 +211,21 @@ fn is_film(kind: MediaKind) -> bool {
     matches!(kind, MediaKind::Video | MediaKind::Audio)
 }
 
-/// The file in focus when it is a video or a sound.
+/// The file in focus when it is a video or a sound. One of a server has its address in place of the
+/// path.
 fn wanted(window: &WindowState, engine: &Engine) -> Option<(ItemId, MediaKind, PathBuf)> {
     let item = window.focus.filter(|_| window.mode != Mode::Browser)?;
     let set = engine.snapshot(window.set?)?;
     let kind = set.row(item)?.kind;
     let at = set.store.location(item.slot)?;
-    let path: &Path = at.path.as_local().filter(|_| at.member.is_none())?;
-    is_film(kind).then(|| (item, kind, path.to_owned()))
+    if !is_film(kind) || at.member.is_some() {
+        return None;
+    }
+    let path = match at.path.as_local() {
+        Some(path) => path.to_owned(),
+        None => engine.servers().url(&at)?.into(),
+    };
+    Some((item, kind, path))
 }
 
 /// Plays what is in focus. Returns false when that is no film.
@@ -235,7 +244,7 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     if is_new {
         film.remember();
         let start = film.left.get(&path).copied();
-        player.load_at(&path, start.unwrap_or_default());
+        load(&player, cx.engine, window.set, item, &path, start);
         if let Some(start) = start {
             viewer.controls.read_out(Readout::Resumed(start), cx.now);
             window.dirty |= Dirty::CHROME;
@@ -286,6 +295,27 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
         window.dirty |= Dirty::CHROME;
     }
     true
+}
+
+fn load(
+    player: &Player,
+    engine: &Engine,
+    set: Option<SetId>,
+    item: ItemId,
+    path: &Path,
+    start: Option<Duration>,
+) {
+    let start = start.unwrap_or_default();
+    let set = set.and_then(|set| engine.snapshot(set));
+    let location = set.and_then(|set| set.store.location(item.slot));
+    let remote = location.filter(|at| at.path.as_local().is_none());
+    let Some(location) = remote else {
+        return player.load_at(path, start);
+    };
+    let servers = engine.servers();
+    let extension = path.extension().unwrap_or_default().to_string_lossy();
+    let open = move |cancel: &Cancel| servers.read(&location, cancel);
+    player.load_source(Arc::new(open), &extension, start);
 }
 
 fn start(film: &mut Film) -> Option<Rc<Player>> {

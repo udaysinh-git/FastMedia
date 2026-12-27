@@ -227,7 +227,7 @@ Problems found during development. They get fixed after the first working build.
 | 221 | Remote places | Medium. SFTP has no small copies, so each thumbnail fetches the whole original. Embedded previews could be read with ranges. | M4 | Open |
 | 222 | Remote places | Medium. The ranged reader fetches more when it is asked, not ahead of time in the background, and there is no limit for each class of work. Thumbnails can slow down an open picture. | M4 | Open |
 | 223 | Remote places | Medium. A connection has no visible state, idle connections stay open, and listings are not kept for use offline. | M4 | Open |
-| 224 | Remote places | High. Folders inside a remote folder cannot be entered from the grid: `commands/browse.rs` uses `as_local()`. It should send `Command::OpenUrl` with `Engine::remote_url`. | M4 | Open |
+| 224 | Remote places | High. Folders inside a remote folder cannot be entered from the grid: `commands/browse.rs` uses `as_local()`. It should send `Command::OpenUrl` with `Engine::remote_url`. | M4 | fixed |
 | 225 | Remote places | Low. A start with the address of a server always gets its own process, since `FASTMEDIA_PASSWORD` belongs to one process. | M4 | Open |
 | 226 | Remote places | Medium. Until the dialogs exist a password comes only from `FASTMEDIA_PASSWORD` or the key store, and an unknown SFTP host key is refused unless it is in `known_hosts` or `FASTMEDIA_HOST_KEY`. | M4 | Open |
 | 227 | Remote places | Low. Without a key store (Linux without a secret service) passwords last only for the session. | M4 | Open |
@@ -279,3 +279,11 @@ Problems found during development. They get fixed after the first working build.
 | 273 | Decoding | Low. SVG is drawn at the size of the window and once more with 3072 pixels on the long side. Beyond that it gets soft. `svgz` is not recognised. | M5 | Open |
 | 274 | Decoding | Low. KTX2 with Basis, ETC2 or ASTC, DDS with rare formats, and mip levels, cube sides and slices are not supported. | M5 | Open |
 | 275 | Decoding | Low. The features `avif`, `jxl`, `tiff`, `exr`, `extra-formats` and `heic-rust` of `fm-decode` do nothing: every decoder is always built in. | M5 | Open |
+| 276 | Places | Medium. The sidebar has no folder tree, and its rows cannot be pinned, reordered or reached with the arrow keys. | M2.10 | Open |
+| 277 | Places | Medium. The program does not connect again by itself when a server comes back. The user has to press `Try again`. | M4 | Open |
+| 278 | Places | Low. A folder of a server that is offline shows nothing: the last listing is not stored. The grid has no mark for files that are in the cache, and there is no command to clear the cache of one place. | M4 | Open |
+| 279 | Places | Low. Drives and volumes are read when the program starts, so a drive that is plugged in later is missing until the next start. | M2.10 | Open |
+| 280 | Places | Low. On macOS a start without a file still shows the empty viewer in place of the browser, because the files of a double click come later as an event. | M2.10 | Open |
+| 281 | Places | Low. `Ctrl+G` is bound to `places.go`, which does not exist yet: an address or path cannot be typed. | M2.10 | Open |
+| 282 | Places | Low. A password lives until the program closes when the system has no key store, as on the CI runner. The key store of the three systems has not been tried from the dialog. | M4 | Open |
+| 283 | Remote places | Medium. Video and songs from a server are read with blocking requests of the player thread. Seeking on a slow server and closing during a stall have not been tried. | M4 | Open |

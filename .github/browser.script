@@ -2,6 +2,9 @@
 # "picture 01.jpg" to "picture 60.jpg". The folder is opened from the command line. The window has
 # 1200 x 800 pixels or a bit less on a small screen, so a row has 5 or 6 cells of 200 pixels height.
 wait idle
+# The coordinates below count from the left edge of the window.
+run browse.sidebar off
+wait idle
 expect mode "browser"
 expect name "many"
 # The thumbnails come one after the other, and a debug build takes long for each.

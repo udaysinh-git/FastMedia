@@ -13,6 +13,7 @@ cmd-browse-hidden-files = Hidden files
 cmd-browse-sort = Sort
 cmd-browse-descending = Reverse order
 cmd-browse-reload = Reload folder
+cmd-browse-sidebar = Places
 
 # Header
 browse-sort-name = Name
@@ -33,3 +34,4 @@ browse-selected-size = { $count } selected, { $size }
 
 # In place of the grid
 browse-no-folder = Open a folder to begin
+browse-not-opened = { $name } does not open

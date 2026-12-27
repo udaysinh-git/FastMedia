@@ -1,5 +1,137 @@
 //! Folders, places and connections. M2 and M4.
 
-use super::CommandDef;
+use std::path::{Path, PathBuf};
 
-pub const COMMANDS: &[CommandDef] = &[];
+use fm_config::Connection;
+use fm_engine::Command as EngineCommand;
+
+use super::{
+    CommandCx, CommandDef, CommandState, Contexts, MenuPath, Outcome, Repeat, Request, StateCx,
+    browse, menus,
+};
+use crate::args::remote_url;
+use crate::browser::Way;
+use crate::places::{self, disconnect};
+use crate::redraw::Dirty;
+use crate::state::Mode;
+
+const fn command(
+    name: &'static str,
+    menu: Option<MenuPath>,
+    run: fn(&mut CommandCx<'_>) -> Outcome,
+) -> CommandDef {
+    CommandDef {
+        name,
+        contexts: Contexts::BROWSER.union(Contexts::VIEWER),
+        repeat: Repeat::Ignored,
+        menu,
+        palette: true,
+        run,
+        state: enabled,
+    }
+}
+
+fn enabled(_: &StateCx<'_>) -> CommandState {
+    CommandState::Enabled
+}
+
+pub const COMMANDS: &[CommandDef] = &[
+    command(
+        "places.add",
+        Some(MenuPath {
+            path: &[menus::FILE],
+            group: 1,
+        }),
+        |cx| {
+            cx.window.places.add();
+            shown(cx)
+        },
+    ),
+    // With a path or an address.
+    command("places.open", None, open),
+    // With the id of a connection, like the next ones.
+    command("places.edit", None, |cx| match named(cx) {
+        Some(connection) => {
+            cx.window.places.edit(connection);
+            shown(cx)
+        }
+        None => Outcome::Ignored,
+    }),
+    command("places.remove", None, |cx| match named(cx) {
+        Some(connection) => {
+            cx.window.places.remove(connection);
+            shown(cx)
+        }
+        None => Outcome::Ignored,
+    }),
+    command("places.disconnect", None, |cx| match named(cx) {
+        Some(connection) => {
+            disconnect(cx.engine, &connection);
+            shown(cx)
+        }
+        None => Outcome::Ignored,
+    }),
+    command("places.sign_in", None, |cx| match here(cx) {
+        Some((folder, connection)) => {
+            cx.window.places.sign_in(connection, &folder);
+            shown(cx)
+        }
+        None => Outcome::Ignored,
+    }),
+    command("places.retry", None, retry),
+];
+
+fn shown(cx: &mut CommandCx<'_>) -> Outcome {
+    cx.window.dirty |= Dirty::CHROME | Dirty::BROWSER;
+    Outcome::Done
+}
+
+/// The connection that the argument names, or the one of the folder on screen.
+fn named(cx: &CommandCx<'_>) -> Option<Connection> {
+    match cx.arg {
+        Some(id) => places::find(id.trim()),
+        None => here(cx).map(|(_, connection)| connection),
+    }
+}
+
+/// The folder or file on screen when it is on a server.
+fn here(cx: &CommandCx<'_>) -> Option<(PathBuf, Connection)> {
+    let folder = if cx.window.mode == Mode::Browser {
+        cx.window.browser.folder()?.to_owned()
+    } else {
+        let set = cx.engine.snapshot(cx.window.set?)?;
+        let location = set.store.location(cx.window.focus?.slot)?;
+        places::url_of(cx.engine, &location)?
+    };
+    let connection = places::connection_of(&folder)?;
+    Some((folder, connection))
+}
+
+fn open(cx: &mut CommandCx<'_>) -> Outcome {
+    let Some(path) = cx.arg.map(Path::new) else {
+        return Outcome::Ignored;
+    };
+    cx.window.browser.sidebar_over = false;
+    let path = path.to_owned();
+    if remote_url(&path).is_some_and(fm_engine::is_remote_file) {
+        cx.requests.push(Request::OpenFolder(path));
+        return Outcome::Done;
+    }
+    browse::visit(cx, path, Way::New, None)
+}
+
+/// Connects again and asks for the same folder.
+fn retry(cx: &mut CommandCx<'_>) -> Outcome {
+    let Some((_, connection)) = here(cx) else {
+        return Outcome::Ignored;
+    };
+    cx.engine.servers().renew(&connection);
+    if cx.window.mode == Mode::Browser {
+        return browse::travel(cx, Way::Again);
+    }
+    let Some(set) = cx.window.set else {
+        return Outcome::Ignored;
+    };
+    cx.engine.send(EngineCommand::Refresh { set });
+    shown(cx)
+}

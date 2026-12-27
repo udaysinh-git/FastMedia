@@ -1,7 +1,7 @@
 //! The message in place of a picture that cannot be shown.
 
 use egui::{Align2, Context, Id, Order, Ui, vec2};
-use fm_core::{DecodeError, ListState, MediaKind, SetSnapshot, VfsErrorKind};
+use fm_core::{DecodeError, ListState, MediaKind, Retry, SetSnapshot, VfsErrorKind};
 use fm_engine::ItemView;
 use fm_gpu::Rect;
 use fm_ui::t;
@@ -75,7 +75,13 @@ pub fn show(
     })
     .flatten();
     match pressed.and_then(|index| page.actions.get(index)) {
-        Some(Action::Reload) => out.commands.push(Command::new("view.reload")),
+        Some(Action::Reload) => out.commands.push(Command::new(match item.error.as_deref() {
+            // The place answers nothing else until somebody connects again.
+            Some(DecodeError::Source(error)) if error.kind.retry() == Retry::AfterUser => {
+                "places.retry"
+            }
+            _ => "view.reload",
+        })),
         Some(Action::Copy) => {
             let message = &page.message;
             let parts = [

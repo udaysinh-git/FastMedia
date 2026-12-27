@@ -5,6 +5,7 @@ mod audio;
 mod camera;
 pub(crate) mod controls;
 pub(crate) mod edges;
+mod fetch;
 mod image;
 #[cfg(feature = "model3d")]
 pub(crate) mod model;
@@ -42,6 +43,7 @@ use fm_ui::widgets::{Notice, Notices};
 use crate::commands::CommandId;
 use crate::info::{Info, InfoCx};
 use crate::media::MediaView;
+use crate::places;
 use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
 use crate::state::{Mode, WindowState};
@@ -273,6 +275,11 @@ impl ViewerState {
         self.told.push(notice);
     }
 
+    /// Takes back what was said last and is not on screen yet.
+    pub(crate) fn unsay(&mut self) {
+        self.told.pop();
+    }
+
     /// The pointer has moved. Returns true when the interface was calm and has to come back.
     pub(crate) fn pointer_moved(&mut self, at: [f32; 2], scale: f32, now: Instant) -> bool {
         self.pointer = Some(Pointer {
@@ -409,6 +416,10 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     } else if !has_title {
         strip::show(&ctx, cx, &facts, out);
     }
+    if cx.window.mode != Mode::Browser {
+        fetch::show(&ctx, cx, &item, region);
+    }
+    places::show(ui, cx, out);
     let look = &cx.window.viewer.look;
     ctx.set_cursor_icon(if look.no_pointer {
         egui::CursorIcon::None
@@ -443,6 +454,11 @@ impl Facts {
         };
         let row = set.row(focus);
         let location = set.store.location(focus.slot);
+        let remote = location.as_ref().filter(|at| at.path.as_local().is_none());
+        let remote = remote.and_then(|at| {
+            let path = at.path.to_string_lossy();
+            Some(path.rsplit('/').nth(1)?.to_owned())
+        });
         let path = location.as_ref().and_then(|at| at.path.as_local());
         let folder = path.and_then(|path| path.parent()).map(|folder| {
             let name = folder.file_name().unwrap_or(folder.as_os_str());
@@ -475,7 +491,7 @@ impl Facts {
         Self {
             stats,
             name: row.map(|row| row.name.to_owned()).unwrap_or_default(),
-            folder: folder.unwrap_or_default(),
+            folder: folder.or(remote).unwrap_or_default(),
             counter,
             size: if shown {
                 Some(stage.camera.picture())

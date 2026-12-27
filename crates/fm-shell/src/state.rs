@@ -5,6 +5,7 @@ use fm_core::{ItemId, SetId, ViewId};
 
 use crate::browser::BrowserState;
 use crate::commands::CommandId;
+use crate::places::WindowPlaces;
 use crate::redraw::Dirty;
 use crate::transition::Flights;
 use crate::viewer::ViewerState;
@@ -18,6 +19,8 @@ pub struct WindowState {
     pub focus: Option<ItemId>,
     pub viewer: ViewerState,
     pub browser: BrowserState,
+    /// The open dialog about a server.
+    pub places: WindowPlaces,
     /// The picture on its way between the two.
     pub(crate) flights: Flights,
     /// What Esc removes besides full screen and the viewer, in the order in which it was opened.
@@ -41,6 +44,7 @@ impl WindowState {
             focus: None,
             viewer: ViewerState::default(),
             browser: BrowserState::default(),
+            places: WindowPlaces::default(),
             flights: Flights::default(),
             layers: Vec::new(),
             full_screen: false,

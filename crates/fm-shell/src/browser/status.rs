@@ -7,6 +7,7 @@ use fm_ui::text::{counter, file_size};
 use fm_ui::theme::{TextStyle, space};
 
 use super::BrowserState;
+use crate::places;
 use crate::screen::ScreenCx;
 
 pub(super) fn show(
@@ -19,6 +20,15 @@ pub(super) fn show(
 ) {
     let color = &cx.theme.color;
     ui.painter().rect_filled(area, 0.0, color.panel);
+    if let Some(text) = browser.target().and_then(places::status) {
+        let line = TextStyle::Figure.line(&*text, color.text_secondary, f32::INFINITY);
+        let galley = ui.painter().layout_job(line);
+        let right = pos2(area.right() - space::S16, area.center().y);
+        let rect = Align2::RIGHT_CENTER.anchor_size(right, galley.size());
+        let response = ui.interact(rect, ui.scope_id().with("place status"), Sense::hover());
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+        ui.painter().galley(rect.min, galley, color.text_secondary);
+    }
     let Some(set) = set else { return };
     let complete = !matches!(set.state, ListState::Listing { .. });
     let first = match focus.and_then(|item| set.index_of(item)) {

@@ -1,6 +1,6 @@
 //! The strip above the grid: history, path, sort order and the window buttons.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use egui::{Align, Layout, Rect, Response, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use fm_core::SortKey;
@@ -12,6 +12,7 @@ use fm_ui::{t, text_id};
 
 use super::{BrowserState, HEADER, Way};
 use crate::commands::{Command, CommandId};
+use crate::places;
 use crate::screen::{ScreenCx, ScreenOut};
 use crate::viewer::{strip_layout_of, window_buttons};
 
@@ -66,6 +67,7 @@ pub(super) fn show(
         .layout(Layout::left_to_right(Align::Center));
     ui.scope_builder(builder, |ui| {
         let mut used = Vec::new();
+        let trail = browser.folder().map(places::trail).unwrap_or_default();
         for (enabled, icon, name) in [
             (
                 browser.can_go(Way::Back),
@@ -78,7 +80,7 @@ pub(super) fn show(
                 ("browse.forward", text_id!("cmd-browse-forward")),
             ),
             (
-                browser.folder().is_some_and(|at| at.parent().is_some()),
+                trail.len() > 1,
                 icon::ARROW_UP,
                 ("browse.parent", text_id!("cmd-browse-parent")),
             ),
@@ -91,12 +93,12 @@ pub(super) fn show(
         }
         let room = ui.available_rect_before_wrap();
         let menu = size::STRIP_BUTTON + space::S8;
-        if let Some(folder) = browser.folder() {
+        if !trail.is_empty() {
             let room = Rect::from_min_max(
                 pos2(room.left() + space::S8, area.top()),
                 pos2(room.right() - menu - space::S8, area.bottom()),
             );
-            path(ui, cx, folder, room, &mut used, out);
+            path(ui, cx, &trail, room, &mut used, out);
         }
         let at = pos2(inside.right() - size::STRIP_BUTTON, inside.top());
         let builder = UiBuilder::new()
@@ -157,27 +159,28 @@ fn entries(browser: &BrowserState) -> Vec<MenuEntry<Command>> {
         MenuEntry::Line,
         MenuEntry::item(Command::new("browse.larger"), t!("cmd-browse-larger")).key("Ctrl++"),
         MenuEntry::item(Command::new("browse.smaller"), t!("cmd-browse-smaller")).key("Ctrl+-"),
+        MenuEntry::Line,
+        MenuEntry::item(Command::new("browse.sidebar"), t!("cmd-browse-sidebar"))
+            .key("F9")
+            .checked(if browser.is_narrow {
+                browser.sidebar_over
+            } else {
+                places::sidebar().shown
+            }),
     ]);
     entries
 }
 
-/// The folders from the disk to the one on screen. Those that do not fit are in a menu.
+/// The folders from the disk or the server to the one on screen. Those that do not fit are in a menu.
 fn path(
     ui: &mut Ui,
     cx: &ScreenCx<'_>,
-    folder: &Path,
+    trail: &[(String, PathBuf)],
     room: Rect,
     used: &mut Vec<Rect>,
     out: &mut ScreenOut,
 ) {
-    let names: Vec<_> = folder
-        .ancestors()
-        .filter(|path| !path.as_os_str().is_empty())
-        .map(|path| {
-            let name = path.file_name().unwrap_or(path.as_os_str());
-            name.to_string_lossy().into_owned()
-        })
-        .collect();
+    let names: Vec<_> = trail.iter().map(|(name, _)| name).collect();
     let mut shown = Vec::new();
     let mut wide = 0.0;
     for (up, name) in names.iter().enumerate() {
@@ -241,7 +244,7 @@ fn path(
             Sense::click()
         };
         let response = ui.interact(rect, ui.scope_id().with(("folder", up)), sense);
-        let name = names.get(up).map(String::as_str).unwrap_or_default();
+        let name = names.get(up).map_or("", |name| name.as_str());
         let role = if up == 0 { Role::Label } else { Role::Button };
         response.widget_info(|| WidgetInfo::labeled(role, true, name));
         let ink = if up == 0 || response.hovered() {

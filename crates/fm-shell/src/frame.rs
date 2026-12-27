@@ -416,6 +416,10 @@ impl AppWindow {
         if let Some((steps, keep)) = self.out.resize.take() {
             browser::resize(&mut self.state, steps as isize, keep);
         }
+        for notice in std::mem::take(&mut self.out.notices) {
+            self.state.viewer.say(notice);
+            self.state.dirty |= Dirty::CHROME;
+        }
         let commands = std::mem::take(&mut self.out.commands);
         self.run(engine, commands, now);
     }

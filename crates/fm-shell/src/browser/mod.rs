@@ -11,10 +11,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use fm_core::{
     Demand, DemandMode, GridSource as _, ItemId, ListState, MediaKind, SetId, SetSnapshot, Size,
-    SurfaceKey, ThumbBucket, VfsErrorKind, VisibleRange,
+    SurfaceKey, ThumbBucket, VfsError, VfsErrorKind, ViewId, VisibleRange,
 };
 use fm_engine::{Engine, Event, FolderView, ThumbState};
 use fm_gpu::{Rect, TexturePool};
@@ -23,9 +24,12 @@ use fm_ui::t;
 use fm_ui::theme::{icon, size};
 use fm_ui::widgets::Message;
 
+use crate::args::remote_url;
 use crate::commands::Command;
+use crate::places::{self, PlaceState};
 use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
+use crate::sidebar;
 use crate::state::{Mode, Origin, WindowState};
 
 pub(crate) use header::KEYS;
@@ -37,6 +41,8 @@ const STATUS: f32 = 24.0;
 const EDGE: usize = 2;
 /// Of the icon that stands for a folder.
 const FOLDER: f32 = size::ICON_STATE * 2.0;
+/// The folder before stays on screen for this long while a server answers.
+const KEEP: Duration = Duration::from_millis(400);
 
 /// The part of [`WindowState`] that only the browser changes.
 #[derive(Default)]
@@ -52,6 +58,15 @@ pub struct BrowserState {
     forward: Vec<Place>,
     /// On its way. The old folder stays until the new one is there.
     pending: Option<Pending>,
+    /// Has just failed, and the event with the reason comes next.
+    failing: Option<Pending>,
+    /// A folder of a server that did not open. It stands in place of `folder`.
+    trouble: Option<Trouble>,
+    /// The list of places lies over the grid of a narrow window.
+    pub(crate) sidebar_over: bool,
+    pub(crate) is_narrow: bool,
+    /// The last set that has told how its server is doing.
+    marked: Option<(SetId, u64)>,
     /// What the listing still has to find.
     restore: Option<Restore>,
     /// The revision of the set in the last frame.
@@ -78,11 +93,18 @@ struct Restore {
     scroll: Option<f64>,
 }
 
+#[derive(Clone)]
 struct Pending {
     to: Place,
     way: Way,
     /// Where the window was.
     from: Option<Place>,
+    since: Instant,
+}
+
+struct Trouble {
+    pending: Pending,
+    error: Arc<VfsError>,
 }
 
 /// What a folder does to the history.
@@ -111,20 +133,36 @@ impl BrowserState {
 
     /// The folder on screen or the one that is about to come.
     pub(crate) fn folder(&self) -> Option<&Path> {
-        self.folder.as_deref()
+        let trouble = self.trouble.as_ref();
+        let wanted = trouble.map(|trouble| &*trouble.pending.to.folder);
+        wanted.or(self.folder.as_deref())
+    }
+
+    /// Where the user wants to be, also while it is on its way.
+    pub(crate) fn target(&self) -> Option<&Path> {
+        let pending = self.pending.as_ref();
+        let pending = pending.map(|pending| &*pending.to.folder);
+        pending.or_else(|| self.folder())
+    }
+
+    /// Goes back from a folder that did not open to the one before it.
+    pub(crate) fn leave_trouble(&mut self) -> bool {
+        self.pending.is_none() && self.folder.is_some() && self.trouble.take().is_some()
     }
 
     pub(crate) fn can_go(&self, way: Way) -> bool {
         match way {
+            Way::Back if self.trouble.is_some() => self.folder.is_some(),
             Way::Back => !self.back.is_empty(),
             Way::Forward => !self.forward.is_empty(),
-            Way::New | Way::Again => self.folder.is_some(),
+            Way::New | Way::Again => self.folder().is_some(),
         }
     }
 
     /// The set was listed for [`visit`].
     pub(crate) fn opened(&mut self, set: SetId) {
-        let Some(Pending { to, way, from }) = self.pending.take() else {
+        self.trouble = None;
+        let Some(Pending { to, way, from, .. }) = self.pending.take() else {
             return;
         };
         match way {
@@ -153,7 +191,7 @@ impl BrowserState {
     }
 
     pub(crate) fn failed(&mut self) {
-        self.pending = None;
+        self.failing = self.pending.take();
     }
 
     /// The user has moved, so the place from before does not count any more.
@@ -178,6 +216,9 @@ fn shown(
     window: &WindowState,
     engine: &Engine,
 ) -> Option<Arc<SetSnapshot>> {
+    if browser.trouble.is_some() {
+        return None;
+    }
     let set = browser.set.filter(|set| window.set == Some(*set))?;
     engine.snapshot(set)
 }
@@ -192,7 +233,24 @@ pub(crate) fn visit(
 ) {
     let set = current(window, engine);
     let focus = window.focus;
+    let now = Instant::now();
     let browser = &mut window.browser;
+    if let Some(old) = browser.pending.take() {
+        places::gave_up(&old.to.folder);
+    }
+    if places::id_of(&folder).is_some_and(|id| places::state(&id) != PlaceState::Connected) {
+        places::connecting(&folder, now);
+    }
+    let failed = browser.trouble.as_ref().map(|trouble| &trouble.pending);
+    let failed = failed.filter(|failed| failed.to.folder == folder);
+    if let Some(failed) = failed.filter(|_| matches!(way, Way::New | Way::Again)) {
+        let again = Pending {
+            since: now,
+            ..failed.clone()
+        };
+        browser.pending = Some(again);
+        return;
+    }
     let name = focus.and_then(|item| Some(set.as_ref()?.row(item)?.name.to_owned()));
     let from = browser.folder.clone().map(|folder| Place {
         folder,
@@ -216,6 +274,7 @@ pub(crate) fn visit(
         to: Place { folder, restore },
         way,
         from,
+        since: now,
     });
 }
 
@@ -225,7 +284,7 @@ pub(crate) fn next(window: &WindowState, way: Way) -> Option<PathBuf> {
     match way {
         Way::Back => browser.back.last().map(|place| place.folder.clone()),
         Way::Forward => browser.forward.last().map(|place| place.folder.clone()),
-        Way::New | Way::Again => browser.folder.clone(),
+        Way::New | Way::Again => browser.folder().map(Path::to_owned),
     }
 }
 
@@ -361,27 +420,33 @@ fn look(
 /// Makes the grid fit the window and the set. The loop calls it in each frame and in every mode, so
 /// that the grid is right before the viewer goes back to it. `size` is in physical pixels.
 pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], scale: f32) {
+    if starts_empty(window) {
+        window.mode = Mode::Browser;
+        window.dirty = Dirty::all();
+    }
+    mark_place(window, engine);
     let set = current(window, engine);
     let in_browser = window.mode == Mode::Browser;
     let browser = &mut window.browser;
     let [width, height] = size.map(|side| side / scale);
     let bottom = (height - STATUS).max(HEADER + 1.0);
+    let left = sidebar::width(width);
     browser.area = Some(egui::Rect::from_min_max(
-        egui::pos2(0.0, HEADER),
+        egui::pos2(left, HEADER),
         egui::pos2(width, bottom),
     ));
-    if let Some(folder) = browser.folder.as_deref().filter(|_| in_browser) {
-        let name = folder.file_name().unwrap_or(folder.as_os_str());
-        let name = name.to_string_lossy();
-        if window.viewer.title != name {
-            window.viewer.title = name.into_owned();
-        }
+    browser.is_narrow = sidebar::is_over(width);
+    let trail = browser.folder().filter(|_| in_browser).map(places::trail);
+    if let Some((name, _)) = trail.and_then(|trail| trail.into_iter().next())
+        && window.viewer.title != name
+    {
+        window.viewer.title = name;
     }
     let Some(set) = set else { return };
     let layout = GridLayout {
         len: set.len(),
         edge: browser.edge(),
-        width,
+        width: width - left,
         height: bottom - HEADER,
     };
     let index = window.focus.and_then(|item| set.index_of(item));
@@ -422,6 +487,51 @@ pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], sc
     }
 }
 
+/// The program was started without a file, so the window shows the places. On macOS the files of a
+/// double click may still come and belong in this window.
+fn starts_empty(window: &WindowState) -> bool {
+    let from = Origin::System;
+    !cfg!(target_os = "macos")
+        && window.view == ViewId(0)
+        && window.mode == Mode::Viewer { from }
+        && window.set.is_none()
+        && window.viewer.title.is_empty()
+        && window.viewer.failed.is_none()
+        && window.browser.pending.is_none()
+}
+
+/// Takes from the set in the window how its server is doing.
+fn mark_place(window: &mut WindowState, engine: &Engine) {
+    let Some(set) = window.set.and_then(|set| engine.snapshot(set)) else {
+        return;
+    };
+    let mark = Some((set.id, set.rev));
+    if std::mem::replace(&mut window.browser.marked, mark) == mark {
+        return;
+    }
+    let own = window.browser.folder.clone();
+    let own = own.filter(|_| window.browser.set == window.set);
+    let folder = own.or_else(|| {
+        let location = set.store.location(set.item_at(0)?.slot)?;
+        places::url_of(engine, &location)
+    });
+    let Some(folder) = folder.filter(|folder| remote_url(folder).is_some()) else {
+        return;
+    };
+    let changed = match &set.state {
+        ListState::Listing { .. } => false,
+        ListState::Partial(error) if error.kind == VfsErrorKind::Cancelled => false,
+        ListState::Partial(error) => {
+            places::failed(&window.places, &folder, error);
+            true
+        }
+        _ => places::connected(&folder),
+    };
+    if changed {
+        window.dirty |= Dirty::CHROME | Dirty::BROWSER;
+    }
+}
+
 /// Keeps the item in focus on screen when the order changes.
 pub(crate) fn follow_focus(window: &mut WindowState) {
     window.browser.restore = Some(Restore::default());
@@ -445,6 +555,23 @@ pub(crate) fn resize(window: &mut WindowState, steps: isize, keep: Option<usize>
 
 /// Takes in one event of the engine, for every window.
 pub(crate) fn event(window: &mut WindowState, event: &Event) {
+    if let Some(pending) = window.browser.failing.take() {
+        let is_remote = remote_url(&pending.to.folder).is_some();
+        match event {
+            Event::OpenFailed { error, .. } if is_remote => {
+                places::failed(&window.places, &pending.to.folder, error);
+                // The page in place of the grid says it better.
+                window.viewer.unsay();
+                window.viewer.failed = None;
+                window.browser.trouble = Some(Trouble {
+                    pending,
+                    error: Arc::clone(error),
+                });
+                window.dirty |= Dirty::CHROME | Dirty::BROWSER;
+            }
+            _ => places::gave_up(&pending.to.folder),
+        }
+    }
     let changed = match event {
         Event::SetChanged { set, .. }
         | Event::ThumbsReady { set, .. }
@@ -500,10 +627,19 @@ pub(crate) fn draw(
     let set = shown(browser, cx.window, cx.engine);
     header::show(ui, cx, browser, window.width(), out);
     let Some(area) = browser.area else { return };
-    let bar = egui::Rect::from_min_max(area.left_bottom(), window.max);
+    let room = egui::Rect::from_min_max(egui::pos2(0.0, area.top()), area.max);
+    sidebar::show(ui, cx, browser, room, out);
+    let bar = egui::Rect::from_min_max(room.left_bottom(), window.max);
 
     let is_listing = |set: &SetSnapshot| matches!(set.state, ListState::Listing { .. });
     match &set {
+        _ if is_waiting(ui, cx, browser) => {
+            let message = Message {
+                title: t!("view-loading"),
+                ..Message::default()
+            };
+            in_middle(ui, area, &message);
+        }
         Some(set) if set.len() > 0 => {
             let edge = browser.edge();
             let scroll = browser.grid.scroll();
@@ -551,53 +687,96 @@ pub(crate) fn draw(
         Some(set) if is_listing(set) => {}
         None if browser.pending.is_some() => {}
         set => {
-            let (message, reload) = message(browser, cx, set.as_deref());
-            let builder = egui::UiBuilder::new().max_rect(area).id_salt("message");
-            let pressed = ui.scope_builder(builder, |ui| message.show(ui)).inner;
-            if pressed.is_some() && reload {
-                out.commands.push(Command::new("browse.reload"));
-            }
+            let (message, actions) = message(browser, cx, set.as_deref());
+            let pressed = in_middle(ui, area, &message);
+            out.commands
+                .extend(pressed.and_then(|index| actions.get(index).cloned()));
         }
     }
     status::show(ui, cx, browser, set.as_deref(), *focus, bar);
+    // Behind a flight the viewer shows it.
+    if cx.window.mode == Mode::Browser {
+        places::show(ui, cx, out);
+    }
 }
 
-/// What stands in place of the grid, and whether its button reloads the folder.
+fn in_middle(ui: &mut egui::Ui, area: egui::Rect, message: &Message) -> Option<usize> {
+    let builder = egui::UiBuilder::new().max_rect(area).id_salt("message");
+    ui.scope_builder(builder, |ui| message.show(ui)).inner
+}
+
+/// A server takes longer than a disk, so the folder before does not stay on screen.
+fn is_waiting(ui: &egui::Ui, cx: &ScreenCx<'_>, browser: &BrowserState) -> bool {
+    let pending = browser.pending.as_ref();
+    let Some(pending) = pending.filter(|pending| remote_url(&pending.to.folder).is_some()) else {
+        return false;
+    };
+    let gone = cx.now.saturating_duration_since(pending.since);
+    if gone < KEEP && browser.trouble.is_none() {
+        ui.ctx().request_repaint_after(KEEP - gone);
+        return false;
+    }
+    true
+}
+
+/// What stands in place of the grid, and what its buttons do.
 fn message(
     browser: &BrowserState,
     cx: &ScreenCx<'_>,
     set: Option<&SetSnapshot>,
-) -> (Message, bool) {
+) -> (Message, Vec<Command>) {
     let mut message = Message {
         icon: Some(icon::FOLDER),
         ..Message::default()
     };
-    let Some(set) = set else {
-        message.title = match &cx.window.viewer.failed {
-            Some(text) => text.clone(),
-            None => t!("browse-no-folder"),
-        };
-        return (message, false);
+    let trail = browser.folder().map(places::trail).unwrap_or_default();
+    let name = trail.first().map_or("", |(name, _)| name.as_str());
+    let is_remote = browser.folder().is_some_and(|at| remote_url(at).is_some());
+    let error = match (&browser.trouble, set.map(|set| &set.state)) {
+        (Some(trouble), _) => &trouble.error,
+        (None, Some(ListState::Partial(error))) => error,
+        (None, Some(_)) => {
+            message.title = t!("view-empty");
+            return (message, Vec::new());
+        }
+        (None, None) => {
+            message.title = match &cx.window.viewer.failed {
+                Some(text) => text.clone(),
+                None => t!("browse-no-folder"),
+            };
+            return (message, Vec::new());
+        }
     };
-    let ListState::Partial(error) = &set.state else {
-        message.title = t!("view-empty");
-        return (message, false);
-    };
-    let name = browser.folder.as_deref().map(|folder| {
-        let name = folder.file_name().unwrap_or(folder.as_os_str());
-        name.to_string_lossy().into_owned()
-    });
-    let name = name.unwrap_or_default();
-    if error.kind == VfsErrorKind::PermissionDenied {
-        message.icon = Some(icon::LOCK);
-        message.title = t!("view-no-permission", name = name);
-    } else {
-        message.icon = Some(icon::WARNING);
-        message.title = t!("view-unreadable", name = name);
-        message.detail = Some(error.to_string());
+    if !is_remote {
+        if error.kind == VfsErrorKind::PermissionDenied {
+            message.icon = Some(icon::LOCK);
+            message.title = t!("view-no-permission", name = name);
+        } else {
+            message.icon = Some(icon::WARNING);
+            message.title = t!("view-unreadable", name = name);
+            message.detail = Some(error.to_string());
+        }
+        message.actions = vec![t!("view-try-again")];
+        return (message, vec![Command::new("browse.reload")]);
     }
+    message.title = t!("browse-not-opened", name = name);
+    message.text = Some(places::explain(error));
+    message.detail = places::reason(error);
     message.actions = vec![t!("view-try-again")];
-    (message, true)
+    let mut commands = vec![Command::new("places.retry")];
+    message.icon = Some(match error.kind {
+        VfsErrorKind::AuthNeeded | VfsErrorKind::AuthFailed => {
+            message.actions.insert(0, t!("places-sign-in"));
+            commands.insert(0, Command::new("places.sign_in"));
+            icon::LOCK
+        }
+        VfsErrorKind::PermissionDenied => icon::LOCK,
+        VfsErrorKind::Offline | VfsErrorKind::TimedOut | VfsErrorKind::ConnectionLost => {
+            icon::WIFI_SLASH
+        }
+        _ => icon::WARNING,
+    });
+    (message, commands)
 }
 
 #[cfg(test)]
@@ -618,6 +797,7 @@ mod tests {
             },
             way,
             from,
+            since: Instant::now(),
         });
         browser.opened(SetId(set));
     }
@@ -641,6 +821,37 @@ mod tests {
         assert!(!browser.can_go(Way::Forward));
         browser.failed();
         assert_eq!(browser.folder(), Some(Path::new("c")));
+    }
+
+    #[test]
+    fn a_folder_that_does_not_open_can_be_left_or_tried_again() {
+        let mut window = WindowState::new(ViewId(0), Mode::Browser);
+        go(&mut window.browser, "a", Way::New, 1);
+        let config = fm_engine::EngineConfig {
+            canvas: Size::new(9, 9),
+            cache_bytes: Some(1 << 20),
+        };
+        let engine = Engine::start(config, Arc::new(|| ()));
+        let url = PathBuf::from("copyparty://nowhere/b/");
+        let failed = Event::OpenFailed {
+            op: fm_engine::OpId(1),
+            error: Arc::new(VfsErrorKind::Offline.into()),
+        };
+        visit(&mut window, &engine, url.clone(), Way::New, None);
+        window.browser.failed();
+        event(&mut window, &failed);
+        assert_eq!(window.browser.folder(), Some(&*url));
+        assert_eq!(next(&window, Way::Again), Some(url.clone()));
+        assert!(window.browser.can_go(Way::Back) && window.browser.leave_trouble());
+        assert_eq!(window.browser.folder(), Some(Path::new("a")));
+
+        visit(&mut window, &engine, url.clone(), Way::New, None);
+        window.browser.failed();
+        event(&mut window, &failed);
+        visit(&mut window, &engine, url.clone(), Way::Again, None);
+        window.browser.opened(SetId(2));
+        assert_eq!(window.browser.folder(), Some(&*url));
+        assert_eq!(next(&window, Way::Back), Some("a".into()));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use fm_config::Sidebar;
 use fm_core::{GridSource as _, MediaKind, Sort};
 use fm_engine::Command as EngineCommand;
 use fm_ui::grid::Move;
@@ -11,7 +12,9 @@ use super::{
     menus,
 };
 use crate::browser::{self, KEYS, Way};
+use crate::places;
 use crate::redraw::Dirty;
+use crate::state::Mode;
 
 const fn command(
     name: &'static str,
@@ -156,6 +159,14 @@ pub const COMMANDS: &[CommandDef] = &[
         },
         enabled,
     ),
+    command("browse.sidebar", Repeat::Ignored, view(6), sidebar, |cx| {
+        let browser = &cx.window.browser;
+        CommandState::Checked(if browser.is_narrow {
+            browser.sidebar_over
+        } else {
+            places::sidebar().shown
+        })
+    }),
 ];
 
 fn changed(cx: &mut CommandCx<'_>) -> Outcome {
@@ -198,19 +209,54 @@ fn open(cx: &mut CommandCx<'_>) -> Outcome {
         return Outcome::Done;
     }
     let at = set.store.location(item.slot);
-    let Some(folder) = at.as_ref().and_then(|at| at.path.as_local()) else {
-        return Outcome::Ignored;
-    };
-    visit(cx, folder.into(), Way::New, None)
+    let folder = at.and_then(|at| match at.path.as_local() {
+        Some(folder) => Some(folder.to_owned()),
+        None => places::url_of(cx.engine, &at),
+    });
+    match folder {
+        Some(folder) => visit(cx, folder, Way::New, None),
+        None => Outcome::Ignored,
+    }
 }
 
-fn visit(cx: &mut CommandCx<'_>, folder: PathBuf, way: Way, wanted: Option<String>) -> Outcome {
+/// `on`, `off`, or the other way round.
+fn sidebar(cx: &mut CommandCx<'_>) -> Outcome {
+    let browser = &mut cx.window.browser;
+    let old = places::sidebar();
+    let is_shown = if browser.is_narrow {
+        browser.sidebar_over
+    } else {
+        old.shown
+    };
+    let shown = match cx.arg {
+        Some("on") => true,
+        Some("off") => false,
+        _ => !is_shown,
+    };
+    if browser.is_narrow {
+        browser.sidebar_over = shown;
+    } else if shown != old.shown {
+        places::set_sidebar(Sidebar { shown, ..old }, true);
+    }
+    cx.window.dirty |= Dirty::CHROME;
+    changed(cx)
+}
+
+pub(super) fn visit(
+    cx: &mut CommandCx<'_>,
+    folder: PathBuf,
+    way: Way,
+    wanted: Option<String>,
+) -> Outcome {
     browser::visit(cx.window, cx.engine, folder.clone(), way, wanted);
     cx.requests.push(Request::OpenFolder(folder));
     Outcome::Done
 }
 
-fn travel(cx: &mut CommandCx<'_>, way: Way) -> Outcome {
+pub(super) fn travel(cx: &mut CommandCx<'_>, way: Way) -> Outcome {
+    if way == Way::Back && cx.window.browser.leave_trouble() {
+        return changed(cx);
+    }
     match browser::next(cx.window, way) {
         Some(folder) => visit(cx, folder, way, None),
         None => Outcome::Ignored,
@@ -223,18 +269,11 @@ fn parent(cx: &mut CommandCx<'_>) -> Outcome {
     let Some((up, folder)) = up.filter(|up| *up > 0).zip(cx.window.browser.folder()) else {
         return Outcome::Ignored;
     };
-    let mut folders = folder.ancestors().skip(up - 1);
-    let (Some(left), Some(to)) = (folders.next(), folders.next()) else {
+    let mut folders = places::trail(folder).into_iter().skip(up - 1);
+    let (Some((left, _)), Some((_, to))) = (folders.next(), folders.next()) else {
         return Outcome::Ignored;
     };
-    if to.as_os_str().is_empty() {
-        return Outcome::Ignored;
-    }
-    let name = left
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned());
-    let to = to.to_owned();
-    visit(cx, to, Way::New, name)
+    visit(cx, to, Way::New, Some(left))
 }
 
 fn resize(cx: &mut CommandCx<'_>, steps: isize) -> Outcome {
@@ -272,14 +311,26 @@ pub(super) fn show_folder(cx: &mut CommandCx<'_>) -> Outcome {
         return Outcome::Done;
     }
     let set = cx.window.set.and_then(|set| cx.engine.snapshot(set));
-    let (Some(set), Some(item)) = (set, cx.window.focus) else {
+    let Some(set) = set else {
+        // Nothing is open, so the window shows the places.
+        cx.window.mode = Mode::Browser;
+        cx.window.dirty = Dirty::all();
+        return Outcome::Done;
+    };
+    let Some(item) = cx.window.focus else {
         return Outcome::Ignored;
     };
     let name = set.row(item).map(|row| row.name.to_owned());
     let at = set.store.location(item.slot);
-    let folder = at.as_ref().and_then(|at| at.path.as_local()?.parent());
+    let folder = at.and_then(|at| match at.path.as_local() {
+        Some(file) => Some(file.parent()?.to_owned()),
+        None => {
+            let file = places::url_of(cx.engine, &at)?;
+            Some(places::trail(&file).into_iter().nth(1)?.1)
+        }
+    });
     match folder {
-        Some(folder) => visit(cx, folder.into(), Way::New, name),
+        Some(folder) => visit(cx, folder, Way::New, name),
         None => Outcome::Ignored,
     }
 }

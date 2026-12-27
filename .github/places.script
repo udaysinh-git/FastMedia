@@ -1,0 +1,129 @@
+# Replayed by places.sh in target/smoke, with the servers of servers.sh. The program starts without a
+# file. local/ holds one picture, and the servers have photos/ with cover.jpg and "Lisbon 2025", which
+# has 1.jpg, 2.jpg, 3.png and 4.mp4.
+expect mode "browser"
+wait 1500
+shot 70-start.png
+
+# A wrong password, then the right one.
+run places.add
+expect dialog "form"
+fill name nas
+fill host 127.0.0.1
+fill folder photos
+fill password not-the-password
+wait 300
+shot 71-form.png
+choose test
+expect tested "failed"
+wait 300
+shot 72-refused.png
+fill password $FM_TEST_COPYPARTY_PASSWORD
+choose test
+expect tested "works"
+wait 300
+shot 73-works.png
+choose save
+expect dialog "none"
+expect folder "nas / photos"
+expect place "connected"
+wait idle
+
+# From a local folder to the server with a click on its row.
+open local
+wait idle
+expect counter "1 / 1"
+move server nas
+wait 100
+press
+wait 50
+release
+expect folder "nas / photos"
+wait idle
+wait 3000
+shot 74-place.png
+
+# Into a folder, a picture and a video.
+run browse.move first
+wait idle
+expect name "Lisbon 2025"
+run browse.open
+expect folder "nas / photos / Lisbon 2025"
+wait idle
+wait 5000
+shot 75-subfolder.png
+run browse.move first
+run browse.open
+wait idle
+expect mode "viewer"
+expect name "1.jpg"
+expect counter "1 / 4"
+shot 76-picture.png
+run nav.last
+expect playback "playing"
+expect name "4.mp4"
+wait 1000
+shot 77-video.png
+run window.back
+expect mode "browser"
+wait idle
+
+# The history goes across servers and local folders.
+run browse.back
+expect folder "nas / photos"
+wait idle
+expect name "Lisbon 2025"
+run browse.back
+wait idle
+wait 500
+run browse.forward
+expect folder "nas / photos"
+wait idle
+
+# SFTP: the host key, a password that is refused, and the login.
+run places.add
+expect dialog "form"
+fill type sftp
+fill name box
+fill host 127.0.0.1
+fill port 2222
+fill folder $FM_TEST_SFTP_FOLDER
+fill user viewer
+fill password not-the-password
+wait 300
+shot 78-sftp-form.png
+choose save
+expect dialog "trust"
+wait 300
+shot 79-host-key.png
+choose remember
+expect dialog "login"
+wait 300
+shot 80-login.png
+fill password $FM_TEST_SFTP_PASSWORD
+choose login
+expect dialog "none"
+expect place "connected"
+wait idle
+wait 3000
+shot 81-sftp.png
+
+# Nobody listens on this port.
+run places.open copyparty://127.0.0.1:9/
+expect place "offline"
+wait 300
+shot 82-offline.png
+run browse.back
+expect place "connected"
+wait idle
+
+run places.edit copyparty://127.0.0.1
+expect dialog "form"
+wait 300
+shot 83-edit.png
+choose remove
+expect dialog "remove"
+wait 300
+shot 84-remove.png
+choose cancel
+expect dialog "none"

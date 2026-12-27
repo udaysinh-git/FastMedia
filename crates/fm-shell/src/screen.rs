@@ -7,6 +7,7 @@ use fm_engine::Engine;
 use fm_gpu::{GpuContext, Rect, ShaderLibrary, TexturePool, wgpu};
 use fm_platform::StripLayout;
 use fm_ui::Theme;
+use fm_ui::widgets::Notice;
 
 use crate::commands::Command;
 use crate::state::WindowState;
@@ -59,6 +60,8 @@ pub struct ScreenOut {
     pub grid: Option<Rect>,
     /// Steps to larger cells of the grid, and the index of the one that keeps its place.
     pub resize: Option<(i32, Option<usize>)>,
+    /// Said to the user after the pass.
+    pub notices: Vec<Notice>,
 }
 
 /// Where the pictures go, in physical pixels of the window. The compositor and the hit test of the

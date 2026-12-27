@@ -426,7 +426,9 @@ impl AppWindow {
             }
             _ => {}
         }
-        let wants_keys = self.ui.as_ref().is_some_and(|ui| ui.wants(event));
+        let is_key = matches!(event, WindowEvent::KeyboardInput { .. });
+        let asks = is_key && self.state.places.asks();
+        let wants_keys = asks || self.ui.as_ref().is_some_and(|ui| ui.wants(event));
         let routed = self.route(now, wants_keys, |router, cx| router.route(event, cx));
         // egui needs these for its own records, whoever acts on them.
         let record = matches!(
@@ -574,6 +576,9 @@ impl AppWindow {
         let browser = self.shows_browser();
         let Some(ui) = &mut self.ui else { return };
         let before = ui.input.egui_input().events.len();
+        // In a field they belong to its text, and elsewhere to the commands.
+        let is_typing = ui.host.ctx().text_edit_focused();
+        ui.input.set_clipboard_shortcuts(is_typing);
         let repaint = ui.input.on_window_event(&self.window, event).repaint;
         let was_over = ui.over;
         let wanted = match event {

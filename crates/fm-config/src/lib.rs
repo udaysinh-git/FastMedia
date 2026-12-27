@@ -12,9 +12,9 @@ mod state;
 
 pub use connections::{Connection, Connections, Protocol, RemoteUrl, UrlError, percent_decode};
 pub use keys::{KeyBinding, Keys};
-pub use paths::Paths;
+pub use paths::{Paths, UserFolder, user_folders};
 pub use settings::{
     Appearance, CanvasColor, DefaultFit, ImageSettings, Motion, OpenRule, Settings, ThemeChoice,
     ViewerSettings,
 };
-pub use state::{State, WindowGeometry};
+pub use state::{Sidebar, State, WindowGeometry};
