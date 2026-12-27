@@ -1,6 +1,17 @@
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use fm_core::{Cancel, ListState, Location, SetId, SetSnapshot, Sort, VfsError, VfsErrorKind};
+use fm_core::{
+    Cancel, EntryFlags, ListState, Location, MediaKind, Row, SetId, SetSnapshot, Sort, SortKey,
+    StoreView, VPath, VfsError, VfsErrorKind,
+};
+
+use crate::local::LocalStorage;
+use crate::natural::{Keys, fold};
+use crate::sort::{Order, order};
+use crate::storage::{Entry, ListOpts, ListPage, Name, Stat, Storage, is_below, is_plain, join};
+use crate::store::{Builder, OPENED};
 
 /// Reads the entries of a set. The engine runs it on a listing thread of the volume, and tests put
 /// a fake in its place.
@@ -8,9 +19,16 @@ pub trait Lister: Send + Sync {
     /// Blocks until the listing is complete, has failed or `cancel` fires.
     ///
     /// `publish` gets a snapshot after each batch: the first after 256 entries or 10 ms, then in
-    /// growing steps, the last with `ListState::Complete`. Each has a higher `rev` and keeps the
-    /// slots of the one before. An error after the first entries is published as
-    /// `ListState::Partial` and is not returned.
+    /// growing steps. Each has a higher `rev` and keeps the slots of the one before. A batch that
+    /// brings nothing new is left out, so listing an unchanged folder again gives one snapshot,
+    /// with the old store.
+    ///
+    /// `ListState::Complete` says that all names are there. Where sizes and dates cost a request
+    /// each, more snapshots with `Complete` follow and bring them, unless the order needs them
+    /// from the start. The last snapshot has everything.
+    ///
+    /// An error after the first entries is published as `ListState::Partial` and is not returned.
+    /// After `cancel` the result is the error `Cancelled`.
     fn list(
         &self,
         request: &ListRequest,
@@ -32,17 +50,19 @@ pub struct ListRequest {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ListSource {
     Folder(Location),
-    /// Several files opened together. The set holds these and nothing else, in this order.
+    /// Several files opened together. The set holds these and nothing else, in this order until
+    /// the user picks another one than the default.
     Files(Vec<Location>),
 }
 
-/// What of a folder is shown, and in which order.
+/// What of a folder is shown, and in which order. Files from [`known_files`] were opened by name,
+/// so `hidden` and `media_only` do not hide them.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FolderView {
     pub sort: Sort,
     /// Part of a name, compared without case. Empty shows everything.
     pub filter: String,
-    /// List the folders below as well.
+    /// List the folders below as well. A change needs a new listing, [`arrange`] ignores it.
     pub subfolders: bool,
     pub hidden: bool,
     /// Leave out folders and files that no viewer opens. Set for a file opened from the system.
@@ -56,52 +76,415 @@ pub struct LocalLister;
 impl Lister for LocalLister {
     fn list(
         &self,
-        _: &ListRequest,
-        _: &Cancel,
-        _: &mut dyn FnMut(SetSnapshot),
+        request: &ListRequest,
+        cancel: &Cancel,
+        publish: &mut dyn FnMut(SetSnapshot),
     ) -> Result<(), VfsError> {
-        Err(VfsErrorKind::Unsupported.into())
+        list_storage(&LocalStorage, request, cancel, publish)
+    }
+}
+
+/// [`Lister::list`] for any place.
+pub fn list_storage(
+    storage: &dyn Storage,
+    request: &ListRequest,
+    cancel: &Cancel,
+    publish: &mut dyn FnMut(SetSnapshot),
+) -> Result<(), VfsError> {
+    let mut known = request.known.clone();
+    if let ListSource::Files(files) = &request.source
+        && known.as_ref().is_none_or(|known| known.rank.is_empty())
+    {
+        known = Some(known_files(request.set, files));
+    }
+    let mut listing = Listing::new(storage, request, known, cancel, publish)?;
+    match &request.source {
+        ListSource::Folder(folder) => listing.folder(folder),
+        ListSource::Files(_) => listing.files(),
     }
 }
 
 /// A set of files whose names are known, without any disk access. The file at index `n` gets slot
 /// `n`. The engine uses it to show a picture before the listing of its folder has begun.
-pub fn known_files(set: SetId, _files: &[Location]) -> SetSnapshot {
+pub fn known_files(set: SetId, files: &[Location]) -> SetSnapshot {
+    let place = files.first().map(|file| file.place).unwrap_or_default();
+    let mut builder = Builder::new(place);
+    for file in files {
+        let path = match &file.member {
+            Some(member) => &*member.0,
+            None => file.path.as_bytes(),
+        };
+        let start = path
+            .iter()
+            .rposition(|b| *b == b'/' || cfg!(windows) && *b == b'\\');
+        let name = String::from_utf8_lossy(&path[start.map_or(0, |at| at + 1)..]);
+        let row = Row {
+            name: &name,
+            kind: MediaKind::from_name(&name),
+            size: None,
+            mtime_ns: None,
+            flags: OPENED,
+        };
+        if builder.adopt(Some(file), Some(row), None).is_err() {
+            break;
+        }
+    }
+    let slots: Arc<[u32]> = (0..builder.len() as u32).collect();
     SetSnapshot {
         id: set,
         rev: 1,
-        state: ListState::Listing { found: 0 },
-        store: Arc::new(NoEntries),
-        order: Arc::default(),
-        rank: Arc::default(),
+        state: ListState::Listing {
+            found: slots.len() as u32,
+        },
+        store: builder.store,
+        order: Arc::clone(&slots),
+        rank: slots,
     }
 }
 
 /// The same entries in another order or with another filter, with the next `rev`. Can take tens of
 /// milliseconds for a large folder, so it does not belong on the interface thread.
-pub fn arrange(snapshot: &SetSnapshot, _view: &FolderView) -> SetSnapshot {
+pub fn arrange(snapshot: &SetSnapshot, view: &FolderView) -> SetSnapshot {
+    let mut keys = Keys::default();
+    for slot in 0..snapshot.rank.len() as u32 {
+        keys.push(snapshot.store.row(slot).map_or("", |row| row.name));
+    }
+    let Order { order, rank } = order(&*snapshot.store, &keys, view);
     SetSnapshot {
         rev: snapshot.rev + 1,
+        order,
+        rank,
         ..snapshot.clone()
     }
 }
 
-struct NoEntries;
+/// Entries after which a listing is published. Growing steps keep the work for sorting linear.
+const STEPS: [usize; 5] = [256, 1_000, 4_000, 16_000, 64_000];
+const LAST_STEP: usize = 100_000;
+const FIRST_BATCH: Duration = Duration::from_millis(10);
+/// Between two snapshots that only bring sizes and dates.
+const STATS_EVERY: Duration = Duration::from_secs(1);
 
-impl fm_core::StoreView for NoEntries {
-    fn row(&self, _: u32) -> Option<fm_core::Row<'_>> {
-        None
+fn next_step(len: usize) -> usize {
+    let step = STEPS.into_iter().find(|step| *step > len);
+    step.unwrap_or((len / LAST_STEP + 1) * LAST_STEP)
+}
+
+/// Slots by name in one folder, as they were before this listing.
+#[derive(Default)]
+struct Known {
+    names: HashMap<Name, u32>,
+    /// In lower case, for places that ignore the case.
+    folded: HashMap<String, u32>,
+}
+
+struct Listing<'a> {
+    storage: &'a dyn Storage,
+    request: &'a ListRequest,
+    cancel: &'a Cancel,
+    publish: &'a mut dyn FnMut(SetSnapshot),
+    builder: Builder,
+    known: HashMap<u32, Known>,
+    known_store: Option<Arc<dyn StoreView>>,
+    /// By slot, for the slots that were there before.
+    seen: Vec<bool>,
+    /// Entries whose name differs from a known one only in case. They are the same file, unless
+    /// the exact name turns up too.
+    respelled: Vec<(u32, u32, Entry)>,
+    found: usize,
+    /// The store is not the known one any more.
+    changed: bool,
+    rev: u64,
+    /// As published last.
+    order: Order,
+    /// Number of slots that is worth the next snapshot. `None` before the first.
+    next: Option<usize>,
+    begun: Instant,
+}
+
+impl<'a> Listing<'a> {
+    fn new(
+        storage: &'a dyn Storage,
+        request: &'a ListRequest,
+        known: Option<SetSnapshot>,
+        cancel: &'a Cancel,
+        publish: &'a mut dyn FnMut(SetSnapshot),
+    ) -> Result<Self, VfsError> {
+        let mut listing = Self {
+            storage,
+            request,
+            cancel,
+            publish,
+            builder: Builder::new(storage.place()),
+            known: HashMap::new(),
+            known_store: None,
+            seen: Vec::new(),
+            respelled: Vec::new(),
+            found: 0,
+            changed: false,
+            rev: 0,
+            order: Order::default(),
+            next: None,
+            begun: Instant::now(),
+        };
+        if let Some(known) = known {
+            listing.adopt(known)?;
+        }
+        Ok(listing)
     }
 
-    fn location(&self, _: u32) -> Option<Location> {
-        None
+    fn adopt(&mut self, snapshot: SetSnapshot) -> Result<(), VfsError> {
+        let store = snapshot.store;
+        for slot in 0..snapshot.rank.len() as u32 {
+            let row = store.row(slot);
+            let gone = row.is_none_or(|row| row.flags.contains(EntryFlags::DELETED));
+            let location = store.location(slot);
+            let details = store.details(slot);
+            let parts = self.builder.adopt(location.as_ref(), row, details)?;
+            // A file that comes back gets a new slot.
+            self.seen.push(gone);
+            if let Some((folder, name)) = parts.filter(|_| !gone) {
+                let known = self.known.entry(folder).or_default();
+                if self.storage.caps().ignores_case {
+                    known.folded.insert(fold(&name.display()), slot);
+                }
+                known.names.insert(name, slot);
+            }
+        }
+        self.known_store = Some(store);
+        self.rev = snapshot.rev;
+        self.order = Order {
+            order: snapshot.order,
+            rank: snapshot.rank,
+        };
+        Ok(())
     }
 
-    fn version(&self, _: u32) -> Option<fm_core::Version> {
-        None
+    fn check(&self) -> Result<(), VfsError> {
+        if self.cancel.is_cancelled() {
+            Err(VfsErrorKind::Cancelled.into())
+        } else {
+            Ok(())
+        }
     }
 
-    fn details(&self, _: u32) -> Option<Arc<fm_core::ItemDetails>> {
-        None
+    fn folder(&mut self, root: &Location) -> Result<(), VfsError> {
+        let (storage, cancel) = (self.storage, self.cancel);
+        if !is_plain(root, storage.place()) {
+            return Err(VfsErrorKind::Unsupported.into());
+        }
+        let opts = ListOpts {
+            stats: matches!(
+                self.request.view.sort.key,
+                SortKey::Modified | SortKey::Size
+            ),
+        };
+        let mut queue = VecDeque::from([root.path.clone()]);
+        let mut unread = Vec::new();
+        while let Some(path) = queue.pop_front() {
+            let folder = self.builder.folder(&path);
+            let page = &mut |page| self.page(folder, &path, page, &mut queue);
+            let result = storage.list(&path, opts, cancel, page);
+            self.check()?;
+            match result {
+                Ok(()) => {}
+                Err(error) if path == root.path && self.found == 0 => return Err(error),
+                Err(error) if path == root.path || error.kind == VfsErrorKind::TooLarge => {
+                    self.settle_spelling()?;
+                    self.publish(ListState::Partial(Arc::new(error)), true);
+                    return Ok(());
+                }
+                Err(error) => {
+                    tracing::debug!(%error, "a folder below is left out");
+                    unread.push(path);
+                }
+            }
+        }
+        self.settle_spelling()?;
+        self.remove_missing(&unread)?;
+        self.publish(ListState::Complete, true);
+        if storage.caps().stats_in_list || opts.stats {
+            return Ok(());
+        }
+        if self.read_stats(ListState::Complete)? {
+            self.publish(ListState::Complete, true);
+        }
+        Ok(())
+    }
+
+    fn files(&mut self) -> Result<(), VfsError> {
+        let found = self.builder.len() as u32;
+        self.read_stats(ListState::Listing { found })?;
+        self.publish(ListState::Complete, true);
+        Ok(())
+    }
+
+    fn page(
+        &mut self,
+        folder: u32,
+        path: &VPath,
+        page: ListPage,
+        queue: &mut VecDeque<VPath>,
+    ) -> Result<(), VfsError> {
+        self.check()?;
+        let view = &self.request.view;
+        for entry in page.entries {
+            self.found += 1;
+            let flags = entry.stat.flags;
+            if view.subfolders
+                && entry.stat.kind == MediaKind::Folder
+                // A link can lead back up.
+                && !flags.contains(EntryFlags::SYMLINK)
+                && (view.hidden || !flags.contains(EntryFlags::HIDDEN))
+            {
+                queue.push_back(join(path, &entry.name));
+            }
+            if let Some(known) = self.known.get(&folder) {
+                if let Some(&slot) = known.names.get(&entry.name) {
+                    self.see(slot, entry.stat);
+                    continue;
+                }
+                if !known.folded.is_empty()
+                    && let Some(&slot) = known.folded.get(&fold(&entry.name.display()))
+                {
+                    self.respelled.push((folder, slot, entry));
+                    continue;
+                }
+            }
+            self.add(folder, &entry)?;
+        }
+        self.publish_batch();
+        Ok(())
+    }
+
+    fn see(&mut self, slot: u32, stat: Stat) {
+        self.seen[slot as usize] = true;
+        self.changed |= self.builder.update(slot, stat);
+    }
+
+    fn add(&mut self, folder: u32, entry: &Entry) -> Result<(), VfsError> {
+        self.changed = true;
+        self.builder.add(folder, &entry.name, entry.stat).map(drop)
+    }
+
+    fn settle_spelling(&mut self) -> Result<(), VfsError> {
+        for (folder, slot, entry) in std::mem::take(&mut self.respelled) {
+            if self.seen[slot as usize] {
+                self.add(folder, &entry)?;
+            } else {
+                self.builder.respell(slot, folder, &entry.name)?;
+                self.changed = true;
+                self.see(slot, entry.stat);
+            }
+        }
+        Ok(())
+    }
+
+    fn publish_batch(&mut self) {
+        let len = self.builder.len();
+        let due = match self.next {
+            None => self.found >= STEPS[0] || self.begun.elapsed() >= FIRST_BATCH,
+            Some(next) => len >= next,
+        };
+        if !due {
+            return;
+        }
+        self.next = Some(next_step(len));
+        let new = order(&*self.builder.store, &self.builder.keys, &self.request.view);
+        // Also compares the number of slots, so new entries that are not shown count too.
+        if new != self.order {
+            let found = new.order.len() as u32;
+            self.order = new;
+            self.publish(ListState::Listing { found }, false);
+        }
+    }
+
+    /// Marks what was known and is gone now, except below the folders `unread`.
+    fn remove_missing(&mut self, unread: &[VPath]) -> Result<(), VfsError> {
+        for slot in 0..self.seen.len() as u32 {
+            if self.seen[slot as usize] {
+                continue;
+            }
+            let location = self.builder.store.location(slot);
+            if let Some(location) = &location {
+                if unread.iter().any(|folder| is_below(&location.path, folder)) {
+                    continue;
+                }
+                // The listing can have a short name or another Unicode form of the same file.
+                if self.builder.flags(slot).contains(OPENED) {
+                    self.check()?;
+                    match self.storage.stat(&location.path, self.cancel) {
+                        Ok(stat) => {
+                            self.see(slot, stat);
+                            continue;
+                        }
+                        Err(error) if error.kind != VfsErrorKind::NotFound => continue,
+                        Err(_) => {}
+                    }
+                }
+            }
+            self.changed = true;
+            self.builder.delete(slot);
+        }
+        Ok(())
+    }
+
+    /// Asks for each size and date, first in display order and then for the rest. Shows them
+    /// about once a second and leaves the order alone. True when something has changed.
+    fn read_stats(&mut self, state: ListState) -> Result<bool, VfsError> {
+        let place = self.storage.place();
+        let shown = Arc::clone(&self.order.order);
+        let rank = Arc::clone(&self.order.rank);
+        let rest = (0..rank.len() as u32).filter(|slot| rank[*slot as usize] == u32::MAX);
+        let mut published = Instant::now();
+        let (mut news, mut any) = (false, false);
+        for slot in shown.iter().copied().chain(rest) {
+            self.check()?;
+            if self.builder.flags(slot).contains(EntryFlags::DELETED) {
+                continue;
+            }
+            let location = self.builder.store.location(slot);
+            let Some(location) = location.filter(|at| is_plain(at, place)) else {
+                continue;
+            };
+            match self.storage.stat(&location.path, self.cancel) {
+                Ok(stat) => news |= self.builder.update(slot, stat),
+                Err(error) if error.kind == VfsErrorKind::NotFound => {
+                    self.builder.delete(slot);
+                    news = true;
+                }
+                Err(_) => {}
+            }
+            any |= news;
+            self.changed |= news;
+            if news && published.elapsed() >= STATS_EVERY {
+                self.publish(state.clone(), false);
+                published = Instant::now();
+                news = false;
+            }
+        }
+        Ok(any)
+    }
+
+    fn publish(&mut self, state: ListState, sort: bool) {
+        if sort {
+            self.order = order(&*self.builder.store, &self.builder.keys, &self.request.view);
+        }
+        self.rev += 1;
+        let store: Arc<dyn StoreView> = match &self.known_store {
+            Some(known) if !self.changed => Arc::clone(known),
+            _ => Arc::clone(&self.builder.store) as _,
+        };
+        (self.publish)(SetSnapshot {
+            id: self.request.set,
+            rev: self.rev,
+            state,
+            store,
+            order: Arc::clone(&self.order.order),
+            rank: Arc::clone(&self.order.rank),
+        });
     }
 }
+
+#[cfg(test)]
+mod tests;
