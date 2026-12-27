@@ -45,6 +45,7 @@ fn check(storage: &dyn Storage, folder: &[u8]) {
     let there: BTreeSet<String> = fs::read_dir(&corpus)
         .unwrap()
         .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .filter(|name| !name.starts_with('.'))
         .collect();
     let mut found = BTreeSet::new();
     let mut size = None;
@@ -66,6 +67,8 @@ fn check(storage: &dyn Storage, folder: &[u8]) {
             },
         )
         .unwrap();
+    // copyparty leaves hidden files out unless the account may see them.
+    found.retain(|name| !name.starts_with('.'));
     assert_eq!(found, there);
 
     let bytes = fs::read(corpus.join(PICTURE)).unwrap();
