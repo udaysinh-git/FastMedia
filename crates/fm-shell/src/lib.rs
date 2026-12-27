@@ -7,6 +7,7 @@ mod frame;
 pub mod host;
 pub mod input;
 pub mod media;
+mod menu;
 pub mod open;
 mod present;
 mod redraw;

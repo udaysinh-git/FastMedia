@@ -231,7 +231,7 @@ impl Router {
         routed
     }
 
-    fn keymap(&self) -> Arc<Keymap> {
+    pub(crate) fn keymap(&self) -> Arc<Keymap> {
         self.keymap.clone().unwrap_or_else(Keymap::standard)
     }
 

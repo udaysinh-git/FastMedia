@@ -221,7 +221,7 @@ impl AppWindow {
         };
         StripEnds {
             system_buttons: !frame.draws_buttons(),
-            buttons_on_left: false,
+            buttons_on_left: frame.buttons_on_left(),
             insets: frame.insets(),
         }
     }
@@ -330,6 +330,11 @@ impl AppWindow {
 
     /// Everything but redraw, resize and close, which belong to the loop.
     pub fn event(&mut self, engine: &Engine, event: &WindowEvent) {
+        if let Some(frame) = &mut self.frame
+            && frame.event(&self.window, event)
+        {
+            return;
+        }
         let now = Instant::now();
         match event {
             WindowEvent::ThemeChanged(_) => self.set_theme(),

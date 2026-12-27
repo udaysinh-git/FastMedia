@@ -19,7 +19,8 @@ use winit::event_loop::{
 };
 use winit::window::WindowId;
 
-use crate::commands::{self, Request};
+use crate::commands::{self, Request, StateCx};
+use crate::menu;
 use crate::open::{OpenRequest, Placement, WindowSummary, place_open};
 use crate::present::{Presented, Screen};
 use crate::redraw::{Dirty, Timer};
@@ -615,7 +616,7 @@ impl App {
             Placement::Reuse(view) => {
                 let index = self.windows.iter().position(|w| w.state.view == view);
                 let Some(index) = index else { return Ok(()) };
-                self.windows[index].window.focus_window();
+                fm_platform::raise(&self.windows[index].window, request.activation.as_deref());
                 index
             }
         };
@@ -718,7 +719,22 @@ impl App {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         });
+        if self.finished && !drawing {
+            self.update_menu();
+        }
         Ok(())
+    }
+
+    /// Only macOS has a menu bar. It follows the window that was used last.
+    fn update_menu(&self) {
+        let window = self.windows.iter().max_by_key(|window| window.last_used);
+        if let Some(window) = window.filter(|_| cfg!(target_os = "macos")) {
+            let cx = StateCx {
+                engine: &self.shared.engine,
+                window: &window.state,
+            };
+            fm_platform::set_menu(&menu::items(&cx, &window.router.keymap()));
+        }
     }
 
     fn turn_window(
