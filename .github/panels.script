@@ -29,6 +29,7 @@ wait idle
 shot 93-filmstrip-clicked.png
 # Over the strip the wheel does not go to the next item.
 wheel -4
+wait 3000
 wait idle
 expect name "04.jpg"
 shot 94-filmstrip-scrolled.png

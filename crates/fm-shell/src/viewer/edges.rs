@@ -428,8 +428,12 @@ fn tools(ui: &mut Ui, cx: &ScreenCx<'_>, shown: &Shown, out: &mut ScreenOut) {
                 };
                 let title = fm_ui::text::format(&commands::title_id(def.name), &[]);
                 let command = Command::new(def.name);
-                let key = Keymap::standard().keys_of(&command).next();
-                let key = key.map(|key| key.to_string());
+                // A wheel is no key, and digits are named after their place on the keyboard.
+                let key = Keymap::standard()
+                    .keys_of(&command)
+                    .map(|key| key.to_string())
+                    .find(|key| !key.contains("Wheel"))
+                    .map(|key| key.replace("Digit", ""));
                 if edge::tool_row(ui, &title, key.as_deref(), on).clicked() {
                     out.commands.push(command);
                 }

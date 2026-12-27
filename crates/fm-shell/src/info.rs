@@ -240,10 +240,7 @@ fn groups(
     let row = row.and_then(|(set, focus)| set.row(focus));
     let kind = row.as_ref().map(|row| row.kind);
     let changed = row.and_then(|row| row.mtime_ns);
-    let changed = changed.and_then(|ns| {
-        let seconds = i64::try_from(ns.div_euclid(1_000_000_000)).ok()?;
-        fm_platform::local_time(seconds)
-    });
+    let changed = changed.and_then(|ns| fm_platform::local_time(ns.div_euclid(1_000_000_000)));
     let format = item.format.or_else(|| FormatId::from_name(&basics.name));
     let file = Group::default()
         .row(t!("info-name"), Some(basics.name.clone()))
