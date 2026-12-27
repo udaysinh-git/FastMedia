@@ -57,7 +57,7 @@ fn assert_decodes(name: &str, size: Size) {
         if found.quality == Quality::Full && opened.reader.info().format != FormatId::Svg {
             assert_eq!(found.base.size(), opened.reader.info().size, "{name}");
         }
-        let prepared = Prepared::new(&found.base).unwrap();
+        let prepared = Prepared::new(&found.base).expect("the picture can be prepared");
         assert!(!prepared.profile_ignored, "{name}");
     }
     assert_scene(name);
@@ -67,7 +67,8 @@ fn assert_decodes(name: &str, size: Size) {
 fn assert_preview(name: &str, size: Size) {
     let mut opened = open(name);
     let preview = with_ctx(|ctx| opened.reader.preview(64, ctx));
-    let preview = preview.unwrap().unwrap_or_else(|| panic!("{name}: none"));
+    let preview = preview.unwrap_or_else(|e| panic!("{name}: {e}"));
+    let preview = preview.unwrap_or_else(|| panic!("{name}: none"));
     assert_eq!(preview.base.size(), size, "{name}");
     assert_eq!(preview.quality, Quality::Preview, "{name}");
 }
