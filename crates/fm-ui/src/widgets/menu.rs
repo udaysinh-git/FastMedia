@@ -129,7 +129,7 @@ impl<'a> Menu<'a> {
     }
 
     /// Returns the action of the item that was chosen, once.
-    pub fn show<'e, T>(self, entries: &'e [MenuEntry<T>]) -> Option<&'e T> {
+    pub fn show<T>(self, entries: &[MenuEntry<T>]) -> Option<&T> {
         let theme = Theme::of(self.popup.ctx());
         let preview = self.preview;
         self.popup
