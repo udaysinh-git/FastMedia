@@ -4,12 +4,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_config::{Motion, ThemeChoice};
-use fm_core::{Demand, ItemId, SetId, ViewId};
+use fm_core::{Demand, ItemId, SetId, SurfaceKey, ViewId};
 use fm_engine::{Engine, OpId};
 use fm_gpu::Rect;
 use fm_motion::{MotionClock, MotionMode};
 use fm_platform::{StripButton, WindowFrame};
-use fm_scene::Compositor;
+use fm_scene::{Compositor, ThumbPainter};
 use fm_ui::Theme;
 use fm_ui::theme::ThemeKind;
 use fm_ui::widgets::Notice;
@@ -48,6 +48,9 @@ pub(crate) struct AppWindow {
     frame: Option<Box<dyn WindowFrame>>,
     pub ui: Option<Interface>,
     pub compositor: Option<Compositor>,
+    pub thumbs: Option<ThumbPainter>,
+    /// The thumbnails in the browser layer, with the revision of their textures.
+    pub painted: (u64, Vec<(SurfaceKey, Rect)>),
     /// The pipelines of `compositor` are being built.
     pub layers_asked: bool,
     pub screen: Option<Screen>,
@@ -141,6 +144,8 @@ impl AppWindow {
             frame,
             ui: None,
             compositor: None,
+            thumbs: None,
+            painted: Default::default(),
             layers_asked: false,
             screen: None,
             out: ScreenOut::default(),
@@ -285,7 +290,10 @@ impl AppWindow {
             Mode::Browser => Contexts::empty(),
             Mode::Viewer { .. } | Mode::Look => Contexts::IMAGE,
         };
-        mode | Contexts::EVERYWHERE | view.map_or(empty, |view| view.contexts())
+        mode | Contexts::EVERYWHERE
+            | view
+                .filter(|_| self.state.mode != Mode::Browser)
+                .map_or(empty, |view| view.contexts())
     }
 
     /// The later pipelines are ready.
@@ -311,6 +319,7 @@ impl AppWindow {
             .set_max_texture_side(gpu.context.caps.max_texture_2d as usize);
         ui.host.attach(&gpu.context, layers.renderers);
         self.compositor = Some(layers.compositor);
+        self.thumbs = Some(layers.thumbs);
         self.state.viewer.canvas = Some(layers.canvas);
         self.state.dirty |= Dirty::UI;
     }
@@ -320,6 +329,7 @@ impl AppWindow {
         self.state.viewer.view = None;
         self.state.viewer.canvas = None;
         self.compositor = None;
+        self.thumbs = None;
         self.layers_asked = false;
         self.screen = None;
         if let Some(ui) = &mut self.ui {
@@ -397,6 +407,7 @@ impl AppWindow {
         egui_wants_keys: bool,
         ask: impl FnOnce(&mut Router, &RouteCx<'_>) -> Routed,
     ) -> Routed {
+        let browser = self.shows_browser();
         let cx = RouteCx {
             contexts: self.contexts(),
             regions: &self.out.regions,
@@ -404,7 +415,7 @@ impl AppWindow {
             egui_wants_pointer: self
                 .ui
                 .as_ref()
-                .is_some_and(|ui| ui.over || ui.host.is_active()),
+                .is_some_and(|ui| browser || ui.over || ui.host.is_active()),
             scale: self.window.scale_factor() as f32,
             now,
         };
@@ -417,8 +428,9 @@ impl AppWindow {
         for event in &routed.pointer {
             let mut commands = Vec::new();
             let (viewport, scale) = (self.viewport(), self.scale());
+            let in_browser = self.shows_browser();
             let handled = match &mut self.state.viewer.view {
-                Some(view) => view.pointer(
+                Some(view) if !in_browser => view.pointer(
                     event,
                     &mut ViewCx {
                         engine,
@@ -429,7 +441,7 @@ impl AppWindow {
                         commands: &mut commands,
                     },
                 ),
-                None => Handled::No,
+                _ => Handled::No,
             };
             let is_wheel = matches!(event.kind, PointerKind::Wheel { .. });
             let is_waiting = is_wheel && self.wheeled;
@@ -479,6 +491,7 @@ impl AppWindow {
                 },
             );
             if outcome == Outcome::Ignored
+                && self.state.mode != Mode::Browser
                 && let Some(view) = &mut self.state.viewer.view
             {
                 let mut cx = ViewCx {
@@ -515,7 +528,7 @@ impl AppWindow {
                 let scale = f64::from(ui.host.ctx().pixels_per_point());
                 let position = position.to_logical::<f32>(scale);
                 let position = egui::pos2(position.x, position.y);
-                ui.over = ui.host.covers(position, browser);
+                ui.over = browser || ui.host.covers(position, browser);
                 ui.over || was_over || ui.host.is_active()
             }
             WindowEvent::CursorLeft { .. } => {
@@ -524,7 +537,7 @@ impl AppWindow {
             }
             WindowEvent::MouseInput { .. }
             | WindowEvent::MouseWheel { .. }
-            | WindowEvent::PinchGesture { .. } => ui.over || ui.host.is_active(),
+            | WindowEvent::PinchGesture { .. } => browser || ui.over || ui.host.is_active(),
             _ => repaint,
         };
         if wanted {
@@ -559,6 +572,11 @@ impl AppWindow {
     pub fn set_opened(&mut self, set: SetId, focus: Option<ItemId>) -> Option<SetId> {
         self.opening = None;
         self.state.viewer.opened();
+        if self.state.mode == Mode::Browser {
+            self.state.browser.opened(set);
+        } else {
+            self.state.browser.failed();
+        }
         self.state.focus = focus;
         self.state.dirty = Dirty::all();
         self.state.set.replace(set).filter(|old| *old != set)

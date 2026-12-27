@@ -7,7 +7,7 @@ use std::{fs, io};
 
 use fm_config::OpenRule;
 use fm_core::{Location, Mark, PlaceId, Timeline, VPath, ViewId};
-use fm_engine::{Command as EngineCommand, Engine, Event, FolderView};
+use fm_engine::{Command as EngineCommand, Engine, Event};
 use fm_gpu::{Software, SurfaceError};
 use fm_platform::{EventSink, PlatformEvent};
 use fm_ui::t;
@@ -19,6 +19,7 @@ use winit::event_loop::{
 };
 use winit::window::WindowId;
 
+use crate::browser::{self, Way};
 use crate::commands::{self, Request, StateCx};
 use crate::menu;
 use crate::open::{OpenRequest, Placement, WindowSummary, place_open};
@@ -524,8 +525,12 @@ impl App {
                     for window in &mut self.windows {
                         if window.opening == Some(*op) {
                             window.opening = None;
+                            window.state.browser.failed();
                             let text = t!("view-not-opened", reason = error.to_string());
-                            if window.state.set.is_some() {
+                            let engine = &self.shared.engine;
+                            let is_empty = window.state.mode == Mode::Browser
+                                && browser::current(&window.state, engine).is_none();
+                            if window.state.set.is_some() && !is_empty {
                                 window.state.viewer.say(Notice::new(text));
                             } else {
                                 window.state.viewer.failed = Some(text);
@@ -538,6 +543,7 @@ impl App {
             }
             for window in &mut self.windows {
                 viewer::event(&mut window.state, event, &self.shared.engine);
+                browser::event(&mut window.state, event);
             }
         }
     }
@@ -605,13 +611,6 @@ impl App {
         let placement = place_open(request, is_folder, &windows, rule);
         let index = match placement {
             Placement::New { mode } => {
-                // Until M2 has the browser, a folder begins with its first item.
-                let from = Origin::System;
-                let mode = if is_folder {
-                    Mode::Viewer { from }
-                } else {
-                    mode
-                };
                 self.open_window(event_loop, mode, request.activation.clone())?
             }
             Placement::Reuse(view) => {
@@ -637,19 +636,26 @@ impl App {
         }
         let state = &mut self.windows[index].state;
         state.viewer.selection = files.len() > 1;
-        if state.mode == Mode::Browser {
-            state.mode = Mode::Viewer {
+        state.mode = if is_folder {
+            Mode::Browser
+        } else {
+            Mode::Viewer {
                 from: Origin::System,
-            };
-        }
+            }
+        };
+        state.dirty = Dirty::all();
         let command = if is_folder {
+            let folder = files.swap_remove(0);
+            if !browser::expects(state, &folder) {
+                browser::visit(state, &self.shared.engine, folder.clone(), Way::New, None);
+            }
             EngineCommand::OpenFolder {
                 at: Location {
                     place: PlaceId::LOCAL,
-                    path: VPath::local(files.swap_remove(0)),
+                    path: VPath::local(folder),
                     member: None,
                 },
-                view: FolderView::default(),
+                view: state.browser.view.clone(),
             }
         } else {
             EngineCommand::OpenFiles { files, focus: 0 }
@@ -676,6 +682,7 @@ impl App {
                     Request::SetFullScreen(on) => self.windows[index].set_full_screen(on),
                     Request::SetOnTop(on) => self.windows[index].set_on_top(on),
                     Request::Open(request) => self.ask_to_open(request),
+                    Request::OpenFolder(folder) => self.send_open(index, &[folder], true),
                 }
             }
             // A closed window leaves its place to the next one.

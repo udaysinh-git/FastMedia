@@ -44,6 +44,9 @@ struct DrawList {
     kept: bool,
 }
 
+/// Paints what lies below the shapes of the browser and clears the layer first.
+pub type Below<'a> = &'a mut dyn FnMut(&mut wgpu::CommandEncoder, &wgpu::TextureView);
+
 /// What a pass gives to the window.
 pub struct Pass {
     pub platform: PlatformOutput,
@@ -144,6 +147,11 @@ impl EguiHost {
         self.textures.clear();
     }
 
+    /// Something below the shapes of the browser has changed.
+    pub fn repaint_browser(&mut self) {
+        self.browser.stale = true;
+    }
+
     /// The layers have lost their contents.
     pub fn invalidate(&mut self) {
         for list in [&mut self.browser, &mut self.chrome] {
@@ -228,7 +236,8 @@ impl EguiHost {
     }
 
     /// Paints the visible layers whose contents have changed. The result has to be submitted before
-    /// the encoder.
+    /// the encoder. `below` paints into the browser layer first.
+    #[expect(clippy::too_many_arguments, reason = "one step of a frame")]
     pub fn paint(
         &mut self,
         gpu: &GpuContext,
@@ -237,6 +246,7 @@ impl EguiHost {
         size: [u32; 2],
         canvas: [u8; 3],
         visible: Visible,
+        mut below: Option<Below<'_>>,
     ) -> Vec<wgpu::CommandBuffer> {
         let mut before = Vec::new();
         for (layer, visible) in [
@@ -251,14 +261,23 @@ impl EguiHost {
                 && list.stale
                 && let Some(target) = compositor.layer(gpu, layer)
             {
-                before.extend(self.paint_layer(gpu, encoder, layer, &target, size, canvas));
+                let below = below.take_if(|_| layer == Layer::Browser);
+                let is_clear = below.is_none();
+                if let Some(below) = below {
+                    below(encoder, &target);
+                }
+                let clear = is_clear.then_some(match layer {
+                    Layer::Browser => opaque(canvas),
+                    Layer::Chrome => wgpu::Color::TRANSPARENT,
+                });
+                before.extend(self.paint_layer(gpu, encoder, layer, &target, size, clear));
             }
         }
         self.sync_textures(gpu);
         before
     }
 
-    /// Paints one layer into `target`.
+    /// Paints one layer into `target`, over what is there or over a colour.
     pub fn paint_layer(
         &mut self,
         gpu: &GpuContext,
@@ -266,24 +285,15 @@ impl EguiHost {
         layer: Layer,
         target: &wgpu::TextureView,
         size: [u32; 2],
-        canvas: [u8; 3],
+        clear: Option<wgpu::Color>,
     ) -> Vec<wgpu::CommandBuffer> {
         self.sync_textures(gpu);
         let Some(renderers) = &mut self.renderers else {
             return Vec::new();
         };
-        let (list, renderer, clear) = match layer {
-            Layer::Browser => {
-                let [r, g, b] = canvas.map(|value| f64::from(value) / 255.0);
-                // The plates and thumbnails of M2 are drawn first. The pass has to load them then.
-                let clear = wgpu::Color { r, g, b, a: 1.0 };
-                (&mut self.browser, &mut renderers.browser, clear)
-            }
-            Layer::Chrome => (
-                &mut self.chrome,
-                &mut renderers.chrome,
-                wgpu::Color::TRANSPARENT,
-            ),
+        let (list, renderer) = match layer {
+            Layer::Browser => (&mut self.browser, &mut renderers.browser),
+            Layer::Chrome => (&mut self.chrome, &mut renderers.chrome),
         };
         list.stale = false;
         list.kept = true;
@@ -304,7 +314,7 @@ impl EguiHost {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear),
+                        load: clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -342,6 +352,11 @@ impl DrawList {
             self.stale = true;
         }
     }
+}
+
+fn opaque(color: [u8; 3]) -> wgpu::Color {
+    let [r, g, b] = color.map(|value| f64::from(value) / 255.0);
+    wgpu::Color { r, g, b, a: 1.0 }
 }
 
 /// Shapes before the marker, and those after it. egui sorts them by the order of their layer.

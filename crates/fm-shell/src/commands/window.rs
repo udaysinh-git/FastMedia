@@ -76,8 +76,7 @@ fn back(cx: &mut CommandCx<'_>) -> Outcome {
                 from: Origin::System,
             } => cx.requests.push(Request::CloseWindow),
             _ => {
-                cx.window.mode = Mode::Browser;
-                cx.window.dirty = crate::Dirty::all();
+                crate::browser::return_to_grid(cx.window, cx.engine, cx.scale);
             }
         },
     }

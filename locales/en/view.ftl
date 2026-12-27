@@ -15,6 +15,7 @@ cmd-view-status = Status line in full screen
 cmd-view-strip = Title strip
 cmd-view-canvas-color = Background colour
 cmd-view-reload = Reload
+cmd-view-browser = Show in the folder
 
 # Title strip and status line
 view-percent = { $value }%

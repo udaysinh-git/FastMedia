@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::Instant;
 
 use fm_engine::Engine;
@@ -134,4 +135,6 @@ pub enum Request {
     SetFullScreen(bool),
     SetOnTop(bool),
     Open(OpenRequest),
+    /// Shows a folder in the browser of the same window.
+    OpenFolder(PathBuf),
 }

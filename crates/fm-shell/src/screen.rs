@@ -2,9 +2,9 @@
 
 use std::time::Instant;
 
-use fm_core::ItemId;
+use fm_core::{ItemId, SurfaceKey};
 use fm_engine::Engine;
-use fm_gpu::{GpuContext, Rect, ShaderLibrary, wgpu};
+use fm_gpu::{GpuContext, Rect, ShaderLibrary, TexturePool, wgpu};
 use fm_platform::StripLayout;
 use fm_ui::Theme;
 
@@ -14,6 +14,8 @@ use crate::state::WindowState;
 /// What a screen reads while it draws. It changes nothing: every action becomes a command.
 pub struct ScreenCx<'a> {
     pub engine: &'a Engine,
+    /// Knows the size of the thumbnails that are there.
+    pub textures: Option<&'a TexturePool>,
     pub window: &'a WindowState,
     pub theme: &'a Theme,
     /// Physical pixels per point of egui.
@@ -52,6 +54,11 @@ pub struct ScreenOut {
     pub commands: Vec<Command>,
     pub regions: Regions,
     pub strip: StripLayout,
+    /// Thumbnails to draw below the browser, and the area that they stay inside of.
+    pub thumbs: Vec<(SurfaceKey, Rect)>,
+    pub grid: Option<Rect>,
+    /// Steps to larger cells of the grid, and the index of the one that keeps its place.
+    pub resize: Option<(i32, Option<usize>)>,
 }
 
 /// Where the pictures go, in physical pixels of the window. The compositor and the hit test of the

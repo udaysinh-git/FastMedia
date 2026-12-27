@@ -211,6 +211,14 @@ browser    PageDown           browse.move page_down
 browser    PageUp             browse.move page_up
 browser    Home               browse.move first
 browser    End                browse.move last
+browser    Shift+Right        browse.move right extend
+browser    Shift+Left         browse.move left extend
+browser    Shift+Down         browse.move down extend
+browser    Shift+Up           browse.move up extend
+browser    Shift+PageDown     browse.move page_down extend
+browser    Shift+PageUp       browse.move page_up extend
+browser    Shift+Home         browse.move first extend
+browser    Shift+End          browse.move last extend
 browser    Enter              browse.open
 browser    Space              browse.look
 browser    Ctrl+Space         browse.toggle_selection

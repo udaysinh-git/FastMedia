@@ -112,6 +112,14 @@ pub const COMMANDS: &[CommandDef] = &[
         },
         |cx| CommandState::Checked(cx.window.viewer.stage.borrow().camera.lock),
     ),
+    command(
+        "view.browser",
+        Contexts::VIEWER,
+        3,
+        Repeat::Ignored,
+        super::browse::show_folder,
+        enabled,
+    ),
     // The arrows ask it first and go on to the next item when the picture fits.
     CommandDef {
         name: PAN.0,

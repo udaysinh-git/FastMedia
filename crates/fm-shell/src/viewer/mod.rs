@@ -34,7 +34,7 @@ use crate::screen::{ScreenCx, ScreenOut};
 use crate::state::{Mode, WindowState};
 
 pub(crate) use camera::{Camera, NOTCH, Side, fit_view};
-pub(crate) use strip::{height as strip_height, strip_layout};
+pub(crate) use strip::{height as strip_height, strip_layout, strip_layout_of, window_buttons};
 
 /// The last picture stays this long while the next one is on its way.
 const KEEP_LAST: Duration = Duration::from_millis(100);
@@ -272,6 +272,18 @@ impl ViewerState {
     pub(crate) fn opened(&mut self) {
         self.failed = None;
         self.focused = None;
+    }
+
+    /// The next picture is another one, so the last one does not stay for a moment.
+    pub(crate) fn forget_picture(&mut self) {
+        self.stage.borrow_mut().picture = None;
+        self.shown = None;
+    }
+
+    /// Where the pointer is, unless it has left the window.
+    pub(crate) fn pointer_at(&self) -> Option<[f32; 2]> {
+        let pointer = self.pointer.as_ref().filter(|pointer| pointer.inside);
+        pointer.map(|pointer| pointer.at)
     }
 
     /// Shows the name in full screen for a moment.

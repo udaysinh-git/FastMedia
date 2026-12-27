@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 
 use fm_core::Size;
 use fm_gpu::{Acquired, FirstPipeline, Rect, SkipReason, TexturePool, wgpu};
-use fm_scene::{FrameCx, Layer, Media, MediaSurface, Next, Pane, Scene};
+use fm_scene::{FrameCx, Layer, Media, MediaSurface, Next, Pane, Scene, ThumbFit, ThumbQuad};
 
+use crate::browser;
 use crate::event_loop::Shared;
-use crate::host::Visible;
+use crate::host::{Below, Visible};
 use crate::present::{FrameTimes, Presented};
 use crate::redraw::{Dirty, Timer};
 use crate::screen::{ScreenCx, ScreenOut};
@@ -147,6 +148,9 @@ impl AppWindow {
             now,
         };
         let wake = viewer::sync(&mut self.state, &cx);
+        let sides = size.map(|side| side as f32);
+        let scale = self.scale();
+        browser::sync(&mut self.state, engine, sides, scale);
         self.timers.put(Timer::Viewer, wake);
         self.set_title();
         if self.first && self.state.viewer.view.is_some() {
@@ -172,7 +176,7 @@ impl AppWindow {
                 }
                 if lost || dirty.intersects(Dirty::UI) {
                     counters.passed();
-                    self.lay_out(engine, step.dt, now);
+                    self.lay_out(engine, gpu.pool.as_deref(), step.dt, now);
                 }
             }
         }
@@ -188,6 +192,10 @@ impl AppWindow {
             *uploads = pool.record(&gpu.context, &mut encoder, COPY_BYTES);
             if *uploads {
                 self.state.dirty |= Dirty::MEDIA;
+            }
+            // The next pass knows the shape of the new ones.
+            if layered && self.shows_browser() && pool.thumb_revision() != self.painted.0 {
+                self.state.dirty |= Dirty::BROWSER;
             }
         }
         let next = if layered {
@@ -273,19 +281,39 @@ impl AppWindow {
     }
 
     /// One pass of egui, and what it asks for.
-    fn lay_out(&mut self, engine: &fm_engine::Engine, dt: f32, now: Instant) {
+    fn lay_out(
+        &mut self,
+        engine: &fm_engine::Engine,
+        textures: Option<&TexturePool>,
+        dt: f32,
+        now: Instant,
+    ) {
         let ends = self.strip_ends();
+        let in_browser = self.shows_browser();
         let Some(ui) = &mut self.ui else { return };
         // They remember what was pressed, and everything else only reads the state.
         let notices = std::mem::take(&mut self.state.viewer.notices);
+        let mut browser = std::mem::take(&mut self.state.browser);
+        let mut focus = self.state.focus;
         let mut input = ui.input.take_egui_input(&self.window);
         input.predicted_dt = if dt > 0.0 {
             dt
         } else {
             self.refresh.as_secs_f32()
         };
+        // egui has not seen how the pointer moved over the picture.
+        if in_browser
+            && let Some([x, y]) = self.state.viewer.pointer_at()
+            && !input.events.iter().any(is_move)
+        {
+            let at = egui::pos2(x, y) / egui_winit::pixels_per_point(ui.host.ctx(), &self.window);
+            if ui.host.ctx().pointer_latest_pos() != Some(at) {
+                input.events.insert(0, egui::Event::PointerMoved(at));
+            }
+        }
         let cx = ScreenCx {
             engine,
+            textures,
             window: &self.state,
             theme: &self.theme,
             scale: egui_winit::pixels_per_point(ui.host.ctx(), &self.window),
@@ -295,10 +323,16 @@ impl AppWindow {
         let (out, mut notices) = (&mut self.out, notices);
         let pass = ui.host.run(input, |ui| {
             *out = ScreenOut::default();
-            viewer::draw(ui, &cx, out);
+            if in_browser {
+                browser::draw(ui, &cx, &mut browser, &mut focus, out);
+            } else {
+                viewer::draw(ui, &cx, out);
+            }
             notices.show(ui.ctx(), fm_ui::theme::space::S24);
         });
         self.state.viewer.notices = notices;
+        self.state.browser = browser;
+        self.state.focus = focus;
         ui.input.handle_platform_output(&self.window, pass.platform);
         match pass.again {
             Some(Duration::ZERO) => {
@@ -310,6 +344,9 @@ impl AppWindow {
                 .put(Timer::Ui, again.and_then(|after| now.checked_add(after))),
         }
         self.set_strip();
+        if let Some((steps, keep)) = self.out.resize.take() {
+            browser::resize(&mut self.state, steps as isize, keep);
+        }
         let commands = std::mem::take(&mut self.out.commands);
         self.run(engine, commands, now);
     }
@@ -335,7 +372,7 @@ impl AppWindow {
         let fit = self.state.viewer.fit();
         let mut next = Next::Idle;
         let mut surface: Option<&dyn MediaSurface> = None;
-        if let (Some(media), Some(pool)) = (&mut self.state.viewer.view, &gpu.pool) {
+        if !browser && let (Some(media), Some(pool)) = (&mut self.state.viewer.view, &gpu.pool) {
             let media = media.surface();
             next = media.prepare(&mut FrameCx {
                 gpu: context,
@@ -352,9 +389,48 @@ impl AppWindow {
             browser,
             chrome: ui.host.has_chrome(),
         };
-        let mut buffers = ui
-            .host
-            .paint(context, &mut encoder, compositor, size, canvas, visible);
+        let [r, g, b, _] = self.theme.color.window.to_array();
+        let backdrop = [r, g, b];
+        let [r, g, b, a] = self.theme.color.panel.to_array();
+        let quads: Vec<_> = self
+            .out
+            .thumbs
+            .iter()
+            .map(|(key, cell)| ThumbQuad {
+                key: Some(*key),
+                cell: *cell,
+                // The cell has the shape of the picture, up to a pixel.
+                fit: ThumbFit::Cover,
+                radius: 0.0,
+                opacity: 1.0,
+                placeholder: [r, g, b, a],
+            })
+            .collect();
+        let clip = self.out.grid.unwrap_or(area);
+        let mut below = self
+            .thumbs
+            .as_mut()
+            .zip(gpu.pool.as_deref())
+            .map(|(painter, pool)| {
+                let revision = pool.thumb_revision();
+                if browser && (self.painted.0 != revision || self.painted.1 != self.out.thumbs) {
+                    self.painted = (revision, self.out.thumbs.clone());
+                    ui.host.repaint_browser();
+                }
+                move |encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView| {
+                    painter.draw(context, encoder, target, pool, Some(backdrop), clip, &quads);
+                }
+            });
+        let below = below.as_mut().map(|below| below as Below<'_>);
+        let mut buffers = ui.host.paint(
+            context,
+            &mut encoder,
+            compositor,
+            size,
+            backdrop,
+            visible,
+            below,
+        );
         if !ui.host.hidden(visible).any() {
             self.timers.clear(Timer::Release);
         } else if !self.timers.is_set(Timer::Release) {
@@ -405,7 +481,8 @@ impl AppWindow {
             .context
             .device
             .create_command_encoder(&Default::default());
-        let surface = self.state.viewer.view.as_mut().map(|view| &*view.surface());
+        let view_shown = self.state.viewer.view.as_mut().filter(|_| !browser);
+        let surface = view_shown.map(|view| &*view.surface());
         let pane = surface.map(|surface| [Pane { area, surface }]);
         let scene = Scene {
             canvas,
@@ -447,7 +524,9 @@ impl AppWindow {
     fn send_demand(&mut self, engine: &fm_engine::Engine) {
         let Rect { width, height, .. } = self.viewport();
         let canvas = Size::new(width as u32, height as u32);
-        let Some(mut demand) = viewer::demand(&self.state, canvas) else {
+        let demand = viewer::demand(&self.state, canvas);
+        let demand = demand.or_else(|| browser::demand(&self.state, engine, canvas, self.scale()));
+        let Some(mut demand) = demand else {
             return;
         };
         let last = self.demand.as_ref().map_or(0, |last| last.rev);
@@ -458,4 +537,11 @@ impl AppWindow {
             self.demand = Some(demand);
         }
     }
+}
+
+fn is_move(event: &egui::Event) -> bool {
+    matches!(
+        event,
+        egui::Event::PointerMoved(_) | egui::Event::PointerGone
+    )
 }

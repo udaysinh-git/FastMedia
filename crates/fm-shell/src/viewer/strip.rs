@@ -8,6 +8,7 @@ use fm_ui::widgets::tooltip;
 use fm_ui::{TextId, t, text_id};
 
 use super::{Facts, is_light, moves};
+use crate::commands::Command;
 use crate::screen::{ScreenCx, ScreenOut, StripEnds};
 
 /// Points.
@@ -26,8 +27,13 @@ pub fn height(scale: f32) -> f32 {
 /// The strip for the hit test of the system, in a window that is `width` physical pixels wide.
 /// Needs no pass of egui, so the window can be moved and closed from the first frame on.
 pub(crate) fn strip_layout(width: f32, scale: f32, ends: StripEnds) -> StripLayout {
+    strip_layout_of(width, scale, ends, HEIGHT)
+}
+
+/// The same for a strip of another height in points.
+pub(crate) fn strip_layout_of(width: f32, scale: f32, ends: StripEnds, height: f32) -> StripLayout {
     let [left, right] = ends.insets;
-    let height = height(scale);
+    let height = (height * scale).round();
     let button = (BUTTON * scale).round();
     let mut buttons = Vec::new();
     if !ends.system_buttons {
@@ -108,13 +114,13 @@ pub fn show(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts, out: &mut ScreenOut
                 inside.max.x -= taken;
             }
             if !look.calm {
-                buttons(ui, cx, &theme, &out.strip);
+                window_buttons(ui, cx, &theme, &out.strip);
             }
-            texts(ui, cx, &theme, facts, inside, area.center().x);
+            texts(ui, cx, &theme, facts, inside, area.center().x, out);
         });
 }
 
-fn buttons(ui: &Ui, cx: &ScreenCx<'_>, theme: &Theme, strip: &StripLayout) {
+pub(crate) fn window_buttons(ui: &Ui, cx: &ScreenCx<'_>, theme: &Theme, strip: &StripLayout) {
     for (button, rect) in &strip.buttons {
         let rect = Rect::from_min_size(
             pos2(rect.x, rect.y) / cx.scale,
@@ -147,7 +153,15 @@ fn paint_button(ui: &Ui, rect: Rect, icon: Icon, color: Color32, name: TextId) {
     icon.paint(ui.painter(), rect.center(), size::ICON_ROW, color);
 }
 
-fn texts(ui: &Ui, cx: &ScreenCx<'_>, theme: &Theme, facts: &Facts, room: Rect, middle: f32) {
+fn texts(
+    ui: &Ui,
+    cx: &ScreenCx<'_>,
+    theme: &Theme,
+    facts: &Facts,
+    room: Rect,
+    middle: f32,
+    out: &mut ScreenOut,
+) {
     let calm = cx.window.viewer.look.calm;
     let color = &theme.color;
     let (first, second) = (color.text, color.text_secondary);
@@ -204,7 +218,23 @@ fn texts(ui: &Ui, cx: &ScreenCx<'_>, theme: &Theme, facts: &Facts, room: Rect, m
             pos2(room.left(), room.top()),
             pos2(room.left() + left - GAP, room.bottom()),
         );
-        name_label(ui, row, name, second);
+        // The way to the folder.
+        let id = ui.scope_id().with("folder button");
+        let button = ui.interact(row, id, Sense::click());
+        button.widget_info(|| {
+            WidgetInfo::labeled(Role::Button, true, text_id!("cmd-view-browser").text())
+        });
+        let ink = if button.hovered() { first } else { second };
+        name_label(ui, row, name, ink);
+        if button.clicked() {
+            out.commands.push(Command::new("view.browser"));
+        }
+        out.strip.interactive.push(StripRect {
+            x: row.left() * cx.scale,
+            y: row.top() * cx.scale,
+            width: row.width() * cx.scale,
+            height: row.height() * cx.scale,
+        });
     }
     // In the middle of the window, or as near to it as the others allow.
     let free = (room.left() + left, x);

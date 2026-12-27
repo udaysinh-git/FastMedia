@@ -133,5 +133,9 @@ shot 19-unsupported.png
 
 open pictures
 wait idle
+expect mode "browser"
+run browse.move first
+run browse.open
+wait idle
 expect counter "1 / 5"
 expect name "1.jpg"

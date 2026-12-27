@@ -73,7 +73,7 @@ program=$(cd "$(dirname "$program")" && pwd)/$(basename "$program")
 script=$(cd "$(dirname "$0")" && pwd)/viewer.script
 corpus=$(cd "$corpus" && pwd)
 cd "$out"
-rm -rf pictures broken data
+rm -rf pictures broken many data
 mkdir -p pictures broken
 cp "$corpus/a.jpg" pictures/1.jpg
 cp "$corpus/b.jpg" pictures/2.jpg
@@ -89,3 +89,14 @@ printf '\377\330\377\340 no picture follows' >broken/notes.jpg
 printf '8BPS\0\001 no decoder reads this' >broken/poster.psd
 limited 300 "$program" --script "$script" --data-dir data pictures/1.jpg
 echo "The script went through the viewer"
+
+mkdir -p many/album
+for number in $(seq -w 1 60); do
+  case $((10#$number % 3)) in
+    0) cp "$corpus/a.jpg" "many/picture $number.jpg" ;;
+    1) cp "$corpus/b.jpg" "many/picture $number.jpg" ;;
+    2) cp "$corpus/c.png" "many/picture $number.png" ;;
+  esac
+done
+limited 300 "$program" --script "$(dirname "$script")/browser.script" --data-dir data many
+echo "The script went through the browser"

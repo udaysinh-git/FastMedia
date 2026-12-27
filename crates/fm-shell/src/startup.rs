@@ -27,7 +27,7 @@ use fm_gpu::{
     SDR_FORMAT, Sampling, ShaderLibrary, Software, Strip, TexturePool, wgpu,
 };
 use fm_platform::PlatformEvent;
-use fm_scene::{Compositor, Filter, MediaQuad, SurfaceFrame, SurfaceStore};
+use fm_scene::{Compositor, Filter, MediaQuad, SurfaceFrame, SurfaceStore, ThumbPainter};
 use fm_ui::Theme;
 use fm_ui::theme::{FontStage, install_fonts};
 use winit::window::WindowId;
@@ -216,6 +216,7 @@ pub(crate) struct Layers {
     pub compositor: Compositor,
     pub renderers: Renderers,
     pub canvas: ImageCanvas,
+    pub thumbs: ThumbPainter,
     /// For a window that has none.
     pub ctx: Option<egui::Context>,
     pub generation: u64,
@@ -726,6 +727,7 @@ pub(crate) fn build_layers(
         let built = catch_unwind(AssertUnwindSafe(|| -> Result<Layers, FatalError> {
             let compositor = Compositor::new(&context, &shaders, format)?;
             let canvas = ImageCanvas::new(&context, &shaders, format)?;
+            let thumbs = ThumbPainter::new(&context, &shaders)?;
             let renderers = Renderers::new(&context);
             let ctx = ctx.map(|ctx| {
                 let ctx = ctx.unwrap_or_else(|| host::prepare(&theme));
@@ -738,6 +740,7 @@ pub(crate) fn build_layers(
                 compositor,
                 renderers,
                 canvas,
+                thumbs,
                 ctx,
                 generation: context.generation,
             })

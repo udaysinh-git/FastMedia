@@ -18,14 +18,16 @@
 //! | `move <x> <y>` | the pointer, in physical pixels |
 //! | `wheel <notches> [ctrl]` | above zero is up |
 //! | `press`, `release` | the left button |
-//! | `expect name\|counter\|zoom\|size\|error "<text>"` | asks again for a while |
+//! | `expect name\|counter\|zoom\|size\|error\|mode\|selected "<text>"` | asks again for a while |
+//! | `keep`, `kept` | notes the place in the grid, and checks that it is the same |
 //! | `shot <path>` | writes the frame as a PNG file |
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use fm_core::{DecodeError, GridSource as _, ListState, Quality};
+use fm_core::{DecodeError, GridSource as _, ItemId, ListState, Quality};
 use fm_engine::Engine;
+use fm_ui::grid::Selection;
 use winit::dpi::PhysicalPosition;
 use winit::event::{
     DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
@@ -33,7 +35,7 @@ use winit::event::{
 use winit::keyboard::ModifiersState;
 
 use crate::commands::{self, Command, Outcome};
-use crate::state::WindowState;
+use crate::state::{Mode, WindowState};
 use crate::viewer::Facts;
 
 /// No step takes longer, so a script always ends.
@@ -52,6 +54,8 @@ pub struct Script {
     since: Option<Instant>,
     /// The window has been at rest since then.
     quiet: Option<Instant>,
+    /// Scroll position, focus and selection of the grid.
+    kept: Option<(f64, Option<ItemId>, Selection)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +69,8 @@ enum Step {
     Button(ElementState),
     Expect(What, String),
     Shot(PathBuf),
+    Keep,
+    Kept,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -75,6 +81,10 @@ enum What {
     Size,
     /// The kind of the error: `damaged`, `unsupported`, `source` or `other`.
     Error,
+    /// `browser` or `viewer`.
+    Mode,
+    /// How many cells of the grid are chosen.
+    Selected,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,6 +121,7 @@ impl Script {
             next: 0,
             since: None,
             quiet: None,
+            kept: None,
         })
     }
 
@@ -130,6 +141,17 @@ impl Script {
                 return ScriptStep::Wait(Some(since + length));
             }
             Step::Pause(_) => true,
+            Step::Keep => {
+                self.kept = Some(place(window));
+                true
+            }
+            Step::Kept => {
+                let now = Some(place(window));
+                if self.kept != now {
+                    return fail(format!("the grid was {:?} and is {now:?}", self.kept));
+                }
+                true
+            }
             Step::Expect(what, wanted) => {
                 let found = find(what, window, engine);
                 if found.as_deref() != Some(&*wanted) && now >= since + PATIENCE {
@@ -211,6 +233,8 @@ fn step(line: &str) -> Option<Step> {
             Step::Wheel(notches, words.next() == Some("ctrl"))
         }
         "press" => Step::Button(ElementState::Pressed),
+        "keep" => Step::Keep,
+        "kept" => Step::Kept,
         "release" => Step::Button(ElementState::Released),
         "expect" => {
             let (what, text) = rest.split_once(' ')?;
@@ -220,6 +244,8 @@ fn step(line: &str) -> Option<Step> {
                 "zoom" => What::Zoom,
                 "size" => What::Size,
                 "error" => What::Error,
+                "mode" => What::Mode,
+                "selected" => What::Selected,
                 _ => return None,
             };
             let text = text.trim().strip_prefix('"')?.strip_suffix('"')?;
@@ -228,6 +254,11 @@ fn step(line: &str) -> Option<Step> {
         _ => return None,
     };
     Some(step)
+}
+
+fn place(window: &WindowState) -> (f64, Option<ItemId>, Selection) {
+    let grid = &window.browser.grid;
+    (grid.scroll(), window.focus, grid.selection.clone())
 }
 
 fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
@@ -239,6 +270,11 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         What::Counter => facts.counter,
         What::Zoom => facts.percent(),
         What::Size => facts.dimensions(),
+        What::Mode => Some(match window.mode {
+            Mode::Browser => "browser".into(),
+            Mode::Viewer { .. } | Mode::Look => "viewer".into(),
+        }),
+        What::Selected => Some(window.browser.grid.selection.len().to_string()),
         What::Error => item.error.map(|error| {
             let kind = match &*error {
                 DecodeError::Damaged { .. } => "damaged",
@@ -254,6 +290,10 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
 /// The folder is listed, the item is as good as it gets for this window, and nothing moves.
 fn is_idle(window: &WindowState, engine: &Engine) -> bool {
     let set = window.set.and_then(|set| engine.snapshot(set));
+    if window.mode == Mode::Browser {
+        let is_listed = set.is_some_and(|set| !matches!(set.state, ListState::Listing { .. }));
+        return is_listed && window.browser.is_settled() && window.dirty.is_empty();
+    }
     let is_listed =
         set.is_some_and(|set| !matches!(set.state, ListState::Listing { .. }) && set.len() > 0);
     let Some(item) = window.focus.map(|item| engine.view(item)) else {

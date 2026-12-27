@@ -68,6 +68,7 @@ fn draw_all(ui: &mut egui::Ui, shown: &mut Shown) {
     let back = egui::Color32::from_rgba_premultiplied(r, g, b, 255);
     ui.painter().rect_filled(ctx.content_rect(), 0.0, back);
     let cx = ScreenCx {
+        textures: None,
         engine: &shown.engine,
         window: &shown.window,
         theme: &shown.theme,

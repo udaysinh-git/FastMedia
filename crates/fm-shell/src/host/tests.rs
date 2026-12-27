@@ -248,7 +248,8 @@ impl Rig {
                 browser: true,
                 chrome: true,
             };
-            let mut buffers = host.paint(gpu, &mut encoder, compositor, SIZE, CANVAS, visible);
+            let mut buffers =
+                host.paint(gpu, &mut encoder, compositor, SIZE, CANVAS, visible, None);
             let area = fm_gpu::Rect::new(0.0, 80.0, SIZE[0] as f32, 80.0);
             compositor.render(
                 gpu,

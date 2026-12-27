@@ -1,0 +1,92 @@
+# Replayed by smoke.sh in target/smoke, where many/ holds the empty folder "album" and 60 pictures
+# "picture 01.jpg" to "picture 60.jpg". The folder is opened from the command line. The window has
+# 1200 x 800 pixels, so a row has 6 cells and is 200 pixels high.
+wait idle
+expect mode "browser"
+expect name "many"
+# The thumbnails come one after the other.
+wait 3000
+wait idle
+shot 20-browser.png
+
+# One row down, then a click on a picture in the second row on screen.
+move 600 400
+wheel -5
+wait idle
+move 297 380
+press
+wait 50
+release
+wait idle
+expect selected "1"
+expect name "picture 13.jpg"
+run browse.move right extend
+run browse.move right extend
+wait idle
+expect selected "3"
+move 1190 60
+wait idle
+wait 1000
+shot 21-selected.png
+
+# To the viewer and back to the same place.
+keep
+run browse.open
+wait idle
+expect mode "viewer"
+expect name "picture 15.jpg"
+shot 22-opened.png
+run window.back
+wait idle
+expect mode "browser"
+kept
+shot 23-returned.png
+
+# Another picture was seen last, and it is off screen.
+run browse.open
+wait idle
+run nav.last
+wait idle
+expect name "picture 60.jpg"
+run window.back
+wait idle
+wait 1000
+expect mode "browser"
+expect selected "1"
+expect name "picture 60.jpg"
+shot 24-last.png
+
+# A double click.
+run browse.move first
+wait idle
+move 498 180
+press
+release
+wait 50
+press
+release
+expect mode "viewer"
+wait idle
+expect name "picture 02.png"
+run view.browser
+wait idle
+expect mode "browser"
+
+# Into a folder without anything in it, and up again.
+run browse.move first
+run browse.open
+wait idle
+expect name "album"
+shot 25-empty.png
+run browse.parent
+wait idle
+expect name "album"
+expect selected "1"
+
+run browse.larger
+run browse.larger
+run browse.sort size
+run browse.descending
+wait idle
+wait 2000
+shot 26-larger.png

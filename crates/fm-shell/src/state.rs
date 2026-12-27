@@ -3,6 +3,7 @@
 
 use fm_core::{ItemId, SetId, ViewId};
 
+use crate::browser::BrowserState;
 use crate::commands::CommandId;
 use crate::redraw::Dirty;
 use crate::viewer::ViewerState;
@@ -15,6 +16,7 @@ pub struct WindowState {
     pub set: Option<SetId>,
     pub focus: Option<ItemId>,
     pub viewer: ViewerState,
+    pub browser: BrowserState,
     /// What Esc removes besides full screen and the viewer, in the order in which it was opened.
     pub layers: Vec<Layer>,
     pub full_screen: bool,
@@ -35,6 +37,7 @@ impl WindowState {
             set: None,
             focus: None,
             viewer: ViewerState::default(),
+            browser: BrowserState::default(),
             layers: Vec::new(),
             full_screen: false,
             on_top: false,
