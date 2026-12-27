@@ -17,14 +17,17 @@ use crate::redraw::{Dirty, Timer, Timers};
 /// The window appears after this time even if no picture is ready.
 const SHOW_AFTER: Duration = Duration::from_millis(100);
 const RETRY_AFTER: Duration = Duration::from_millis(100);
+const RETRY_OCCLUDED_AFTER: Duration = Duration::from_secs(1);
 
-const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 800.0);
+const SIZE: LogicalSize<f64> = LogicalSize::new(1200.0, 800.0);
 const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(480.0, 320.0);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ShellError {
     #[error("cannot run the event loop: {0}")]
     EventLoop(#[from] winit::error::EventLoopError),
+    #[error("the system library {0} is missing")]
+    MissingLibrary(&'static str),
     #[error("cannot create the window: {0}")]
     Window(#[from] winit::error::OsError),
     #[error("cannot draw: {0}")]
@@ -81,6 +84,9 @@ pub struct Shell {
 
 impl Shell {
     pub fn new() -> Result<Self, ShellError> {
+        if let Some(library) = fm_platform::missing_library() {
+            return Err(ShellError::MissingLibrary(library));
+        }
         let event_loop = EventLoop::with_user_event().build()?;
         let waker = Waker {
             proxy: event_loop.create_proxy(),
@@ -178,6 +184,10 @@ impl<P: Presenter> App<P> {
         {
             // Hidden windows get no `RedrawRequested` on Windows, so the first frame is drawn here.
             let drawn = self.draw(&window)?;
+            if !drawn {
+                // Enough on macOS. Windows keeps nothing that is painted while hidden.
+                fm_platform::paint_canvas(&window, canvas(&window));
+            }
             window.set_visible(true);
             self.shown = true;
             self.timers.clear(Timer::Show);
@@ -229,6 +239,10 @@ impl<P: Presenter> App<P> {
         self.dirty = Dirty::empty();
         match presented {
             Presented::Busy => self.timers.set(Timer::Retry, Instant::now() + RETRY_AFTER),
+            Presented::Occluded => {
+                self.timers
+                    .set(Timer::Retry, Instant::now() + RETRY_OCCLUDED_AFTER);
+            }
             Presented::NotReady => {}
             Presented::Canvas | Presented::Picture => {
                 self.frames.0.fetch_add(1, Ordering::Relaxed);

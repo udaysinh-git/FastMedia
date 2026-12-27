@@ -26,8 +26,11 @@ pub enum Presented {
     Picture,
     /// A frame with the canvas colour only.
     Canvas,
-    /// No frame, try again soon: the swapchain timed out or is occluded.
+    /// No frame, try again soon: the swapchain timed out.
     Busy,
+    /// No frame, because the window is covered. Not every system reports the end of that, so the
+    /// loop asks again now and then.
+    Occluded,
     /// No frame, and none before `poll` reports a change: there is no device yet.
     NotReady,
 }
