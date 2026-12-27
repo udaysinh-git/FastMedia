@@ -254,3 +254,4 @@ Problems found during development. They get fixed after the first working build.
 | 248 | Player | Low. The tooltips of the controller show the default keys, also when the user has changed them. | M3.4 | Open |
 | 249 | Player | Low. A stalled stream does not say `Buffering 40%`. | M3.5 | Open |
 | 250 | Audio | Medium. The view of a song has no waveform, no queue and no lyrics, and the browser has no audio bar: the music stops there. The media keys of the system do nothing. | M3.6 | Open |
+| 251 | 3D models | Low. The same scripted drag in `model.script` turns the cube further on Windows than on Linux. The reason is not known. | M5 | Open |

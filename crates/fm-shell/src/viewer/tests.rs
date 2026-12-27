@@ -48,6 +48,7 @@ fn shown(kind: ThemeKind) -> Shown {
             size: Some(Size::new(6000, 4000)),
             zoom: Some(0.213),
             bytes: Some(12_400_000),
+            stats: Vec::new(),
             gone: false,
         },
         out: ScreenOut::default(),
