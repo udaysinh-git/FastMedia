@@ -5,6 +5,8 @@ mod audio;
 mod camera;
 pub(crate) mod controls;
 mod image;
+#[cfg(feature = "model3d")]
+pub(crate) mod model;
 pub(crate) mod morph;
 pub(crate) mod moves;
 mod overlay;
@@ -68,6 +70,8 @@ pub struct ViewerState {
     /// The player and the video or sound that is in the viewer.
     #[cfg(feature = "video")]
     pub(crate) film: video::Film,
+    #[cfg(feature = "model3d")]
+    pub(crate) model: model::Models,
     pub(crate) moves: moves::Moves,
     pub(crate) controls: controls::Controls,
     pub(crate) options: ViewOptions,
@@ -284,6 +288,16 @@ impl ViewerState {
         self.stage.borrow().camera.is_moving()
     }
 
+    /// A model is not there yet, of which the engine knows nothing.
+    #[cfg(feature = "automation")]
+    pub(crate) fn is_loading(&self) -> bool {
+        #[cfg(feature = "model3d")]
+        let is_loading = self.model.is_loading();
+        #[cfg(not(feature = "model3d"))]
+        let is_loading = false;
+        is_loading
+    }
+
     pub(crate) fn fit(&self) -> FitMode {
         self.stage.borrow().camera.fit()
     }
@@ -321,6 +335,18 @@ impl ViewerState {
         self.shown.is_some() && self.shown == self.focused.map(|(item, _)| item)
     }
 
+    /// Replaces the error of the engine, which knows pictures only, with that of the view.
+    #[cfg_attr(
+        not(any(feature = "video", feature = "model3d")),
+        expect(unused_variables, clippy::unused_self)
+    )]
+    pub(crate) fn correct(&self, item: Option<ItemId>, view: &mut ItemView) {
+        #[cfg(feature = "video")]
+        self.film.correct(item, view);
+        #[cfg(feature = "model3d")]
+        self.model.correct(item, view);
+    }
+
     /// Turns or flips the picture on screen. Nothing is written to the file.
     pub(crate) fn turn(&mut self, turn: Orientation) -> bool {
         let Some(item) = self.shown.filter(|_| self.has_picture()) else {
@@ -355,10 +381,8 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     let region = canvas_region(cx.window, [size.x, size.y], cx.scale);
     out.regions.canvas = Some(region);
     let item = cx.window.focus.map(|item| cx.engine.view(item));
-    #[cfg_attr(not(feature = "video"), expect(unused_mut))]
     let mut item = item.unwrap_or_default();
-    #[cfg(feature = "video")]
-    cx.window.viewer.film.correct(cx.window.focus, &mut item);
+    cx.window.viewer.correct(cx.window.focus, &mut item);
     let facts = Facts::new(cx.window, cx.engine, &item);
     if cx.window.mode != Mode::Browser {
         overlay::pixels(&ctx, cx, &item, region);
@@ -389,6 +413,8 @@ pub(crate) struct Facts {
     size: Option<Size>,
     zoom: Option<f64>,
     bytes: Option<u64>,
+    /// What a model consists of, in place of size and zoom.
+    pub stats: Vec<String>,
     gone: bool,
 }
 
@@ -425,7 +451,15 @@ impl Facts {
         // The size of a cover says nothing about the song.
         #[cfg(feature = "video")]
         let shown = shown && window.viewer.film.kind() != Some(fm_core::MediaKind::Audio);
+        #[cfg(feature = "model3d")]
+        let (shown, stats) = {
+            let model = &window.viewer.model;
+            (shown && !model.is_open(), model.stats())
+        };
+        #[cfg(not(feature = "model3d"))]
+        let stats = Vec::new();
         Self {
+            stats,
             name: row.map(|row| row.name.to_owned()).unwrap_or_default(),
             folder: folder.unwrap_or_default(),
             counter,
@@ -513,6 +547,8 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
         sync_picture(window, cx, &mut wake);
         sync_motion(window, cx);
     } else {
+        #[cfg(feature = "model3d")]
+        model::leave(&mut window.viewer);
         #[cfg(feature = "video")]
         video::leave(&mut window.viewer);
     }
@@ -598,6 +634,11 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
         && viewer.title != row.name
     {
         row.name.clone_into(&mut viewer.title);
+    }
+    // First, so that the picture view is back in its place before a film parks it.
+    #[cfg(feature = "model3d")]
+    if model::sync(window, cx) {
+        return;
     }
     #[cfg(feature = "video")]
     if video::sync(window, cx) {
@@ -696,9 +737,11 @@ fn look(window: &WindowState, cx: &SyncCx<'_>, wake: &mut Wake) -> Look {
     let waits = viewer.view.is_some() && viewer.focused.is_some() && !viewer.has_picture();
     let loading = waits
         && !recent(viewer.focused.map(|(_, since)| since), LOADING_AFTER)
-        && window
-            .focus
-            .is_some_and(|item| cx.engine.view(item).error.is_none());
+        && window.focus.is_some_and(|item| {
+            let mut view = cx.engine.view(item);
+            viewer.correct(Some(item), &mut view);
+            view.error.is_none()
+        });
     let stage = viewer.stage.borrow();
     let view = stage.camera.view();
     #[cfg(feature = "video")]

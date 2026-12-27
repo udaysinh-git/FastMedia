@@ -186,7 +186,7 @@ pub(crate) struct Shared {
     pub uploads: bool,
     pub sink: EventSink,
     pub counters: Counters,
-    #[cfg(feature = "video")]
+    #[cfg(any(feature = "video", feature = "model3d"))]
     pub waker: Waker,
 }
 
@@ -240,7 +240,7 @@ impl Shell {
                 uploads: false,
                 sink,
                 counters: self.counters,
-                #[cfg(feature = "video")]
+                #[cfg(any(feature = "video", feature = "model3d"))]
                 waker: self.waker.clone(),
             },
             startup,

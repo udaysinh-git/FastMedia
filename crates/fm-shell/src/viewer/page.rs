@@ -1,7 +1,7 @@
 //! The message in place of a picture that cannot be shown.
 
 use egui::{Align2, Context, Id, Order, Ui, vec2};
-use fm_core::{DecodeError, ListState, SetSnapshot, VfsErrorKind};
+use fm_core::{DecodeError, ListState, MediaKind, SetSnapshot, VfsErrorKind};
 use fm_engine::ItemView;
 use fm_gpu::Rect;
 use fm_ui::t;
@@ -238,7 +238,11 @@ fn page(error: &DecodeError, item: &ItemView, facts: &Facts) -> Page {
             };
             page(
                 icon::WARNING,
-                t!("view-damaged"),
+                if MediaKind::from_name(name) == MediaKind::Model {
+                    t!("model-damaged")
+                } else {
+                    t!("view-damaged")
+                },
                 about(Some(reason)),
                 &[Action::Reload, Action::Copy],
             )

@@ -22,7 +22,7 @@
 //! | `move timeline <percent>`, `move play` | a part of the controller |
 //! | `wheel <notches> [ctrl]` | above zero is up |
 //! | `press`, `release` | the left button |
-//! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller "<text>"` | asks again for a while |
+//! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats "<text>"` | asks again for a while |
 //! | `keep`, `kept` | notes the place in the grid, and checks that it is the same |
 //! | `shot <path>` | writes the frame as a PNG file |
 
@@ -106,6 +106,8 @@ enum What {
     Time,
     /// `shown` or `hidden`.
     Controller,
+    /// What the title strip says about a model.
+    Stats,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -306,6 +308,7 @@ fn step(line: &str) -> Option<Step> {
                 "playback" => What::Playback,
                 "time" => What::Time,
                 "controller" => What::Controller,
+                "stats" => What::Stats,
                 _ => return None,
             };
             let text = text.trim().strip_prefix('"')?.strip_suffix('"')?;
@@ -323,13 +326,15 @@ fn place(window: &WindowState) -> (f64, Option<ItemId>, Selection) {
 
 fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
     let item = window.focus.map(|item| engine.view(item));
-    let item = item.unwrap_or_default();
+    let mut item = item.unwrap_or_default();
+    window.viewer.correct(window.focus, &mut item);
     let facts = Facts::new(window, engine, &item);
     match what {
         What::Name => Some(facts.name),
         What::Counter => facts.counter,
         What::Zoom => facts.percent(),
         What::Size => facts.dimensions(),
+        What::Stats => Some(facts.stats.join(", ")).filter(|stats| !stats.is_empty()),
         What::Mode => Some(match window.mode {
             Mode::Browser => "browser".into(),
             Mode::Viewer { .. } | Mode::Look => "viewer".into(),
@@ -386,6 +391,7 @@ fn is_idle(window: &WindowState, engine: &Engine) -> bool {
     is_listed
         && (is_good || item.error.is_some())
         && window.viewer.view.is_some()
+        && !window.viewer.is_loading()
         && !window.viewer.is_moving()
         && !window.flights.is_active()
         && window.dirty.is_empty()

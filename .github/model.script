@@ -1,0 +1,77 @@
+# Next to viewer.script: two pictures with 3D models between them, one of them damaged. The window
+# has 1200 x 800 pixels or a bit less on a small screen.
+wait idle
+run nav.next
+expect name "broken.glb"
+expect error "damaged"
+wait idle
+shot 40-broken.png
+run nav.next
+expect stats "Triangles: 0, Vertices: 2,000, Meshes: 1, Textures: 0"
+wait idle
+shot 41-cloud.png
+run nav.next
+expect name "cone.stl"
+expect stats "Triangles: 60, Vertices: 57, Meshes: 1, Textures: 0"
+wait idle
+shot 42-cone.png
+run nav.next
+expect name "cube.glb"
+expect stats "Triangles: 12, Vertices: 24, Meshes: 1, Textures: 1"
+wait idle
+shot 43-cube.png
+run model.view front
+wait idle
+shot 44-cube-front.png
+
+# Pulled to the right, so its left side comes to the front. Then two notches closer.
+move 500 400
+press
+move 560 380
+move 700 340
+release
+wait 1000
+wheel 2
+wait idle
+shot 45-cube-turned.png
+run model.reset
+run nav.next
+expect name "house.obj"
+wait idle
+run model.ground_grid
+wait idle
+shot 46-house-grid.png
+run model.wireframe
+wait idle
+shot 47-house-wire.png
+run model.wireframe
+run model.ground_grid
+run nav.next
+expect name "ring.ply"
+wait idle
+shot 48-ring.png
+run model.shading
+run model.shading
+wait idle
+shot 49-ring-normals.png
+run model.shading
+run model.shading
+run nav.next
+expect name "spheres.glb"
+wait idle
+shot 50-spheres.png
+run model.environment
+wait idle
+shot 51-spheres-daylight.png
+
+# On to a picture and back.
+run nav.next
+expect name "z.png"
+expect zoom "100%"
+wait idle
+shot 52-picture.png
+run nav.previous
+expect name "spheres.glb"
+wait idle
+run view.browser
+expect mode "browser"

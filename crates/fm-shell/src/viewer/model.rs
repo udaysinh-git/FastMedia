@@ -1,0 +1,634 @@
+//! 3D models in the viewer.
+//!
+//! A thread reads the file and copies it to the GPU, see [`load`]. The interface thread keeps the
+//! camera, and [`ModelSurface`] draws again only when something has changed.
+
+use std::cell::RefCell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use fm_3d::{GpuModel, Look, ModelSurface, RenderError, Renderer};
+use fm_core::{Cancel, DecodeError, FormatId, GridSource as _, ItemId, MediaKind};
+use fm_engine::{Engine, ItemView};
+use fm_gpu::{GpuContext, Rect, wgpu};
+use fm_model::glam::Vec2;
+use fm_model::{Orbit, Scene, UpAxis, Warning};
+use fm_scene::{DrawCx, FrameCx, MediaQuad, MediaSurface, Next, SurfaceFrame};
+use fm_ui::widgets::Notice;
+use fm_ui::{ControllerModel, t};
+use winit::event::MouseButton;
+
+use super::{SyncCx, ViewerState};
+use crate::commands::{Command, Contexts};
+use crate::media::{Handled, MediaView, PointerEvent, PointerKind, ViewCx};
+use crate::redraw::Dirty;
+use crate::state::{Mode, WindowState};
+
+/// A wheel that has moved on to a model goes further while its notches follow this closely.
+const WHEEL_CARRIES: Duration = Duration::from_millis(400);
+/// A double click looks at every triangle, which takes too long above this number.
+const MOST_PICKED: usize = 20_000_000;
+
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// The model of a window.
+#[derive(Default)]
+pub(crate) struct Models {
+    /// Asks for a frame from any thread.
+    wake: Option<Wake>,
+    open: Option<Open>,
+    /// The picture view, which comes back after the model.
+    parked: Option<Box<dyn MediaView>>,
+    /// Their files are not wanted any more.
+    ending: Vec<JoinHandle<()>>,
+}
+
+struct Open {
+    item: ItemId,
+    path: PathBuf,
+    /// Size and time of the file. A change loads it again.
+    stamp: (Option<u64>, Option<i64>),
+    stage: Rc<RefCell<ModelStage>>,
+}
+
+/// What the commands change and the view draws.
+pub(crate) struct ModelStage {
+    pub look: Look,
+    up: UpAxis,
+    phase: Phase,
+    renderer: Option<Arc<Renderer>>,
+    /// The camera still stands where the window has put it, for a view of these proportions.
+    fitted: Option<f32>,
+}
+
+enum Phase {
+    /// The first frame brings the GPU.
+    Waiting,
+    Loading {
+        answer: Receiver<Result<Loaded, DecodeError>>,
+        cancel: Cancel,
+        thread: Option<JoinHandle<()>>,
+    },
+    Ready(Loaded),
+    Failed(Arc<DecodeError>),
+}
+
+struct Loaded {
+    scene: Arc<Scene>,
+    model: Arc<GpuModel>,
+    renderer: Arc<Renderer>,
+}
+
+impl Models {
+    pub fn set_wake(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.wake = Some(Arc::new(wake));
+    }
+
+    /// For the commands. `None` while no model is on screen.
+    pub fn stage(&self) -> Option<std::cell::RefMut<'_, ModelStage>> {
+        let stage = self.open.as_ref()?.stage.borrow_mut();
+        stage.scene().is_some().then_some(stage)
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    #[cfg(feature = "automation")]
+    pub fn is_loading(&self) -> bool {
+        let is_loading = |open: &Open| {
+            matches!(
+                open.stage.borrow().phase,
+                Phase::Waiting | Phase::Loading { .. }
+            )
+        };
+        self.open.as_ref().is_some_and(is_loading)
+    }
+
+    /// The engine decodes pictures only and calls everything else an error.
+    pub fn correct(&self, item: Option<ItemId>, view: &mut ItemView) {
+        let Some(open) = self.open.as_ref().filter(|open| Some(open.item) == item) else {
+            return;
+        };
+        view.error = match &open.stage.borrow().phase {
+            Phase::Failed(error) => Some(Arc::clone(error)),
+            _ => None,
+        };
+    }
+
+    /// For the title strip, the most important one last.
+    pub fn stats(&self) -> Vec<String> {
+        let Some(open) = &self.open else {
+            return Vec::new();
+        };
+        let stage = open.stage.borrow();
+        let Some(scene) = stage.scene() else {
+            return Vec::new();
+        };
+        vec![
+            t!("model-triangles", count = grouped(scene.triangles())),
+            t!("model-vertices", count = grouped(scene.vertices())),
+            t!("model-meshes", count = grouped(scene.meshes.len())),
+            t!("model-textures", count = grouped(scene.textures.len())),
+        ]
+    }
+
+    /// Views of the old device are of no use. The next one loads the model again.
+    pub fn device_lost(&mut self) {
+        self.parked = None;
+        self.close();
+    }
+
+    fn close(&mut self) {
+        if let Some(open) = self.open.take() {
+            self.ending.extend(open.stage.borrow_mut().cancel());
+        }
+        self.ending.retain(|thread| !thread.is_finished());
+    }
+}
+
+impl Drop for Models {
+    /// They use the driver, which must not go away under them.
+    fn drop(&mut self) {
+        self.close();
+        for thread in self.ending.drain(..) {
+            // A panic was caught inside.
+            let _ = thread.join();
+        }
+    }
+}
+
+/// `1234567` as `1,234,567`.
+fn grouped(number: usize) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+impl ModelStage {
+    /// `old` keeps the choices that are not about one file.
+    fn new(old: Option<Look>) -> Self {
+        let old = old.unwrap_or_default();
+        Self {
+            look: Look {
+                camera: Orbit::default(),
+                light_turn: 0.0,
+                ..old
+            },
+            up: UpAxis::Y,
+            phase: Phase::Waiting,
+            renderer: None,
+            fitted: None,
+        }
+    }
+
+    fn scene(&self) -> Option<&Arc<Scene>> {
+        match &self.phase {
+            Phase::Ready(loaded) => Some(&loaded.scene),
+            _ => None,
+        }
+    }
+
+    fn cancel(&mut self) -> Option<JoinHandle<()>> {
+        match &mut self.phase {
+            Phase::Loading { cancel, thread, .. } => {
+                cancel.cancel();
+                thread.take()
+            }
+            _ => None,
+        }
+    }
+
+    /// Shows all of the model from the first direction again.
+    pub fn reset(&mut self, viewport: Rect) {
+        self.look.camera = Orbit::default();
+        self.look.light_turn = 0.0;
+        self.frame(viewport);
+    }
+
+    /// Shows all of the model from where the camera is.
+    pub fn frame(&mut self, viewport: Rect) {
+        let Some(scene) = self.scene().cloned() else {
+            return;
+        };
+        let aspect = aspect(viewport);
+        let root = self.up.to_y_up();
+        self.look.root = root;
+        self.look.bounds = scene.bounds.moved(&root);
+        let middle = root.transform_point3(scene.bounds.middle());
+        self.look.camera.frame(middle, scene.radius, aspect);
+        self.fitted = Some(aspect);
+    }
+
+    /// Changes the camera by hand, so a new size of the window leaves it alone.
+    pub fn move_camera(&mut self, change: impl FnOnce(&mut Orbit)) {
+        change(&mut self.look.camera);
+        self.fitted = None;
+    }
+
+    /// Towards what is under the pointer, or towards the middle.
+    pub fn dolly(&mut self, notches: f32, at: Option<[f32; 2]>, viewport: Rect) {
+        self.move_camera(|camera| {
+            let toward = match at {
+                Some(at) => {
+                    camera.on_pivot_plane(&camera.ray(inside(at, viewport), size(viewport)))
+                }
+                None => camera.pivot,
+            };
+            camera.dolly(notches, toward);
+        });
+    }
+
+    /// Turns around the point of the model under the pointer from now on, or shows all of it when
+    /// there is only the background.
+    pub fn frame_part(&mut self, at: [f32; 2], viewport: Rect) {
+        let Some(scene) = self.scene().cloned() else {
+            return;
+        };
+        let ray = self.look.camera.ray(inside(at, viewport), size(viewport));
+        let back = self.look.root.inverse();
+        let ray = fm_model::Ray {
+            origin: back.transform_point3(ray.origin),
+            direction: back.transform_vector3(ray.direction),
+        };
+        let hit = (scene.triangles() <= MOST_PICKED)
+            .then(|| scene.hit(&ray))
+            .flatten();
+        match hit {
+            Some(point) => {
+                let point = self.look.root.transform_point3(point);
+                self.move_camera(|camera| {
+                    camera.pivot = point;
+                    camera.dolly(5.0, point);
+                });
+            }
+            None => self.frame(viewport),
+        }
+    }
+
+    pub fn switch_up_axis(&mut self, viewport: Rect) {
+        self.up = match self.up {
+            UpAxis::Y => UpAxis::Z,
+            UpAxis::Z => UpAxis::Y,
+        };
+        self.frame(viewport);
+    }
+
+    fn start(&mut self, gpu: &GpuContext, path: PathBuf, wake: Option<Wake>) {
+        let (send, answer) = channel();
+        let cancel = Cancel::new();
+        let (gpu, stop, renderer) = (gpu.clone(), cancel.clone(), self.renderer.take());
+        let work = move || {
+            let load = AssertUnwindSafe(|| load(&gpu, renderer, &path, &stop));
+            let loaded = catch_unwind(load).unwrap_or(Err(DecodeError::Crashed));
+            // Nobody waits any more when this fails.
+            let _ = send.send(loaded);
+            if let Some(wake) = wake {
+                wake();
+            }
+        };
+        let thread = std::thread::Builder::new().name("model".into()).spawn(work);
+        self.phase = match thread {
+            Ok(thread) => Phase::Loading {
+                answer,
+                cancel,
+                thread: Some(thread),
+            },
+            Err(error) => Phase::Failed(Arc::new(error.into())),
+        };
+    }
+
+    /// Takes in what the thread has sent. Returns true when there is something new to show.
+    fn receive(&mut self, viewport: Rect) -> bool {
+        let Phase::Loading { answer, .. } = &self.phase else {
+            return false;
+        };
+        let answer = match answer.try_recv() {
+            Ok(answer) => answer,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err(DecodeError::Crashed),
+        };
+        self.phase = match answer {
+            Ok(loaded) => {
+                self.up = loaded.scene.up;
+                self.renderer = Some(Arc::clone(&loaded.renderer));
+                Phase::Ready(loaded)
+            }
+            Err(error) => {
+                tracing::info!(%error, "cannot show a model");
+                Phase::Failed(Arc::new(error))
+            }
+        };
+        self.reset(viewport);
+        true
+    }
+
+    fn missing_textures(&self) -> usize {
+        let is_texture = |warning: &&Warning| matches!(warning, Warning::MissingTexture(_));
+        let warnings = self.scene().map(|scene| &scene.warnings);
+        warnings.map_or(0, |warnings| warnings.iter().filter(is_texture).count())
+    }
+}
+
+fn load(
+    gpu: &GpuContext,
+    renderer: Option<Arc<Renderer>>,
+    path: &std::path::Path,
+    cancel: &Cancel,
+) -> Result<Loaded, DecodeError> {
+    let begun = Instant::now();
+    let scene = fm_model::open(path, cancel)?;
+    let read = begun.elapsed();
+    for warning in &scene.warnings {
+        tracing::info!(?warning, path = %path.display(), "a model is not complete");
+    }
+    let refused = |error: RenderError| match error {
+        RenderError::Cancelled => DecodeError::Cancelled,
+        RenderError::TooLarge { needed, allowed } => DecodeError::TooLarge { needed, allowed },
+        error => {
+            tracing::error!(%error, "cannot draw a model");
+            let format = FormatId::from_name(&path.to_string_lossy());
+            DecodeError::unsupported(format.unwrap_or(FormatId::Unknown), error.to_string())
+        }
+    };
+    let renderer = renderer.filter(|renderer| renderer.generation == gpu.generation);
+    let renderer = match renderer {
+        Some(renderer) => renderer,
+        None => Arc::new(Renderer::new(gpu).map_err(refused)?),
+    };
+    let model = GpuModel::new(gpu, &renderer, &scene, cancel).map_err(refused)?;
+    tracing::debug!(?read, all = ?begun.elapsed(), "a model is ready");
+    Ok(Loaded {
+        scene: Arc::new(scene),
+        model: Arc::new(model),
+        renderer,
+    })
+}
+
+fn aspect(viewport: Rect) -> f32 {
+    viewport.width.max(1.0) / viewport.height.max(1.0)
+}
+
+fn size(viewport: Rect) -> Vec2 {
+    Vec2::new(viewport.width, viewport.height)
+}
+
+/// From the window to the view.
+fn inside([x, y]: [f32; 2], viewport: Rect) -> Vec2 {
+    Vec2::new(x - viewport.x, y - viewport.y)
+}
+
+/// Lets go of the model, for instance because the browser is shown.
+pub(super) fn leave(viewer: &mut ViewerState) {
+    if viewer.model.open.is_none() {
+        return;
+    }
+    viewer.model.close();
+    if viewer
+        .view
+        .as_ref()
+        .is_some_and(|view| view.kind() == MediaKind::Model)
+    {
+        viewer.view = viewer.model.parked.take();
+    }
+    viewer.shown = None;
+}
+
+type Stamp = (Option<u64>, Option<i64>);
+
+/// The file in focus when it is a model.
+fn wanted(window: &WindowState, engine: &Engine) -> Option<(ItemId, PathBuf, Stamp)> {
+    let item = window.focus.filter(|_| window.mode != Mode::Browser)?;
+    let set = engine.snapshot(window.set?)?;
+    let row = set.row(item).filter(|row| row.kind == MediaKind::Model)?;
+    let at = set.store.location(item.slot)?;
+    let path = at.path.as_local().filter(|_| at.member.is_none())?;
+    Some((item, path.to_owned(), (row.size, row.mtime_ns)))
+}
+
+/// Shows what is in focus. Returns false when that is no model.
+pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
+    let wanted = wanted(window, cx.engine);
+    let viewer = &mut window.viewer;
+    let Some((item, path, stamp)) = wanted else {
+        leave(viewer);
+        return false;
+    };
+    let is_model = |view: &dyn MediaView| view.kind() == MediaKind::Model;
+    let has_view = viewer.view.as_ref().is_some_and(|view| is_model(&**view));
+    let known = viewer.model.open.as_mut().filter(|open| {
+        // The second pass of a listing fills in size and time, which is no change of the file.
+        let is_same = |old: Option<i64>, new: Option<i64>| old.is_none() || old == new;
+        let (size, time) = open.stamp;
+        open.path == path
+            && is_same(
+                size.map(|size| size as i64),
+                stamp.0.map(|size| size as i64),
+            )
+            && is_same(time, stamp.1)
+    });
+    let is_known = match known {
+        Some(open) => {
+            open.item = item;
+            open.stamp = stamp;
+            true
+        }
+        None => false,
+    };
+    if !is_known || !has_view {
+        // It would put its own view back.
+        #[cfg(feature = "video")]
+        super::video::leave(viewer);
+        let old = viewer.model.open.as_ref().map(|open| {
+            let stage = open.stage.borrow();
+            let renderer = match &stage.phase {
+                Phase::Ready(loaded) => Some(Arc::clone(&loaded.renderer)),
+                _ => stage.renderer.clone(),
+            };
+            (stage.look, renderer)
+        });
+        viewer.model.close();
+        let (look, renderer) = old.map_or((None, None), |(look, renderer)| (Some(look), renderer));
+        let mut stage = ModelStage::new(look);
+        stage.renderer = renderer;
+        let stage = Rc::new(RefCell::new(stage));
+        let view = ModelView {
+            stage: Rc::clone(&stage),
+            surface: ModelSurface::default(),
+            path: path.clone(),
+            wake: viewer.model.wake.clone(),
+            wheel: Some(cx.now),
+            moved_on: false,
+        };
+        let old = viewer.view.replace(Box::new(view));
+        if let Some(old) = old.filter(|old| !is_model(&**old)) {
+            viewer.model.parked = Some(old);
+        }
+        viewer.model.open = Some(Open {
+            item,
+            path,
+            stamp,
+            stage,
+        });
+        viewer.shown = None;
+        // The picture view would show it again for a moment.
+        viewer.stage.borrow_mut().picture = None;
+        window.dirty |= Dirty::CHROME | Dirty::MEDIA;
+    }
+    let Some(open) = &viewer.model.open else {
+        return true;
+    };
+    let mut stage = open.stage.borrow_mut();
+    if stage.receive(cx.viewport) {
+        window.dirty |= Dirty::CHROME | Dirty::MEDIA;
+        let missing = stage.missing_textures();
+        if missing > 0 {
+            let text = t!("model-missing-textures", count = missing.to_string());
+            viewer.about_item = Some(Notice::new(text));
+        }
+    }
+    if stage.scene().is_some() {
+        viewer.shown = Some(item);
+        let is_other = |fitted: f32| (fitted - aspect(cx.viewport)).abs() > 1e-4;
+        if stage.fitted.is_some_and(is_other) {
+            stage.frame(cx.viewport);
+            window.dirty |= Dirty::MEDIA;
+        }
+    }
+    true
+}
+
+/// Turns gestures into movements of the camera and draws the model.
+struct ModelView {
+    stage: Rc<RefCell<ModelStage>>,
+    surface: ModelSurface,
+    path: PathBuf,
+    wake: Option<Wake>,
+    /// The last notch that belonged to the way here.
+    wheel: Option<Instant>,
+    /// The next item was asked for, and this view is still there.
+    moved_on: bool,
+}
+
+impl MediaView for ModelView {
+    fn kind(&self) -> MediaKind {
+        MediaKind::Model
+    }
+
+    fn surface(&mut self) -> &mut dyn MediaSurface {
+        self
+    }
+
+    fn quad(&self) -> Option<MediaQuad> {
+        self.surface.quad()
+    }
+
+    fn contexts(&self) -> Contexts {
+        Contexts::MODEL
+    }
+
+    fn command(&mut self, _: &Command, _: &mut ViewCx<'_>) -> Handled {
+        Handled::No
+    }
+
+    fn pointer(&mut self, event: &PointerEvent, cx: &mut ViewCx<'_>) -> Handled {
+        let mut stage = self.stage.borrow_mut();
+        let height = cx.viewport.height;
+        let modifiers = event.modifiers;
+        match event.kind {
+            PointerKind::Wheel { x: 0, y } if modifiers.is_empty() || modifiers.control_key() => {
+                let carried = self
+                    .wheel
+                    .is_some_and(|last| event.time.saturating_duration_since(last) < WHEEL_CARRIES);
+                if carried && modifiers.is_empty() {
+                    self.wheel = Some(event.time);
+                    if !std::mem::replace(&mut self.moved_on, true) {
+                        let way = if y < 0 { "nav.next" } else { "nav.previous" };
+                        cx.commands.push(Command::new(way));
+                    }
+                    return Handled::Yes;
+                }
+                self.wheel = None;
+                stage.dolly(y as f32, Some(event.position), cx.viewport);
+            }
+            PointerKind::DragStart(MouseButton::Left | MouseButton::Right) => {}
+            PointerKind::DragEnd(MouseButton::Left | MouseButton::Right) => return Handled::Yes,
+            PointerKind::Drag {
+                button: MouseButton::Left,
+                delta: [x, _],
+            } if modifiers.alt_key() => {
+                stage.look.light_turn += x / height.max(1.0) * std::f32::consts::TAU;
+            }
+            PointerKind::Drag { button, delta }
+                if button == MouseButton::Right || modifiers.shift_key() =>
+            {
+                stage.move_camera(|camera| camera.pan(delta.into(), height));
+            }
+            PointerKind::Drag {
+                button: MouseButton::Left,
+                delta,
+            } => stage.move_camera(|camera| camera.turn(delta.into(), height)),
+            PointerKind::Scroll { delta } => {
+                stage.move_camera(|camera| camera.turn(delta.into(), height));
+            }
+            PointerKind::Pinch { factor } if factor > 0.0 => {
+                // A notch makes everything 1 / 0.9 times as large.
+                let notches = -factor.ln() / 0.9_f32.ln();
+                stage.dolly(notches, Some(event.position), cx.viewport);
+            }
+            _ => return Handled::No,
+        }
+        *cx.dirty |= Dirty::MEDIA;
+        Handled::Yes
+    }
+
+    fn controller(&self) -> ControllerModel {
+        ControllerModel::default()
+    }
+}
+
+impl MediaSurface for ModelView {
+    fn prepare(&mut self, cx: &mut FrameCx<'_>) -> Next {
+        // A frame was drawn, so the item in focus is the one of this view.
+        self.moved_on = false;
+        let mut stage = self.stage.borrow_mut();
+        if matches!(stage.phase, Phase::Waiting) {
+            stage.start(cx.gpu, self.path.clone(), self.wake.clone());
+        }
+        let model = match &stage.phase {
+            Phase::Ready(loaded) => Some(Arc::clone(&loaded.model)),
+            _ => None,
+        };
+        self.surface.show(model, stage.look);
+        self.surface.prepare(cx)
+    }
+
+    fn frame(&self) -> Option<SurfaceFrame> {
+        self.surface.frame()
+    }
+
+    /// The compositor draws [`MediaView::quad`].
+    fn draw(&self, _: &mut wgpu::RenderPass<'_>, _: &DrawCx<'_>) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_numbers_are_grouped() {
+        let texts = [0, 999, 1000, 1_234_567].map(grouped);
+        assert_eq!(texts, ["0", "999", "1,000", "1,234,567"]);
+    }
+}

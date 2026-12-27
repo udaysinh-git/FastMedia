@@ -227,7 +227,12 @@ fn headers_report_what_the_index_says() {
     }
     let listed: Vec<_> = index.iter().filter_map(|e| value(e, "path")).collect();
     for file in std::fs::read_dir(corpus_path("")).unwrap() {
-        let name = file.unwrap().file_name().into_string().unwrap();
+        let file = file.unwrap();
+        // The models have a folder of their own.
+        if file.path().is_dir() {
+            continue;
+        }
+        let name = file.file_name().into_string().unwrap();
         let is_picture = ![".toml", ".py", "attributes"]
             .iter()
             .any(|e| name.ends_with(e));

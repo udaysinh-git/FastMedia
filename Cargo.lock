@@ -1780,8 +1780,13 @@ dependencies = [
 name = "fm-3d"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
+ "fm-core",
+ "fm-gpu",
  "fm-model",
  "fm-scene",
+ "thiserror 2.0.24",
+ "tracing",
 ]
 
 [[package]]
@@ -1969,6 +1974,11 @@ name = "fm-model"
 version = "0.1.0"
 dependencies = [
  "fm-core",
+ "fm-decode",
+ "glam",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

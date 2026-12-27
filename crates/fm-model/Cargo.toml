@@ -10,6 +10,11 @@ publish.workspace = true
 
 [dependencies]
 fm-core.workspace = true
+fm-decode.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

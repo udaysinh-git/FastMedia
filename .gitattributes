@@ -7,3 +7,6 @@
 *.ttf binary
 *.ico binary
 *.icns binary
+*.glb binary
+*.stl binary
+*.ply -text

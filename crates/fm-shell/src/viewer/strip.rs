@@ -173,6 +173,7 @@ fn texts(
     let mut right = vec![];
     right.extend(facts.percent().map(|text| (text, second)));
     right.extend(facts.dimensions().map(|text| (text, second)));
+    right.extend(facts.stats.iter().rev().map(|text| (text.clone(), second)));
     match end {
         Some(end) => right.push((end, first)),
         None => right.extend(facts.counter.clone().map(|text| (text, second))),

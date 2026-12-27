@@ -118,3 +118,12 @@ limited 300 "$program" --script "$(dirname "$script")/player.script" --data-dir 
 echo "The script used the controller"
 limited 300 "$program" --script "$(dirname "$script")/morph-film.script" --data-dir data films
 echo "The script flew a video between the grid and the viewer"
+
+rm -rf models
+mkdir -p models
+cp "$corpus/models/"*.{glb,stl,ply,obj,mtl} models
+cp "$corpus/a.jpg" models/a.jpg
+cp "$corpus/c.png" models/z.png
+printf 'glTF\002\000\000\000 cut off' >models/broken.glb
+limited 300 "$program" --script "$(dirname "$script")/model.script" --data-dir data models/a.jpg
+echo "The script looked at 3D models"

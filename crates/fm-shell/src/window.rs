@@ -184,6 +184,11 @@ impl AppWindow {
             let waker = shared.waker.clone();
             opened.state.viewer.film.set_wake(move || waker.media());
         }
+        #[cfg(feature = "model3d")]
+        {
+            let waker = shared.waker.clone();
+            opened.state.viewer.model.set_wake(move || waker.media());
+        }
         opened.set_frame_theme();
         opened.set_first_strip();
         Ok(opened)
@@ -346,6 +351,8 @@ impl AppWindow {
         self.flying = None;
         #[cfg(feature = "video")]
         self.state.viewer.film.device_lost();
+        #[cfg(feature = "model3d")]
+        self.state.viewer.model.device_lost();
         self.compositor = None;
         self.thumbs = None;
         self.layers_asked = false;

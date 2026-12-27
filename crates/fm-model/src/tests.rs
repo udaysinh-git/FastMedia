@@ -1,0 +1,127 @@
+use std::collections::HashMap;
+
+use fm_core::{VfsError, VfsErrorKind};
+
+use super::*;
+
+#[derive(Default)]
+struct Memory(HashMap<&'static str, Vec<u8>>);
+
+impl Files for Memory {
+    fn read(&self, name: &str) -> Result<Vec<u8>, DecodeError> {
+        let file = self.0.get(name).cloned();
+        file.ok_or_else(|| VfsError::from(VfsErrorKind::NotFound).into())
+    }
+}
+
+fn read(name: &str, bytes: &[u8]) -> Result<Scene, DecodeError> {
+    load(name, bytes, &Memory::default(), &Cancel::new())
+}
+
+const OBJ: &str = "mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\n\
+                   usemtl red\nf 1/1 2/2 3/3\nf -4 -2 \\\n -1\nf 1 2 9\n";
+const PLY: &str = "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\n\
+                   property float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\n\
+                   element face 1\nproperty list uchar int vertex_indices\nend_header\n\
+                   0 0 0 255 0 0\n1 0 0 0 255 0\n1 1 0 0 0 255\n0 1 0 255 255 255\n4 0 1 2 3\n";
+const STL: &str = "solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\n\
+                   vertex 0 1 5\nendloop\nendfacet\nendsolid a\n";
+
+#[test]
+fn obj_with_materials() {
+    let mut files = Memory::default();
+    let list = b"newmtl red\nKd 1 0 0\nPr 0.25\nmap_Kd -s 1 1 1 no such file.png\n";
+    files.0.insert("a.mtl", list.to_vec());
+    let scene = load("a.obj", OBJ.as_bytes(), &files, &Cancel::new()).unwrap();
+    assert_eq!((scene.triangles(), scene.meshes.len()), (2, 1));
+    let material = &scene.materials[scene.meshes[0].material.unwrap()];
+    assert_eq!(material.base, [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(material.roughness, 0.25);
+    assert_eq!(scene.meshes[0].uvs[0][0], [0.0, 1.0], "from the upper left");
+    let missing = Warning::MissingTexture("no such file.png".into());
+    assert_eq!(scene.warnings, [Warning::Damaged, missing]);
+}
+
+#[test]
+fn ply_as_text_and_binary() {
+    let scene = read("a.ply", PLY.as_bytes()).unwrap();
+    assert_eq!((scene.triangles(), scene.vertices()), (2, 4));
+    assert_eq!(scene.meshes[0].colors[0], [65535, 0, 0, 65535]);
+    let mut cloud = b"ply\nformat binary_big_endian 1.0\nelement vertex 2\nproperty float x\n\
+                      property float y\nproperty float z\nend_header\n"
+        .to_vec();
+    for value in [0.0_f32, 0.0, 0.0, 1.0, 2.0, 3.0] {
+        cloud.extend(value.to_be_bytes());
+    }
+    let scene = read("a.ply", &cloud).unwrap();
+    assert_eq!(scene.meshes[0].topology, Topology::Points);
+    assert_eq!(scene.bounds.max.to_array(), [1.0, 2.0, 3.0]);
+}
+
+#[test]
+fn stl_as_text_and_binary() {
+    let scene = read("a.stl", STL.as_bytes()).unwrap();
+    assert_eq!(scene.triangles(), 1);
+    assert_eq!(scene.up, UpAxis::Z);
+    let top = scene.up.to_y_up().transform_point3(scene.bounds.max);
+    assert_eq!(top.y, 5.0);
+    let mut binary = b"solid but not text".to_vec();
+    binary.resize(80, b' ');
+    binary.extend(1_u32.to_le_bytes());
+    for value in [
+        0.0_f32, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+    ] {
+        binary.extend(value.to_le_bytes());
+    }
+    binary.extend([0; 2]);
+    assert_eq!(read("a.stl", &binary).unwrap().triangles(), 1);
+}
+
+const GLTF: &str = r#"{
+    "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+    "nodes": [{"children": [1, 0], "translation": [0, 0, 5]}, {"mesh": 0, "scale": [2, 2, 2]}],
+    "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "mode": 5}]}],
+    "accessors": [{"bufferView": 0, "componentType": 5121, "count": 4, "type": "VEC3"}],
+    "bufferViews": [{"buffer": 0, "byteLength": 12}],
+    "buffers": [{"byteLength": 12, "uri": "data:application/octet-stream;base64,AAAAAQAAAAEAAQEA"}]
+}"#;
+
+#[test]
+fn gltf_with_a_hierarchy() {
+    let scene = read("a.gltf", GLTF.as_bytes()).unwrap();
+    assert_eq!((scene.triangles(), scene.vertices()), (2, 4));
+    assert_eq!(scene.bounds.min.to_array(), [0.0, 0.0, 5.0]);
+    assert_eq!(scene.bounds.max.to_array(), [2.0, 2.0, 5.0]);
+    let far = GLTF.replace("\"count\": 4", "\"count\": 5");
+    assert!(matches!(
+        read("a.gltf", far.as_bytes()),
+        Err(DecodeError::Damaged { .. })
+    ));
+}
+
+/// Every prefix, and every byte replaced in turn. The answers do not matter.
+#[test]
+fn damaged_files_do_not_panic() {
+    let glb = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/models/cube.glb"
+    ));
+    let files: [(&str, &[u8]); 5] = [
+        ("a.obj", OBJ.as_bytes()),
+        ("a.ply", PLY.as_bytes()),
+        ("a.stl", STL.as_bytes()),
+        ("a.gltf", GLTF.as_bytes()),
+        ("a.glb", &glb.unwrap()[..1500]),
+    ];
+    for (name, bytes) in files {
+        let mut bytes = bytes.to_vec();
+        for at in 0..bytes.len() {
+            let _ = read(name, &bytes[..at]);
+            for new in [0, b'9', 0xFF] {
+                let old = std::mem::replace(&mut bytes[at], new);
+                let _ = read(name, &bytes);
+                bytes[at] = old;
+            }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+newmtl walls
+Kd 0.75 0.7 0.6
+Ns 10
+newmtl roof
+Kd 0.6 0.08 0.05
+Ns 60

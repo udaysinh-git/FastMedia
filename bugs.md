@@ -233,3 +233,14 @@ Problems found during development. They get fixed after the first working build.
 | 227 | Remote places | Low. Without a key store (Linux without a secret service) passwords last only for the session. | M4 | Open |
 | 228 | Remote places | Low. The plan differs from the code: `Storage` stays blocking, the connection list is in `fm-config` and the key store in `fm-net`. | M4 | Open |
 | 229 | Dependencies | Low. `russh` brings `rsa` with RUSTSEC-2023-0071, which has no fix. `deny.toml` ignores it. | M4 | Open |
+| 230 | 3D models | Low. There is no parallel projection yet, and a change of the view jumps instead of moving there. | M5 | Open |
+| 231 | 3D models | Low. The ground grid has no label for the size of its squares. | M5 | Open |
+| 232 | 3D models | Low. Reflections come from a computed studio. There are no environment maps and no shadows. | M5 | Open |
+| 233 | 3D models | Medium. glTF animation, skins and morph targets are skipped with a log line, and so are primitives with Draco or meshopt data and KTX2 textures. | M5 | Open |
+| 234 | 3D models | Low. The wireframe needs lines from the GPU. It does nothing on OpenGL. | M5 | Open |
+| 235 | 3D models | Medium. With the setting `drag_to_close` a left drag on a model may pull it out of the viewer. Not tried. | M5 | Open |
+| 236 | 3D models | Medium. Models on servers and in archives are not opened, only local files. | M5 | Open |
+| 237 | 3D models | Low. Models have no thumbnail and no flight between grid and viewer. | M5 | Open |
+| 238 | 3D models | Medium. Buffers and textures of a model do not count towards the GPU memory budget. | M5 | Open |
+| 239 | 3D models | Low. Bump maps with heights and separate opacity maps of MTL files are ignored, and FBX files are not opened. | M5 | Open |
+| 240 | 3D models | Low. Transparent parts are sorted as a whole, so a part that overlaps itself can show its triangles in the wrong order. | M5 | Open |

@@ -32,6 +32,7 @@ pub fn status(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts) {
         parts.extend(end.or_else(|| facts.counter.clone()));
     }
     if status == Status::Full {
+        parts.extend(facts.stats.iter().cloned());
         parts.extend(facts.dimensions());
         parts.extend(facts.percent());
         parts.extend(facts.bytes.map(fm_ui::text::file_size));
