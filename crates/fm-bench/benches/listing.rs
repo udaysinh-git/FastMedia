@@ -158,8 +158,13 @@ fn opening(c: &mut Criterion) {
                         woken.recv().expect("the engine lives");
                         engine.drain(&mut events);
                         shown = events.drain(..).any(|event| match event {
-                            Event::ItemReady { quality, .. } => quality >= Quality::Fit,
-                            Event::ItemFailed { error, .. } => panic!("{error}"),
+                            // The opened file has slot 0. Its empty neighbours fail.
+                            Event::ItemReady { item, quality } if item.slot == 0 => {
+                                quality >= Quality::Fit
+                            }
+                            Event::ItemFailed { item, error } if item.slot == 0 => {
+                                panic!("{error}")
+                            }
                             _ => false,
                         });
                     }
