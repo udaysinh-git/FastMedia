@@ -37,6 +37,18 @@ pub fn show(
     out: &mut ScreenOut,
 ) {
     let viewer = &cx.window.viewer;
+    #[cfg(feature = "video")]
+    if viewer.film.is_sound() {
+        let message = Message {
+            icon: Some(icon::MUSIC_NOTE),
+            title: facts.name.clone(),
+            ..Message::default()
+        };
+        centred(ctx, cx, region, size::MESSAGE + space::S32, |ui| {
+            message.show(ui)
+        });
+        return;
+    }
     let page = match &item.error {
         Some(error) if item.surface.is_none() => page(error, item, facts),
         _ if viewer.look.loading => {

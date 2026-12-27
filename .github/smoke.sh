@@ -73,7 +73,7 @@ program=$(cd "$(dirname "$program")" && pwd)/$(basename "$program")
 script=$(cd "$(dirname "$0")" && pwd)/viewer.script
 corpus=$(cd "$corpus" && pwd)
 cd "$out"
-rm -rf pictures broken many data
+rm -rf pictures broken many films data
 mkdir -p pictures broken
 cp "$corpus/a.jpg" pictures/1.jpg
 cp "$corpus/b.jpg" pictures/2.jpg
@@ -100,3 +100,10 @@ for number in $(seq -w 1 60); do
 done
 limited 300 "$program" --script "$(dirname "$script")/browser.script" --data-dir data many
 echo "The script went through the browser"
+
+mkdir -p films
+cp "$corpus/a.jpg" films/1.jpg
+cp "$corpus/../crates/fm-video/tests/clip.mp4" films/2.mp4
+cp "$corpus/c.png" films/3.png
+limited 300 "$program" --script "$(dirname "$script")/video.script" --data-dir data films/1.jpg
+echo "The script went through a video"

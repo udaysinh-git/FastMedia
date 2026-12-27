@@ -371,10 +371,10 @@ impl AppWindow {
         let context = &gpu.context;
         let fit = self.state.viewer.fit();
         let mut next = Next::Idle;
+        let mut film = None;
         let mut surface: Option<&dyn MediaSurface> = None;
         if !browser && let (Some(media), Some(pool)) = (&mut self.state.viewer.view, &gpu.pool) {
-            let media = media.surface();
-            next = media.prepare(&mut FrameCx {
+            next = media.surface().prepare(&mut FrameCx {
                 gpu: context,
                 encoder: &mut encoder,
                 textures: &**pool as &TexturePool,
@@ -383,7 +383,8 @@ impl AppWindow {
                 time: time.on_screen,
                 moving: time.moving,
             });
-            surface = Some(media);
+            film = media.quad();
+            surface = Some(media.surface());
         }
         let visible = Visible {
             browser,
@@ -440,7 +441,8 @@ impl AppWindow {
 
         let pane = surface.map(|surface| [Pane { area, surface }]);
         let quad = self.first.then(|| startup.quad(area, fit)).flatten();
-        let media = match (&pane, &quad) {
+        let media = match (&pane, film.as_ref().or(quad.as_ref())) {
+            (_, Some(quad)) if film.is_some() => Media::Flight(quad),
             (Some(panes), _) => Media::Surfaces(panes),
             // Not on its way anywhere, but a single quad all the same.
             (None, Some(quad)) => Media::Flight(quad),
@@ -482,15 +484,18 @@ impl AppWindow {
             .device
             .create_command_encoder(&Default::default());
         let view_shown = self.state.viewer.view.as_mut().filter(|_| !browser);
+        let film = view_shown.as_ref().and_then(|view| view.quad());
         let surface = view_shown.map(|view| &*view.surface());
         let pane = surface.map(|surface| [Pane { area, surface }]);
         let scene = Scene {
             canvas,
             browser,
             scrim: 0.0,
-            media: pane
-                .as_ref()
-                .map_or(Media::None, |pane| Media::Surfaces(pane)),
+            media: match (&film, &pane) {
+                (Some(quad), _) => Media::Flight(quad),
+                (None, Some(pane)) => Media::Surfaces(pane),
+                (None, None) => Media::None,
+            },
             chrome: ui.host.has_chrome(),
         };
         let display = screen.surface.display();

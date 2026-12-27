@@ -19,7 +19,7 @@ use crate::redraw::Dirty;
 /// Logical pixels that a wheel notch scrolls a picture which is fitted to the width.
 const SCROLL: f32 = 120.0;
 /// Two fingers have to go this far to the side for another item, in logical pixels.
-const SWIPE: f32 = 60.0;
+pub(super) const SWIPE: f32 = 60.0;
 /// The system does not say when the fingers leave the trackpad, so a pause ends a swipe.
 const SWIPE_PAUSE: Duration = Duration::from_millis(150);
 
@@ -32,7 +32,7 @@ pub(super) struct ImageView {
 }
 
 #[derive(Debug, Default)]
-struct Swipe {
+pub(super) struct Swipe {
     way: f32,
     last: Option<Instant>,
     /// It has moved on already. The rest of the fingers' way does nothing.
@@ -41,7 +41,7 @@ struct Swipe {
 
 impl Swipe {
     /// Returns the side of the next item when the fingers have gone far enough.
-    fn go(&mut self, delta: f32, far: f32, now: Instant) -> Option<Side> {
+    pub fn go(&mut self, delta: f32, far: f32, now: Instant) -> Option<Side> {
         if self.last.is_none_or(|last| now - last > SWIPE_PAUSE) {
             *self = Self::default();
         }

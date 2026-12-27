@@ -1,7 +1,8 @@
 # Tests the zip and the installer on a machine without the build output.
 param(
     [Parameter(Mandatory)] [string] $Packages,
-    [Parameter(Mandatory)] [string] $Corpus
+    [Parameter(Mandatory)] [string] $Corpus,
+    [Parameter(Mandatory)] [string] $Video
 )
 $ErrorActionPreference = 'Stop'
 
@@ -40,6 +41,26 @@ function Test-Pictures([string] $Program) {
     if ($missing.ExitCode -eq 0) { throw 'A missing file was opened' }
 }
 
+# Plays a clip for some seconds. Only a program that has opened it holds libmpv in memory.
+function Test-Video([string] $Program) {
+    $process = Start-Process $Program "`"$Video`"" -PassThru
+    try {
+        $deadline = (Get-Date).AddSeconds(60)
+        do {
+            if ($process.HasExited) { throw "The program ended with a video: $($process.ExitCode)" }
+            if ((Get-Date) -gt $deadline) { throw 'The program does not load libmpv' }
+            Start-Sleep -Milliseconds 500
+            $process.Refresh()
+        } until ($process.Modules.ModuleName -contains 'libmpv-2.dll')
+        Start-Sleep -Seconds 5
+        if ($process.HasExited) { throw "The program ended with a video: $($process.ExitCode)" }
+    }
+    finally {
+        if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+    }
+    Write-Host 'A video opens with the libmpv of the package'
+}
+
 $temp = Join-Path ([IO.Path]::GetTempPath()) "fastmedia-smoke-$PID"
 
 $zip = Get-Item "$Packages\FastMedia-*.zip"
@@ -52,12 +73,14 @@ if ([Text.Encoding]::ASCII.GetString($bytes) -match 'VCRUNTIME\d+\w*\.dll') {
     throw "fastmedia.exe needs $($Matches[0])"
 }
 Test-Pictures "$portable\fastmedia.exe"
+Test-Video "$portable\fastmedia.exe"
 
 $setup = Get-Item "$Packages\FastMedia-*-setup.exe"
 $installed = Join-Path $temp 'installed'
 Invoke-Checked $setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installed`""
 if (Test-Path "$installed\data") { throw 'The installed copy must not be portable' }
 Test-Pictures "$installed\fastmedia.exe"
+Test-Video "$installed\fastmedia.exe"
 
 Invoke-Checked "$installed\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 # The uninstaller finishes in a copy of itself after the first process has ended.

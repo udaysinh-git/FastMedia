@@ -5,7 +5,7 @@ use std::time::Instant;
 use fm_core::MediaKind;
 use fm_engine::Engine;
 use fm_gpu::Rect;
-use fm_scene::MediaSurface;
+use fm_scene::{MediaQuad, MediaSurface};
 use fm_ui::ControllerModel;
 use winit::event::MouseButton;
 use winit::keyboard::ModifiersState;
@@ -22,6 +22,11 @@ pub trait MediaView {
     fn kind(&self) -> MediaKind;
     /// For the compositor. The same object for the life of the view.
     fn surface(&mut self) -> &mut dyn MediaSurface;
+    /// What the compositor draws in place of the surface, for media that are one plain picture at
+    /// rest too. Asked after `MediaSurface::prepare`.
+    fn quad(&self) -> Option<MediaQuad> {
+        None
+    }
     /// Adds to `Contexts::VIEWER | Contexts::EVERYWHERE`, can change with the state of the view.
     fn contexts(&self) -> Contexts;
     /// Gets the commands of its contexts that the registry leaves to it, such as `view.zoom_in`.

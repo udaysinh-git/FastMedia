@@ -1,0 +1,30 @@
+# Next to viewer.script: a clip that is red for two seconds and then blue, between two pictures.
+# A film that plays is never at rest, so there is no `wait idle` while it does.
+wait idle
+run nav.next
+expect name "2.mp4"
+expect counter "2 / 3"
+wait 1000
+shot 30-video.png
+run playback.pause
+run playback.seek_to 3
+wait idle
+wait 1000
+shot 31-seek.png
+run view.zoom_in
+wait idle
+shot 32-larger.png
+run nav.next
+expect name "3.png"
+wait idle
+shot 33-picture.png
+run nav.previous
+expect name "2.mp4"
+wait 1500
+run view.browser
+expect mode "browser"
+wait idle
+run browse.open
+expect name "2.mp4"
+wait 1000
+shot 34-again.png

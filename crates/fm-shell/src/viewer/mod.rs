@@ -6,6 +6,8 @@ pub(crate) mod moves;
 mod overlay;
 mod page;
 mod strip;
+#[cfg(feature = "video")]
+pub(crate) mod video;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -59,6 +61,9 @@ pub struct ViewerState {
     /// Waits here for the first picture of the engine, then `view` owns it.
     pub(crate) canvas: Option<ImageCanvas>,
     pub(crate) stage: Rc<RefCell<Stage>>,
+    /// The player and the video or sound that is in the viewer.
+    #[cfg(feature = "video")]
+    pub(crate) film: video::Film,
     pub(crate) moves: moves::Moves,
     pub(crate) options: ViewOptions,
     pub(crate) notices: Notices,
@@ -335,7 +340,10 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     let region = canvas_region(cx.window, [size.x, size.y], cx.scale);
     out.regions.canvas = Some(region);
     let item = cx.window.focus.map(|item| cx.engine.view(item));
-    let item = item.unwrap_or_default();
+    #[cfg_attr(not(feature = "video"), expect(unused_mut))]
+    let mut item = item.unwrap_or_default();
+    #[cfg(feature = "video")]
+    cx.window.viewer.film.correct(cx.window.focus, &mut item);
     let facts = Facts::new(cx.window, cx.engine, &item);
     if cx.window.mode != Mode::Browser {
         overlay::pixels(&ctx, cx, &item, region);
@@ -484,6 +492,9 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
         wake.at(moves::update(window, cx.engine, now));
         sync_picture(window, cx, &mut wake);
         sync_motion(window, cx);
+    } else {
+        #[cfg(feature = "video")]
+        video::leave(&mut window.viewer);
     }
     let old = window.viewer.look;
     let look = look(window, cx, &mut wake);
@@ -543,6 +554,11 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
     {
         row.name.clone_into(&mut viewer.title);
     }
+    #[cfg(feature = "video")]
+    if video::sync(window, cx) {
+        return;
+    }
+    let viewer = &mut window.viewer;
     let item = window.focus.map(|item| cx.engine.view(item));
     let item = item.unwrap_or_default();
     let mut stage = viewer.stage.borrow_mut();
@@ -658,6 +674,10 @@ pub fn demand(window: &WindowState, canvas: Size) -> Option<Demand> {
     let item = window.focus.filter(|_| window.mode != Mode::Browser)?;
     let viewer = &window.viewer;
     let full = viewer.has_picture() && viewer.stage.borrow().camera.needs_full();
+    #[cfg(feature = "video")]
+    let media_playing = viewer.film.is_playing();
+    #[cfg(not(feature = "video"))]
+    let media_playing = false;
     let held = window.held.is_some_and(|held| held.0.starts_with("nav."));
     let need = if full {
         FocusNeed::Full
@@ -677,7 +697,7 @@ pub fn demand(window: &WindowState, canvas: Size) -> Option<Demand> {
         canvas,
         nav: viewer.moves.nav(held),
         visible: Default::default(),
-        media_playing: false,
+        media_playing,
     })
 }
 

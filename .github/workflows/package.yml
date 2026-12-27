@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths: [.github/workflows/package.yml, "packaging/**", "xtask/**"]
+    paths: [.github/workflows/package.yml, "packaging/**", "xtask/**", "native/**"]
   pull_request:
     types: [opened, reopened, synchronize, labeled]
   workflow_dispatch:
@@ -64,7 +64,7 @@ jobs:
         with:
           name: FastMedia-windows-x64
           path: packages
-      - run: ./packaging/windows/smoke.ps1 -Packages packages -Corpus corpus
+      - run: ./packaging/windows/smoke.ps1 -Packages packages -Corpus corpus -Video (Resolve-Path crates/fm-video/tests/clip.mp4)
 
   macos:
     if: >-

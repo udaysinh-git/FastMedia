@@ -185,6 +185,8 @@ pub(crate) struct Shared {
     pub uploads: bool,
     pub sink: EventSink,
     pub counters: Counters,
+    #[cfg(feature = "video")]
+    pub waker: Waker,
 }
 
 impl Shell {
@@ -237,6 +239,8 @@ impl Shell {
                 uploads: false,
                 sink,
                 counters: self.counters,
+                #[cfg(feature = "video")]
+                waker: self.waker.clone(),
             },
             startup,
             windows: Vec::new(),

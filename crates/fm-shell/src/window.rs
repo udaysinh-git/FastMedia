@@ -175,6 +175,11 @@ impl AppWindow {
             window,
         };
         opened.state.viewer.title = title.to_owned();
+        #[cfg(feature = "video")]
+        {
+            let waker = shared.waker.clone();
+            opened.state.viewer.film.set_wake(move || waker.media());
+        }
         opened.set_frame_theme();
         opened.set_first_strip();
         Ok(opened)
@@ -328,6 +333,8 @@ impl AppWindow {
     pub fn device_lost(&mut self) {
         self.state.viewer.view = None;
         self.state.viewer.canvas = None;
+        #[cfg(feature = "video")]
+        self.state.viewer.film.device_lost();
         self.compositor = None;
         self.thumbs = None;
         self.layers_asked = false;
