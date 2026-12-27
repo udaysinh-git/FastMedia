@@ -798,11 +798,11 @@ fn decode(
     send: impl Fn(Loaded),
 ) -> Result<(), DecodeError> {
     let marks = Timeline::global();
-    let source: Arc<dyn ByteSource> = Arc::new(read(path, &Limits::for_open(), &wanted.cancel)?);
+    let source: Arc<dyn ByteSource> = Arc::new(read(path, &limits(), &wanted.cancel)?);
     marks.mark(Mark::FileRead);
     let name = path.file_name().and_then(OsStr::to_str);
     // The time for the read does not count, a slow disk is no fault of the file.
-    let limits = Limits::for_open();
+    let limits = limits();
     let ctx = DecodeCtx::new(&wanted.cancel, &limits);
     let mut reader = fm_engine::open(&source, name, &ctx)?.reader;
     match reader
@@ -848,7 +848,7 @@ fn decode_fit(
     wanted: &Wanted,
 ) -> Result<Loaded, DecodeError> {
     // Each decode has its own deadline.
-    let limits = Limits::for_open();
+    let limits = limits();
     let ctx = DecodeCtx::new(&wanted.cancel, &limits);
     let (image, damaged) = match reader.decode(&DecodeReq::fit(wanted.size), &ctx) {
         Err(DecodeError::Damaged {
@@ -864,6 +864,17 @@ fn decode_fit(
         image: prepare(&image, &ctx)?,
         damaged,
     })
+}
+
+/// One picture may take a quarter of the free memory.
+fn limits() -> Limits {
+    let mut limits = Limits::for_open();
+    let asked = fm_platform::memory_status().map(|status| status.available);
+    let known = || fm_engine::system_memory().map(|memory| memory.available);
+    if let Some(memory) = asked.or_else(known) {
+        limits.max_output_bytes = limits.max_output_bytes.min(memory / 4);
+    }
+    limits
 }
 
 /// Reads a regular file. A file of another kind is refused after its first bytes.
@@ -1148,7 +1159,7 @@ mod tests {
     /// The smoke job compares its screenshot with the same reference.
     #[test]
     fn a_small_picture_is_centred_at_100_percent() {
-        assert_frame("a.jpg", "a-1200x800", Size::new(1200, 800), Limit::SHADED);
+        assert_frame("a.jpg", "a-1200x800", Size::new(1200, 800), Limit::Steps(3));
     }
 
     #[test]
@@ -1269,6 +1280,6 @@ mod tests {
             gpu.queue.submit([encoder.finish()]);
         });
         let folder = env!("CARGO_MANIFEST_DIR");
-        assert_reference(&gpu, folder, "a-1200x800", &actual, Limit::SHADED);
+        assert_reference(&gpu, folder, "a-1200x800", &actual, Limit::Steps(3));
     }
 }

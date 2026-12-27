@@ -18,7 +18,7 @@ mod tests;
 mod view;
 
 pub use engine::{Engine, EngineConfig, Wake};
-pub use memory::{Memory, MemoryProbe};
+pub use memory::{Memory, MemoryProbe, system_memory};
 pub use message::{Command, Event, Notice, OpId, SetChange};
 pub use view::{ItemView, ThumbState};
 
