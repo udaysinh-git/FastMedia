@@ -285,7 +285,9 @@ impl Core {
                     .find(|layer| layer.key == key)
                     .map(|layer| layer.quality);
                 self.upload_ended(now, id, key, upload, job.class);
-                if let Some(quality) = quality {
+                if let Some(quality) = quality
+                    && self.has_texture(id, &key)
+                {
                     self.ready(id, quality);
                 }
             }
