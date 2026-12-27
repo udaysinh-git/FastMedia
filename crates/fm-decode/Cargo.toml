@@ -1,6 +1,6 @@
 [package]
 name = "fm-decode"
-description = "Still picture decoders and resizing."
+description = "Decoders for still and animated pictures, and resizing."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+# Every decoder is always there. The names stay for the crates that pass them on.
 [features]
 avif = []
 jxl = []
@@ -22,6 +23,8 @@ fm-color.workspace = true
 bytes.workspace = true
 fast_image_resize.workspace = true
 gif.workspace = true
+heifer = { workspace = true, features = ["avif", "heic"] }
+heifer-isobmff.workspace = true
 image-webp.workspace = true
 kamadak-exif.workspace = true
 png.workspace = true

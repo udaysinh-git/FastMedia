@@ -6,10 +6,12 @@
 
 mod anim;
 mod bmp;
+mod buffer;
 mod convert;
 mod exif;
 mod gif;
 mod hdr;
+mod heif;
 mod ico;
 mod input;
 mod jpeg;

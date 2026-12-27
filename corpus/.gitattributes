@@ -1,5 +1,7 @@
+*.avif binary
 *.bmp binary
 *.hdr binary
+*.heic binary
 *.pam binary
 *.pbm binary
 *.pgm binary

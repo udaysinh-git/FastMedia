@@ -107,6 +107,7 @@ gif = "0.14.2"
 image-webp = "0.2.5"
 image = { version = "0.25.10", default-features = false }
 heifer = { version = "1.11.0", default-features = false }
+heifer-isobmff = "1.11.0"
 jxl = "0.8.0"
 tiff = "0.11.3"
 exr = "1.74.3"
@@ -198,3 +199,6 @@ zune-jpeg = { opt-level = 3 }
 png = { opt-level = 3 }
 fast_image_resize = { opt-level = 3 }
 moxcms = { opt-level = 3 }
+heifer-hevc-dec = { opt-level = 3 }
+heifer-av1-dec = { opt-level = 3 }
+heifer = { opt-level = 3 }

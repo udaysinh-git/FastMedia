@@ -417,3 +417,34 @@ features = ["png", "alpha"]
 orientation = 1
 origin = "generated for FastMedia"
 license = "CC0-1.0"
+
+[[file]]
+path = "photo.avif"
+format = "avif"
+width = 160
+height = 120
+features = ["4:2:0"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "animated.avif"
+format = "avif"
+width = 64
+height = 48
+features = ["animated"]
+orientation = 1
+frames = 2
+origin = "generated for FastMedia"
+license = "CC0-1.0"
+
+[[file]]
+path = "photo.heic"
+format = "heic"
+width = 160
+height = 120
+features = ["hevc", "irot", "icc", "thumbnail"]
+orientation = 1
+origin = "generated for FastMedia"
+license = "CC0-1.0"

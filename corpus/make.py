@@ -1,7 +1,7 @@
 """Writes the small test pictures and their entries for index.toml. The files a.jpg, b.jpg and
 c.png are older and stay as they are.
 
-Needs Pillow 11.3 and ImageMagick 7. Run from the repository root: python corpus/make.py
+Needs Pillow 11.3, pillow_heif and ImageMagick 7. Run from the repository root: python corpus/make.py
 The reference pictures come from crates/fm-decode/tests/golden/make.py, which runs afterwards.
 """
 
@@ -11,6 +11,7 @@ import struct
 import subprocess
 from pathlib import Path
 
+import pillow_heif
 from PIL import Image, ImageCms, ImageDraw
 
 CORPUS = Path(__file__).parent
@@ -215,6 +216,21 @@ icon.save(CORPUS / "icon.ico", sizes=[(16, 16), (48, 48)], bitmap_format="bmp")
 record("icon.ico", "ico", icon.size, ["bitmaps", "alpha"], pages=2)
 icon.save(CORPUS / "icon-png.ico", sizes=[(48, 48)])
 record("icon-png.ico", "ico", icon.size, ["png", "alpha"])
+
+pillow_heif.register_heif_opener()
+photo = scene(160, 120)
+save("photo.avif", photo, "avif", ["4:2:0"], quality=85)
+save(
+    "animated.avif", scene(64, 48), "avif", ["animated"], more={"frames": 2}, quality=85,
+    save_all=True, append_images=[scene(64, 48).transpose(Image.Transpose.FLIP_LEFT_RIGHT)],
+    duration=100,
+)
+# As a phone stores it: on its side, with the turn in the container. The decoder turns the pixels.
+photo.transpose(Image.Transpose.ROTATE_90).save(
+    CORPUS / "photo.heic", quality=85, thumbnails=[64], icc_profile=profile,
+    exif=exif_orientation(6).tobytes(),
+)
+record("photo.heic", "heic", photo.size, ["hevc", "irot", "icc", "thumbnail"])
 
 index = CORPUS / "index.toml"
 marker = "# The entries from here on are written by make.py.\n"
