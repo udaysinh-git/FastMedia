@@ -17,7 +17,7 @@ fm-config.workspace = true
 fm-core.workspace = true
 fm-vfs.workspace = true
 bytes.workspace = true
-keyring.workspace = true
+keyring-core.workspace = true
 reqwest = { workspace = true, features = ["rustls"], optional = true }
 russh = { workspace = true, features = [
     "aws-lc-rs",
@@ -36,6 +36,17 @@ serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tracing.workspace = true
+
+# The stores that `keyring` 4.2 picks, except on Linux: that release still needs a zbus with
+# RUSTSEC-2026-0724.
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { workspace = true, features = ["keychain"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { workspace = true, features = ["crypto-rust"] }
 
 [dev-dependencies]
 tempfile.workspace = true

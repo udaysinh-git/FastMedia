@@ -1,10 +1,11 @@
 //! What a protocol needs to log in, and the key store of the system.
 
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use fm_config::{Connection, Connections, Paths};
 use fm_core::Challenge;
+use keyring_core::{Entry, Error};
 
 /// Shows the fingerprint of a server to the user and waits for the answer. True approves it, and
 /// it is saved then. Called on a worker thread, never on two at once for one server.
@@ -33,11 +34,35 @@ impl fmt::Debug for Secret {
 
 const SERVICE: &str = "FastMedia";
 
+fn entry(id: &str) -> Result<Entry, Error> {
+    static READY: OnceLock<bool> = OnceLock::new();
+    let is_ready = *READY.get_or_init(|| {
+        set_store()
+            .inspect_err(|error| tracing::warn!(%error, "no key store on this system"))
+            .is_ok()
+    });
+    if !is_ready {
+        return Err(Error::NoDefaultStore);
+    }
+    Entry::new(SERVICE, id)
+}
+
+fn set_store() -> Result<(), Error> {
+    #[cfg(windows)]
+    let store = windows_native_keyring_store::Store::new()?;
+    #[cfg(target_os = "macos")]
+    let store = apple_native_keyring_store::keychain::Store::new()?;
+    #[cfg(target_os = "linux")]
+    let store = zbus_secret_service_keyring_store::Store::new()?;
+    keyring_core::set_default_store(store);
+    Ok(())
+}
+
 /// `None` when there is none, or when this system has no key store.
 fn stored(id: &str) -> Option<Secret> {
-    match keyring::Entry::new(SERVICE, id).and_then(|entry| entry.get_password()) {
+    match entry(id).and_then(|entry| entry.get_password()) {
         Ok(text) => Some(Secret(text)),
-        Err(keyring::Error::NoEntry) => None,
+        Err(Error::NoEntry) => None,
         Err(error) => {
             tracing::warn!(%error, "cannot read the key store of the system");
             None
@@ -45,13 +70,13 @@ fn stored(id: &str) -> Option<Secret> {
     }
 }
 
-pub(crate) fn store(id: &str, secret: &Secret) -> keyring::Result<()> {
-    keyring::Entry::new(SERVICE, id)?.set_password(&secret.0)
+pub(crate) fn store(id: &str, secret: &Secret) -> Result<(), Error> {
+    entry(id)?.set_password(&secret.0)
 }
 
-pub(crate) fn forget(id: &str) -> keyring::Result<()> {
-    match keyring::Entry::new(SERVICE, id)?.delete_credential() {
-        Err(keyring::Error::NoEntry) => Ok(()),
+pub(crate) fn forget(id: &str) -> Result<(), Error> {
+    match entry(id)?.delete_credential() {
+        Err(Error::NoEntry) => Ok(()),
         result => result,
     }
 }

@@ -232,7 +232,7 @@ Problems found during development. They get fixed after the first working build.
 | 226 | Remote places | Medium. Until the dialogs exist a password comes only from `FASTMEDIA_PASSWORD` or the key store, and an unknown SFTP host key is refused unless it is in `known_hosts` or `FASTMEDIA_HOST_KEY`. | M4 | Open |
 | 227 | Remote places | Low. Without a key store (Linux without a secret service) passwords last only for the session. | M4 | Open |
 | 228 | Remote places | Low. The plan differs from the code: `Storage` stays blocking, the connection list is in `fm-config` and the key store in `fm-net`. | M4 | Open |
-| 229 | Dependencies | Low. `russh` brings `rsa` with RUSTSEC-2023-0071, which has no fix. `deny.toml` ignores it. | M4 | Open |
+| 229 | Remote places | Low. The key store uses `keyring-core` with one store crate for each system, since `keyring` 4.2 brings a zbus with RUSTSEC-2026-0724. On Windows it does not ask for local persistence yet, as the plan wants. | M4 | Open |
 | 230 | 3D models | Low. There is no parallel projection yet, and a change of the view jumps instead of moving there. | M5 | Open |
 | 231 | 3D models | Low. The ground grid has no label for the size of its squares. | M5 | Open |
 | 232 | 3D models | Low. Reflections come from a computed studio. There are no environment maps and no shadows. | M5 | Open |

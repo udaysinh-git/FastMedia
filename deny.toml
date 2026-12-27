@@ -10,11 +10,6 @@ all-features = true
 
 [advisories]
 yanked = "deny"
-ignore = [
-    # The timing of `rsa`. We only sign logins with it, for servers that still use RSA keys, and
-    # no fixed version exists.
-    "RUSTSEC-2023-0071",
-]
 
 [licenses]
 allow = [
