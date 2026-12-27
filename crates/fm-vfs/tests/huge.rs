@@ -44,6 +44,11 @@ fn fill(folder: &Path) {
 
 #[test]
 fn a_folder_of_100_000_files() {
+    // The window tests of `fm-shell` hold the same lock. They count how often the loop wakes, and
+    // macOS wakes it more often while so many files are made.
+    let lock = Path::new(env!("CARGO_TARGET_TMPDIR")).join("windows.lock");
+    let lock = File::create(lock).unwrap();
+    lock.lock().unwrap();
     // The system disk of the Windows runners takes two minutes for so many files.
     let folder = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     fill(folder.path());
