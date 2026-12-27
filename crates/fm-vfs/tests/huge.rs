@@ -83,3 +83,26 @@ fn a_folder_of_100_000_files() {
     assert!(best < LIMIT, "{times:?}");
     assert!(first < FIRST_LIMIT, "{times:?}");
 }
+
+#[test]
+fn times_for_the_report() {
+    let cargo = std::env::var_os("CARGO").unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let log = folder.path().join("log");
+    let file = File::create(&log).unwrap();
+    let mut run = std::process::Command::new(cargo)
+        .args(["bench", "--locked", "-p", "fm-bench", "--bench", "listing", "--", "--quick"])
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .stderr(file.try_clone().unwrap())
+        .stdout(file)
+        .spawn()
+        .unwrap();
+    for _ in 0..1200 {
+        if run.try_wait().unwrap().is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+    let _ = run.kill();
+    panic!("{}", std::fs::read_to_string(&log).unwrap());
+}
