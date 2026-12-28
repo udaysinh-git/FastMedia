@@ -292,3 +292,15 @@ Problems found during development. They get fixed after the first working build.
 | 286 | Drop | Low. Nothing on the window shows that it takes dropped files. Dropping has only been checked to compile, because a script cannot drop. Native Wayland windows take no drops at all. | M2.10 | Open |
 | 287 | Start | Low. On macOS an empty window waits half a second for the files of a double click before the browser appears. Files that come later open a window of their own. | M2.10 | Open |
 | 288 | Viewer | Low. In full screen and with a hidden title strip, the menu with the ways out is only in the strip that the upper edge calls. | M2.10 | Open |
+| 289 | Documents | Low. Comics and PDF show one page at a time. There are no spreads of two pages. | M5 | Open |
+| 290 | Documents | Low. Reading from right to left is not built, so manga turns its pages the western way. | M5 | Open |
+| 291 | Documents | Low. Pages do not follow each other in one long strip, which webtoons need. | M5 | Open |
+| 292 | Documents | Medium. Archives and PDF files with a password say so, and nothing asks for the password. Files inside a RAR or 7z archive whose names are encrypted as well cannot be told from other locked files. | M5 | Open |
+| 293 | Documents | Low. A page of a solid RAR or 7z archive needs all pages before it unpacked. A thumbnail gives up after 64 MB and shows the plate, and an opened comic gives up after 512 MB, so late pages of large solid archives show an error. Up to 128 MB of unpacked pages are kept, of one archive at a time. | M5 | Open |
+| 294 | Documents | Low. On servers, ZIP needs its directory and one entry, TAR a read of every header, solid RAR and 7z the part up to the page, and PDF the whole file. A PDF above the limit for whole files does not open from a server. | M5 | Open |
+| 295 | Documents | Low. PDF pages are drawn with up to 288 dpi and 6144 pixels on the long side. Above that zoom the text gets soft, since there are no tiles. | M5 | Open |
+| 296 | Documents | Low. The PDF library does not draw isolated and knockout transparency groups, and Chinese, Japanese and Korean text without an embedded font is missing. Forms, links, text search and selection are not built. | M5 | Open |
+| 297 | Documents | Low. The PDF library cannot be stopped. A page that takes too long is given up, but its thread runs on until it is done, and eight of them block further pages. | M5 | Open |
+| 298 | Documents | Low. The RAR samples hold their pictures uncompressed, because only WinRAR may compress. No test covers compressed, solid or split RAR archives. The next volume of a split archive is not looked for. | M5 | Open |
+| 299 | Documents | Low. ZIP entries with a method other than stored and deflate are not read. Pictures in an archive inside an archive are not found. | M5 | Open |
+| 300 | Documents | Low. The page that a file was left at is known until the window closes and is not saved. | M5 | Open |
