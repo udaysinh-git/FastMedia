@@ -2,6 +2,7 @@
 # 2.jpg, 3.mp4, 4.mp3, 5.glb and 6.cbz with three pages.
 expect name "1.gif"
 wait 3000
+# After a menu has closed, the next click belongs to the picture from the next frame on.
 
 # The controller of an animated picture. Period and comma are these commands.
 move bottom
@@ -36,6 +37,7 @@ move 40 400
 press
 release
 expect menu "closed"
+wait 200
 
 run nav.next
 wait idle
@@ -57,8 +59,9 @@ move 40 400
 press
 release
 expect menu "closed"
+wait 200
 # Near the corner it still stays inside the window.
-move 1150 700
+move 980 640
 press right
 release right
 expect menu "open"
@@ -68,6 +71,7 @@ move 40 400
 press
 release
 expect menu "closed"
+wait 200
 
 # By key it opens in the middle.
 run view.context_menu
@@ -78,6 +82,7 @@ move 40 400
 press
 release
 expect menu "closed"
+wait 200
 
 run nav.ask
 wait 500
@@ -101,6 +106,7 @@ move 40 400
 press
 release
 expect menu "closed"
+wait 200
 run nav.ask
 wait 500
 shot 118-go-to-time.png
@@ -121,6 +127,7 @@ move 40 400
 press
 release
 expect menu "closed"
+wait 200
 
 run nav.next
 wait idle
@@ -135,6 +142,7 @@ move 40 400
 press
 release
 expect menu "closed"
+wait 200
 
 run nav.next
 wait idle

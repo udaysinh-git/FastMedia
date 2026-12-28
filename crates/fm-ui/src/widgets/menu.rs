@@ -311,6 +311,8 @@ fn rows<'e, T>(
     let height = ui.ctx().content_rect().height() - space::S32 - above;
     ui.spacing_mut().item_spacing.y = 0.0;
     ui.set_width(columns.width);
+    // A new popup has 400 points otherwise, and the rows below them would only come by scrolling.
+    ui.set_max_height(height);
     let mut chosen = None;
     ScrollArea::vertical().max_height(height).show(ui, |ui| {
         for (index, entry) in entries.iter().enumerate() {
