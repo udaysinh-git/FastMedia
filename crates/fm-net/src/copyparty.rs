@@ -1,5 +1,6 @@
 //! Our client for copyparty, checked against its `docs/devnotes.md` and version 1.20.
 
+mod search;
 mod share;
 mod thumbs;
 mod write;
@@ -452,6 +453,15 @@ impl Remote for Copyparty {
         each: &mut dyn FnMut(usize, Bytes),
     ) -> Result<(), VfsError> {
         self.many_thumbs(folder, names, edge, cancel, each)
+    }
+
+    fn search(
+        &self,
+        folder: &VPath,
+        words: &[String],
+        cancel: &Cancel,
+    ) -> Result<Option<Vec<(VPath, bool)>>, VfsError> {
+        self.find(folder, words, cancel)
     }
 
     fn writer(&self) -> Option<&dyn RemoteWrite> {

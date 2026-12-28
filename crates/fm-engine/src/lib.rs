@@ -20,6 +20,7 @@ mod ops;
 mod policy;
 mod remotes;
 mod runtime;
+mod search;
 #[cfg(test)]
 mod tests;
 mod thumbs;
@@ -40,6 +41,7 @@ pub use ops::{
 pub use remotes::{
     AskTrust, Finder, FoundServer, Servers, is_remote_file, is_remote_url, ssh_user,
 };
+pub use search::{Search, SearchHit, SearchNews};
 pub use thumbs::ThumbKinds;
 pub use thumbs::index::{IndexHost, IndexPower, IndexRules, IndexScope, IndexStatus};
 pub use view::{ItemView, ThumbHint, ThumbState};

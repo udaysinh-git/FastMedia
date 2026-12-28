@@ -8,6 +8,7 @@ cmd-places-move_up = Move up
 cmd-places-move_down = Move down
 cmd-places-sign-in = Sign in to this server
 cmd-places-retry = Connect again
+cmd-places-search = Search all servers
 cmd-places-go = Go to a folder
 cmd-places-pin = Pin to the sidebar
 cmd-places-unpin = Unpin

@@ -5,6 +5,7 @@
 # with the runner.
 #   3923  as it starts without options: HTTP and HTTPS with the certificate that comes with it
 #   3924  only HTTPS, with a certificate of its own
+#   3932  has an index of its files
 #   3925  has the folder "desk" for writing, and nothing else. Links can be made there, and it is
 #         there over FTP on port 3921
 #   3926  with --usernames
@@ -114,7 +115,8 @@ start 3925 "shr: /share" "ftp: 3921"
 start 3926 usernames
 start 3927 http-only
 start 3928 "ban-pw: 1,60,60"
-for port in 3923 3924 3925 3926 3927 3928 3921; do wait_for "$port"; done
+start 3932 e2dsa "hist: $work/index"
+for port in 3923 3924 3925 3926 3927 3928 3921 3932; do wait_for "$port"; done
 
 {
   echo "FM_TEST_COPYPARTY=copyparty://127.0.0.1/corpus"

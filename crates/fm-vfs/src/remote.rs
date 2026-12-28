@@ -93,6 +93,18 @@ pub trait Remote: Send + Sync {
         Err(VfsErrorKind::Unsupported.into())
     }
 
+    /// What an index of the server knows below a folder: paths that may hold all of the words, and
+    /// whether each is a folder. `None` without such an index.
+    fn search(
+        &self,
+        folder: &VPath,
+        words: &[String],
+        cancel: &Cancel,
+    ) -> Result<Option<Vec<(VPath, bool)>>, VfsError> {
+        let _ = (folder, words, cancel);
+        Ok(None)
+    }
+
     /// `None` when nothing can be changed over this protocol.
     fn writer(&self) -> Option<&dyn RemoteWrite> {
         None
@@ -179,6 +191,18 @@ impl Remote for Noted {
     ) -> Result<(), VfsError> {
         match self.remote.thumbnails(folder, names, edge, cancel, each) {
             Err(error) if error.kind == VfsErrorKind::Unsupported => Err(error),
+            result => self.note(result),
+        }
+    }
+
+    fn search(
+        &self,
+        folder: &VPath,
+        words: &[String],
+        cancel: &Cancel,
+    ) -> Result<Option<Vec<(VPath, bool)>>, VfsError> {
+        match self.remote.search(folder, words, cancel) {
+            Ok(None) => Ok(None),
             result => self.note(result),
         }
     }
@@ -403,6 +427,21 @@ impl RemoteStorage {
     /// When the server has told last what is in a folder. `None` for one that was not listed.
     pub fn checked(&self, folder: &VPath) -> Option<SystemTime> {
         lock(&self.checked).get(folder).copied()
+    }
+
+    /// See [`Remote::search`].
+    pub fn search(
+        &self,
+        folder: &VPath,
+        words: &[String],
+        cancel: &Cancel,
+    ) -> Result<Option<Vec<(VPath, bool)>>, VfsError> {
+        self.remote.search(folder, words, cancel)
+    }
+
+    /// What is in a folder now, without a note of it. A search passes thousands of folders.
+    pub fn look(&self, folder: &VPath, cancel: &Cancel) -> Result<Vec<Entry>, VfsError> {
+        self.remote.list(folder, cancel)
     }
 
     /// One small request, which is not repeated.

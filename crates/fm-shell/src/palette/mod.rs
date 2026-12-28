@@ -1,10 +1,11 @@
 //! The palette: one key opens a field that finds every command, setting and place by name,
 //! `docs/research/10-settings.md`, section 6. The keyboard alone is enough for all of it. No file
-//! and no server is asked while the user types.
+//! is read while the user types, and the servers are only asked for a text that begins with `?`.
 
 mod files;
 pub(crate) mod find;
 mod index;
+mod servers;
 #[cfg(test)]
 mod tests;
 
@@ -18,7 +19,7 @@ use egui::Context;
 use fm_config::schema::{Kind, Setting};
 use fm_config::{Protocol, SettingValue};
 use fm_core::{GridSource as _, ItemId, SetSnapshot};
-use fm_engine::Engine;
+use fm_engine::{Engine, Servers};
 use fm_ui::palette::{Palette, PaletteAct, PaletteRow, PaletteTexts, RowEnd};
 use fm_ui::widgets::{Notice, key_name};
 use fm_ui::{t, text};
@@ -57,6 +58,8 @@ pub struct WindowPalette {
     known: Option<(String, Contexts)>,
     hits: Vec<Hit>,
     files: Files,
+    hunt: servers::Hunt,
+    servers: Option<Servers>,
     chosen: Vec<Chosen>,
     requests: Vec<Request>,
 }
@@ -122,7 +125,7 @@ impl WindowPalette {
         self.is_open
     }
 
-    fn open(&mut self, text: &str) {
+    pub(crate) fn open(&mut self, text: &str) {
         self.is_open = true;
         self.level = None;
         self.known = None;
@@ -133,6 +136,7 @@ impl WindowPalette {
     pub(crate) fn close(&mut self) -> bool {
         self.known = None;
         self.hits.clear();
+        self.hunt = servers::Hunt::default();
         self.facts = Facts::default();
         std::mem::take(&mut self.is_open)
     }
@@ -154,6 +158,7 @@ impl WindowPalette {
         if !self.is_open {
             return;
         }
+        self.servers = Some(engine.servers());
         let cx = StateCx { engine, window };
         let set = match window.mode {
             Mode::Browser => browser::current(window, engine),
@@ -181,10 +186,21 @@ impl WindowPalette {
                 self.hits = hits;
             }
             self.known = Some(known);
+            match self.hunted() {
+                Some(text) => {
+                    let text = text.to_owned();
+                    self.hunt.ask(&text, ctx);
+                    self.hits = self.hunt.hits();
+                }
+                None => self.hunt = servers::Hunt::default(),
+            }
         } else if self.is_naming()
             && let Some(names) = self.files.answer()
         {
             self.hits = names.into_iter().map(of_name).collect();
+        }
+        if self.hunted().is_some() && self.hunt.go_on(self.servers.as_ref(), ctx) {
+            self.hits = self.hunt.hits();
         }
         let rows: Vec<_> = self.hits.iter().map(|hit| self.facts.row(hit)).collect();
         let parent = self.level.map(|level| match level {
@@ -193,6 +209,8 @@ impl WindowPalette {
         });
         let typed = self.field.text.trim();
         let nothing = match typed {
+            _ if self.hunt.is_going_on() => t!("palette-searching"),
+            "?" => t!("palette-servers-hint"),
             "" | "@" | "/" => t!("palette-nothing-here"),
             _ if typed.starts_with(':') => t!("palette-no-number"),
             typed => t!("palette-nothing", text = typed),
@@ -221,6 +239,12 @@ impl WindowPalette {
         if !self.is_open {
             ctx.memory_mut(|memory| memory.surrender_focus(Palette::field()));
         }
+    }
+
+    /// What to look for on all servers.
+    fn hunted(&self) -> Option<&str> {
+        let text = self.field.text.trim_start();
+        text.strip_prefix('?').filter(|_| self.level.is_none())
     }
 
     fn is_naming(&self) -> bool {
@@ -323,6 +347,8 @@ impl WindowPalette {
                 let names = self.files.ask(set, signs.as_str(), ctx)?;
                 Some(names.into_iter().map(of_name).collect())
             }
+            // `hunt` has them.
+            Some('?') => Some(Vec::new()),
             Some(':') => Some(self.facts.position(signs.as_str()).into_iter().collect()),
             Some(_) => Some(self.facts.search(&Typed::new(text))),
         }

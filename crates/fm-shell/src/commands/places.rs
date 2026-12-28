@@ -88,6 +88,19 @@ pub const COMMANDS: &[CommandDef] = &[
         None => Outcome::Ignored,
     }),
     command("places.retry", None, retry),
+    // The argument is the text.
+    command(
+        "places.search",
+        Some(MenuPath {
+            path: &[menus::GO],
+            group: 3,
+        }),
+        |cx| {
+            let text = format!("?{}", cx.arg.unwrap_or_default());
+            cx.window.palette.open(&text);
+            shown(cx)
+        },
+    ),
 ];
 
 fn shown(cx: &mut CommandCx<'_>) -> Outcome {

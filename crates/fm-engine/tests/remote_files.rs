@@ -16,7 +16,7 @@ use fm_config::{Connection, Protocol};
 use fm_core::{Location, PlaceId, Size, Trust, VPath, VfsErrorKind};
 use fm_engine::{
     Answer, Choice, Command, Engine, EngineConfig, Event, FileOp, FileReport, FolderView, OpId,
-    Transfer,
+    Search, SearchHit, SearchNews, Transfer,
 };
 use fm_testkit::SlowProxy;
 
@@ -723,4 +723,110 @@ fn a_folder_kept_offline_opens_without_its_server() {
     assert_eq!(servers.kept_offline(&server.connection), 0);
     assert!(!servers.is_offline_folder(&desk.there));
     desk.close();
+}
+
+/// What a search has found when `is_enough`, or at its end.
+fn found(
+    desk: &Desk,
+    text: &str,
+    is_enough: impl Fn(&[SearchHit]) -> bool,
+) -> (Search, Vec<SearchHit>) {
+    let (wake, woken) = channel();
+    let wake = std::sync::Mutex::new(wake);
+    let wake = move || {
+        let _ = wake.lock().unwrap().send(());
+    };
+    let search = desk.engine.servers().search(text, Arc::new(wake)).unwrap();
+    let mut hits = Vec::new();
+    loop {
+        let is_over = search.is_over();
+        for news in search.news() {
+            match news {
+                SearchNews::Found(new) => hits.extend(new),
+                SearchNews::Failed { place, error, .. } => panic!("{place}: {error}"),
+            }
+        }
+        if is_over || is_enough(&hits) {
+            return (search, hits);
+        }
+        woken.recv_timeout(LIMIT).unwrap();
+    }
+}
+
+/// Saves a place without its password, which stays in the memory.
+fn save(desk: &Desk, server: &Server) {
+    let servers = desk.engine.servers();
+    servers.save(&server.connection, None).unwrap();
+    servers.set_password(&server.connection, server.password.clone());
+}
+
+#[test]
+fn one_search_finds_names_on_two_servers() {
+    let (Some(party), Some(ssh)) = (Server::copyparty(DESK), Server::sftp()) else {
+        return;
+    };
+    let data = tempfile::tempdir().unwrap();
+    let desk = Desk::new(&party, "search", data.path());
+    for server in [&party, &ssh] {
+        let deep = server.disk.join("search/one/two");
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("Needle 7 in hay.jpg"), "x").unwrap();
+    }
+    // One with an index, which is asked for a file of the corpus.
+    let mut indexed = Server::copyparty(3932).unwrap();
+    indexed.connection.folder = "/corpus".into();
+    for server in [&party, &ssh, &indexed] {
+        let mut server = Server {
+            connection: server.connection.clone(),
+            password: server.password.clone(),
+            base: server.base.clone(),
+            disk: server.disk.clone(),
+        };
+        if server.connection.folder.is_empty() {
+            server.connection.folder.clone_from(&server.base);
+        }
+        save(&desk, &server);
+    }
+    let (_, hits) = found(&desk, "hay needle", |_| false);
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    assert!(hits.iter().all(|hit| hit.name == "Needle 7 in hay.jpg"));
+    assert_ne!(hits[0].place, hits[1].place);
+
+    let begun = Instant::now();
+    loop {
+        let (_, hits) = found(&desk, "a.jpg", |_| false);
+        if hits.iter().any(|hit| hit.open.contains(":3932/corpus/")) {
+            break;
+        }
+        // The server has read its files a moment after its start.
+        assert!(begun.elapsed() < Duration::from_secs(60), "{hits:?}");
+        thread::sleep(Duration::from_secs(2));
+    }
+    desk.close();
+}
+
+#[test]
+fn a_closed_search_asks_no_more() {
+    let Some(mut server) = Server::copyparty(DESK) else {
+        return;
+    };
+    let data = tempfile::tempdir().unwrap();
+    Desk::new(&server, "deep", data.path()).close();
+    for index in 0..400 {
+        let folder = format!("deep/{index}/needle/{index}");
+        fs::create_dir_all(server.disk.join(folder)).unwrap();
+    }
+    let proxy = SlowProxy::new(DESK, Duration::from_millis(20)).unwrap();
+    server.connection.port = proxy.port();
+    server.connection.folder = "/desk/deep".into();
+    let desk = Desk::new(&server, "deep", data.path());
+    save(&desk, &server);
+    let (search, _) = found(&desk, "needle", |hits| hits.len() > 10);
+    drop(search);
+    thread::sleep(Duration::from_secs(1));
+    let before = proxy.traffic().bytes;
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(proxy.traffic().bytes, before);
+    desk.close();
+    fs::remove_dir_all(server.disk.join("deep")).unwrap();
 }

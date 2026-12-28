@@ -287,7 +287,6 @@ impl Remotes {
 /// thread, which most of these methods need: they read files, wait for the key store or connect.
 /// Without the `net` feature there are none.
 #[derive(Clone)]
-#[cfg_attr(not(feature = "net"), expect(dead_code))]
 pub struct Servers(pub(crate) Arc<Remotes>);
 
 #[cfg(feature = "net")]
@@ -653,8 +652,7 @@ impl Servers {
 }
 
 /// The folder that opens first in a place.
-#[cfg_attr(not(feature = "net"), allow(dead_code))]
-fn first_folder(connection: &Connection) -> VPath {
+pub(crate) fn first_folder(connection: &Connection) -> VPath {
     let folder = connection.folder.trim_matches('/');
     VPath::remote(format!("/{folder}").into_bytes())
 }
