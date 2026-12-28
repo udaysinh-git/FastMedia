@@ -304,3 +304,5 @@ Problems found during development. They get fixed after the first working build.
 | 298 | Documents | Low. The RAR samples hold their pictures uncompressed, because only WinRAR may compress. No test covers compressed, solid or split RAR archives. The next volume of a split archive is not looked for. | M5 | Open |
 | 299 | Documents | Low. ZIP entries with a method other than stored and deflate are not read. Pictures in an archive inside an archive are not found. | M5 | Open |
 | 300 | Documents | Low. The page that a file was left at is known until the window closes and is not saved. | M5 | Open |
+| 301 | Settings | Medium. The field that waits for a key cannot tell the digits of the number pad, some media keys and the Windows key by itself, because egui does not pass them on. The router has to hand them over with `heard`. | M5 | Open |
+| 302 | Settings | Low. A slider with stops cannot be typed into. Its value changes with the line and the arrow keys only. | M5 | Open |
