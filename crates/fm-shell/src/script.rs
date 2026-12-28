@@ -28,13 +28,10 @@
 //! | `fill <field> <text>` | types into the open dialog about a server, `$NAME` is taken from the environment |
 //! | `choose <button>` | presses a button of that dialog, for instance `test` or `save` |
 //! | `expect dialog\|tested\|place\|folder "<text>"` | the open dialog, the last test, the state of the place, the address on screen |
-<<<<<<< HEAD
-//! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats\|panels\|volume\|canvas\|device\|slideshow "<text>"` | asks again for a while |
-=======
 //! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats\|panels\|volume\|canvas\|device "<text>"` | asks again for a while |
 //! | `drop <path>` | a file from another program falls on the window |
 //! | `expect subtitles "<text>"` | the chosen track, or `off` |
->>>>>>> origin/main
+//! | `expect slideshow "<text>"` | `on`, `paused` or `off` |
 //! | `keep`, `kept` | notes the place in the grid, and checks that it is the same |
 //! | `shot <path>` | writes the frame as a PNG file |
 

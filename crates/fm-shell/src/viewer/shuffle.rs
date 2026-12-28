@@ -32,7 +32,9 @@ impl Shuffle {
     /// Tells which item is there now, however it came.
     pub fn note(&mut self, now: ItemId) {
         if self.seen.get(self.at) == Some(&now) {
-        } else if self.seen.get(self.at + 1) == Some(&now) {
+            return;
+        }
+        if self.seen.get(self.at + 1) == Some(&now) {
             self.at += 1;
         } else if self.at > 0 && self.seen[self.at - 1] == now {
             self.at -= 1;
@@ -61,6 +63,8 @@ impl Shuffle {
     }
 
     /// The one that was there before.
+    // For the queue of batch 5.
+    #[allow(dead_code)]
     pub fn previous(&self, all: &[ItemId]) -> Option<ItemId> {
         let before = self.seen.get(self.at.checked_sub(1)?);
         before.copied().filter(|item| all.contains(item))
