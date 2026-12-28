@@ -73,6 +73,7 @@ pub struct Track {
     pub kind: TrackKind,
     /// Counts from 1 for each kind.
     pub id: i64,
+    /// The name of the file for a track that is not in the film.
     pub title: Option<String>,
     /// As the file has it, mostly a code of three letters.
     pub language: Option<String>,

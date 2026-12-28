@@ -131,6 +131,15 @@ cp "$corpus/../crates/fm-video/tests/clip.mp4" player/1.mp4
 cp "$corpus/../crates/fm-video/tests/song.mp3" player/2.mp3
 limited 300 "$program" --script "$(dirname "$script")/player.script" --data-dir data player/1.mp4
 echo "The script used the controller"
+rm -rf subtitles loose
+mkdir -p subtitles loose
+cp "$corpus/../crates/fm-video/tests/clip.mp4" subtitles/1.mp4
+subtitle() { printf '1\n00:00:00,000 --> 00:00:30,000\n%s\n' "$2" >"$1"; }
+subtitle subtitles/1.srt "Beside the film"
+subtitle loose/other.srt "Loaded by a command"
+subtitle loose/dropped.srt "Dropped on the film"
+limited 300 "$program" --script "$(dirname "$script")/subtitles.script" --data-dir data subtitles/1.mp4
+echo "The script saw subtitles"
 limited 300 "$program" --script "$(dirname "$script")/morph-film.script" --data-dir data films
 echo "The script flew a video between the grid and the viewer"
 

@@ -1,6 +1,8 @@
 //! Files and folders that the user opens from inside the program: with the dialog of the system, or
 //! by dropping them on a window.
 
+#[cfg(feature = "video")]
+use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,9 +28,21 @@ pub(crate) struct Picks {
     asks: Arc<AtomicBool>,
 }
 
+/// Files with subtitles, as mpv reads them.
+#[cfg(feature = "video")]
+const SUBTITLES: [&str; 10] = [
+    "srt", "ass", "ssa", "vtt", "sub", "idx", "sup", "smi", "mks", "ttml",
+];
+
+#[cfg(feature = "video")]
+pub(crate) fn is_subtitle(file: &Path) -> bool {
+    let extension = file.extension().and_then(|extension| extension.to_str());
+    extension.is_some_and(|name| SUBTITLES.iter().any(|one| name.eq_ignore_ascii_case(one)))
+}
+
 /// One file for a field of a dialog.
 #[derive(Clone, Default)]
-pub(super) struct PickedFile(Arc<Mutex<Option<PathBuf>>>);
+pub(crate) struct PickedFile(Arc<Mutex<Option<PathBuf>>>);
 
 impl PickedFile {
     /// Shows the dialog of the system, in the usual folder of SSH keys when there is one.
@@ -37,6 +51,22 @@ impl PickedFile {
         if let Some(home) = std::env::home_dir() {
             dialog = dialog.set_directory(home.join(".ssh"));
         }
+        self.ask(dialog);
+    }
+
+    /// Shows the dialog of the system for a subtitle file.
+    #[cfg(feature = "video")]
+    pub fn ask_for_subtitle(&self, start: Option<&Path>) {
+        let mut dialog = AsyncFileDialog::new()
+            .set_title(t!("cmd-playback-load-subtitle"))
+            .add_filter(t!("playback-subtitles"), &SUBTITLES);
+        if let Some(start) = start {
+            dialog = dialog.set_directory(start);
+        }
+        self.ask(dialog);
+    }
+
+    fn ask(&self, dialog: AsyncFileDialog) {
         let answer = dialog.pick_file();
         let to = Arc::clone(&self.0);
         let started = spawn("file dialog", move || {
