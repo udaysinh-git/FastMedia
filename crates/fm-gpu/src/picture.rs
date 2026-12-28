@@ -7,20 +7,22 @@ pub enum PictureFormat {
     Rgba8Srgb,
     /// Linear half floats, 1.0 is SDR white.
     Rgba16Float,
+    /// The same with light above SDR white.
+    Rgba16FloatHdr,
 }
 
 impl PictureFormat {
     pub fn bytes_per_pixel(self) -> u32 {
         match self {
             Self::Rgba8Srgb => 4,
-            Self::Rgba16Float => 8,
+            Self::Rgba16Float | Self::Rgba16FloatHdr => 8,
         }
     }
 
     fn texture_format(self) -> wgpu::TextureFormat {
         match self {
             Self::Rgba8Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
-            Self::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
+            Self::Rgba16Float | Self::Rgba16FloatHdr => wgpu::TextureFormat::Rgba16Float,
         }
     }
 }
@@ -105,6 +107,7 @@ pub struct PictureTexture {
     pub(crate) view: wgpu::TextureView,
     pub(crate) alpha: PictureAlpha,
     pub(crate) to_working: Mat3,
+    pub(crate) is_hdr: bool,
     size: [u32; 2],
     generation: u64,
 }
@@ -147,6 +150,7 @@ impl PictureTexture {
             view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
             alpha: data.alpha,
             to_working: data.to_working,
+            is_hdr: data.format == PictureFormat::Rgba16FloatHdr,
             size: [data.width, data.height],
             generation: gpu.generation,
         }

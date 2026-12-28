@@ -791,6 +791,20 @@ fn a_changed_file_is_decoded_again() {
 }
 
 #[test]
+fn pictures_are_decoded_again_for_a_setting() {
+    let mut sim = Sim::folder();
+    sim.focus(5);
+    sim.settle();
+    sim.started();
+    sim.step([Input::DecodeAgain]);
+    sim.settle();
+    let started = sim.started();
+    for job in ["preview 5", "fit 5", "full 5"] {
+        assert!(started.iter().any(|name| name == job), "{started:?}");
+    }
+}
+
+#[test]
 fn a_new_order_waits_for_the_one_before() {
     let mut sim = Sim::folder();
     let set = sim.set;

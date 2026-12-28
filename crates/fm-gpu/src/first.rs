@@ -335,7 +335,7 @@ fn picture_words(draw: &PictureDraw<'_>, target: [u32; 2]) -> [u32; DRAW_BYTES /
         .floats(&uv.along_height)
         .floats(&uv.origin)
         .int(alpha)
-        .int(0)
+        .int(if draw.picture.is_hdr { 2 } else { 0 })
         .finish()
 }
 

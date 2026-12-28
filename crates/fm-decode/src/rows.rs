@@ -261,6 +261,12 @@ pub fn cut_off() -> DecodeError {
     DecodeError::damaged("the file ends too early")
 }
 
+/// For damage that a crate describes in words which say nothing to the user. They go to the log.
+pub fn spoiled(error: impl std::fmt::Display) -> DecodeError {
+    tracing::debug!(%error, "a damaged file");
+    DecodeError::damaged("the data of the picture is damaged")
+}
+
 #[cfg(test)]
 pub mod tests {
     use fm_core::{Alpha, Cancel, Decoder, Limits, MemorySource, Orientation};

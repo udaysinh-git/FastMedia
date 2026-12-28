@@ -13,7 +13,7 @@ use crate::anim::WebPFrames;
 use crate::exif::ExifData;
 use crate::input::Checked;
 use crate::profile::{self, MAX_PROFILE};
-use crate::rows::{decode_whole, decoded, no_regions, still};
+use crate::rows::{cut_off, decode_whole, decoded, no_regions, spoiled, still};
 use crate::{coded, input};
 
 const FORMAT: FormatId = FormatId::WebP;
@@ -186,7 +186,8 @@ pub(crate) fn map_error(error: DecodingError, ctx: &DecodeCtx) -> DecodeError {
     match error {
         DecodingError::IoError(e) => e.into(),
         DecodingError::UnsupportedFeature(detail) => DecodeError::unsupported(FORMAT, detail),
-        other => DecodeError::damaged(other.to_string()),
+        DecodingError::NotEnoughInitData => cut_off(),
+        other => spoiled(other),
     }
 }
 

@@ -274,6 +274,12 @@ impl Engine {
         self.handle.shared.send(Input::IndexRules(rules));
     }
 
+    /// Decodes the pictures in memory again, for a setting that changes how they are decoded.
+    /// Thumbnails stay.
+    pub fn decode_again(&self) {
+        self.handle.shared.send(Input::DecodeAgain);
+    }
+
     /// What this work has to ask the system.
     pub fn set_index_host(&self, host: IndexHost) {
         self.handle.shared.send(Input::IndexHost(host));
