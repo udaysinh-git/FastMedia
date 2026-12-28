@@ -435,8 +435,19 @@ impl AppWindow {
         let grid = (std::mem::take(&mut out.thumbs), out.grid.take());
         ui.host.keep_browser = !in_browser;
         let mut pressed = None;
+        // egui may ask for the pass again, and only the first one has the input. What that one asks
+        // for stays.
+        let mut kept = Vec::new();
+        out.commands.clear();
+        out.notices.clear();
+        out.resize = None;
         let pass = ui.host.run(input, |ui| {
-            *out = ScreenOut::default();
+            kept.append(&mut out.commands);
+            *out = ScreenOut {
+                notices: std::mem::take(&mut out.notices),
+                resize: out.resize.take(),
+                ..ScreenOut::default()
+            };
             if on_page {
                 settings::draw(ui, &cx, &mut page, out);
             } else if in_browser {
@@ -448,7 +459,13 @@ impl AppWindow {
             let above = cx.window.viewer.controls.height();
             pressed = pressed.or(notices.show(ui.ctx(), above));
         });
+        kept.retain(|command| !out.commands.contains(command));
+        out.commands.splice(0..0, kept);
         ui.host.keep_browser = false;
+        // What lay under the pointer may have closed.
+        let pointer = ui.host.ctx().pointer_latest_pos();
+        let any_layer = in_browser || on_page || palette.is_open();
+        ui.over = ui.over && pointer.is_some_and(|at| ui.host.covers(at, any_layer));
         if !in_browser {
             (out.thumbs, out.grid) = grid;
         }
