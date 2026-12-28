@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, fs, io, process};
 
 use fm_core::{Alpha, Cancel, Location, Orientation, PixelBuf, PixelFormat, ReadyFrame, Size};
-use fm_engine::{Original, encode_png, frame_pixels};
+use fm_engine::{Edit, Original, encode_png, frame_pixels};
 use fm_platform::clipboard;
 use fm_platform::picture_clip::{self, Mark, Pasted, Picture};
 use fm_ui::widgets::Notice;
@@ -61,14 +61,14 @@ pub(super) fn has_picture(cx: &StateCx<'_>) -> CommandState {
 
 /// The picture on screen, to be read on another thread.
 pub(super) enum Shown {
-    File(Original, Orientation),
+    File(Original, Edit),
     Frame(Arc<ReadyFrame>, Orientation),
 }
 
 impl Shown {
     pub fn read(&self) -> io::Result<PixelBuf> {
         let pixels = match self {
-            Self::File(original, turn) => original.read(Some(*turn), &Cancel::new()),
+            Self::File(original, edit) => original.read_edited(edit, &Cancel::new()),
             Self::Frame(frame, turn) => frame_pixels(frame, *turn),
         };
         pixels.map_err(io::Error::other)
@@ -97,9 +97,15 @@ pub(super) fn shown(cx: &CommandCx<'_>) -> Option<Shown> {
     if let Some(frame) = moves.and_then(|frames| frames.current()) {
         return Some(Shown::Frame(frame, turn));
     }
-    let page = viewer.pages.page_of(cx.window.focus?);
-    let original = cx.engine.original(location(cx)?, page);
-    Some(Shown::File(original, turn))
+    let item = cx.window.focus?;
+    let original = cx
+        .engine
+        .original(location(cx)?, viewer.pages.page_of(item));
+    let edit = Edit {
+        orient: turn,
+        crop: viewer.parts.tools.part(item),
+    };
+    Some(Shown::File(original, edit))
 }
 
 /// Reads and encodes on another thread, and says when the picture is there. With `beside` it joins
@@ -142,8 +148,10 @@ pub(crate) fn join_files(cx: &mut CommandCx<'_>) {
     if picture_clip::CAN_ADD
         && let Some(shown) = shown(cx)
     {
-        let mark = picture_clip::mark();
-        copy(&Reply::to(cx.window), move || shown.read(), Some(mark));
+        // The file still has all of it, and it would win in most programs.
+        let is_part = matches!(&shown, Shown::File(_, edit) if edit.crop.is_some());
+        let mark = (!is_part).then(picture_clip::mark);
+        copy(&Reply::to(cx.window), move || shown.read(), mark);
     }
     cx.window.viewer.controls.tell(t!("clip-copied"), cx.now);
 }
