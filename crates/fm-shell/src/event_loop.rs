@@ -224,7 +224,9 @@ impl Shell {
         if let Some(library) = fm_platform::missing_library() {
             return Err(ShellError::MissingLibrary(library));
         }
+        let making = bench::start::step("event loop");
         let event_loop = EventLoop::with_user_event().build()?;
+        drop(making);
         Timeline::global().mark(Mark::LoopReady);
         let waker = Waker {
             proxy: event_loop.create_proxy(),
@@ -467,7 +469,10 @@ impl App {
             return Ok(());
         };
         let window = &mut self.windows[index];
-        match Screen::new(&gpu.context, window.window.clone()) {
+        let making = bench::start::step("swapchain");
+        let screen = Screen::new(&gpu.context, window.window.clone());
+        drop(making);
+        match screen {
             Ok(screen) => {
                 Timeline::global().mark(Mark::SurfaceReady);
                 window.screen = Some(screen);

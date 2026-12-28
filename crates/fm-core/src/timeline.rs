@@ -1,6 +1,6 @@
 use std::fmt::Write;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The fixed points of a start. Several threads work side by side, so the order can differ.
@@ -113,6 +113,8 @@ pub struct Timeline {
     t0: Instant,
     // Nanoseconds after `t0` plus one, so that zero can mean unset.
     marks: [AtomicU64; Mark::ALL.len()],
+    is_measured: AtomicBool,
+    notes: Mutex<Vec<(Duration, String)>>,
 }
 
 impl Timeline {
@@ -120,7 +122,12 @@ impl Timeline {
     pub fn new(t0: Instant) -> Self {
         let marks = [const { AtomicU64::new(0) }; Mark::ALL.len()];
         marks[Mark::T0 as usize].store(1, Ordering::Relaxed);
-        Self { t0, marks }
+        Self {
+            t0,
+            marks,
+            is_measured: AtomicBool::new(false),
+            notes: Mutex::default(),
+        }
     }
 
     /// The timeline of this process. Without a call of [`Timeline::begin`] it starts now.
@@ -159,6 +166,36 @@ impl Timeline {
         nanos.checked_sub(1).map(Duration::from_nanos)
     }
 
+    /// From now on notes are kept.
+    pub fn measure(&self) {
+        self.is_measured.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_measured(&self) -> bool {
+        self.is_measured.load(Ordering::Relaxed)
+    }
+
+    /// Something that a mark has no name for, begun `ago`. Does nothing outside a measurement.
+    pub fn note(&self, ago: Duration, text: impl FnOnce() -> String) {
+        if self.is_measured() {
+            let at = self.elapsed().saturating_sub(ago);
+            let note = (at, text());
+            let mut notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
+            notes.push(note);
+        }
+    }
+
+    /// One line for each note, with its milliseconds since `t0`, in the order of the time.
+    pub fn notes(&self) -> String {
+        let notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut notes = notes.clone();
+        notes.sort();
+        let lines = notes.iter();
+        lines
+            .map(|(at, text)| format!("{:.0} {text}\n", at.as_secs_f64() * 1000.0))
+            .collect()
+    }
+
     /// One JSON object with milliseconds since `t0` per mark, `null` for marks not set.
     pub fn to_json(&self) -> String {
         let mut json = String::from("{");
@@ -190,6 +227,19 @@ mod tests {
         std::thread::sleep(Duration::from_millis(2));
         timeline.mark(Mark::FileRead);
         assert_eq!(timeline.get(Mark::FileRead), Some(first));
+    }
+
+    #[test]
+    fn notes_are_kept_only_for_a_measurement() {
+        let timeline = Timeline::new(Instant::now() - Duration::from_secs(1));
+        timeline.note(Duration::ZERO, || "early".into());
+        assert_eq!(timeline.notes(), "");
+        timeline.measure();
+        timeline.note(Duration::ZERO, || "second".into());
+        timeline.note(Duration::from_millis(500), || "first".into());
+        let notes = timeline.notes();
+        let names: Vec<_> = notes.split_whitespace().skip(1).step_by(2).collect();
+        assert_eq!(names, ["first", "second"], "{notes}");
     }
 
     #[test]

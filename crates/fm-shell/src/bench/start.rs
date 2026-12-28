@@ -10,8 +10,7 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
@@ -37,16 +36,26 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const CLOSE: Duration = Duration::from_secs(10);
 const LOOK_AGAIN: Duration = Duration::from_millis(5);
 
-static ON: AtomicBool = AtomicBool::new(false);
-
 pub(crate) fn is_on() -> bool {
-    ON.load(Ordering::Relaxed)
+    Timeline::global().is_measured()
+}
+
+/// Call it at once in a process that is measured. The libraries that are loaded from now on go
+/// into the report.
+pub fn listen() {
+    let marks = Timeline::global();
+    marks.measure();
+    let before = fm_platform::loaded_libraries();
+    marks.note(Duration::ZERO, || {
+        format!("loaded before main: {}", before.join(" "))
+    });
+    fm_platform::watch_libraries(|name| {
+        Timeline::global().note(Duration::ZERO, || format!("load {name}"));
+    });
 }
 
 /// Work of the interface thread that lasts longer goes into the report of a measured start.
 const SLOW: Duration = Duration::from_millis(15);
-
-static SLOW_STEPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Notes how long a step of the interface thread takes, when it is slow.
 pub(crate) struct Step(Option<(&'static str, Instant)>);
@@ -60,10 +69,7 @@ impl Drop for Step {
         let Some((name, begun)) = self.0 else { return };
         let took = begun.elapsed();
         if took >= SLOW {
-            let at = Timeline::global().elapsed().saturating_sub(took);
-            let [at, took] = [at, took].map(|time| time.as_secs_f64() * 1000.0);
-            let mut steps = SLOW_STEPS.lock().unwrap_or_else(PoisonError::into_inner);
-            steps.push(format!("{at:.0} {name} {took:.0}"));
+            Timeline::global().note(took, || format!("{name} {:.0}", millis(took)));
         }
     }
 }
@@ -95,7 +101,6 @@ pub(crate) fn presented(engine: &Engine, demand: Option<&Demand>, out: &ScreenOu
 
 /// Ends the program once the start is complete, and writes its marks into `file`.
 pub fn watch(startup: &Startup, file: PathBuf) -> Result<(), ShellError> {
-    ON.store(true, Ordering::Relaxed);
     let mailbox = Arc::clone(&startup.mailbox);
     let path = startup.files.first().cloned();
     spawn("measure", move || {
@@ -114,9 +119,7 @@ pub fn watch(startup: &Startup, file: PathBuf) -> Result<(), ShellError> {
         if let Err(error) = fs::write(&file, marks.to_json()) {
             eprintln!("fastmedia: {}: {error}", file.display());
         }
-        let steps = SLOW_STEPS.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = fs::write(file.with_extension("slow"), steps.join("\n") + "\n");
-        drop(steps);
+        let _ = fs::write(file.with_extension("slow"), marks.notes());
         mailbox.send(Message::Platform(PlatformEvent::Menu("app.quit".into())));
         thread::sleep(CLOSE);
         std::process::exit(1);
@@ -157,16 +160,24 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Asked, String> {
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
     let asked = parse(args)?;
     let file = env::temp_dir().join(format!("fastmedia-start-{}.json", std::process::id()));
+    let notes = file.with_extension("slow");
     let mut starts = Vec::new();
-    for _ in 0..asked.runs {
+    let mut steps = String::new();
+    for run in 0..asked.runs {
         starts.push(start(&asked, &file)?);
+        // The first start reads the most from the disk.
+        if run == 0 {
+            steps = fs::read_to_string(&notes).unwrap_or_default();
+        }
     }
+    let _ = fs::remove_file(&notes);
     let what = match &asked.path {
         Some(path) => path.display().to_string(),
         None => "the start folder".into(),
     };
     say(&format!(
-        "Start with {what}, {} times, in ms since the process was made\n{}",
+        "Start with {what}, {} times, in ms since the process was made\n{}\n\
+         Libraries and slow steps of the first run: when, what, how long\n{steps}",
         asked.runs,
         table(&starts)
     ))

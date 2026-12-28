@@ -20,6 +20,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowLevel};
 
+use crate::bench;
 use crate::browser;
 use crate::commands::{self, Command, CommandCx, Contexts, Outcome, Request};
 use crate::event_loop::{Shared, ShellError};
@@ -197,8 +198,11 @@ impl AppWindow {
             "fastmedia",
         );
         let attributes = fm_platform::window_attributes(attributes, activation);
+        let making = bench::start::step("create window");
         let window = Arc::new(event_loop.create_window(attributes)?);
+        drop(making);
         let before = window.inner_size();
+        let attaching = bench::start::step("window frame");
         let frame = match fm_platform::attach_frame(&window, &shared.sink) {
             Ok(frame) => Some(frame),
             Err(error) => {
@@ -206,6 +210,7 @@ impl AppWindow {
                 None
             }
         };
+        drop(attaching);
         let after = window.inner_size();
         let mut opened = Self {
             maximize: last.is_some_and(|last| last.maximized),
