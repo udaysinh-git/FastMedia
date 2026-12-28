@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use fm_core::{Location, Size, VfsErrorKind};
 use tempfile::TempDir;
@@ -406,4 +406,28 @@ fn names_that_no_system_takes_are_known() {
             assert!(!is_valid_name(name), "{name}");
         }
     }
+}
+
+#[test]
+fn the_end_of_the_program_stops_an_operation() {
+    let desk = Desk::new();
+    desk.file("a.jpg");
+    fs::create_dir(desk.path("to")).unwrap();
+    fs::write(desk.path("to/a.jpg"), "old").unwrap();
+    let id = desk.engine.send(Command::File(FileOp::Transfer {
+        items: vec![desk.at("a.jpg")],
+        to: desk.at("to"),
+        how: Transfer::Copy,
+    }));
+    let mut events = Vec::new();
+    let asks = |event: &Event| matches!(event, Event::FileConflict { op, .. } if *op == id);
+    while !events.iter().any(asks) {
+        let woken = desk.woken.recv_timeout(Duration::from_secs(60));
+        woken.expect("nobody asks");
+        desk.engine.drain(&mut events);
+    }
+    let begun = Instant::now();
+    desk.engine.shutdown(Duration::from_secs(60));
+    assert!(begun.elapsed() < Duration::from_secs(30));
+    assert_eq!(text(&desk.path("to/a.jpg")), "old");
 }

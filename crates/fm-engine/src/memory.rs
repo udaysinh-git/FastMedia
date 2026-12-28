@@ -74,7 +74,7 @@ impl DecodeBudget {
         if !fits(*used) {
             drop(used);
             let budget = Arc::downgrade(self);
-            cancel.on_cancel(move || {
+            let _told = cancel.on_cancel(move || {
                 if let Some(budget) = budget.upgrade() {
                     // With the lock held the waiting thread cannot be between its check and its
                     // sleep.

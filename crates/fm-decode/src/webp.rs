@@ -1,4 +1,4 @@
-use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
+use std::io::BufReader;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -11,6 +11,7 @@ use image_webp::{DecodingError, WebPDecoder};
 
 use crate::anim::WebPFrames;
 use crate::exif::ExifData;
+use crate::input::Checked;
 use crate::profile::{self, MAX_PROFILE};
 use crate::rows::{cut_off, decode_whole, decoded, no_regions, spoiled, still};
 use crate::{coded, input};
@@ -48,33 +49,11 @@ struct WebPReader {
     info: ImageInfo,
 }
 
-/// Checks the context whenever the decoder needs more of the file. The lossy decoder reads all of
-/// it at the start and cannot be stopped later.
-struct Checked<'a> {
-    file: Cursor<Bytes>,
-    ctx: DecodeCtx<'a>,
-}
-
-impl Read for Checked<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.ctx.check().map_err(io::Error::other)?;
-        self.file.read(buf)
-    }
-}
-
-impl Seek for Checked<'_> {
-    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        self.file.seek(to)
-    }
-}
-
+/// The lossy decoder reads all of the file at the start and cannot be stopped later.
 type Reader<'a> = WebPDecoder<BufReader<Checked<'a>>>;
 
 fn start<'a>(bytes: &Bytes, ctx: &DecodeCtx<'a>) -> Result<Reader<'a>, DecodeError> {
-    let file = Checked {
-        file: Cursor::new(bytes.clone()),
-        ctx: *ctx,
-    };
+    let file = Checked::new(bytes, ctx);
     let mut decoder = WebPDecoder::new(BufReader::new(file)).map_err(|e| map_error(e, ctx))?;
     // Holds for the chunks beside the pixels only.
     decoder.set_memory_limit(MAX_PROFILE as usize);

@@ -1,4 +1,6 @@
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use tokio_util::sync::CancellationToken;
@@ -12,7 +14,9 @@ pub struct Cancel(Arc<Inner>);
 #[derive(Default)]
 struct Inner {
     token: CancellationToken,
-    callbacks: Mutex<Vec<Callback>>,
+    callbacks: Mutex<Vec<(u64, Callback)>>,
+    /// How many callbacks there were.
+    registered: AtomicU64,
     children: Mutex<Vec<Weak<Inner>>>,
     /// Keeps the way from the root to this value intact, so that callbacks are always reached.
     _parent: Option<Arc<Inner>>,
@@ -53,24 +57,48 @@ impl Cancel {
     }
 
     /// Runs `f` once on the thread that cancels, or at once if that has already happened.
-    /// `f` is dropped unused together with the last clone of this value.
-    pub fn on_cancel(&self, f: impl FnOnce() + Send + 'static) {
+    /// `f` is dropped unused together with the value that comes back.
+    pub fn on_cancel(&self, f: impl FnOnce() + Send + 'static) -> OnCancel {
+        let id = self.0.registered.fetch_add(1, Ordering::Relaxed);
         let mut callbacks = lock(&self.0.callbacks);
         // Checked under the lock: `cancel` sets the token before it takes the list.
         if self.is_cancelled() {
             drop(callbacks);
             f();
         } else {
-            callbacks.push(Box::new(f));
+            callbacks.push((id, Box::new(f)));
         }
+        OnCancel {
+            of: Arc::clone(&self.0),
+            id,
+        }
+    }
+}
+
+/// A callback of [`Cancel::on_cancel`], for as long as this lives.
+#[must_use = "the callback goes with it"]
+pub struct OnCancel {
+    of: Arc<Inner>,
+    id: u64,
+}
+
+impl Drop for OnCancel {
+    fn drop(&mut self) {
+        let mut callbacks = lock(&self.of.callbacks);
+        let own = callbacks.iter().position(|(id, _)| *id == self.id);
+        let own = own.map(|own| callbacks.swap_remove(own));
+        // What it holds may have a callback too.
+        drop(callbacks);
+        drop(own);
     }
 }
 
 impl Inner {
     fn run_callbacks(&self) {
         let callbacks = std::mem::take(&mut *lock(&self.callbacks));
-        for callback in callbacks {
-            callback();
+        for (_, callback) in callbacks {
+            // The others still have to be told. The hook for panics has said it already.
+            let _ = catch_unwind(AssertUnwindSafe(callback));
         }
         let children = std::mem::take(&mut *lock(&self.children));
         for child in children.iter().filter_map(Weak::upgrade) {
@@ -91,17 +119,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::AtomicU32;
 
     use super::*;
 
-    fn counter(cancel: &Cancel) -> Arc<AtomicU32> {
+    fn counter(cancel: &Cancel) -> (Arc<AtomicU32>, OnCancel) {
         let count = Arc::new(AtomicU32::new(0));
         let seen = Arc::clone(&count);
-        cancel.on_cancel(move || {
+        let callback = cancel.on_cancel(move || {
             seen.fetch_add(1, Ordering::Relaxed);
         });
-        count
+        (count, callback)
     }
 
     #[test]
@@ -109,7 +137,7 @@ mod tests {
         let parent = Cancel::new();
         let child = parent.child();
         let grandchild = child.child();
-        let count = counter(&grandchild);
+        let (count, _callback) = counter(&grandchild);
         parent.cancel();
         assert!(child.is_cancelled() && grandchild.is_cancelled());
         assert_eq!(count.load(Ordering::Relaxed), 1);
@@ -119,7 +147,7 @@ mod tests {
     fn a_dropped_link_does_not_hide_its_child() {
         let parent = Cancel::new();
         let grandchild = parent.child().child();
-        let count = counter(&grandchild);
+        let (count, _callback) = counter(&grandchild);
         parent.cancel();
         assert_eq!(count.load(Ordering::Relaxed), 1);
     }
@@ -127,7 +155,7 @@ mod tests {
     #[test]
     fn the_parent_survives_its_child() {
         let parent = Cancel::new();
-        let count = counter(&parent);
+        let (count, _callback) = counter(&parent);
         parent.child().cancel();
         assert!(!parent.is_cancelled());
         assert_eq!(count.load(Ordering::Relaxed), 0);
@@ -136,12 +164,36 @@ mod tests {
     #[test]
     fn callbacks_run_once() {
         let cancel = Cancel::new();
-        let before = counter(&cancel);
+        let (before, _before) = counter(&cancel);
         cancel.cancel();
         cancel.clone().cancel();
-        let after = counter(&cancel);
+        let (after, _after) = counter(&cancel);
         assert_eq!(before.load(Ordering::Relaxed), 1);
         assert_eq!(after.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_callback_can_be_taken_back() {
+        let cancel = Cancel::new();
+        let (dropped, callback) = counter(&cancel);
+        let (kept, _callback) = counter(&cancel);
+        drop(callback);
+        assert_eq!(lock(&cancel.0.callbacks).len(), 1);
+        cancel.cancel();
+        assert_eq!(dropped.load(Ordering::Relaxed), 0);
+        assert_eq!(kept.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_panic_does_not_keep_the_others_from_being_told() {
+        let parent = Cancel::new();
+        let child = parent.child();
+        let _broken = parent.on_cancel(|| panic!("on purpose"));
+        let (own, _own) = counter(&parent);
+        let (below, _below) = counter(&child);
+        parent.cancel();
+        assert_eq!(own.load(Ordering::Relaxed), 1);
+        assert_eq!(below.load(Ordering::Relaxed), 1);
     }
 
     #[test]
