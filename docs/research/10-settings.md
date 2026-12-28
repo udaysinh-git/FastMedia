@@ -645,14 +645,14 @@ What it lists:
 | Typed | Shows |
 | --- | --- |
 | Nothing | The 5 commands used last that can run now, a line, then the commands of the screen in menu order: 5 for the media type, then the browser or viewer |
-| Text | Commands of the current contexts, then commands of other contexts, then settings, then places and pinned folders |
+| Text | Commands of the current contexts, then settings, then places and pinned folders, then commands of other contexts with the reason why they do not run here. Commands that are only planned come last |
 | `@` | Places, servers, pinned and recent folders |
 | `/` | Files and folders of the current folder, from the list in memory. "Search below this folder" is the last row |
 | `:` and a number | Goes to that position, `:120` for item 120 |
 
-- A command with choices gets one row per choice when text is typed ("Sort by size") and one row with `>` when the field is empty. Enter or Right opens the choices as a second list, Backspace in an empty field goes back. `CommandDef` gets `choices: Choices::{None, Fixed(&[(arg, TextId)]), Hidden}`. `Hidden` is for commands such as `nav.go_to` and `playback.scrub_to` that mean nothing without a value. Those with `state` `Checked` show a check mark at the left.
+- A command with choices gets one row per choice when text is typed ("Sort by size") and one row with `>` when the field is empty. Enter or Right opens the choices as a second list, Backspace in an empty field goes back. The table is in `commands/choices.rs`. Hidden are commands such as `nav.go_to` and `playback.scrub_to` that mean nothing without a value. Those with `state` `Checked` show a check mark at the left.
 - Settings: a toggle shows On or Off and Enter flips it with the palette still open. One with choices opens them as the second list. A slider or list opens the settings page at that row.
-- Commands that cannot run come last inside their group, in `text.muted`, with the reason from `CommandState::Disabled` in place of the key. Enter on one keeps the palette open.
+- A title that only has the letters in order comes after all better finds. Commands that cannot run come last inside their group, in `text.muted`, with the reason from `CommandState::Disabled` in place of the key. Enter on one keeps the palette open.
 - The key at the right is the first one of `Keymap::keys_of` in the active context, as plain `figure` text. The context stands beside the name only when it is another one.
 - Matching ignores case and accents, in the language of the program and in English. For each typed word, in this order: whole title, start of the title, start of a word, first letters of words (`nsf` finds Next subtitle file), letters in order with at most 3 gaps. The letters found are in `text` and the rest of the title in `text.secondary`. A title in which a typed word does not occur in any of these ways is left out. Typing mistakes are not guessed.
 - Ties: commands that run now, then used recently, then the order of the registry. The list never reorders itself after the answer to a keystroke is drawn.

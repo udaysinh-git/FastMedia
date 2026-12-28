@@ -1,0 +1,67 @@
+# The palette over the grid and over a picture, with the keyboard alone.
+wait idle
+wait 2000
+run app.palette
+wait 1000
+shot palette-empty.png
+type sort by size
+expect palette "Sort by size"
+wait 500
+shot palette-command.png
+key Enter
+expect palette "closed"
+expect mode "browser"
+# What was used last stands first.
+run app.palette
+expect palette "Sort by size"
+# A command of the viewer says why it cannot run here.
+type fit to window
+expect palette "Fit to window, Only in the viewer"
+wait 500
+shot palette-reason.png
+key Enter
+expect palette "Fit to window, Only in the viewer"
+key Escape
+expect palette "closed"
+
+# A switch among the settings, which leaves the palette open.
+run app.palette wrap
+wait 500
+shot palette-setting.png
+run app.palette viewer.wrap_at_end
+key Enter
+expect setting "viewer.wrap_at_end = false"
+key Escape
+# One with choices: Right lists them, and Backspace goes back.
+run app.palette appearance.theme
+key ArrowRight
+wait 500
+shot palette-choices.png
+key Backspace
+key Escape
+expect palette "closed"
+
+# Places, names and positions.
+run app.palette @
+wait 500
+shot palette-places.png
+run app.palette /1.jpg
+expect palette "1.jpg"
+key Enter
+expect mode "viewer"
+wait idle
+expect name "1.jpg"
+run app.palette
+wait 500
+shot palette-viewer.png
+type zoom
+wait 500
+shot palette-zoom.png
+run window.back
+expect palette "closed"
+expect mode "viewer"
+run app.palette :2
+key Enter
+expect palette "closed"
+wait idle
+expect counter "2 / 5"

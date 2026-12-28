@@ -1105,6 +1105,10 @@ impl App {
                 }
                 window.timers.set(Timer::Script, now);
             }
+            ScriptStep::Type(events) => {
+                window.type_events(events);
+                window.timers.set(Timer::Script, now);
+            }
             ScriptStep::Shot(file) => {
                 window.timers.set(Timer::Script, now);
                 if let Err(error) = window.shoot(&self.shared, &file) {

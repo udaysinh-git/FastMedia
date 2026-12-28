@@ -213,6 +213,10 @@ impl Config {
         }
         crate::settings::tune(&settings);
         crate::keep::load(&paths);
+        // The palette opens within a frame when its list is there.
+        if let Err(error) = spawn("index", crate::palette::warm_up) {
+            tracing::warn!(%error, "the list of commands is made later");
+        }
         let (keys, wrong) = Keys::load(&paths);
         problems.extend(wrong);
         let (keymap, wrong) = Keymap::with_user(&keys);

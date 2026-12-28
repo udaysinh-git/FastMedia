@@ -193,6 +193,13 @@ impl Chord {
 }
 
 impl Trigger {
+    pub fn is_wheel(self) -> bool {
+        matches!(
+            self,
+            Self::WheelUp | Self::WheelDown | Self::WheelLeft | Self::WheelRight
+        )
+    }
+
     pub fn button(button: MouseButton) -> Option<Self> {
         Some(Self::Mouse(match button {
             MouseButton::Left => 1,
