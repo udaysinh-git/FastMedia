@@ -4,6 +4,7 @@
 //! Each pass is a process of its own, since a store that is warm belongs to a program that has
 //! just started.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs};
 
 use fm_core::trace::{self, Stage};
-use fm_core::{Demand, SetId};
+use fm_core::{Demand, SetId, SurfaceKey};
 use fm_engine::{Engine, ThumbState};
 use fm_platform::PlatformEvent;
 
@@ -44,8 +45,9 @@ struct Seen {
     at: Instant,
     set: Option<SetId>,
     cells: usize,
+    /// Cells with a picture, however small.
     pictures: usize,
-    /// Cells whose thumbnail is still being made.
+    /// Cells whose thumbnail is still being made or not on the GPU.
     pending: usize,
     failed: usize,
     work: Duration,
@@ -79,22 +81,22 @@ pub(crate) fn presented(
         Some(range) => engine.thumb(*item, range.bucket),
         None => ThumbState::Pending,
     });
-    let (mut pending, mut ready, mut failed) = (0, 0, 0);
+    let drawn: HashSet<SurfaceKey> = out.thumbs.iter().map(|(key, _)| *key).collect();
+    let (mut pending, mut failed) = (0, 0);
     for state in states {
         match state {
+            // It may have been copied after the layout, or not at all.
+            ThumbState::Ready(key) => pending += usize::from(!drawn.contains(&key)),
             ThumbState::Pending => pending += 1,
-            ThumbState::Ready(_) => ready += 1,
             ThumbState::Failed => failed += 1,
         }
     }
-    // A thumbnail that is ready is drawn one frame later.
-    let pictures = out.thumbs.len();
     let seen = Seen {
         at,
         set,
         cells: cells.len(),
-        pictures,
-        pending: pending + usize::saturating_sub(ready, pictures),
+        pictures: out.thumbs.len(),
+        pending,
         failed,
         work,
         refresh,
@@ -442,7 +444,10 @@ impl Scroll {
             refresh: millis(refresh),
             intervals: Times::new(gaps.into_iter().map(millis).collect()),
             work: Times::new(seen.iter().map(|seen| millis(seen.work)).collect()),
-            with_plates: seen.iter().filter(|seen| seen.pending > 0).count(),
+            with_plates: seen
+                .iter()
+                .filter(|seen| seen.pictures + seen.failed < seen.cells)
+                .count(),
         }
     }
 

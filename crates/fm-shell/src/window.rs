@@ -51,7 +51,7 @@ pub(crate) struct AppWindow {
     pub ui: Option<Interface>,
     pub compositor: Option<Compositor>,
     pub thumbs: Option<ThumbPainter>,
-    /// The thumbnails in the browser layer, with the revision of their textures.
+    /// The revision of the thumbnails that the last pass could see, and those in the browser layer.
     pub painted: (u64, Vec<(SurfaceKey, Rect)>),
     /// The pipelines of `compositor` are being built.
     pub layers_asked: bool,
