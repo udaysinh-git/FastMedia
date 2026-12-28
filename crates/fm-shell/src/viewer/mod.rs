@@ -18,41 +18,6 @@ mod strip;
 #[cfg(feature = "video")]
 pub(crate) mod video;
 
-// Joined in parts.rs. docs/research/09-viewer-batches-ownership.md says who fills which.
-mod anim_bar;
-mod compare;
-mod document_look;
-mod document_outline;
-mod document_text;
-mod episodes;
-mod folder_walk;
-mod go_to;
-mod inspect;
-mod lyrics;
-mod mini;
-mod model_parts;
-mod model_shot;
-mod model_tools;
-mod parts;
-mod region;
-mod silence;
-mod sleep;
-mod slideshow;
-mod stats;
-pub(crate) mod context;
-#[cfg(feature = "video")]
-mod film_click;
-#[cfg(feature = "video")]
-mod film_menus;
-#[cfg(feature = "video")]
-mod film_picture;
-#[cfg(feature = "video")]
-pub(crate) mod queue;
-pub(crate) mod remember;
-#[cfg(feature = "video")]
-mod subtitle_room;
-pub(crate) mod tools;
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -65,7 +30,7 @@ use fm_canvas::{
 use fm_config::{CanvasColor, DefaultFit, Settings};
 use fm_core::{
     DecodeError, Demand, DemandMode, FocusItem, FocusNeed, GridSource as _, ItemId, ListState,
-    MediaKind, Orientation, Size, Uploader as _, VfsErrorKind,
+    Orientation, Size, Uploader as _, VfsErrorKind,
 };
 use fm_engine::{Engine, Event, ItemView};
 use fm_gpu::{Rect, TexturePool};
@@ -83,8 +48,6 @@ use crate::places;
 use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
 use crate::state::{Mode, WindowState};
-
-pub(crate) use parts::contexts;
 
 pub(crate) use camera::{Camera, NOTCH, Side, fit_view};
 pub(crate) use strip::{height as strip_height, strip_layout, strip_layout_of, window_buttons};
@@ -122,7 +85,6 @@ pub struct ViewerState {
     pub(crate) moves: moves::Moves,
     pub(crate) pages: document::Pages,
     pub(crate) controls: controls::Controls,
-    pub(crate) parts: parts::Parts,
     pub(crate) panels: edges::Panels,
     pub(crate) info: Info,
     pub(crate) options: ViewOptions,
@@ -298,8 +260,6 @@ impl ViewerState {
             CanvasColor::Light => Canvas::Light,
             CanvasColor::White => Canvas::White,
         };
-        #[cfg(feature = "video")]
-        self.film.configure(settings);
         let mut stage = self.stage.borrow_mut();
         stage.options.pixel_grid = settings.image.pixel_grid;
         stage.camera.start_with(match settings.viewer.fit {
@@ -463,7 +423,6 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
         page::show(&ctx, cx, &item, &facts, region, out);
         controls::readout(&ctx, cx, region);
         controls::show(&ctx, cx, region, out);
-        parts::show(ui, cx, out);
     }
     let has_title = cx.window.mode != Mode::Browser && edges::show(&ctx, cx, &item, &facts, out);
     if cx.window.full_screen {
@@ -646,7 +605,6 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
         video::leave(&mut window.viewer);
     }
     sync_controls(window, cx, &mut wake);
-    parts::follow(window, cx, &mut wake);
     sync_info(window, cx, &mut wake);
     let old = window.viewer.look;
     let look = look(window, cx, &mut wake);
@@ -678,22 +636,13 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
     wake.0
 }
 
-/// Whether something without a playback has buttons for the lower edge.
-fn has_controller(window: &WindowState) -> bool {
-    let view = window.viewer.view.as_ref();
-    view.is_some_and(|view| {
-        !matches!(view.kind(), MediaKind::Video | MediaKind::Audio)
-            && !view.controller().controls.is_empty()
-    })
-}
-
 fn sync_controls(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
     #[cfg(feature = "video")]
     let playing = window.viewer.film.playing();
     #[cfg(not(feature = "video"))]
     let playing = controls::Playing::default();
     let playing = controls::Playing {
-        any: (playing.any || has_controller(window)) && window.mode != Mode::Browser && !window.flights.is_active(),
+        any: playing.any && window.mode != Mode::Browser && !window.flights.is_active(),
         ..playing
     };
     let viewer = &mut window.viewer;
