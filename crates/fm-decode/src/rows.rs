@@ -8,7 +8,7 @@ use fm_core::{
     PixelBuf, PixelFormat, PixelStorage, Quality, Size, Target,
 };
 
-use crate::linear::{BoxFilter, Linear, Pixel, zeroed};
+use crate::linear::{BoxFilter, ByteFilter, Linear, Pixel, zeroed};
 
 /// Every GPU takes textures up to this side. Larger pictures are reduced for `Target::Fit`.
 const WHOLE_SIDE: u32 = 8192;
@@ -37,7 +37,7 @@ impl Shape {
 /// and is called in the order in which the file stores them.
 ///
 /// `Target::Fit` reduces pictures that are too large for a texture or for the limits by a whole
-/// number and gives all others in full.
+/// number and gives all others in full. For a thumbnail every picture is reduced.
 pub fn decode_rows(
     info: &ImageInfo,
     shape: Shape,
@@ -75,6 +75,7 @@ pub fn decode_rows(
     let stride = pixels.stride as usize;
     let mut reducer = match linear {
         Some(linear) => Some(Reducer {
+            bytes: ByteFilter::new(&linear, [stored.width, stored.height], factors)?,
             linear,
             filter: BoxFilter::new(stored.width, stored.height, factors)?,
             row: PixelStorage::zeroed(row_bytes)?,
@@ -116,6 +117,8 @@ pub fn decode_rows(
 
 struct Reducer {
     linear: Linear,
+    /// Takes the place of `filter` for pictures with 8 bits.
+    bytes: Option<ByteFilter>,
     filter: BoxFilter,
     row: PixelStorage,
     pixels: Vec<Pixel>,
@@ -129,8 +132,13 @@ impl Reducer {
         read: &mut impl FnMut(u32, &mut [u8]) -> Result<(), DecodeError>,
     ) -> Result<(), DecodeError> {
         read(y, self.row.as_mut_slice())?;
-        self.linear.decode(self.row.as_slice(), &mut self.pixels);
-        if let Some(row) = self.filter.add(y, &self.pixels) {
+        let row = if let Some(filter) = &mut self.bytes {
+            filter.add(y, self.row.as_slice())
+        } else {
+            self.linear.decode(self.row.as_slice(), &mut self.pixels);
+            self.filter.add(y, &self.pixels)
+        };
+        if let Some(row) = row {
             self.linear.encode(row, out);
         }
         Ok(())
@@ -151,7 +159,8 @@ fn reduction(
         Target::Region { .. } => return Err(no_regions(info.format)),
     };
     let needed = shape.format.bytes(size).saturating_add(shape.working_bytes);
-    if size.long_edge() <= WHOLE_SIDE && needed <= ctx.limits.max_output_bytes {
+    let is_small = size.long_edge() <= WHOLE_SIDE && needed <= ctx.limits.max_output_bytes;
+    if is_small && !ctx.limits.thumbnail {
         return Ok(1);
     }
     // The axis that touches the area decides, and rounding down keeps the result large enough.
@@ -175,7 +184,8 @@ pub fn decode_whole(
         working_bytes: pixels.bytes().len() as u64,
         ..Shape::new(pixels.format)
     };
-    if reduction(info, Shape::new(pixels.format), target, ctx)? == 1 {
+    // For a thumbnail the next step reduces it anyway.
+    if ctx.limits.thumbnail || reduction(info, Shape::new(pixels.format), target, ctx)? == 1 {
         return Ok(decoded(pixels, info, false));
     }
     decode_rows(info, shape, target, ctx, |y, out| {

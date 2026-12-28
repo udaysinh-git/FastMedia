@@ -86,7 +86,7 @@ pub(super) const ROWS: &[Setting] = &[
         .group("browser-behaviour"),
     toggle("browser.watch", true).wired(),
     toggle("browser.tree_follows", true),
-    choice("browser.other_files", "system", &["system", "ignore"]),
+    choice("browser.other_files", "system", &["system", "ignore"]).wired(),
     choice(
         "browser.raw_jpeg",
         "together",

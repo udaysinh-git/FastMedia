@@ -8,7 +8,7 @@ pub(super) const ROWS: &[Setting] = &[
     choice("files.after_delete", "next", &["next", "previous", "grid"]),
     choice("files.drop", "system", &["system", "copy", "move", "ask"]),
     toggle("files.move_sidecars", true),
-    toggle("files.quote_paths", false),
+    toggle("files.quote_paths", false).wired(),
     list("files.targets", 9, true),
     list("files.external", 20, false),
     toggle("files.write_ratings", false),

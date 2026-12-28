@@ -1,0 +1,86 @@
+# Replayed by smoke.sh in target/smoke, where outside/ holds the folder "sub", then a.jpg, b.jpg,
+# notes.txt, run.bat and run.sh. The coordinates are those of browser.script.
+wait idle
+run browse.sidebar off
+wait idle
+expect mode "browser"
+wait 3000
+run browse.move first
+run browse.move right
+expect name "a.jpg"
+
+# A right click on a file that is not chosen chooses it.
+move 498 180
+press right
+release right
+wait 500
+expect name "b.jpg"
+expect selected "1"
+# The pointer lies on the second entry.
+move 560 230
+wait 500
+shot 27-menu-file.png
+# A click beside the menu closes it.
+move 300 620
+press
+release
+wait 300
+expect selected "0"
+
+# On empty space, with the menu inside.
+move 600 400
+press right
+release right
+wait 500
+move 640 487
+wait 1000
+shot 28-menu-folder.png
+move 300 620
+press
+release
+wait 300
+
+# On one of several, which stay chosen.
+run browse.move first
+run browse.move right extend
+run browse.move right extend
+expect selected "3"
+move 298 180
+press right
+release right
+wait 500
+expect selected "3"
+shot 29-menu-several.png
+move 300 620
+press
+release
+wait 300
+
+# By key, on a folder.
+run browse.move first
+run window.context_menu
+wait 500
+shot 30-menu-key.png
+move 300 620
+press
+release
+wait 300
+
+# The other programs come last, since their windows cover this one. smoke.sh looks at them.
+run browse.move first
+run browse.move right
+run browse.move right
+run browse.move right
+expect name "notes.txt"
+run browse.open
+wait 4000
+expect mode "browser"
+run browse.move right
+expect name "run.bat"
+run browse.open
+wait 2000
+run browse.move right
+expect name "run.sh"
+run browse.open
+wait 1500
+expect mode "browser"
