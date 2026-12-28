@@ -1,11 +1,12 @@
 //! The pixels of a picture as other programs take them: upright, in sRGB, with 8 bits.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_core::{
-    Cancel, DecodeCtx, DecodeError, DecodeReq, Limits, Location, Orientation, PixelBuf, ReadyFrame,
-    Target,
+    ByteSource, Cancel, DecodeCtx, DecodeError, DecodeReq, Limits, Location, Orientation, PixelBuf,
+    PlaceId, ReadyFrame, Target,
 };
 use fm_decode::{frame_to_srgb, open, to_srgb, turned};
 
@@ -29,6 +30,24 @@ impl Original {
             location,
             page,
         }
+    }
+
+    pub(super) fn page(&self) -> u32 {
+        self.page
+    }
+
+    /// Whether this is the picture in a file of this computer.
+    pub(super) fn is_file(&self, file: &Path) -> bool {
+        let own = self.location.path.as_local();
+        self.location.place == PlaceId::LOCAL && self.location.member.is_none() && own == Some(file)
+    }
+
+    pub(super) fn source(
+        &self,
+        most_bytes: u64,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn ByteSource>, DecodeError> {
+        Ok(self.outside.open(&self.location, most_bytes, cancel)?)
     }
 
     /// In full size, as `Rgba8` with rows that follow each other without padding. `turn` is in place
@@ -73,7 +92,7 @@ pub fn frame_pixels(frame: &ReadyFrame, turn: Orientation) -> Result<PixelBuf, D
 
 #[cfg(test)]
 mod tests {
-    use fm_core::{PlaceId, VPath};
+    use fm_core::VPath;
     use fm_decode::open;
 
     use super::*;

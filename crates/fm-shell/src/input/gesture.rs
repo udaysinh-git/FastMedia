@@ -279,7 +279,7 @@ impl Gestures {
 }
 
 /// The time of the settings, or that of the system.
-fn double_click() -> Duration {
+pub(crate) fn double_click() -> Duration {
     if tune::DOUBLE_CLICK.is_on() {
         return tune::DOUBLE_CLICK.millis();
     }
