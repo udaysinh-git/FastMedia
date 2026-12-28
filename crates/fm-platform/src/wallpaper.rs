@@ -236,8 +236,8 @@ mod system {
         fit: Fit,
     ) -> io::Result<Previous> {
         let mtm = MainThreadMarker::new().ok_or(io::ErrorKind::Unsupported)?;
-        // SAFETY: winit gives a screen of the system that it holds one more count of.
-        let screen = screen.and_then(|screen| unsafe { Retained::from_raw(screen.cast()) });
+        // SAFETY: winit has just taken it from the list of the system, which keeps it alive.
+        let screen = screen.and_then(|screen| unsafe { Retained::retain(screen.cast()) });
         let screen = screen.or_else(|| NSScreen::mainScreen(mtm));
         let screen: Retained<NSScreen> = screen.ok_or(io::ErrorKind::NotFound)?;
         let (scaling, clips) = match fit {

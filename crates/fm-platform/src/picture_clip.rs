@@ -119,9 +119,10 @@ mod system {
         match beside {
             Some(mark) if mark != count() => return Ok(false),
             Some(_) => {}
-            // SAFETY: `open` holds the clipboard.
             None => {
-                if unsafe { EmptyClipboard() } == 0 {
+                // SAFETY: `open` holds the clipboard.
+                let is_empty = unsafe { EmptyClipboard() } != 0;
+                if !is_empty {
                     return Err(io::Error::last_os_error());
                 }
             }
