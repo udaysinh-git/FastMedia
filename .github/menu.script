@@ -1,5 +1,5 @@
 # Replayed by smoke.sh in target/smoke with one file of each kind in menu/: 1.gif with 24 frames,
-# 2.jpg, 3.mp4, 4.mp3, 5.glb and 6.cbz with three pages.
+# 2.jpg, 3.mp4, 4.mp3 and 5.glb, and with the comics of documents/, which have three pages.
 expect name "1.gif"
 wait 3000
 # After a menu has closed, the next click belongs to the picture from the next frame on.
@@ -144,9 +144,16 @@ release
 expect menu "closed"
 wait 200
 
-run nav.next
+# A comic, opened from the folder of documents.script.
+open documents
 wait idle
-expect name "6.cbz"
+expect mode "browser"
+wait 1000
+run browse.move first
+run browse.open
+wait idle
+expect mode "viewer"
+expect name "1.cbz"
 expect page "Page 1 of 3"
 run nav.ask 3
 wait idle
@@ -157,3 +164,11 @@ release right
 expect menu "open"
 wait 300
 shot 121-menu-document.png
+move 40 400
+press
+release
+expect menu "closed"
+wait 200
+run nav.ask
+wait 500
+shot 122-go-to-page.png

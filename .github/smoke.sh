@@ -177,6 +177,5 @@ cp "$corpus/a.jpg" menu/2.jpg
 cp "$corpus/../crates/fm-video/tests/clip.mp4" menu/3.mp4
 cp "$corpus/../crates/fm-video/tests/song.mp3" menu/4.mp3
 cp "$corpus/models/spheres.glb" menu/5.glb
-cp "$corpus/documents/comic.cbz" menu/6.cbz
 limited 300 "$program" --script "$(dirname "$script")/menu.script" --data-dir data menu/1.gif
 echo "The script opened the menu of each kind of file"
