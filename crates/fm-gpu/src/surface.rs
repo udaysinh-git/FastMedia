@@ -150,6 +150,15 @@ impl WindowSurface {
         }
     }
 
+    /// The image for the first frame of a window that is still hidden. On macOS only once for each
+    /// window, since the image does not come back before the window appears.
+    pub fn acquire_hidden(&mut self, gpu: &GpuContext) -> Acquired {
+        #[cfg(target_os = "macos")]
+        return wgpu::hal::metal::fastmedia::with_hidden_window(|| self.acquire(gpu));
+        #[cfg(not(target_os = "macos"))]
+        self.acquire(gpu)
+    }
+
     /// Waits for the next image. An outdated or lost surface is set up again once.
     pub fn acquire(&mut self, gpu: &GpuContext) -> Acquired {
         if self.size().contains(&0) {

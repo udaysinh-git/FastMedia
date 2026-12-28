@@ -6,8 +6,8 @@ are not members of the workspace.
 ## wgpu-hal 30.0.2
 
 The published source without its examples. Every change has a comment that begins with `FastMedia`,
-and what was added is in `src/dx12/fastmedia.rs`. All of it is about the start on Windows, for which
-wgpu has no options:
+and what was added is in `src/dx12/fastmedia.rs` and `src/metal/fastmedia.rs`. All of it is about the
+start, for which wgpu has no options:
 
 - `Instance::enumerate_adapters` creates a Direct3D 12 device for every adapter, also for the
   software adapter (WARP) of each computer with a real GPU. That loads each driver from the disk.
@@ -18,6 +18,8 @@ wgpu has no options:
   instance.
 - `device_pci_bus_id` of the adapter stays empty. It takes a list of all devices from the device
   manager, and nothing here reads it.
+- On macOS `with_hidden_window` gives the image of a window that is not on screen yet, so that it
+  appears with its first frame.
 
 For a new version of wgpu, copy its `wgpu-hal`, remove the examples from `Cargo.toml` and carry the
 places over that `grep -rn FastMedia vendor/wgpu-hal/src` finds. When wgpu can do these things by

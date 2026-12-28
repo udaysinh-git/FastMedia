@@ -329,6 +329,13 @@ impl Mailbox {
         self.lock().is_started
     }
 
+    /// The system has handed over files that the event loop has not looked at.
+    pub fn has_files(&self) -> bool {
+        let is_files =
+            |message: &Message| matches!(message, Message::Platform(PlatformEvent::OpenFiles(_)));
+        self.lock().messages.iter().any(is_files)
+    }
+
     pub fn take(&self) -> Vec<Message> {
         std::mem::take(&mut self.lock().messages)
     }

@@ -379,6 +379,8 @@ impl App {
         Timeline::global().mark(Mark::WindowReady);
         self.views += 1;
         window.first = first;
+        // macOS calls for the files of a double click before the event loop runs.
+        window.state.browser.files_come = first && self.startup.mailbox.has_files();
         if let Some(config) = &self.config {
             window.configure(config);
         }

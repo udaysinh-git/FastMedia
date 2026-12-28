@@ -365,7 +365,10 @@ impl crate::Surface for super::Surface {
             if let Some(window) = hosting_window(Retained::into_super(render_layer.clone())) {
                 const NS_WINDOW_OCCLUSION_STATE_VISIBLE: usize = 1 << 1;
                 let occlusion_state: usize = unsafe { objc2::msg_send![&*window, occlusionState] };
-                if occlusion_state & NS_WINDOW_OCCLUSION_STATE_VISIBLE == 0 {
+                // FastMedia: the first frame is drawn before the window appears.
+                if occlusion_state & NS_WINDOW_OCCLUSION_STATE_VISIBLE == 0
+                    && !super::fastmedia::allows_hidden_window()
+                {
                     return Err(crate::SurfaceError::Occluded);
                 }
             }
