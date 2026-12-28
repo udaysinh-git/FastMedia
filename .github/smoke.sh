@@ -221,6 +221,7 @@ case "${RUNNER_OS:-}" in
     pgrep -l TextEdit
     chosen=$(limited 30 osascript -e 'tell application "Finder" to get POSIX path of (item 1 of (get selection) as alias)' || true)
     echo "Chosen in Finder: $chosen"
+    grep -q '/outside/run.sh$' <<<"$chosen"
     pkill TextEdit || true
     ;;
 esac
