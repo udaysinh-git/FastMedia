@@ -25,18 +25,6 @@ limited() {
   local guard=$!
   wait "$running" || code=$?
   kill "$guard" 2>/dev/null || true
-  # Row 377 of bugs.md: on Windows the window can hang at the end, after everything is saved. A script
-  # that failed ends with 1 even then. Take this out once the row is fixed.
-  if [ "$code" = 70 ] && [ "${RUNNER_OS:-}" = Windows ]; then
-    local log hang
-    log=$(ls -t ./*/logs/shutdown.log 2>/dev/null | head -n 1 || true)
-    hang=$(tail -n 1 "${log:-/dev/null}")
-    if [[ $hang == *"at: windows"* ]]; then
-      echo "::warning title=The end of the program hung::$hang: $*"
-      echo "WARNING: $hang: $*" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
-      code=0
-    fi
-  fi
   return "$code"
 }
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
@@ -225,6 +213,23 @@ subtitle loose/dropped.srt "Dropped on the film"
 limited 300 "$program" --script "$(dirname "$script")/subtitles.script" --data-dir data subtitles/1.mp4
 grep -q "scale = 1.5" data/config/settings.toml
 echo "The script saw subtitles"
+rm -rf shapes frames shapes-data
+mkdir -p shapes shapes-data/config
+cp "$corpus/../crates/fm-video/tests/bars.mp4" shapes/1.mp4
+cp "$corpus/../crates/fm-video/tests/upright.mp4" shapes/2.mp4
+subtitle shapes/2.srt "Upright like the film"
+frames=$PWD/frames
+if command -v cygpath >/dev/null; then
+  frames=$(cygpath -m "$frames")
+fi
+printf '[playback]\nframe_folder = "%s"\nresume = false\n' "$frames" >shapes-data/config/settings.toml
+limited 300 "$program" --script "$(dirname "$script")/film-picture.script" --data-dir shapes-data shapes/1.mp4
+# The third and the fourth number of a PNG are its sides.
+sides() { od -An -tu1 -j16 -N8 "$1" | awk '{ print $3 * 256 + $4 "x" $7 * 256 + $8 }'; }
+[ "$(sides frames/1\ *.png)" = 1920x1080 ]
+[ "$(sides frames/2\ *.png)" = 360x640 ]
+grep -q 'turn = 8' shapes-data/config/progress.toml
+echo "The script cut, turned and saved the picture of a film"
 rm -rf kept remembered
 mkdir -p kept
 cp "$corpus/../crates/fm-video/tests/long.mp4" kept/1.mp4

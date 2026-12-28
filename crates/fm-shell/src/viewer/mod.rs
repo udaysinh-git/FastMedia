@@ -31,7 +31,7 @@ mod film_click;
 #[cfg(feature = "video")]
 mod film_menus;
 #[cfg(feature = "video")]
-mod film_picture;
+pub(crate) mod film_picture;
 mod folder_walk;
 pub(crate) mod go_to;
 mod inspect;

@@ -211,7 +211,11 @@ fn visible(viewer: &ViewerState, now: &Playback, cx: &SyncCx<'_>) -> Option<[f64
     let start = f64::from(cx.viewport.y);
     let end = f64::from(cx.viewport.y + cx.viewport.height - covered);
     let top = view.centre.y - height / 2.0;
-    Some([start, end].map(|at| (at - top) / height * 100.0))
+    // The text counts from the edges of the whole picture, also when its black bars are cut away.
+    let source = viewer.film.shape().source();
+    let (first, part) = (f64::from(source.y), f64::from(source.height));
+    let visible = [start, end].map(|at| ((at - top) / height).clamp(0.0, 1.0));
+    Some(visible.map(|at| (first + at * part) * 100.0))
 }
 
 /// The places of both subtitles. In steps, since each change draws the picture again.

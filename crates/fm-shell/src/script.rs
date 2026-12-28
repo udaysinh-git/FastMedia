@@ -21,6 +21,7 @@
 //! | `move <x> <y>` | the pointer, in physical pixels |
 //! | `move bottom` | near the lower edge, where the controller comes from |
 //! | `move timeline <percent>`, `move play` | a part of the controller |
+//! | `move menu <title>` | the button of a menu in the controller |
 //! | `move edge <panel>` | where the pointer calls `filmstrip`, `tools` or `info` |
 //! | `move frame <n>` | the item with this position in the filmstrip, counted from 1 |
 //! | `wheel <notches> [ctrl]` | above zero is up |
@@ -122,6 +123,7 @@ enum Place {
     Bottom,
     Timeline(f32),
     Play,
+    Menu(String),
     Edge(Side),
     Frame(usize),
 }
@@ -369,6 +371,7 @@ fn find_place(place: Place, window: &WindowState, engine: &Engine) -> Option<[f3
         Place::Setting(key) => return window.page.control(&key),
         Place::Timeline(part) => (controls.parts().timeline?, part),
         Place::Play => (controls.parts().play?, 0.5),
+        Place::Menu(title) => (controls.menu(&title)?, 0.5),
         Place::Edge(side) => return Some(window.viewer.panels.caller(side)),
         Place::Frame(position) => {
             let set = window.set.and_then(|set| engine.snapshot(set))?;
@@ -415,6 +418,9 @@ fn step(line: &str) -> Option<Step> {
         "run" => Step::Run(commands::parse(rest)?),
         "move" if rest == "bottom" => Step::MoveTo(Place::Bottom),
         "move" if rest == "play" => Step::MoveTo(Place::Play),
+        "move" if rest.starts_with("menu ") => {
+            Step::MoveTo(Place::Menu(rest.strip_prefix("menu ")?.into()))
+        }
         "move" if let Some(name) = rest.strip_prefix("server ") => {
             Step::MoveTo(Place::Server(name.trim().into()))
         }
