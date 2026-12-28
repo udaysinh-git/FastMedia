@@ -201,6 +201,8 @@ codegen-units = 16
 debug = "line-tables-only"
 
 [profile.dev.package]         # tests that decode pictures need these fast
+fm-cache = { opt-level = 3 }
+fm-decode = { opt-level = 3 }
 zune-jpeg = { opt-level = 3 }
 png = { opt-level = 3 }
 fast_image_resize = { opt-level = 3 }

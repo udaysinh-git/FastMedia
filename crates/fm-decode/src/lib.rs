@@ -5,6 +5,7 @@
 //! texture.
 
 mod anim;
+mod blocks;
 mod bmp;
 mod buffer;
 mod convert;
@@ -38,6 +39,7 @@ mod tiff;
 mod webp;
 
 pub use anim::Animation;
+pub use blocks::{TINY_SIDE, Tiny, thumb_blocks, thumb_pixels, tiny_blocks};
 pub use convert::Prepared;
 pub use registry::{Opened, decoders, open};
 pub use resize::resize;
