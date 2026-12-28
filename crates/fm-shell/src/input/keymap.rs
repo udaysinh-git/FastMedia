@@ -127,11 +127,13 @@ impl Keymap {
             user.any(|mine| mine.context == entry.context && mine.chord == entry.chord)
         };
         let defaults = self.defaults.iter().filter(move |entry| !hidden(entry));
-        self.user
-            .iter()
-            .chain(defaults)
+        let all = self.user.iter().chain(defaults);
+        let mut entries: Vec<&Entry> = all
             .filter(|entry| entry.commands.iter().any(|bound| bound.command == *command))
-            .map(|entry| entry.chord)
+            .collect();
+        // Esc ends a slideshow, but S starts it.
+        entries.sort_by_key(|entry| entry.context == Contexts::SLIDESHOW);
+        entries.into_iter().map(|entry| entry.chord)
     }
 }
 

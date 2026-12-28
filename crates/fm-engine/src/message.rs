@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fm_core::{DecodeError, ItemId, Location, Quality, SetId, Sort, VfsError};
+use fm_core::{DecodeError, FirstScreen, ItemId, Location, Quality, SetId, Sort, VfsError};
 use fm_vfs::FolderView;
 
 use crate::ops::{Answer, Conflict, FileOp, FileProgress, FileReport};
@@ -23,6 +23,8 @@ pub enum Command {
     OpenFolder {
         at: Location,
         view: FolderView,
+        /// What the grid is going to show, so that its thumbnails start before the first frame.
+        first: Option<FirstScreen>,
     },
     /// An address of a server, such as `sftp://user@host/path`. A file opens its folder like
     /// `OpenFiles` does, anything else opens as a folder with `view`. See
@@ -30,6 +32,7 @@ pub enum Command {
     OpenUrl {
         url: String,
         view: FolderView,
+        first: Option<FirstScreen>,
     },
     /// Order, filter, kinds and everything else about how a set is shown. Lists again only when the
     /// folders below come or go.

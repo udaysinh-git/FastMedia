@@ -85,6 +85,8 @@ pub struct CellLook {
 pub enum CellFill {
     /// The picture is drawn by somebody else below the grid.
     Picture,
+    /// A plate for a picture that is about to come.
+    Blank,
     /// A plate with an icon until the picture is there.
     Plate(Icon),
     /// Only an icon.
@@ -401,6 +403,9 @@ impl GridState {
             if self.hidden != Some(item) {
                 match look.fill {
                     CellFill::Picture => {}
+                    CellFill::Blank => {
+                        painter.rect_filled(frame, radius::MEDIA, color.panel);
+                    }
                     CellFill::Plate(icon) => {
                         painter.rect_filled(frame, radius::MEDIA, color.panel);
                         icon.paint(&painter, frame.center(), size::ICON_STATE, color.text_muted);

@@ -33,7 +33,7 @@ mod film_menus;
 #[cfg(feature = "video")]
 mod film_picture;
 mod folder_walk;
-mod go_to;
+pub(crate) mod go_to;
 mod inspect;
 mod lyrics;
 mod mini;
@@ -64,7 +64,7 @@ use std::time::{Duration, Instant};
 use fm_canvas::{
     CanvasOptions, CanvasPicture, Checkerboard, FitMode, FramePlayer, ImageCanvas, ViewTransform,
 };
-use fm_config::{CanvasColor, DefaultFit, Settings};
+use fm_config::{CanvasColor, DefaultFit, Motion, Settings};
 use fm_core::{
     DecodeError, Demand, DemandMode, FocusItem, FocusNeed, GridSource as _, ItemId, ListState,
     MediaKind, Orientation, Size, Uploader as _, VfsErrorKind,
@@ -86,6 +86,7 @@ use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
 use crate::state::{Mode, WindowState};
 
+pub(crate) use anim_bar::speed_text;
 pub(crate) use parts::contexts;
 
 pub(crate) use camera::{Camera, NOTCH, Side, fit_view};
@@ -688,9 +689,11 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
 /// Whether something without a playback has buttons for the lower edge.
 fn has_controller(window: &WindowState) -> bool {
     let view = window.viewer.view.as_ref();
-    view.is_some_and(|view| {
-        !matches!(view.kind(), MediaKind::Video | MediaKind::Audio)
-            && !view.controller().controls.is_empty()
+    view.is_some_and(|view| match view.kind() {
+        MediaKind::Video | MediaKind::Audio => false,
+        // Asked in each frame, so it does not make all the buttons for it.
+        MediaKind::Image => window.viewer.stage.borrow().picture.is_some(),
+        _ => !view.controller().controls.is_empty(),
     })
 }
 
@@ -699,6 +702,11 @@ fn sync_controls(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
     let playing = window.viewer.film.playing();
     #[cfg(not(feature = "video"))]
     let playing = controls::Playing::default();
+    let playing = if playing.any {
+        playing
+    } else {
+        anim_bar::playing(&window.viewer)
+    };
     let playing = controls::Playing {
         any: (playing.any || has_controller(window))
             && window.mode != Mode::Browser
@@ -832,7 +840,13 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
             {
                 let max_side = textures.limits().max_side;
                 let frames = cx.engine.animate(location, max_side, Arc::clone(wake));
-                stage.frames = Some(FramePlayer::new(&key, Box::new(frames)));
+                let mut player = FramePlayer::new(&key, Box::new(frames));
+                let settings = &window.settings;
+                let is_calm = matches!(settings.appearance.motion, Motion::Reduced | Motion::Off);
+                if is_calm || !settings.image.play_animations {
+                    player.toggle();
+                }
+                stage.frames = Some(player);
             }
         }
         _ if item.error.is_some() || wake.over(since, KEEP_LAST, cx.now) => {
@@ -910,6 +924,7 @@ fn look(window: &WindowState, cx: &SyncCx<'_>, wake: &mut Wake) -> Look {
         no_pointer: is_watching
             && !moved
             && !at_top
+            && !viewer.parts.context.is_open()
             && viewer.notices.is_empty()
             && !viewer.controls.is_shown()
             && !pointer.is_some_and(|pointer| viewer.panels.holds(pointer.at, cx.scale)),
