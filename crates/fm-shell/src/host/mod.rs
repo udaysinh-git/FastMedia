@@ -4,6 +4,7 @@
 pub mod media_slot;
 
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use egui::epaint::textures::{TextureOptions, TexturesDelta};
@@ -68,14 +69,18 @@ pub struct Visible {
 }
 
 impl Renderers {
-    /// Compiles the pipelines. Works on any thread.
+    /// Compiles the pipelines on two threads. Works on any thread.
     pub fn new(gpu: &GpuContext) -> Self {
         let options = RendererOptions::default();
         let new = || egui_wgpu::Renderer::new(&gpu.device, Compositor::LAYER_FORMAT, options);
-        Self {
-            browser: new(),
-            chrome: new(),
-        }
+        thread::scope(|scope| {
+            let browser = scope.spawn(new);
+            let chrome = new();
+            Self {
+                browser: browser.join().unwrap_or_else(|_| new()),
+                chrome,
+            }
+        })
     }
 }
 
