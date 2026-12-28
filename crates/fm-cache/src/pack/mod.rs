@@ -144,6 +144,8 @@ pub trait ThumbStore: Send + Sync {
 /// see [`KnownThumb::is_for`].
 #[derive(Clone)]
 pub struct KnownFolder {
+    /// Of the pack, for the names of its tiny pictures.
+    key: [u8; 16],
     records: HashMap<Arc<[u8]>, Record>,
     tiny: Arc<Vec<u8>>,
 }
@@ -159,11 +161,31 @@ pub struct KnownThumb<'a> {
     pub average: [u8; 4],
     /// 32 x 32 pixels in BC1, squeezed into the square.
     pub tiny: Option<&'a [u8]>,
+    /// Names the pixels of `tiny`, in every run. Known also when the tiny picture is damaged.
+    pub tiny_key: Option<SourceKey>,
+    levels: [Option<Size>; 3],
 }
 
 impl KnownThumb<'_> {
     pub fn is_for(&self, version: &Version) -> bool {
         self.stamp == Stamp::of(version)
+    }
+
+    /// Whether nothing that a listing says speaks against it.
+    pub fn may_be_for(&self, size: Option<u64>, mtime_ns: Option<i64>) -> bool {
+        let is_same_size = size.zip(self.stamp.size).is_none_or(|(a, b)| a == b);
+        let is_same_date = mtime_ns.zip(self.stamp.date).is_none_or(|(a, b)| a == b);
+        is_same_size && is_same_date
+    }
+
+    pub fn has(&self, tier: Tier) -> bool {
+        self.levels[tier.index()].is_some()
+    }
+
+    /// Size in pixels of the stored picture, or of the picture itself when this tier is not there.
+    /// It has the same shape up to a pixel.
+    pub fn size(&self, tier: Tier) -> Size {
+        self.levels[tier.index()].unwrap_or(self.full_size)
     }
 }
 
@@ -192,7 +214,15 @@ impl KnownFolder {
             let tiny = self.tiny.get(start..start + TINY_BYTES)?;
             (sum(tiny) == checksum).then_some(tiny)
         });
+        let tiny_key = record.tiny.map(|(slot, checksum)| {
+            let mut key = self.key;
+            key[8..12].copy_from_slice(&slot.to_le_bytes());
+            key[12..].copy_from_slice(&checksum.to_le_bytes());
+            SourceKey(key)
+        });
         KnownThumb {
+            tiny_key,
+            levels: record.levels.map(|level| Some(level?.size)),
             stamp: record.stamp,
             full_size: record.full_size,
             duration: record.duration,
@@ -441,6 +471,7 @@ impl ThumbStore for PackThumbs {
         }
         let tiny = folder.read_tiny(&pack.dir, writes, &shared.counts);
         let known = KnownFolder {
+            key: pack.key,
             records: folder.records.clone(),
             tiny: Arc::new(tiny.unwrap_or_default()),
         };

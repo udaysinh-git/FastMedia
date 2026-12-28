@@ -33,16 +33,40 @@ pub fn open_local(
     LocalStorage.open(&location.path, max_bytes, cancel)
 }
 
-pub(crate) fn open_path(
-    path: &Path,
-    max_bytes: u64,
+/// The first `most` bytes of a local file, for the facts at its start. The version is that of the
+/// whole file.
+pub fn open_head(
+    location: &Location,
+    most: usize,
     cancel: &Cancel,
 ) -> Result<Arc<dyn ByteSource>, VfsError> {
+    let path = location.path.as_local();
+    let Some(path) = path.filter(|_| is_plain(location, PlaceId::LOCAL)) else {
+        return Err(VfsErrorKind::Unsupported.into());
+    };
     if cancel.is_cancelled() {
         return Err(VfsErrorKind::Cancelled.into());
     }
+    let (mut file, about) = open_file(path)?;
+    let len = about.len().min(most as u64) as usize;
+    let version = version(&about);
+    let bytes = read_whole(&mut file, len, cancel)?;
+    let source = MemorySource::new(bytes).with_version(version);
+    Ok(Arc::new(source))
+}
+
+fn version(about: &fs::Metadata) -> Version {
+    Version {
+        size: Some(about.len()),
+        mtime_ns: modified(about),
+        etag: None,
+    }
+}
+
+/// Only a regular file, with what the system says about it.
+fn open_file(path: &Path) -> Result<(File, fs::Metadata), VfsError> {
     let with_path = |error| failed(path, error);
-    let opening = trace::span(Stage::Open);
+    let _opening = trace::span(Stage::Open);
     // Asked before the file is opened: opening a pipe waits for its other end.
     let about = fs::metadata(path).map_err(with_path)?;
     if about.is_dir() {
@@ -54,19 +78,27 @@ pub(crate) fn open_path(
             "not a regular file",
         )));
     }
-    let mut file = File::open(path).map_err(with_path)?;
+    let file = File::open(path).map_err(with_path)?;
     // The path can lead to another file by now.
     let about = file.metadata().map_err(with_path)?;
+    Ok((file, about))
+}
+
+pub(crate) fn open_path(
+    path: &Path,
+    max_bytes: u64,
+    cancel: &Cancel,
+) -> Result<Arc<dyn ByteSource>, VfsError> {
+    if cancel.is_cancelled() {
+        return Err(VfsErrorKind::Cancelled.into());
+    }
+    let with_path = |error| failed(path, error);
+    let (mut file, about) = open_file(path)?;
     let len = about.len();
     if len > max_bytes {
         return Err(with_path(io::ErrorKind::FileTooLarge.into()));
     }
-    drop(opening);
-    let version = Version {
-        size: Some(len),
-        mtime_ns: modified(&about),
-        etag: None,
-    };
+    let version = version(&about);
     if len > WHOLE {
         return Ok(Arc::new(LocalFile {
             file,

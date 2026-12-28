@@ -3,10 +3,11 @@
 //! All layers of a page have the same size, so one that is no longer needed takes the next
 //! picture without a new texture. Pages hold the blocks of BC7 and BC1 as they come from the disk.
 //! An adapter that cannot read them gets the pixels in larger pages, and nobody outside notices.
-//! The pages have a budget of their own, and only a few megabytes are copied for each frame.
+//! The pages have a budget of their own, and what is copied for each frame has a limit.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use fm_core::{
     Cancel, Size, SurfaceKey, SurfaceStage, TextureAlpha, TextureDesc, UploadError, UploadFormat,
@@ -20,14 +21,16 @@ use crate::{GpuContext, ShaderLibrary};
 const MIB: u64 = 1 << 20;
 const LEAST: u64 = 64 * MIB;
 const MOST: u64 = 128 * MIB;
-/// Copied in one frame. About 60 thumbnails of 320 texels in blocks.
-const PER_FRAME: u64 = 4 * MIB;
 /// Copies of single thumbnails that are kept for flights.
 const SINGLES: usize = 8;
 /// Side of a tiny picture.
 const TINY: u32 = 32;
 /// Where a picture may begin in the buffer of a frame. Direct3D 12 asks for it.
 const PLACEMENT: usize = 512;
+/// A copy of fewer bytes says little about the speed.
+const MEASURED: u64 = MIB / 2;
+/// Copied in each frame even by a slow driver, or a screen would take a second.
+const PER_FRAME: u64 = 2 * MIB;
 
 /// A thumbnail that can be drawn from its page.
 #[derive(Clone, Debug)]
@@ -65,6 +68,8 @@ struct State {
     frame: u64,
     revision: u64,
     last_page: u64,
+    /// Seconds that a byte takes from here to the buffer, as a moving average.
+    pace: f64,
 }
 
 /// Pages of one kind can take each other's pictures.
@@ -80,10 +85,13 @@ struct Page {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     layers: Vec<Option<SurfaceKey>>,
+    /// Layers that have been written once.
+    written: Vec<bool>,
 }
 
 struct Entry {
     page: u64,
+    kind: Kind,
     layer: u32,
     size: [u32; 2],
     alpha: TextureAlpha,
@@ -95,10 +103,13 @@ struct Entry {
 
 /// One picture in the buffer of a frame.
 struct Part {
+    page: u64,
     offset: usize,
     /// Bytes of a row without and with the padding of the GPU.
     row: usize,
     padded: usize,
+    /// Rows of blocks, with those below the picture.
+    rows: usize,
     pixels: Vec<u8>,
     texture: wgpu::Texture,
     layer: u32,
@@ -196,13 +207,7 @@ impl Thumbs {
         if self.gpu.is_lost() {
             return Err(UploadError::NotReady);
         }
-        let edge = edge(&desc.key).filter(|_| !desc.size.is_empty());
-        let Some(edge) = edge.filter(|_| desc.format != UploadFormat::Rgba16Float) else {
-            return Err(UploadError::Gpu("not a thumbnail".into()));
-        };
-        if desc.size.long_edge() > edge {
-            return Err(UploadError::TooLarge);
-        }
+        let edge = self.edge_for(desc)?;
         let bytes = whole_bytes(desc.format, desc.size);
         Ok(Box::new(Lease {
             thumbs: Arc::clone(self),
@@ -212,20 +217,72 @@ impl Thumbs {
         }))
     }
 
-    fn insert(&self, desc: &TextureDesc, kind: Kind, pixels: Vec<u8>) -> Result<(), UploadError> {
-        let mut gone = Vec::new();
-        let mut state = self.lock();
-        if state.entries.contains_key(&desc.key) {
-            return Ok(());
+    /// Several pictures at once, each with all of its rows. Wakes the interface once.
+    pub fn insert_all(&self, pictures: &[&(TextureDesc, &[u8])]) -> Result<(), UploadError> {
+        if self.gpu.is_lost() {
+            return Err(UploadError::NotReady);
         }
-        let place = state.make_room(&self.gpu, kind, self.budget, &mut gone);
-        if let Ok((page, layer)) = place {
+        let mut ready = Vec::with_capacity(pictures.len());
+        for (desc, rows) in pictures.iter().copied() {
+            if self.contains(&desc.key) {
+                continue;
+            }
+            let edge = self.edge_for(desc)?;
+            if rows.len() != whole_bytes(desc.format, desc.size) {
+                return Err(UploadError::Incomplete);
+            }
+            let (kind, pixels) = self.prepared(desc, edge, rows.to_vec());
+            ready.push((desc, kind, pixels));
+        }
+        self.insert(ready)
+    }
+
+    /// Side of the layers that take this picture.
+    fn edge_for(&self, desc: &TextureDesc) -> Result<u32, UploadError> {
+        let edge = edge(&desc.key).filter(|_| !desc.size.is_empty());
+        let Some(edge) = edge.filter(|_| desc.format != UploadFormat::Rgba16Float) else {
+            return Err(UploadError::Gpu("not a thumbnail".into()));
+        };
+        if desc.size.long_edge() > edge {
+            return Err(UploadError::TooLarge);
+        }
+        Ok(edge)
+    }
+
+    /// In a form that the adapter can read.
+    fn prepared(&self, desc: &TextureDesc, edge: u32, rows: Vec<u8>) -> (Kind, Vec<u8>) {
+        let TextureDesc { size, format, .. } = *desc;
+        let (format, pixels) = if format.block_side() > 1 && !self.gpu.caps.bc {
+            (UploadFormat::Rgba8Srgb, unpack(&rows, size, format))
+        } else {
+            (format, rows)
+        };
+        (Kind { edge, format }, pixels)
+    }
+
+    fn insert(&self, pictures: Vec<(&TextureDesc, Kind, Vec<u8>)>) -> Result<(), UploadError> {
+        let mut gone = Vec::new();
+        let mut result = Ok(());
+        let mut is_new = false;
+        let mut state = self.lock();
+        for (desc, kind, pixels) in pictures {
+            if state.entries.contains_key(&desc.key) {
+                continue;
+            }
+            let (page, layer) = match state.make_room(&self.gpu, kind, self.budget, &mut gone) {
+                Ok(place) => place,
+                Err(error) => {
+                    result = Err(error);
+                    break;
+                }
+            };
             let last_used = state.frame.max(1);
             state.occupy(page, layer, desc.key);
             state.entries.insert(
                 desc.key,
                 Entry {
                     page,
+                    kind,
                     layer,
                     size: [desc.size.width, desc.size.height],
                     alpha: desc.alpha,
@@ -235,37 +292,38 @@ impl Thumbs {
                 },
             );
             state.waiting.push_back(desc.key);
+            is_new = true;
         }
         drop(state);
         if !gone.is_empty() {
             (self.hooks.evicted)(&gone);
         }
-        place?;
-        (self.hooks.wake)();
-        Ok(())
+        if is_new {
+            (self.hooks.wake)();
+        }
+        result
     }
 
     /// Copies what fits into this frame, all of it from one buffer. The copies are submitted here,
     /// so that whatever draws or copies a thumbnail next finds it. Returns true when more is
-    /// waiting.
-    pub fn record(&self, max_bytes: u64) -> bool {
-        let limit = if max_bytes == u64::MAX {
-            max_bytes
-        } else {
-            max_bytes.min(PER_FRAME)
-        };
+    /// waiting. It takes about as long as `most` at the longest.
+    pub fn record(&self, max_bytes: u64, most: Option<Duration>) -> bool {
         let mut state = self.lock();
         let state = &mut *state;
+        let in_time =
+            |most: Duration| ((most.as_secs_f64() / state.pace.max(1e-12)) as u64).max(PER_FRAME);
+        let max_bytes = max_bytes.min(most.map_or(u64::MAX, in_time));
+        let start = Instant::now();
         let mut parts = Vec::new();
         let (mut copied, mut end) = (0, 0_usize);
-        while copied < limit
+        while copied < max_bytes
             && let Some(key) = state.waiting.pop_front()
         {
             // It may have been evicted before it was copied.
             let Some(entry) = state.entries.get_mut(&key) else {
                 continue;
             };
-            let Some(page) = state.pages.iter().find(|page| page.id == entry.page) else {
+            let Some(page) = state.pages.iter_mut().find(|page| page.id == entry.page) else {
                 continue;
             };
             let Some(pixels) = entry.pixels.take() else {
@@ -274,23 +332,30 @@ impl Thumbs {
             let format = page.kind.format;
             let [width, height] = entry.size;
             let row = format.row_bytes(width) as usize;
-            let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
-            let offset = end.next_multiple_of(PLACEMENT);
-            end = offset + padded * format.rows(height) as usize;
-            copied += pixels.len() as u64;
+            // The first copy fills its layer. wgpu would clear it otherwise, one layer at a time.
+            let is_new = !std::mem::replace(&mut page.written[entry.layer as usize], true);
             let side = format.block_side();
+            let [across, down] = if is_new {
+                [page.kind.edge; 2]
+            } else {
+                [width, height].map(|pixels| pixels.next_multiple_of(side))
+            };
+            let padded = format.row_bytes(across) as usize;
+            let padded = padded.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+            let rows = format.rows(down) as usize;
+            let offset = end.next_multiple_of(PLACEMENT);
+            end = offset + padded * rows;
+            copied += pixels.len() as u64;
             parts.push(Part {
+                page: page.id,
                 offset,
                 row,
                 padded,
+                rows,
                 pixels,
                 texture: page.texture.clone(),
                 layer: entry.layer,
-                extent: extent(
-                    width.next_multiple_of(side),
-                    height.next_multiple_of(side),
-                    1,
-                ),
+                extent: extent(across, down, 1),
             });
             state.revision += 1;
         }
@@ -298,6 +363,11 @@ impl Thumbs {
             && let Err(error) = self.copy(&parts, end as u64)
         {
             tracing::warn!(%error, "cannot copy thumbnails");
+        }
+        if copied >= MEASURED {
+            let pace = start.elapsed().as_secs_f64() / copied as f64;
+            let old = if state.pace > 0.0 { state.pace } else { pace };
+            state.pace = (3.0 * old + pace) / 4.0;
         }
         !state.waiting.is_empty()
     }
@@ -322,14 +392,24 @@ impl Thumbs {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("thumbnails"),
         });
-        for part in parts {
+        // Neighbours in the buffer that are neighbours in their page too are one copy, which makes
+        // hundreds of tiny pictures a handful.
+        let follows = |a: &Part, b: &Part| {
+            a.page == b.page
+                && a.extent == b.extent
+                && a.layer + 1 == b.layer
+                && a.offset + a.rows * a.padded == b.offset
+        };
+        for group in parts.chunk_by(follows) {
+            let part = &group[0];
             encoder.copy_buffer_to_texture(
                 wgpu::TexelCopyBufferInfo {
                     buffer: &buffer,
                     layout: wgpu::TexelCopyBufferLayout {
                         offset: part.offset as u64,
                         bytes_per_row: Some(part.padded as u32),
-                        rows_per_image: None,
+                        // Of blocks, not of texels.
+                        rows_per_image: Some(part.rows as u32),
                     },
                 },
                 wgpu::TexelCopyTextureInfo {
@@ -342,11 +422,28 @@ impl Thumbs {
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
-                part.extent,
+                wgpu::Extent3d {
+                    depth_or_array_layers: group.len() as u32,
+                    ..part.extent
+                },
             );
         }
         self.gpu.queue.submit([encoder.finish()]);
         Ok(())
+    }
+
+    /// Compiled behind the first picture and before the first flight, so nobody waits for it.
+    pub fn make_copier(&self) {
+        self.copier.get_or_init(|| {
+            let created = self.gpu.checked(|| create_copier(&self.gpu));
+            match created.map_err(|e| e.to_string()).flatten() {
+                Ok(pipeline) => Some(pipeline),
+                Err(error) => {
+                    tracing::warn!(%error, "thumbnails cannot fly");
+                    None
+                }
+            }
+        });
     }
 
     /// The layers for one draw. Counts as a use for the eviction order.
@@ -451,11 +548,10 @@ impl State {
         // What the last two draws have used stays, as two windows can draw in turns.
         let frame = self.frame;
         let idle = |entry: &Entry| entry.last_used == 0 || entry.last_used + 2 <= frame;
-        let kind_of = |id: u64| self.pages.iter().find(|p| p.id == id).map(|p| p.kind);
         let oldest = self
             .entries
             .iter()
-            .filter(|(_, entry)| idle(entry) && kind_of(entry.page) == Some(kind))
+            .filter(|(_, entry)| entry.kind == kind && idle(entry))
             .min_by_key(|(_, entry)| entry.last_used)
             .map(|(key, entry)| (*key, entry.page, entry.layer));
         if let Some((key, page, layer)) = oldest {
@@ -463,23 +559,25 @@ impl State {
             gone.push(key);
             return Ok((page, layer));
         }
-        let unused = self.pages.iter().position(|page| {
-            page.kind != kind
-                && page
-                    .layers
-                    .iter()
-                    .flatten()
-                    .all(|key| self.entries.get(key).is_none_or(idle))
-        });
-        let Some(unused) = unused else {
-            return Err(UploadError::OverBudget);
-        };
-        for key in self.pages.swap_remove(unused).layers.into_iter().flatten() {
-            self.entries.remove(&key);
-            gone.push(key);
-        }
-        if self.bytes() + kind.page_bytes() > budget {
-            return Err(UploadError::OverBudget);
+        // The page whose last use is longest ago. Tiny pictures take little room, so they go last.
+        while self.bytes() + kind.page_bytes() > budget {
+            let used = |page: &Page| {
+                let entries = page.layers.iter().flatten();
+                let entries = entries.filter_map(|key| self.entries.get(key));
+                let is_idle = entries.clone().all(idle);
+                let last = entries.map(|entry| entry.last_used).max();
+                (page.kind != kind && is_idle)
+                    .then_some((page.kind.edge == TINY, last.unwrap_or_default()))
+            };
+            let unused = self.pages.iter().enumerate();
+            let unused = unused.filter_map(|(at, page)| Some((used(page)?, at)));
+            let Some((_, unused)) = unused.min() else {
+                return Err(UploadError::OverBudget);
+            };
+            for key in self.pages.swap_remove(unused).layers.into_iter().flatten() {
+                self.entries.remove(&key);
+                gone.push(key);
+            }
         }
         self.add_page(gpu, kind)
     }
@@ -510,6 +608,7 @@ impl State {
             }),
             texture,
             layers: vec![None; layers as usize],
+            written: vec![false; layers as usize],
         });
         Ok((self.last_page, 0))
     }
@@ -543,27 +642,9 @@ impl UploadLease for Lease {
             return Err(UploadError::Incomplete);
         }
         let thumbs = self.thumbs;
-        let (format, pixels) = if format.block_side() > 1 && !thumbs.gpu.caps.bc {
-            (UploadFormat::Rgba8Srgb, unpack(&self.rows, size, format))
-        } else {
-            (format, self.rows)
-        };
-        let kind = Kind {
-            edge: self.edge,
-            format,
-        };
-        thumbs.insert(&self.desc, kind, pixels)?;
-        // Compiled behind the first picture and before the first flight, so nobody waits for it.
-        thumbs.copier.get_or_init(|| {
-            let created = thumbs.gpu.checked(|| create_copier(&thumbs.gpu));
-            match created.map_err(|e| e.to_string()).flatten() {
-                Ok(pipeline) => Some(pipeline),
-                Err(error) => {
-                    tracing::warn!(%error, "thumbnails cannot fly");
-                    None
-                }
-            }
-        });
+        let (kind, pixels) = thumbs.prepared(&self.desc, self.edge, self.rows);
+        thumbs.insert(vec![(&self.desc, kind, pixels)])?;
+        thumbs.make_copier();
         Ok(())
     }
 }

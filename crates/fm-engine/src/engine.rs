@@ -20,10 +20,10 @@ use crate::memory::{DecodeBudget, MemoryProbe, system_memory};
 use crate::ops::Ops;
 use crate::remotes::{Remotes, Servers, is_remote_url};
 use crate::runtime::{self, Shared};
-use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbState};
+use crate::thumbs::Folders;
+use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbHint, ThumbState};
 
 /// Called from any thread when events wait. It must not block, and it must work before the event
-use crate::thumbs::Folders;
 /// loop runs. The engine calls it once and then not again before [`Engine::drain`].
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -96,12 +96,13 @@ impl Engine {
         if let Some(memory) = memory {
             shared.send(Input::Memory(memory));
         }
-        let core = Core::new(
+        let mut core = Core::new(
             config.canvas,
             config.cache_bytes,
             general_threads(),
             outside,
         );
+        core.thumb_threads = thumb_threads();
         runtime::start(&shared, core);
         let last_op = AtomicU64::new(0);
         Engine {
@@ -220,6 +221,12 @@ impl Engine {
         self.front(|front| front.thumb(item, bucket))
     }
 
+    /// The shape and the tiny picture of a thumbnail that is not `Ready`, when the folder was open
+    /// before. Only looks things up, so the grid can ask for each cell.
+    pub fn thumb_hint(&self, item: ItemId, bucket: ThumbBucket) -> Option<ThumbHint> {
+        self.front(|front| front.hint(item, bucket))
+    }
+
     /// How long a film runs, once its thumbnail is there.
     pub fn duration(&self, item: ItemId) -> Option<Duration> {
         self.front(|front| front.duration(item))
@@ -303,6 +310,15 @@ impl Engine {
         let front = self.handle.shared.front.lock();
         read(&front.unwrap_or_else(PoisonError::into_inner))
     }
+}
+
+/// While a grid is in front. The interface and the driver keep two.
+fn thumb_threads() -> usize {
+    if let Some(workers) = fm_core::trace::workers() {
+        return workers;
+    }
+    let logical = thread::available_parallelism().map_or(4, usize::from);
+    logical.saturating_sub(2).clamp(2, 12)
 }
 
 /// One less than the physical cores. The standard library knows only the logical ones.
