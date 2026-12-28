@@ -5,24 +5,24 @@ wait 2000
 shot settings-before.png
 run app.settings
 expect section "general"
-wait 300
+wait 1000
 shot settings-general.png
 run app.settings browser
 expect section "browser"
-wait 300
+wait 1000
 shot settings-browser.png
 run app.settings browser.names
-wait 300
+wait 1000
 move setting browser.names
 press
 release
 expect setting "browser.names = false"
-wait 300
+wait 1000
 shot settings-toggle.png
 
 # Takes back what a click has changed.
 run app.settings browser.ratings
-wait 300
+wait 1000
 move setting browser.ratings
 press
 release
@@ -32,11 +32,11 @@ expect setting "browser.ratings = true"
 
 fill search folder
 expect section "search"
-wait 300
+wait 1000
 shot settings-search.png
 fill search xyzzy
 expect settings "0"
-wait 300
+wait 1000
 shot settings-nothing.png
 fill search viewer.wrap_at_end
 expect settings "1"
@@ -46,27 +46,27 @@ release
 expect setting "viewer.wrap_at_end = false"
 fill search @changed
 expect settings "2"
-wait 300
+wait 1000
 shot settings-changed.png
 
 run app.settings appearance
-wait 300
+wait 1000
 shot settings-appearance.png
 # A press on the middle of the slider. The whole window grows after the release.
 move setting appearance.ui_scale
 press
 release
-wait 300
+wait 1000
 shot settings-larger.png
 fill search @changed
 expect settings "3"
 run app.settings @undo
 expect setting "appearance.ui_scale = 1"
 run app.settings playback
-wait 300
+wait 1000
 shot settings-playback.png
 run app.settings servers
-wait 300
+wait 1000
 shot settings-servers.png
 run window.back
 expect section "closed"
