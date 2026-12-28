@@ -1953,7 +1953,6 @@ dependencies = [
  "thiserror 2.0.24",
  "tracing",
  "trash",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -211,10 +211,12 @@ fn is_other_case(from: &Path, to: &Path) -> bool {
         && matches!((id(from), id(to)), (Ok(from), Ok(to)) if from == to)
 }
 
-/// Windows does that by itself.
 #[cfg(windows)]
-fn is_other_case(_: &Path, _: &Path) -> bool {
-    false
+fn is_other_case(from: &Path, to: &Path) -> bool {
+    // The full form has the letters that are on the disk.
+    let full = |path: &Path| path.canonicalize().ok();
+    let folded = |path: &Path| path.to_string_lossy().to_lowercase();
+    folded(from) == folded(to) && full(from).is_some() && full(from) == full(to)
 }
 
 #[cfg(unix)]
@@ -234,28 +236,21 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// `fs::rename` replaces files, so Windows is asked directly.
+/// `fs::rename` replaces files here. So an empty file of our own takes the new name first, which
+/// fails when there is one, and only that is replaced. Nothing like it exists for folders.
 #[cfg(windows)]
-#[allow(unsafe_code)]
 fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-
-    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
-
-    // The full form of a path may be longer than 260 characters.
-    let wide = |path: &Path| {
-        let folder = path.parent().and_then(|folder| folder.canonicalize().ok());
-        let full = folder
-            .zip(path.file_name())
-            .map(|(folder, name)| folder.join(name));
-        let path = full.as_deref().unwrap_or(path);
-        let units = path.as_os_str().encode_wide();
-        units.chain([0]).collect::<Vec<u16>>()
-    };
-    let (from, to) = (wide(from), wide(to));
-    // SAFETY: both texts end with a zero and stay where they are until the call returns.
-    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
-        return Err(io::Error::last_os_error());
+    if fs::symlink_metadata(from)?.is_dir() {
+        if fs::symlink_metadata(to).is_ok() {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        return fs::rename(from, to);
     }
-    Ok(())
+    drop(fs::File::create_new(to)?);
+    fs::rename(from, to).inspect_err(|_| {
+        if fs::symlink_metadata(to).is_ok_and(|ours| ours.len() == 0) {
+            // Stays behind empty at worst.
+            let _ = fs::remove_file(to);
+        }
+    })
 }

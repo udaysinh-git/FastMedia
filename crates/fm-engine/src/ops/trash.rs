@@ -173,10 +173,14 @@ mod system {
         })
     }
 
-    /// Every file is known by its place.
-    pub fn look() {}
+    /// Every file is known by its place, so nobody has to look.
+    pub struct Known;
 
-    pub fn restore(item: &Trashed, (): &()) -> Result<(), VfsError> {
+    pub fn look() -> Known {
+        Known
+    }
+
+    pub fn restore(item: &Trashed, _: &Known) -> Result<(), VfsError> {
         move_to(&item.to, &item.from)
     }
 }
