@@ -10,7 +10,7 @@ use fm_core::{Location, PixelBuf};
 use fm_engine::{Answer, Choice, Command, Conflict, Engine, OpId};
 use fm_ui::t;
 use fm_ui::text::file_size;
-use fm_ui::theme::{ControlKind, TextRole, TextStyle, space};
+use fm_ui::theme::{ControlKind, TextRole, TextStyle};
 use fm_ui::widgets::{Dialog, DialogButton, Text, check};
 
 use super::done::name_of;
@@ -147,7 +147,6 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, _out: &mut ScreenOut) {
             let labels = [t!("conflict-old"), t!("conflict-new")];
             let sides = question.sides.iter_mut().zip(found.iter());
             for ((ui, label), (side, found)) in columns.iter_mut().zip(labels).zip(sides) {
-                ui.spacing_mut().item_spacing.y = space::S4;
                 ui.add(Text::new(label).style(TextStyle::BodyStrong));
                 side.show(ui, found);
             }

@@ -9,7 +9,7 @@ use egui::{Id, Key, Modifiers, Ui};
 use fm_core::Location;
 use fm_engine::Transfer;
 use fm_ui::t;
-use fm_ui::theme::{ControlKind, TextRole, space};
+use fm_ui::theme::{ControlKind, TextRole};
 use fm_ui::widgets::{Button, Dialog, DialogButton, NameLabel, Text};
 use rfd::AsyncFileDialog;
 
@@ -204,7 +204,6 @@ fn row(ui: &mut Ui, index: usize, folder: &Path) -> bool {
     let name = folder.file_name().unwrap_or(folder.as_os_str());
     let text = format!("{}  {}", index + 1, short(&name.to_string_lossy()));
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = space::S12;
         let pressed = ui.add(Button::new(&text)).clicked();
         let place = folder.to_string_lossy();
         ui.add(NameLabel::new(&place).role(TextRole::Secondary));
