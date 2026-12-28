@@ -1,30 +1,256 @@
-//! New names for one file, and new folders.
+//! New names for one file, and new folders. Also what all operations on local files need.
 
-use fm_core::{Location, VfsError, VfsErrorKind};
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use std::{fs, thread};
 
-use super::{FileReport, OpCx};
+use fm_core::{Location, PlaceId, VPath, VfsError, VfsErrorKind};
+
+use super::journal::Step;
+use super::{FileReport, LOOK, OpCx};
+
+/// The longest name on the usual disks, in bytes or in the units of Windows.
+const LONGEST: usize = 255;
+/// How long a file may be in use, for instance by the player that has just been closed.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// Names that are tried for a new folder.
+const TRIES: u32 = 10_000;
 
 /// Whether a system takes this as the name of a file. Does not look at the disk, so the interface
 /// can ask with every key.
 pub fn is_valid_name(name: &str) -> bool {
-    !name.is_empty()
+    let len = if cfg!(windows) {
+        name.encode_utf16().count()
+    } else {
+        name.len()
+    };
+    (1..=LONGEST).contains(&len)
+        && !matches!(name, "." | "..")
+        && !name.contains(['/', '\0'])
+        && (!cfg!(windows) || is_windows_name(name))
+}
+
+fn is_windows_name(name: &str) -> bool {
+    let is_wrong = |c: char| c < ' ' || "<>:\"\\|?*".contains(c);
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_ascii_uppercase();
+    let is_port = ["COM", "LPT"].iter().any(|port| {
+        let number = stem.strip_prefix(port);
+        number.is_some_and(|number| matches!(number.as_bytes(), [b'1'..=b'9']))
+    });
+    let is_device = matches!(&*stem, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$");
+    !name.contains(is_wrong) && !name.ends_with(['.', ' ']) && !is_port && !is_device
 }
 
 pub(super) fn rename(
-    _item: &Location,
-    _name: &str,
-    _cx: &OpCx<'_>,
-    _report: &mut FileReport,
+    item: &Location,
+    name: &str,
+    cx: &OpCx<'_>,
+    report: &mut FileReport,
 ) -> Result<(), VfsError> {
-    Err(VfsErrorKind::Unsupported.into())
+    let from = local(item)?;
+    if !is_valid_name(name) || from.file_name().is_none() {
+        return Err(VfsErrorKind::NameNotAllowed.into());
+    }
+    if from.file_name() == Some(OsStr::new(name)) {
+        return Ok(());
+    }
+    let to = from.with_file_name(name);
+    patient(cx, || move_to(from, &to))?;
+    report.moved.push((item.clone(), at(&to)));
+    report.touched(from);
+    let from = from.to_owned();
+    cx.keep(vec![Step::Moved { from, to }], report);
+    Ok(())
 }
 
 pub(super) fn new_folder(
-    _parent: &Location,
-    _name: &str,
-    _items: &[Location],
-    _cx: &OpCx<'_>,
-    _report: &mut FileReport,
+    parent: &Location,
+    name: &str,
+    items: &[Location],
+    cx: &OpCx<'_>,
+    report: &mut FileReport,
 ) -> Result<(), VfsError> {
-    Err(VfsErrorKind::Unsupported.into())
+    let parent = local(parent)?;
+    if !is_valid_name(name) {
+        return Err(VfsErrorKind::NameNotAllowed.into());
+    }
+    let folder = make_folder(parent, name)?;
+    report.created.push(at(&folder));
+    report.touched(&folder);
+    let mut steps = vec![Step::Made(folder.clone())];
+    for item in outermost(items) {
+        if cx.cancel.is_cancelled() {
+            report.cancelled = true;
+            break;
+        }
+        let moved = local(item).and_then(|from| {
+            let name = from.file_name().ok_or(VfsErrorKind::NameNotAllowed)?;
+            let to = folder.join(name);
+            patient(cx, || move_to(from, &to))?;
+            report.touched(from);
+            Ok((from.to_owned(), to))
+        });
+        match moved {
+            Ok((from, to)) => {
+                report.moved.push((item.clone(), at(&to)));
+                steps.push(Step::Moved { from, to });
+            }
+            Err(error) => report.failed.push((item.clone(), error.into())),
+        }
+    }
+    cx.keep(steps, report);
+    Ok(())
+}
+
+/// `New folder`, `New folder (2)` and so on.
+fn make_folder(parent: &Path, name: &str) -> Result<PathBuf, VfsError> {
+    let mut number = 1;
+    loop {
+        let folder = match number {
+            1 => parent.join(name),
+            _ => parent.join(format!("{name} ({number})")),
+        };
+        match fs::create_dir(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists && number < TRIES => number += 1,
+            Err(error) => return Err(failed(&folder, error)),
+        }
+    }
+}
+
+/// The path of a file on this computer. Files on servers and in archives cannot be changed.
+pub(super) fn local(item: &Location) -> Result<&Path, VfsError> {
+    let is_plain = item.place == PlaceId::LOCAL && item.member.is_none();
+    let path = item.path.as_local().filter(|_| is_plain);
+    path.ok_or_else(|| VfsErrorKind::Unsupported.into())
+}
+
+pub(super) fn at(path: &Path) -> Location {
+    Location {
+        place: PlaceId::LOCAL,
+        path: VPath::local(path),
+        member: None,
+    }
+}
+
+/// Without the files that go along with a folder of the list.
+pub(super) fn outermost(items: &[Location]) -> Vec<&Location> {
+    let all: HashSet<&Path> = items
+        .iter()
+        .filter_map(|item| item.path.as_local())
+        .collect();
+    let goes_along = |item: &Location| {
+        let path = item.path.as_local();
+        path.is_some_and(|path| path.ancestors().skip(1).any(|above| all.contains(above)))
+    };
+    items.iter().filter(|item| !goes_along(item)).collect()
+}
+
+/// Tries again for a moment while another program or our own player still has the file.
+pub(super) fn patient<T>(
+    cx: &OpCx<'_>,
+    mut work: impl FnMut() -> Result<T, VfsError>,
+) -> Result<T, VfsError> {
+    let begun = Instant::now();
+    loop {
+        match work() {
+            Err(error)
+                if error.kind == VfsErrorKind::Busy
+                    && begun.elapsed() < PATIENCE
+                    && !cx.cancel.is_cancelled() =>
+            {
+                thread::sleep(LOOK);
+            }
+            result => return result,
+        }
+    }
+}
+
+pub(super) fn failed(path: &Path, error: io::Error) -> VfsError {
+    // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION, which have no kind.
+    let is_busy = cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33));
+    let mut error = VfsError {
+        path: Some(VPath::local(path)),
+        ..error.into()
+    };
+    if is_busy {
+        error.kind = VfsErrorKind::Busy;
+    }
+    error
+}
+
+/// Gives a file or a folder another place on the same drive. What is there already is never
+/// replaced: then the error is `AlreadyExists`. For another drive it is `CrossesVolumes`.
+pub(super) fn move_to(from: &Path, to: &Path) -> Result<(), VfsError> {
+    let moved = rename_new(from, to).or_else(|error| {
+        if error.kind() == ErrorKind::AlreadyExists && is_other_case(from, to) {
+            fs::rename(from, to)
+        } else {
+            Err(error)
+        }
+    });
+    moved.map_err(|error| failed(to, error))
+}
+
+/// `a.jpg` and `A.jpg` can be the same file, which then is in its own way.
+#[cfg(unix)]
+fn is_other_case(from: &Path, to: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    let folded = |path: &Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+    };
+    let id = |path: &Path| fs::symlink_metadata(path).map(|about| (about.dev(), about.ino()));
+    from.parent() == to.parent()
+        && folded(from) == folded(to)
+        && matches!((id(from), id(to)), (Ok(from), Ok(to)) if from == to)
+}
+
+#[cfg(windows)]
+fn is_other_case(from: &Path, to: &Path) -> bool {
+    // The full form has the letters that are on the disk.
+    let full = |path: &Path| path.canonicalize().ok();
+    let folded = |path: &Path| path.to_string_lossy().to_lowercase();
+    folded(from) == folded(to) && full(from).is_some() && full(from) == full(to)
+}
+
+#[cfg(unix)]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        // Some file systems cannot look and rename in one step.
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => {
+            if fs::symlink_metadata(to).is_ok() {
+                return Err(ErrorKind::AlreadyExists.into());
+            }
+            fs::rename(from, to)
+        }
+        result => result.map_err(Into::into),
+    }
+}
+
+/// `fs::rename` replaces files here. So an empty file of our own takes the new name first, which
+/// fails when there is one, and only that is replaced. Nothing like it exists for folders.
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(from)?.is_dir() {
+        if fs::symlink_metadata(to).is_ok() {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        return fs::rename(from, to);
+    }
+    drop(fs::File::create_new(to)?);
+    fs::rename(from, to).inspect_err(|_| {
+        if fs::symlink_metadata(to).is_ok_and(|ours| ours.len() == 0) {
+            // Stays behind empty at worst.
+            let _ = fs::remove_file(to);
+        }
+    })
 }
