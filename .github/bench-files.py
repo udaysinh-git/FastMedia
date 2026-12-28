@@ -199,9 +199,9 @@ run("convert", full, out / "large/8-bit-24mp.psd")
 
 # Ten seconds of a camera that moves over a picture.
 codecs = {
-    "h264": ("mp4", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "33"]),
-    "hevc": ("mp4", ["-c:v", "libx265", "-preset", "ultrafast", "-crf", "33", "-tag:v", "hvc1"]),
-    "av1": ("mkv", ["-c:v", "libsvtav1", "-preset", "11", "-crf", "33"]),
+    "h264": ("mp4", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21"]),
+    "hevc": ("mp4", ["-c:v", "libx265", "-preset", "ultrafast", "-crf", "24", "-tag:v", "hvc1"]),
+    "av1": ("mkv", ["-c:v", "libsvtav1", "-preset", "11", "-crf", "35"]),
 }
 for name, (container, options) in codecs.items():
     for size, area in (("1080p", "1920:1080"), ("4k", "3840:2160")):
