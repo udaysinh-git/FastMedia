@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::net::IpAddr;
+use std::path::Path;
 use std::time::Duration;
 
 use egui::{Id, Key, ScrollArea, Ui};
@@ -23,7 +24,6 @@ use crate::commands::Command;
 use crate::commands::transfer::DROPPED;
 use crate::screen::{ScreenCx, ScreenOut};
 use crate::startup::spawn;
-use crate::state::Mode;
 
 /// While an empty window waits for files.
 const LOOK_AGAIN: Duration = Duration::from_millis(100);
@@ -46,15 +46,14 @@ enum Next {
     Open(Dialog),
 }
 
-/// Runs in every pass of egui, in the browser and in the viewer.
-pub(crate) fn show(ui: &Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
+/// Runs in every pass of egui, in the browser and in the viewer. `folder` is the one that the
+/// browser shows.
+pub(crate) fn show(ui: &Ui, cx: &ScreenCx<'_>, folder: Option<&Path>, out: &mut ScreenOut) {
     let places = &cx.window.places;
     places.register(ui.ctx());
     if places.waits.get() {
         ui.ctx().request_repaint_after(LOOK_AGAIN);
     }
-    let in_browser = cx.window.mode == Mode::Browser;
-    let folder = cx.window.browser.folder().filter(|_| in_browser);
     if folder.is_some_and(|folder| remote_url(folder).is_some()) {
         if !places.dropped.borrow().is_empty() {
             out.commands.push(Command {

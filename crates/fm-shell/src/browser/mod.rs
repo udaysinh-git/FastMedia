@@ -989,7 +989,7 @@ pub(crate) fn draw(
     // Behind a flight the viewer shows it.
     if cx.window.mode == Mode::Browser {
         files::show(ui, cx, out);
-        places::show(ui, cx, out);
+        places::show(ui, cx, browser.folder(), out);
     }
 }
 

@@ -527,7 +527,7 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
         fetch::show(&ctx, cx, &item, region);
     }
     crate::files::show(ui, cx, out);
-    places::show(ui, cx, out);
+    places::show(ui, cx, None, out);
     let look = &cx.window.viewer.look;
     ctx.set_cursor_icon(if look.no_pointer {
         egui::CursorIcon::None

@@ -113,7 +113,7 @@ pub(crate) fn draw(ui: &mut Ui, cx: &ScreenCx<'_>, page: &mut SettingsPage, out:
     keys::ask_key(&ctx, cx, page);
     if cx.window.mode == Mode::Browser {
         // A server can ask for a password at any time.
-        places::show(ui, cx, out);
+        places::show(ui, cx, None, out);
     }
     page.is_shown = true;
     let leaves = !had_popup
