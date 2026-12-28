@@ -31,6 +31,7 @@
 //! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats\|panels\|volume\|canvas\|device "<text>"` | asks again for a while |
 //! | `drop <path>` | a file from another program falls on the window |
 //! | `expect subtitles "<text>"` | the chosen track, or `off` |
+//! | `expect slideshow "<text>"` | `on`, `paused` or `off` |
 //! | `keep`, `kept` | notes the place in the grid, and checks that it is the same |
 //! | `shot <path>` | writes the frame as a PNG file |
 
@@ -50,7 +51,7 @@ use winit::keyboard::ModifiersState;
 use crate::commands::{self, Command, Outcome};
 use crate::places::{self, PlaceState};
 use crate::state::{Mode, WindowState};
-use crate::viewer::{Facts, edges, remember};
+use crate::viewer::{Facts, edges, remember, slideshow};
 
 /// No step takes longer, so a script always ends.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -147,6 +148,8 @@ enum What {
     Canvas,
     /// The chosen sound device, as mpv names it.
     Device,
+    /// `on`, `paused` or `off`.
+    Slideshow,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -409,6 +412,7 @@ fn step(line: &str) -> Option<Step> {
                 "volume" => What::Volume,
                 "canvas" => What::Canvas,
                 "device" => What::Device,
+                "slideshow" => What::Slideshow,
                 _ => return None,
             };
             let text = text.trim().strip_prefix('"')?.strip_suffix('"')?;
@@ -447,6 +451,7 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         What::Panels => Some(window.viewer.panels.names()),
         What::Canvas => Some(remember::canvas(&window.viewer).into()),
         What::Device => Some(window.settings.playback.device.clone()),
+        What::Slideshow => Some(slideshow::word(window).into()),
         What::Mode => Some(match window.mode {
             Mode::Browser => "browser".into(),
             Mode::Viewer { .. } | Mode::Look => "viewer".into(),
