@@ -13,6 +13,7 @@ use egui::{Context, LayerId, Order, PlatformOutput, RawInput, TextureId, Viewpor
 use egui_wgpu::{RendererOptions, ScreenDescriptor};
 use fm_gpu::{GpuContext, wgpu};
 use fm_scene::{Compositor, Layer};
+use fm_ui::text::set_decimal_mark;
 use fm_ui::theme::{FontStage, Theme, install_fonts};
 
 /// Stands between the shapes of the browser and those of the chrome. No renderer ever sees it.
@@ -87,6 +88,9 @@ impl Renderers {
 /// A context with fonts whose first pass is done, so that the first real one is fast. Works on any
 /// thread.
 pub fn prepare(theme: &Theme) -> Context {
+    if let Some(mark) = fm_platform::decimal_mark() {
+        set_decimal_mark(mark);
+    }
     let ctx = Context::default();
     install_fonts(&ctx, FontStage::First);
     theme.apply(&ctx);

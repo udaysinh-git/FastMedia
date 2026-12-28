@@ -140,11 +140,11 @@ impl State {
     }
 
     fn hidden_taskbar(&self, hwnd: HWND, client: &RECT) -> Edges {
-        let Some(monitor) = taskbar::unreserved_monitor(client) else {
+        let Some((monitor, free)) = taskbar::free_sides(client) else {
             return Edges::default();
         };
         match self.taskbar.get() {
-            Some((known, edges)) if known == monitor => edges.unwrap_or_default(),
+            Some((known, edges)) if known == monitor => edges.unwrap_or_default().both(free),
             _ => {
                 self.taskbar.set(Some((monitor, None)));
                 taskbar::ask(hwnd, monitor);

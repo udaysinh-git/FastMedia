@@ -2,14 +2,14 @@
 
 use std::io::{self, Read, Seek, SeekFrom};
 
-use crate::Exif;
+use crate::{Exif, boxes};
 
 /// More than any program writes. A length above it is damage.
-const MOST: u64 = 4 << 20;
+pub(crate) const MOST: u64 = 4 << 20;
 /// Segments and chunks before a file counts as damaged.
-const MOST_PARTS: usize = 10_000;
+pub(crate) const MOST_PARTS: usize = 10_000;
 
-/// The EXIF data of a JPEG, PNG, WebP or TIFF file. `None` when it has none or is of another kind.
+/// The EXIF data of a JPEG, PNG, WebP, TIFF, HEIC, AVIF or JPEG XL file. `None` when it has none or is of another kind.
 pub fn read_exif(file: &mut (impl Read + Seek)) -> io::Result<Option<Exif>> {
     Ok(exif_block(file)?.and_then(|block| Exif::parse(&block)))
 }
@@ -40,24 +40,26 @@ fn find(file: &mut (impl Read + Seek)) -> io::Result<Option<Vec<u8>>> {
             file.rewind()?;
             part(file, MOST).map(Some)
         }
+        [_, _, _, _, b'f', b't', b'y', b'p', ..] => boxes::heif(file),
+        [0, 0, 0, 12, b'J', b'X', b'L', b' ', ..] => boxes::jpeg_xl(file),
         _ => Ok(None),
     }
 }
 
-fn bytes<const N: usize>(file: &mut impl Read) -> io::Result<[u8; N]> {
+pub(crate) fn bytes<const N: usize>(file: &mut impl Read) -> io::Result<[u8; N]> {
     let mut bytes = [0; N];
     file.read_exact(&mut bytes)?;
     Ok(bytes)
 }
 
 /// The next `len` bytes, or fewer at the end of the file.
-fn part(file: &mut impl Read, len: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn part(file: &mut impl Read, len: u64) -> io::Result<Vec<u8>> {
     let mut part = Vec::new();
     file.take(len.min(MOST)).read_to_end(&mut part)?;
     Ok(part)
 }
 
-fn skip(file: &mut impl Seek, len: u64) -> io::Result<()> {
+pub(crate) fn skip(file: &mut impl Seek, len: u64) -> io::Result<()> {
     let len = i64::try_from(len).map_err(|_| io::ErrorKind::UnexpectedEof)?;
     file.seek_relative(len)
 }

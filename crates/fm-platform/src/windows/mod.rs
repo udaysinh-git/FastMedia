@@ -12,6 +12,8 @@ mod tests;
 use std::rc::Rc;
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+use windows::core::{HSTRING, h};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use winit::window::{Window, WindowAttributes};
@@ -19,8 +21,16 @@ use winit::window::{Window, WindowAttributes};
 use crate::{EventSink, FrameError, MenuItem, StripLayout, WindowFrame};
 use subclass::State;
 
+/// Under this id Windows groups the windows and finds the name of the program. The installer gives
+/// it to the shortcut.
+const APP_ID: &HSTRING = h!("FastMedia.FastMedia");
+
 /// Files come through the channel of `fm-instance`, and there is no menu bar.
 pub fn install(_: &EventSink) -> Result<(), FrameError> {
+    // SAFETY: the id is a static string that ends with a zero.
+    if let Err(error) = unsafe { SetCurrentProcessExplicitAppUserModelID(APP_ID) } {
+        tracing::debug!(%error, "Windows does not take the id of the program");
+    }
     Ok(())
 }
 

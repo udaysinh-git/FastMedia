@@ -838,6 +838,29 @@ fn a_new_order_waits_for_the_one_before() {
 }
 
 #[test]
+fn a_listing_that_was_stopped_keeps_what_it_has() {
+    let mut sim = Sim::folder();
+    let set = sim.set;
+    let view = FolderView {
+        subfolders: true,
+        ..FolderView::default()
+    };
+    sim.step([Input::Command(OpId(2), Command::SetView { set, view })]);
+    let (run, _, cancel) = sim.lists.pop().unwrap();
+    let state = ListState::Listing { found: 30 };
+    let snapshot = |rev| Files::of(0, &names(30)).snapshot(set, rev, state.clone());
+    sim.step([Input::Listed(run, snapshot(9))]);
+    sim.step([Input::Command(OpId(3), Command::StopListing { set })]);
+    assert!(cancel.is_cancelled());
+    sim.step([Input::ListEnded(run, Err(VfsErrorKind::Cancelled.into()))]);
+    let stopped = &sim.core.sets[&set];
+    assert_eq!(stopped.snapshot.order.len(), 30);
+    assert!(stopped.view.subfolders && stopped.is_idle());
+    assert!(matches!(stopped.snapshot.state, ListState::Partial(_)));
+    assert!(sim.lists.is_empty(), "it does not begin again");
+}
+
+#[test]
 fn a_folder_that_does_not_open_leaves_no_set() {
     let mut sim = Sim::empty(1000);
     let at = Files::of(0, &names(1)).files[0].0.clone();

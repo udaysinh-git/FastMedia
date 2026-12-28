@@ -42,6 +42,7 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(gpu: &GpuContext, window: Arc<Window>) -> Result<Self, SurfaceError> {
+        crate::dialog::add(&window);
         let size = window.inner_size().into();
         let surface = WindowSurface::new(gpu, window, size, SurfaceOptions::default())?;
         Ok(Self {

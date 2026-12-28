@@ -11,6 +11,7 @@ use fm_ui::theme::{TextStyle, space};
 use fm_ui::widgets::text_plate;
 
 use super::{Facts, HEX_FROM, Status, moves};
+use crate::info;
 use crate::screen::ScreenCx;
 
 /// More labels than any window shows at the lowest zoom that has them.
@@ -37,6 +38,7 @@ pub fn status(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts, region: Rect) {
         parts.extend(facts.dimensions());
         parts.extend(facts.percent());
         parts.extend(facts.bytes.map(fm_ui::text::file_size));
+        parts.extend(info::status(cx.window, cx.engine));
     }
     parts.retain(|part| !part.is_empty());
     if parts.is_empty() {

@@ -29,7 +29,7 @@ pub(super) struct State {
     /// As the watcher knows them.
     folders: Vec<Watched>,
     /// Has changed during a listing, which may have been past that place.
-    again: HashSet<SetId>,
+    pub again: HashSet<SetId>,
     held: HashMap<SetId, Held>,
 }
 

@@ -240,6 +240,13 @@ impl Builder {
             };
         }
         stat.flags |= old.flags & EntryFlags::OPENED;
+        // A server gives names only, and a film `a.ts` that somebody has opened stays one.
+        if self.store.place != PlaceId::LOCAL
+            && old.flags.contains(EntryFlags::OPENED)
+            && stat.kind == MediaKind::Other
+        {
+            stat.kind = old.kind;
+        }
         if stat == old {
             return false;
         }

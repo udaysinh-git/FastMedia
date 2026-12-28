@@ -20,7 +20,8 @@ use fluent_langneg::{NegotiationStrategy, negotiate_languages};
 use unic_langid::LanguageIdentifier;
 
 pub use fluent_bundle::FluentValue as Value;
-pub use format::{counter, dimensions, duration, file_size};
+pub(crate) use format::decimal_mark;
+pub use format::{counter, dimensions, duration, file_size, set_decimal_mark};
 pub use name::{FittedName, fit_name};
 
 type Bundle = FluentBundle<FluentResource>;

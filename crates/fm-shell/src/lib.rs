@@ -5,6 +5,7 @@ mod args;
 pub mod bench;
 pub mod browser;
 pub mod commands;
+mod dialog;
 mod event_loop;
 pub mod files;
 mod frame;

@@ -530,3 +530,26 @@ fn a_large_folder_opens_quickly() {
     let text = format!("index and tiny pictures of 10,000 files: {fastest:?}\n");
     fs::write(gallery.join("thumb-index.txt"), text).unwrap();
 }
+
+#[test]
+fn a_disk_with_another_letter_keeps_its_thumbnails() {
+    // The test names its disks, and all others stay fixed ones.
+    fm_core::set_volumes(|path| {
+        let root = path.ancestors().find(|folder| {
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("stick-")
+        });
+        root.map_or(Volume::Fixed, |root| Volume::Removable {
+            id: "1a2b".into(),
+            root: root.to_owned(),
+        })
+    });
+    let root = tempfile::tempdir().unwrap();
+    let store = PackThumbs::new(root.path(), u64::MAX);
+    put(&store, &file("/stick-e/2024", "a.jpg"), 4);
+    let moved = file("/stick-f/2024", "a.jpg");
+    assert!(is_there(&store, &moved, 4, Tier::Px160));
+    assert!(store.known(&folder("/stick-f/2024")).is_some());
+    let other = file("/disk/2024", "a.jpg");
+    assert!(!is_there(&store, &other, 4, Tier::Px160));
+}
