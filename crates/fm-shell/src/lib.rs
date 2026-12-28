@@ -1,5 +1,6 @@
 //! Event loop, app state, commands, screens and the egui host.
 
+mod ahead;
 mod args;
 pub mod bench;
 pub mod browser;
@@ -17,6 +18,7 @@ mod media_thumbs;
 mod menu;
 pub mod offer;
 pub mod open;
+pub mod palette;
 mod places;
 mod present;
 mod redraw;

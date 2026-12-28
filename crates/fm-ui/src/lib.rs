@@ -9,6 +9,7 @@ pub mod facts;
 pub mod filmstrip;
 pub mod grid;
 mod list;
+pub mod palette;
 pub mod text;
 pub mod theme;
 pub mod timeline;

@@ -27,6 +27,9 @@
 //! | `press`, `release` | the left button, or with `right` the right one |
 //! | `move server <name>` | a row in the list of places |
 //! | `move setting <key>` | the control of a setting on screen |
+//! | `type <text>` | into the field that has the focus |
+//! | `key <name>` | a key for the interface, such as `Enter` or `ctrl+Enter` |
+//! | `expect palette "<text>"` | the chosen row as `title, key`, or `closed` |
 //! | `fill search <text>` | types into the search of the settings page |
 //! | `expect section\|settings\|setting "<text>"` | what the settings page shows, how many rows it lists, a setting as `key = value` |
 //! | `fill <field> <text>` | types into the open dialog about a server, `$NAME` is taken from the environment |
@@ -92,6 +95,8 @@ enum Step {
     MoveTo(Place),
     Wheel(f32, bool),
     Button(ElementState, MouseButton),
+    /// Text and keys for the interface.
+    Type(Vec<egui::Event>),
     Fill(String, String),
     Choose(String),
     Expect(What, String),
@@ -150,6 +155,8 @@ enum What {
     Place,
     /// The names from the disk or the server to the folder, with ` / ` between them.
     Folder,
+    /// The chosen row of the palette, or `closed`.
+    Palette,
     /// The open section of the settings page, `search` or `closed`.
     Section,
     /// How many settings the page lists.
@@ -177,6 +184,8 @@ pub enum ScriptStep {
     Open(PathBuf),
     /// Input as from the system.
     Input(Vec<WindowEvent>),
+    /// The same for the interface alone.
+    Type(Vec<egui::Event>),
     Shot(PathBuf),
     /// Of all movements.
     Speed(f32),
@@ -293,6 +302,7 @@ impl Script {
                     Step::Open(path) => ScriptStep::Open(path),
                     Step::Drop(path) => ScriptStep::Input(vec![WindowEvent::DroppedFile(path)]),
                     Step::Shot(path) => ScriptStep::Shot(path),
+                    Step::Type(events) => ScriptStep::Type(events),
                     Step::Speed(speed) => ScriptStep::Speed(speed),
                     Step::Move(x, y) => ScriptStep::Input(vec![pointer(x, y)]),
                     Step::Wheel(notches, ctrl) => ScriptStep::Input(wheel(notches, ctrl)),
@@ -416,6 +426,8 @@ fn step(line: &str) -> Option<Step> {
             let (field, text) = rest.split_once(' ')?;
             Step::Fill(field.into(), text.trim().into())
         }
+        "type" if !rest.is_empty() => Step::Type(vec![egui::Event::Text(rest.into())]),
+        "key" => Step::Type(key_events(rest)?),
         "choose" if !rest.is_empty() => Step::Choose(rest.into()),
         "press" => Step::Button(ElementState::Pressed, mouse_button(rest)?),
         "keep" => Step::Keep,
@@ -449,6 +461,7 @@ fn step(line: &str) -> Option<Step> {
                 "place" => What::Place,
                 "folder" => What::Folder,
                 "panels" => What::Panels,
+                "palette" => What::Palette,
                 "section" => What::Section,
                 "settings" => What::Settings,
                 "volume" => What::Volume,
@@ -464,6 +477,33 @@ fn step(line: &str) -> Option<Step> {
         _ => return None,
     };
     Some(step)
+}
+
+/// `ctrl+Enter` pressed and released.
+fn key_events(text: &str) -> Option<Vec<egui::Event>> {
+    let mut modifiers = egui::Modifiers::NONE;
+    let mut parts = text.split('+').rev();
+    let key = egui::Key::from_name(parts.next()?)?;
+    for part in parts {
+        modifiers |= match part {
+            // As the systems report it.
+            "ctrl" if cfg!(target_os = "macos") => {
+                egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND
+            }
+            "ctrl" => egui::Modifiers::CTRL | egui::Modifiers::COMMAND,
+            "shift" => egui::Modifiers::SHIFT,
+            "alt" => egui::Modifiers::ALT,
+            _ => return None,
+        };
+    }
+    let event = |pressed| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    Some(vec![event(true), event(false)])
 }
 
 fn mouse_button(name: &str) -> Option<MouseButton> {
@@ -492,6 +532,7 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         What::Size => facts.dimensions(),
         What::Stats => Some(facts.stats.join(", ")).filter(|stats| !stats.is_empty()),
         What::Panels => Some(window.viewer.panels.names()),
+        What::Palette => Some(window.palette.shown()),
         What::Section => Some(window.page.name().into()),
         What::Settings => Some(window.page.rows().to_string()),
         What::Canvas => Some(remember::canvas(&window.viewer).into()),

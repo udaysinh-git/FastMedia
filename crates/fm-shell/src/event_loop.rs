@@ -20,6 +20,7 @@ use winit::event_loop::{
 };
 use winit::window::WindowId;
 
+use crate::ahead;
 use crate::args::remote_url;
 use crate::browser::{self, Way};
 use crate::commands::{self, Request, StateCx};
@@ -478,12 +479,8 @@ impl App {
                     self.dirty_first(Dirty::MEDIA);
                 }
                 Message::Config(config) => {
-                    let limit = match config.settings.storage.thumbnails_mb {
-                        0 => u64::MAX,
-                        megabytes => u64::from(megabytes) << 20,
-                    };
                     let engine = &self.shared.engine;
-                    engine.set_thumb_folder(&config.thumbs, limit);
+                    engine.set_thumb_folder(&config.thumbs, config.thumbs_limit);
                     follow(engine, &config.settings);
                     for window in &mut self.windows {
                         window.configure(&config);
@@ -622,6 +619,11 @@ impl App {
         for event in &events {
             match event {
                 Event::SetOpened { op, set, focus } => {
+                    if let Some(config) = &self.config {
+                        // With the places as they are now.
+                        let rules = ahead::rules(&config.settings);
+                        self.shared.engine.set_index_rules(rules);
+                    }
                     let window = self.windows.iter_mut().find(|w| w.opening == Some(*op));
                     if let Some(old) = window.and_then(|window| window.set_opened(*set, *focus))
                         && self.windows.iter().all(|w| w.state.set != Some(old))
@@ -1103,6 +1105,10 @@ impl App {
                 }
                 window.timers.set(Timer::Script, now);
             }
+            ScriptStep::Type(events) => {
+                window.type_events(events);
+                window.timers.set(Timer::Script, now);
+            }
             ScriptStep::Shot(file) => {
                 window.timers.set(Timer::Script, now);
                 if let Err(error) = window.shoot(&self.shared, &file) {
@@ -1272,6 +1278,7 @@ fn follow(engine: &Engine, settings: &Settings) {
     let browser = &settings.browser;
     engine.send(EngineCommand::Watch(browser.watch));
     engine.set_folder_thumbs(browser.folder_thumbnails, browser.folder_thumbnails_remote);
+    engine.set_index_rules(ahead::rules(settings));
     engine.set_thumb_kinds(ThumbKinds {
         pictures: settings.is_on("browser.thumbs_pictures"),
         films: settings.is_on("browser.thumbs_video"),
