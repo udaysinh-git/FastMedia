@@ -350,7 +350,8 @@ fn a_thread_that_hangs_gets_a_successor() {
     assert!(job.cancel.is_cancelled());
     // It would only hang again.
     assert!(out.thumbs.is_empty());
-    assert_eq!(core.timer(), None);
+    let out = core.step(STUCK * 3, vec![]);
+    assert!(out.abandoned.is_empty() && out.thumbs.is_empty());
 }
 
 struct NoFilms;
