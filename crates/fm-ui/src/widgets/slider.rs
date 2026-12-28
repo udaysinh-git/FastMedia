@@ -356,7 +356,7 @@ mod tests {
                 }
                 ui.add_space(400.0);
             });
-            state.scrolled = area.state.offset.y;
+            state.scrolled = area.state.offset().y;
         };
         Harness::builder()
             .with_context_setup(|ctx| {
@@ -445,6 +445,7 @@ mod tests {
         harness.run();
         harness.event(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Line,
+            source: egui::MouseWheelSource::Wheel,
             delta: vec2(0.0, -2.0),
             phase: egui::TouchPhase::Move,
             modifiers: egui::Modifiers::NONE,

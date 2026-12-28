@@ -516,6 +516,7 @@ mod tests {
         harness.run();
         harness.event(Event::MouseWheel {
             unit: egui::MouseWheelUnit::Line,
+            source: egui::MouseWheelSource::Wheel,
             delta: vec2(0.0, 1.0),
             phase: egui::TouchPhase::Move,
             modifiers: Modifiers::NONE,
