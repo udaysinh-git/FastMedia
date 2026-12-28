@@ -247,6 +247,7 @@ viewer     Shift+B            view.controller
 viewer     N                  view.status
 viewer     Delete             files.trash
 viewer     Shift+Delete       files.delete
+viewer     Ctrl+Z             files.undo
 viewer     F2                 files.rename
 viewer     F5                 view.reload
 viewer     F7                 files.move_to
@@ -335,6 +336,7 @@ browser    F7                 files.move_to
 browser    F8                 files.copy_to
 browser    Delete             files.trash
 browser    Shift+Delete       files.delete
+browser    Ctrl+Z             files.undo
 browser    Ctrl+X             files.cut
 browser    Ctrl+C             files.copy
 browser    Ctrl+V             files.paste

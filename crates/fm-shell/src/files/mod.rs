@@ -5,9 +5,9 @@
 //! in `places`.
 
 mod batch_rename;
-mod confirm;
+pub(crate) mod confirm;
 mod conflict;
-mod done;
+pub(crate) mod done;
 pub(crate) mod progress;
 mod properties;
 mod targets;
@@ -36,8 +36,14 @@ struct Parts {
     targets: targets::State,
 }
 
+impl WindowFiles {
+    /// Whether a dialog waits for an answer. It gets every key.
+    pub(crate) fn asks(&self) -> bool {
+        self.parts.confirm.is_open()
+    }
+}
+
 /// Starts an operation for this window.
-#[allow(dead_code, reason = "the commands for files are still to come")]
 pub(crate) fn send(window: &mut WindowState, engine: &Engine, op: FileOp) -> OpId {
     let id = engine.send(Command::File(op));
     window.files.ops.push(id);
@@ -46,6 +52,7 @@ pub(crate) fn send(window: &mut WindowState, engine: &Engine, op: FileOp) -> OpI
 
 /// One event of the engine. Every window gets every event.
 pub(crate) fn event(window: &mut WindowState, event: &Event, engine: &Engine) {
+    done::listed(window, engine, event);
     let (Event::FileProgress { op, .. }
     | Event::FileConflict { op, .. }
     | Event::FilesDone { op, .. }) = event
