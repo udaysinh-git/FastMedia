@@ -84,6 +84,7 @@ pub(super) fn run(job: &ThumbJob, files: &[StoredFile]) -> ThumbDone {
         job: job.id,
         outcome: ThumbOutcome::Cancelled,
         duration: None,
+        facts: Default::default(),
         more,
     }
 }

@@ -312,6 +312,7 @@ fn rows_that_were_scrolled_past_are_cancelled() {
             job: job.id,
             outcome: ThumbOutcome::Cancelled,
             duration: None,
+            facts: Default::default(),
             more: Vec::new(),
         })
     };

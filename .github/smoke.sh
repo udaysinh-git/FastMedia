@@ -335,6 +335,39 @@ cp "$corpus/models/spheres.glb" menu/5.glb
 limited 300 "$program" --script "$(dirname "$script")/menu.script" --data-dir data menu/1.gif
 echo "The script opened the menu of each kind of file"
 
+rm -rf deep side
+mkdir -p deep/One/Two/Three/Four/Five deep/One/Two/Three/More deep/Other
+cp "$corpus/a.jpg" "$corpus/b.jpg" deep/One/Two/Three/Four/Five
+deep=$PWD/deep
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  deep=$(cygpath -m "$deep")
+fi
+sed "s|@deep@|$deep|" "$(dirname "$script")/sidebar-1.script" >sidebar-1.script
+limited 300 "$program" --script sidebar-1.script --data-dir side deep/One/Two/Three/Four/Five
+limited 300 "$program" --script "$(dirname "$script")/sidebar-2.script" --data-dir side deep/One/Two/Three/Four/Five
+tr -d '\n' <side/config/state.toml | grep -q 'pinned = .*deep.*deep/One/Two.*deep/Other'
+echo "The script used the tree and the pins of the sidebar"
+
+rm -rf kinds
+mkdir -p kinds/Holiday
+cp "$corpus/a.jpg" "$corpus/b.jpg" "$corpus/c.png" kinds/Holiday
+cp "$corpus/a.jpg" "kinds/A photo with a name that does not fit below its cell.jpg"
+cp "$corpus/turned.webp" kinds/tall.webp
+cp "$corpus/../crates/fm-video/tests/clip.mp4" kinds/film.mp4
+cp "$corpus/../crates/fm-video/tests/song.mp3" kinds/song.mp3
+cp "$corpus/documents/pages.pdf" kinds/pages.pdf
+cp "$corpus/documents/comic.cbz" kinds/comic.cbz
+cp "$corpus/models/spheres.glb" kinds/model.glb
+cp "$corpus/photo.dng" kinds/raw.dng
+cp "$corpus/animated.gif" kinds/moving.gif
+printf '\377\330\377\340 no picture follows' >kinds/damaged.jpg
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  cp "$corpus/b.jpg" kinds/cloud.jpg
+  attrib +O 'kinds\cloud.jpg'
+fi
+limited 300 "$program" --script "$(dirname "$script")/cells.script" --data-dir data kinds
+echo "The script looked at the texts of cells"
+
 # With a quote in front of a path that has a space, `~` and an address. Nothing listens on port 1.
 rm -rf going
 mkdir -p "going/Vol 1" "going/vol 2" "going/Vol 10"

@@ -13,6 +13,8 @@ mod fake;
 mod folder_facts;
 mod folder_size;
 mod front;
+#[cfg(feature = "worker")]
+mod isolate;
 mod job;
 mod media_thumbs;
 mod memory;
@@ -34,6 +36,8 @@ pub use edit::save::{Edit, SaveOptions};
 pub use engine::{Engine, EngineConfig, Wake};
 pub use folder_facts::FolderFacts;
 pub use folder_size::{FolderSize, Measure};
+#[cfg(feature = "worker")]
+pub use isolate::{film, isolate, isolate_with, use_libmpv};
 pub use media_thumbs::{MediaPicture, MediaThumbs};
 pub use memory::{Memory, MemoryProbe, system_memory};
 pub use message::{Command, Event, Notice, OpId, SetChange};
@@ -46,7 +50,7 @@ pub use remotes::{
 pub use search::{Search, SearchHit, SearchNews};
 pub use thumbs::ThumbKinds;
 pub use thumbs::index::{IndexHost, IndexPower, IndexRules, IndexScope, IndexStatus};
-pub use view::{ItemView, ThumbHint, ThumbState};
+pub use view::{FileTrouble, ItemView, ThumbFacts, ThumbHint, ThumbState};
 
 pub use fm_core::{Demand, SetSnapshot, ViewId};
 /// The shell has no decoders of its own.

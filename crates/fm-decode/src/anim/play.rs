@@ -242,7 +242,11 @@ impl Reel<'_> {
             return Ok(None);
         }
         // Each frame has the time that a whole picture has.
-        let ctx = DecodeCtx::new(self.cancel, self.limits);
+        let limits = Limits {
+            deadline: Limits::for_open().deadline,
+            ..self.limits.clone()
+        };
+        let ctx = DecodeCtx::new(self.cancel, &limits);
         let next = self.frames.next(&ctx);
         let next = next.and_then(|frame| {
             let frame = frame.map(|frame| ready(&frame, self.at, self.cancel));

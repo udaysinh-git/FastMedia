@@ -40,6 +40,21 @@ pub struct ThumbHint {
     pub tiny: Option<SurfaceKey>,
 }
 
+/// What the work on a thumbnail has found out about the file itself.
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct ThumbFacts {
+    /// In pixels, as displayed.
+    pub full_size: Option<Size>,
+    /// Why there is no thumbnail, when the file is to blame.
+    pub trouble: Option<FileTrouble>,
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum FileTrouble {
+    Damaged,
+    Unsupported,
+}
+
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum ThumbState {
     /// Not there yet. The grid draws the plate of the kind.

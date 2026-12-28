@@ -356,7 +356,11 @@ pub fn read_first(data_dir: Option<PathBuf>) -> bool {
     let (settings, _) = Settings::load(&paths);
     crate::settings::tune(&settings);
     #[cfg(feature = "video")]
-    fm_video::use_library(settings.text("advanced.libmpv").into());
+    {
+        let libmpv = settings.text("advanced.libmpv");
+        fm_engine::use_libmpv(libmpv.clone());
+        fm_video::use_library(libmpv.into());
+    }
     let first = First {
         preference: match settings.text("performance.gpu").as_str() {
             "low_power" => GpuPreference::PowerSaving,

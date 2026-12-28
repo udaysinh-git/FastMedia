@@ -20,7 +20,7 @@ pub use list::{
     list_storage,
 };
 pub use local::{LocalStorage, is_in_local_archive, is_local_folder};
-pub use open::{open_head, open_local};
+pub use open::{open_head, open_local, open_pieces};
 pub use peek::{Peeked, peek};
 pub use remote::{
     BlockFile, Listings, NewShare, Offline, Originals, Places, Remote, RemoteStorage, RemoteWrite,

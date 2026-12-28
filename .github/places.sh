@@ -9,7 +9,9 @@ out=$here/../target/smoke
 mkdir -p "$out"
 cd "$out"
 rm -rf local places-data places-home
-mkdir -p local places-home/Pictures places-home/.config
+mkdir -p local places-home/Pictures places-home/.config places-data/config
+# The tree of the local folder would push the servers off the screen.
+printf '[browser]\ntree_follows = false\n' >places-data/config/settings.toml
 cp "$here/../corpus/a.jpg" local/a.jpg
 cp "$here"/../corpus/{a.jpg,b.jpg,c.png} places-home/Pictures/
 mkdir -p places-home/Downloads local/pack/july

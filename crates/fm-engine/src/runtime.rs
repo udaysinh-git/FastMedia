@@ -96,6 +96,11 @@ impl Shared {
         self.arrived.notify_one();
     }
 
+    /// Work that nobody waits for ends then.
+    pub fn is_stopped(&self) -> bool {
+        lock(&self.mail).stop
+    }
+
     /// Waits until all threads have ended, for at most `limit`.
     pub fn wait_for_end(&self, limit: Duration) {
         let alive = lock(&self.alive);
@@ -111,7 +116,7 @@ impl Shared {
         posted.changes.deliver(&mut lock(&self.front), events);
     }
 
-    fn post(&self, changes: Outbox) {
+    pub fn post(&self, changes: Outbox) {
         let mut outbox = lock(&self.outbox);
         let wake = changes.has_events() && !outbox.woken;
         outbox.woken |= wake;
@@ -290,6 +295,7 @@ impl Task {
                 job: job.id,
                 outcome: ThumbOutcome::Failed,
                 duration: None,
+                facts: Default::default(),
                 more: Vec::new(),
             }),
             Self::Index(job) => Input::IndexDone(IndexDone::crashed(job.id)),

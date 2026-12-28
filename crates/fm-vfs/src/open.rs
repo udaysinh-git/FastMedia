@@ -58,6 +58,17 @@ pub fn open_head(
     Ok(Arc::new(source))
 }
 
+/// A local file that is read piece by piece whatever its size, for a library that needs little of it.
+pub fn open_pieces(path: &Path) -> Result<Arc<dyn ByteSource>, VfsError> {
+    let (file, about) = open_file(path)?;
+    Ok(Arc::new(LocalFile {
+        file,
+        len: about.len(),
+        version: version(&about),
+        path: path.to_owned(),
+    }))
+}
+
 fn version(about: &fs::Metadata) -> Version {
     Version {
         size: Some(about.len()),
