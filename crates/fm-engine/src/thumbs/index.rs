@@ -17,7 +17,7 @@ use fm_core::{
     Cancel, DecodeError, DemandMode, EntryFlags, GridSource, Location, MediaKind, PlaceId, SetId,
     SetSnapshot, ThumbBucket, VPath, Version,
 };
-use fm_vfs::{FolderView, ListRequest, ListSource};
+use fm_vfs::{FolderView, ListRequest, ListSource, OnScreen};
 
 use super::folder::{self, Folders};
 use super::job::{Maker, ThumbJob, is_exact};
@@ -893,6 +893,7 @@ impl IndexJob {
                 ..FolderView::default()
             },
             known: None,
+            visible: OnScreen::default(),
         };
         let mut last = None;
         let publish = &mut |set| last = Some(set);

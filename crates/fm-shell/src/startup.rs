@@ -416,6 +416,7 @@ impl Startup {
                 mailbox.send(Message::Fonts(ctx));
             })?;
         }
+        fm_core::set_volumes(fm_platform::volume_of);
         let engine = {
             let mailbox = mailbox.clone();
             let config = EngineConfig {

@@ -8,7 +8,7 @@ use fm_core::{
     Cancel, FirstScreen, GridSource, ItemId, ListState, Location, PlaceId, SetId, SetSnapshot,
     StoreView, VPath, VfsError, VfsErrorKind,
 };
-use fm_vfs::{FolderView, ListRequest, ListSource};
+use fm_vfs::{FolderView, ListRequest, ListSource, OnScreen};
 
 use super::{Core, Run};
 use crate::thumbs::Memory;
@@ -18,6 +18,8 @@ pub(crate) struct Set {
     pub snapshot: Arc<SetSnapshot>,
     pub source: ListSource,
     pub view: FolderView,
+    /// For the lister, which follows it.
+    pub visible: OnScreen,
     run: u64,
     work: SetWork,
     /// The command that waits for the first entries. Until then nobody knows the set.
@@ -114,22 +116,28 @@ impl Core {
             // `Engine::send` gives them to `ops`.
             Command::File(_) | Command::AnswerConflict { .. } => {}
             Command::CloseSet(set) => self.close(set),
+            Command::StopListing { set } => self.stop_listing(set),
             Command::CancelOp(op) => {
                 let runs = self.sets.iter().find(|(_, set)| set.opened_by == op);
-                let Some((&id, _)) = runs else { return };
-                let cancelled = Err(VfsErrorKind::Cancelled.into());
-                if let Some(set) = self.sets.get(&id)
-                    && matches!(set.work, SetWork::Listing(_))
-                {
-                    set.stop();
-                    let run = Run {
-                        set: id,
-                        number: set.run,
-                    };
-                    self.list_ended(run, cancelled);
+                if let Some((&id, _)) = runs {
+                    self.stop_listing(id);
                 }
             }
         }
+    }
+
+    /// What was found so far stays.
+    fn stop_listing(&mut self, id: SetId) {
+        let Some(set) = self.sets.get(&id).filter(|set| set.is_listing()) else {
+            return;
+        };
+        set.stop();
+        let run = Run {
+            set: id,
+            number: set.run,
+        };
+        self.watch.again.remove(&id);
+        self.list_ended(run, Err(VfsErrorKind::Cancelled.into()));
     }
 
     fn open_files(&mut self, now: Duration, op: OpId, files: Vec<PathBuf>, focus: usize) {
@@ -172,6 +180,9 @@ impl Core {
         let set = self.add_set(op, ListSource::Folder(at), view, &[]);
         if let Some(entry) = self.sets.get_mut(&set) {
             entry.opening = Some(op);
+            if let Some(first) = &first {
+                entry.visible.set(first.items.clone());
+            }
             entry.memory.first = first;
         }
         self.list(set);
@@ -223,6 +234,7 @@ impl Core {
             snapshot: Arc::new(self.outside.known_files(id, files)),
             source,
             view,
+            visible: OnScreen::default(),
             run: 0,
             work: SetWork::None,
             opening: None,
@@ -256,6 +268,7 @@ impl Core {
             source: set.source.clone(),
             view: set.view.clone(),
             known: Some((*set.snapshot).clone()),
+            visible: set.visible.clone(),
         };
         let run = Run {
             set: id,

@@ -27,6 +27,7 @@ fm-ffmpeg-sys.workspace = true
 bcdec_rs.workspace = true
 blake3 = { workspace = true, optional = true }
 bytes.workspace = true
+bzip2.workspace = true
 exr.workspace = true
 fast_image_resize.workspace = true
 flate2.workspace = true

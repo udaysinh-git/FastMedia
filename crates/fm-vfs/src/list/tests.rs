@@ -154,6 +154,7 @@ fn request(known: Option<SetSnapshot>, view: FolderView) -> ListRequest {
         source: ListSource::Folder(at("top")),
         view,
         known,
+        visible: OnScreen::default(),
     }
 }
 
@@ -419,6 +420,34 @@ fn sizes_come_after_the_names() {
     let all = complete(&request(None, sorted_by(SortKey::Size, false)));
     assert_eq!(all.len(), 1);
     assert_eq!(fake.stats.load(Atomic::Relaxed), asked);
+}
+
+#[test]
+fn sizes_of_what_is_on_screen_come_first() {
+    let many: Vec<String> = (0..50).map(|n| format!("{n}.jpg")).collect();
+    let mut fake = Fake::new(many.iter().map(|name| file(name, 1, 1)).collect());
+    fake.caps.stats_in_list = false;
+    let request = request(None, FolderView::default());
+    request.visible.set(30..33);
+    let (all, result) = run(&fake, &request);
+    result.unwrap();
+    let known = |set: &SetSnapshot| -> Vec<usize> {
+        let size = |at: usize| set.store.row(set.order[at]).unwrap().size;
+        (0..set.len()).filter(|at| size(*at).is_some()).collect()
+    };
+    let first = all.iter().map(known).find(|known| !known.is_empty());
+    assert_eq!(first.unwrap(), [30, 31, 32]);
+    assert_eq!(known(all.last().unwrap()).len(), 50);
+    assert_eq!(fake.stats.load(Atomic::Relaxed), 50);
+}
+
+#[test]
+fn a_film_that_was_opened_on_a_server_stays_one() {
+    let fake = Fake::of(&["a.ts", "b.ts"]);
+    let known = known_files(SET, &[at("top/a.ts")]);
+    let set = last(&fake, &request(Some(known), FolderView::default()));
+    assert_eq!(set.store.row(0).unwrap().kind, MediaKind::Video);
+    assert_eq!(set.store.row(1).unwrap().kind, MediaKind::Other);
 }
 
 #[test]
