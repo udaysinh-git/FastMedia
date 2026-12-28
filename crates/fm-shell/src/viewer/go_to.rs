@@ -211,6 +211,7 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
         // The first pass only measures, and nothing keeps the focus in it.
         state.is_new.set(!field.has_focus());
         field.request_focus();
+        ctx.request_repaint();
         return;
     }
     if *text != before {
