@@ -10,6 +10,7 @@ mod media_keys;
 mod memory;
 pub mod open_with;
 mod print;
+mod process;
 mod scale;
 mod strip;
 #[cfg_attr(windows, path = "windows/mod.rs")]
@@ -25,6 +26,7 @@ use winit::window::{Window, WindowAttributes};
 pub use canvas::paint_canvas;
 pub use libraries::missing_library;
 pub use memory::{MemoryStatus, memory_status};
+pub use process::end_process;
 pub use scale::expected_scale;
 pub use strip::{
     EventSink, FrameError, MenuItem, PlatformEvent, StripButton, StripLayout, StripRect,

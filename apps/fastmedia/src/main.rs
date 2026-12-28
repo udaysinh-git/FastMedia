@@ -9,7 +9,9 @@ use fm_config::Paths;
 use fm_core::Timeline;
 use fm_instance::{Channel, Claim, Request};
 use fm_shell::open::{OpenRequest, Openings};
-use fm_shell::{Args, Options, Shell, ShellError, Startup, bench, read_first, remote_url};
+use fm_shell::{
+    Args, Options, Shell, ShellError, Startup, bench, read_first, remote_url, shutdown,
+};
 
 fn main() -> ExitCode {
     Timeline::global();
@@ -62,20 +64,32 @@ fn run(args: Args) -> Result<(), ShellError> {
     let openings = owner
         .map(|(channel, request)| Openings::start(&mut startup, channel, request))
         .transpose()?;
+    if let Some(openings) = &openings {
+        let data_dir = args.data_dir.clone();
+        openings.rescue(move |requests| start_all(&requests, data_dir.as_deref()));
+    }
     let shell = Shell::new()?;
     let options = Options {
         exit_after_first_frame: args.exit_after_first_frame,
         timing_json: args.timing_json,
         script: args.script,
         frame_log: env::var_os("FASTMEDIA_FRAME_LOG").is_some(),
+        watchdog: true,
     };
     shell.run(options, startup)?;
-    for request in openings.map(Openings::finish).unwrap_or_default() {
-        if let Err(error) = start_again(&request, args.data_dir.as_deref()) {
+    shutdown::stage("instance channel");
+    let left = openings.map(Openings::finish).unwrap_or_default();
+    start_all(&left, args.data_dir.as_deref());
+    shutdown::stage("end of the process");
+    Ok(())
+}
+
+fn start_all(requests: &[OpenRequest], data_dir: Option<&Path>) {
+    for request in requests {
+        if let Err(error) = start_again(request, data_dir) {
             eprintln!("fastmedia: cannot open files that arrived at the end: {error}");
         }
     }
-    Ok(())
 }
 
 fn claim(data_dir: Option<PathBuf>, request: &Request) -> Claim {

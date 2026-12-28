@@ -27,6 +27,7 @@ pub mod script;
 pub mod settings;
 #[cfg(feature = "automation")]
 mod shot;
+pub mod shutdown;
 mod sidebar;
 mod startup;
 pub mod state;

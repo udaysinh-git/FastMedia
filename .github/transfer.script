@@ -1,0 +1,57 @@
+# Replayed by smoke.sh in target/smoke with the folder desk/ in the window: the folder to/ with
+# another a.jpg, then a.jpg, b.png and large.bin.
+wait idle
+run browse.move last
+wait idle
+
+# A large file is on its way, and it is stopped.
+run files.copy_to desk/to
+wait 900
+shot transfer-1-progress.png
+run files.cancel
+wait 2000
+
+run browse.sidebar off
+run browse.move first
+run browse.move right
+run browse.move right
+wait idle
+expect name "b.png"
+run files.move_to desk/to
+wait 1500
+shot transfer-2-moved.png
+run files.undo
+wait 1500
+expect name "b.png"
+
+# Cut here and pasted there.
+run files.cut
+wait 300
+shot transfer-3-cut.png
+open desk/to
+wait idle
+run files.paste
+wait 1500
+expect name "b.png"
+shot transfer-4-pasted.png
+
+# The name exists, and nothing happens without an answer.
+open desk
+wait idle
+run browse.move first
+run browse.move right
+wait idle
+expect name "a.jpg"
+run files.copy
+open desk/to
+wait idle
+run files.paste
+wait 3000
+shot transfer-5-conflict.png
+run files.cancel
+wait 1500
+
+run browse.move first
+run files.copy_to
+wait 1000
+shot transfer-6-targets.png

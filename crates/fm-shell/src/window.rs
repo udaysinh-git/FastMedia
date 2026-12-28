@@ -23,6 +23,7 @@ use winit::window::{Fullscreen, Window, WindowAttributes, WindowLevel};
 use crate::browser;
 use crate::commands::{self, Command, CommandCx, Contexts, Outcome, Request};
 use crate::event_loop::{Shared, ShellError};
+use crate::files;
 use crate::host::EguiHost;
 use crate::input::{RouteCx, Routed, Router};
 use crate::media::{Handled, PointerKind, ViewCx};
@@ -493,7 +494,10 @@ impl AppWindow {
         match event {
             WindowEvent::ThemeChanged(_) => self.set_theme(),
             WindowEvent::Moved(_) => self.monitor_changed = true,
-            WindowEvent::Focused(true) => self.monitor_changed = true,
+            WindowEvent::Focused(true) => {
+                self.monitor_changed = true;
+                files::look_at_clipboard(&mut self.state);
+            }
             WindowEvent::DroppedFile(path) => {
                 self.state.places.drop_file(path.clone());
                 self.state.dirty |= Dirty::CHROME | Dirty::BROWSER;

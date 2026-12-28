@@ -31,6 +31,7 @@ use crate::redraw::{Dirty, Timer};
 #[cfg(feature = "automation")]
 use crate::script::{Script, ScriptStep};
 use crate::settings::{self, Change};
+use crate::shutdown;
 use crate::startup::{Config, FatalError, Gpu, Message, Startup, build_layers, leave, spawn};
 use crate::state::{Mode, Origin};
 use crate::system::System;
@@ -50,6 +51,10 @@ const LAYERS: Duration = Duration::from_millis(20);
 const RETRY_AT_MOST: Duration = Duration::from_secs(5);
 /// For the threads of the engine at the end.
 const SHUTDOWN: Duration = Duration::from_secs(1);
+
+/// Until then the window of a script is at rest.
+#[cfg(feature = "automation")]
+const SEND_AFTER: Duration = Duration::from_secs(1);
 
 const WAKE: u32 = 1;
 const WAKE_MEDIA: u32 = 2;
@@ -85,6 +90,9 @@ pub struct Options {
     pub script: Option<PathBuf>,
     /// Prints the times of the last frames of each window when it closes.
     pub frame_log: bool,
+    /// Ends the process when it is still there some seconds after the event loop. Only for a program
+    /// that ends after [`Shell::run`].
+    pub watchdog: bool,
 }
 
 #[derive(Debug)]
@@ -268,18 +276,22 @@ impl Shell {
             engine_waits: None,
         };
         let ran = self.event_loop.run_app(&mut app);
-        for window in &mut app.windows {
-            window.keep_place();
-            viewer::remember::closing(&mut window.state.viewer);
-        }
-        app.windows.clear();
-        app.shared.gpu = None;
-        app.threads.drain(..).for_each(leave);
-        app.shared.engine.shutdown(SHUTDOWN);
-        keep::finish(SHUTDOWN);
+        // What the user has chosen first, in case a later stage hangs.
+        shutdown::stage("settings file");
         if let Some(config) = &app.config {
             config.reload.finish(SHUTDOWN);
         }
+        shutdown::stage("windows");
+        app.windows.clear();
+        shutdown::stage("GPU device");
+        app.shared.gpu = None;
+        shutdown::stage("pipeline threads");
+        app.threads.drain(..).for_each(leave);
+        shutdown::stage("engine threads");
+        app.shared.engine.shutdown(SHUTDOWN);
+        shutdown::stage("state file");
+        keep::finish(SHUTDOWN);
+        shutdown::stage("GPU thread");
         ran?;
         app.result
     }
@@ -339,6 +351,16 @@ impl App {
         Ok(index)
     }
 
+    /// Leaves the event loop. What the windows remember is kept first, in case a later step hangs.
+    fn quit(&mut self, event_loop: &ActiveEventLoop) {
+        for window in &mut self.windows {
+            window.keep_place();
+            viewer::remember::closing(&mut window.state.viewer);
+        }
+        shutdown::begin(self.options.watchdog);
+        event_loop.exit();
+    }
+
     fn close_window(&mut self, event_loop: &ActiveEventLoop, index: usize) {
         let mut window = self.windows.remove(index);
         window.keep_place();
@@ -358,7 +380,7 @@ impl App {
         let count = &self.shared.counters.0.windows;
         count.fetch_sub(1, Ordering::Relaxed);
         if self.windows.is_empty() {
-            event_loop.exit();
+            self.quit(event_loop);
         }
     }
 
@@ -788,7 +810,7 @@ impl App {
             let view = self.windows[index].state.view;
             for request in requests {
                 match request {
-                    Request::Quit => event_loop.exit(),
+                    Request::Quit => self.quit(event_loop),
                     Request::CloseWindow => {
                         self.close_window(event_loop, index);
                         break;
@@ -1028,7 +1050,7 @@ impl App {
             fs::write(path, Timeline::global().to_json()).map_err(ShellError::Timing)?;
         }
         if self.options.exit_after_first_frame {
-            event_loop.exit();
+            self.quit(event_loop);
             return Ok(());
         }
         // Without a picture nothing else makes the pool, and the engine waits for it.
@@ -1070,7 +1092,7 @@ impl App {
                 window.timers.set(Timer::Script, now);
                 if let Err(error) = window.shoot(&self.shared, &file) {
                     self.result = Err(ShellError::Script(error));
-                    event_loop.exit();
+                    self.quit(event_loop);
                 }
             }
             ScriptStep::Speed(speed) => {
@@ -1081,13 +1103,22 @@ impl App {
                 window.timers.set(Timer::Script, now);
                 self.send_open(0, std::slice::from_ref(&path), path.is_dir());
             }
+            ScriptStep::Send(command) => {
+                // No timer, so that nothing but the command wakes the loop.
+                let mailbox = self.startup.mailbox.clone();
+                let sent = spawn("script", move || {
+                    std::thread::sleep(SEND_AFTER);
+                    mailbox.send(Message::Platform(PlatformEvent::Menu(command)));
+                });
+                self.check(event_loop, sent.map(|_| ()));
+            }
             ScriptStep::Wait(until) => window.timers.put(Timer::Script, until),
             ScriptStep::End(result) => {
                 self.script = None;
                 if let Err(error) = result {
                     self.result = Err(ShellError::Script(error));
                 }
-                event_loop.exit();
+                self.quit(event_loop);
             }
         }
     }
@@ -1121,7 +1152,7 @@ impl App {
             if self.result.is_ok() {
                 self.result = Err(error);
             }
-            event_loop.exit();
+            self.quit(event_loop);
         }
     }
 }
@@ -1213,6 +1244,10 @@ impl ApplicationHandler<Wake> for App {
         if !event_loop.exiting() {
             let result = self.turn(event_loop);
             self.check(event_loop, result);
+            if event_loop.exiting() {
+                // On Windows winit still sleeps after this, until a message or the next timer.
+                event_loop.set_control_flow(ControlFlow::Poll);
+            }
         }
     }
 }
