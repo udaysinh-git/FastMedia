@@ -178,7 +178,11 @@ fn normal_words(normal: [f32; 3]) -> [i16; 4] {
 
 /// Puts other places and normals into the bytes of a mesh.
 pub(crate) fn set_vertices(bytes: &mut [u8], positions: &[[f32; 3]], normals: &[[f32; 3]]) {
-    let vertices = bytes.chunks_exact_mut(VERTEX_BYTES).zip(positions);
+    let vertices = bytes
+        .as_chunks_mut::<VERTEX_BYTES>()
+        .0
+        .iter_mut()
+        .zip(positions);
     for (at, (vertex, position)) in vertices.enumerate() {
         vertex[..12].copy_from_slice(bytemuck::cast_slice(position));
         if let Some(normal) = normals.get(at) {
