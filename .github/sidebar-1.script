@@ -9,14 +9,15 @@ run places.pin @deep@/One/Two
 run places.pin @deep@/Other
 wait 1500
 shot sidebar-2-pins.png
-# A branch of a pin opens with its caret.
-move server deep caret
+# A branch closes with its caret, and the folder on screen stays.
+move server Three caret
 press
 wait 50
 release
 wait 1500
 move 900 400
 wait 500
+expect name "Five"
 shot sidebar-3-branch.png
 move server Two
 press right

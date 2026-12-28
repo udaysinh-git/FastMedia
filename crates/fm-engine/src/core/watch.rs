@@ -124,6 +124,7 @@ impl Core {
             }
         }
         self.folder_thumbs_changed(changed);
+        self.index_again(changed);
     }
 
     /// At the end of a listing.

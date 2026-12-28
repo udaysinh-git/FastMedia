@@ -29,4 +29,10 @@ pub(super) const ROWS: &[Setting] = &[
         .wired(),
     slider("performance.video_thumbs", 0.0, [0.0, 8.0], 1.0, Unit::None).wired(),
     toggle("performance.battery", true),
+    choice(
+        "performance.thumbs_ahead_power",
+        "mains",
+        &["mains", "battery"],
+    )
+    .wired(),
 ];

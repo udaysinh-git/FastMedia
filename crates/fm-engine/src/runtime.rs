@@ -14,6 +14,7 @@ use fm_vfs::Watcher;
 use crate::core::{Core, Input, Output};
 use crate::front::{Front, Outbox};
 use crate::job::{Bench, Done, Job, Outcome, Progress, run};
+use crate::thumbs::index::{self, IndexDone, IndexJob};
 use crate::thumbs::{self, ThumbDone, ThumbJob, ThumbOutcome};
 use crate::{Event, Notice, Wake};
 
@@ -182,7 +183,7 @@ impl Drop for Alive {
 }
 
 pub(crate) fn start(shared: &Arc<Shared>, core: Core) {
-    let mut pool = Pool::new(Arc::clone(shared));
+    let mut pool = Pool::new(Arc::clone(shared), "decode");
     pool.start_focus();
     shared.spawn("engine", move |shared| {
         let work = AssertUnwindSafe(|| schedule(shared, core, pool));
@@ -197,6 +198,7 @@ pub(crate) fn start(shared: &Arc<Shared>, core: Core) {
 
 fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
     let start = Instant::now();
+    let mut index_pool = Pool::new(Arc::clone(shared), "index");
     let weak = Arc::downgrade(shared);
     let mut watcher = Watcher::new(move |changes| {
         if let Some(shared) = weak.upgrade() {
@@ -215,6 +217,7 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
             abandoned,
             jobs,
             thumbs,
+            index,
             lists,
             known,
             tiny,
@@ -232,6 +235,9 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
         }
         for (slot, job) in thumbs {
             pool.give(slot, Task::Thumb(job));
+        }
+        for (slot, job) in index {
+            index_pool.give(slot, Task::Index(job));
         }
         // Behind the threads of the sharp pictures, and before the folder they belong to.
         for batch in tiny {
@@ -272,6 +278,7 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
 enum Task {
     Picture(Job),
     Thumb(ThumbJob),
+    Index(IndexJob),
 }
 
 impl Task {
@@ -290,36 +297,42 @@ impl Task {
                 facts: Default::default(),
                 more: Vec::new(),
             }),
+            Self::Index(job) => Input::IndexDone(IndexDone::crashed(job.id)),
         }
     }
 }
 
-/// The decode threads. Slot 0 is the focus thread, the others start with their first job.
+/// Threads that start with their first job. Slot 0 of the decode threads is the focus thread.
 struct Pool {
     shared: Arc<Shared>,
+    name: &'static str,
     threads: Vec<Option<Sender<Task>>>,
 }
 
 impl Pool {
-    fn new(shared: Arc<Shared>) -> Self {
+    fn new(shared: Arc<Shared>, name: &'static str) -> Self {
         Self {
             shared,
+            name,
             threads: Vec::new(),
         }
     }
 
     fn start_focus(&mut self) {
-        self.sender(0);
+        self.start(0, "focus");
     }
 
     fn sender(&mut self, slot: usize) -> &mut Option<Sender<Task>> {
+        self.start(slot, self.name)
+    }
+
+    fn start(&mut self, slot: usize, name: &str) -> &mut Option<Sender<Task>> {
         if self.threads.len() <= slot {
             self.threads.resize_with(slot + 1, || None);
         }
         let thread = &mut self.threads[slot];
         if thread.is_none() {
             let (sender, jobs) = channel();
-            let name = if slot == 0 { "focus" } else { "decode" };
             let started = self.shared.spawn(name, move |shared| work(shared, &jobs));
             *thread = started.then_some(sender);
         }
@@ -361,6 +374,7 @@ fn work(shared: &Arc<Shared>, tasks: &Receiver<Task>) {
                 Input::Done(Box::new(run(job, &shared.bench, &progress)))
             }
             Task::Thumb(job) => Input::ThumbDone(thumbs::run(&job, &shared.bench)),
+            Task::Index(job) => Input::IndexDone(index::run(&job, &shared.bench)),
         });
         shared.send(catch_unwind(work).unwrap_or(crashed));
     }

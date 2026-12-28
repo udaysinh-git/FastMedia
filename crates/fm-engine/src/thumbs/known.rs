@@ -93,6 +93,10 @@ impl Memory {
 }
 
 impl KnownSet {
+    pub fn new(at: Location, folder: KnownFolder) -> Self {
+        Self { at, folder }
+    }
+
     /// What the store has about an item, unless the listing says that the file is another one now.
     fn thumb(&self, set: &SetSnapshot, item: ItemId) -> Option<KnownThumb<'_>> {
         let row = set.row(item)?;
@@ -106,7 +110,7 @@ impl KnownSet {
     }
 
     /// The store has this size of the file as it is now.
-    fn has(&self, set: &SetSnapshot, item: ItemId, bucket: ThumbBucket) -> bool {
+    pub fn has(&self, set: &SetSnapshot, item: ItemId, bucket: ThumbBucket) -> bool {
         let version = set.store.version(item.slot);
         let thumb = self.thumb(set, item);
         thumb
@@ -202,8 +206,10 @@ impl Core {
             return;
         };
         let at = at.clone();
-        let known = Arc::new(KnownSet { at, folder });
+        let known = Arc::new(KnownSet::new(at, folder));
         set.memory.known = Some(Arc::clone(&known));
+        // Of an older index there may have been fewer.
+        set.memory.filled = Default::default();
         self.out.changes.known.insert(id, known);
         self.out.changes.push(Event::ThumbsReady { set: id });
     }

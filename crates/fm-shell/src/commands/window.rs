@@ -67,6 +67,10 @@ pub const COMMANDS: &[CommandDef] = &[
 
 /// Esc: one layer less.
 fn back(cx: &mut CommandCx<'_>) -> Outcome {
+    if cx.window.palette.close() {
+        cx.window.dirty |= Dirty::CHROME;
+        return Outcome::Done;
+    }
     if cx.window.page.is_open() {
         cx.window.page.close();
         cx.window.dirty |= Dirty::all();

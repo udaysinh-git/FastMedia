@@ -1,5 +1,6 @@
 //! The controller of a film or a song, with one file for each of its menus.
 
+use fm_config::Repeat;
 use fm_core::MediaKind;
 use fm_core::tune;
 use fm_ui::controller::{
@@ -20,9 +21,17 @@ mod subtitles;
 
 const SPEEDS: [f32; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
 
+/// What the settings say about the end of a song.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Turns {
+    pub repeat: Repeat,
+    pub shuffle: bool,
+}
+
 /// What a menu shows. `None` in place of a menu leaves its button out.
 #[derive(Clone, Copy)]
 pub(super) struct MenuCx<'a> {
+    pub turns: Turns,
     pub now: &'a Playback,
     pub kind: MediaKind,
 }
@@ -89,10 +98,14 @@ pub(super) fn model(cx: &MenuCx<'_>) -> ControllerModel {
         range: 0.0..=tune::LARGEST_VOLUME.get() as f32,
         idle: now.muted,
     };
+    let (previous, next) = match cx.kind {
+        MediaKind::Audio => ("playback.previous", "playback.next"),
+        _ => ("nav.previous", "nav.next"),
+    };
     let mut controls = vec![
-        Control::Button(button("nav.previous", icon::SKIP_BACK)),
+        Control::Button(button(previous, icon::SKIP_BACK)),
         Control::Button(play),
-        Control::Button(button("nav.next", icon::SKIP_FORWARD)),
+        Control::Button(button(next, icon::SKIP_FORWARD)),
         Control::Gap,
         Control::Button(button("playback.mute", controller::volume_icon(now.muted))),
         Control::Slider(volume),
@@ -100,13 +113,42 @@ pub(super) fn model(cx: &MenuCx<'_>) -> ControllerModel {
         Control::Menu(speed_menu(now.speed)),
         Control::Fill,
     ];
-    let menus = [marks::menu, subtitles::menu, picture::menu, sound::menu];
+    let menus = [
+        queue_menu,
+        marks::menu,
+        subtitles::menu,
+        picture::menu,
+        sound::menu,
+    ];
     let menus = menus.into_iter().filter_map(|menu| menu(cx));
     controls.extend(menus.map(Control::Menu));
     ControllerModel {
         timeline: Some(timeline),
         controls,
     }
+}
+
+fn queue_menu(cx: &MenuCx<'_>) -> Option<ControlMenu> {
+    let Turns { repeat, shuffle } = cx.turns;
+    let entry = |one: Repeat, word: &str, title: String| {
+        let action = ControlAction::with("playback.repeat", word);
+        MenuEntry::item(action, title).checked(one == repeat)
+    };
+    let word = if shuffle { "off" } else { "on" };
+    let action = ControlAction::with("playback.shuffle", word);
+    let menu = ControlMenu {
+        title: t!("queue-order"),
+        text: t!("cmd-playback-repeat"),
+        icon: Some(icon::REPEAT),
+        entries: vec![
+            entry(Repeat::Off, "off", t!("queue-repeat-off")),
+            entry(Repeat::One, "one", t!("queue-repeat-one")),
+            entry(Repeat::Folder, "folder", t!("queue-repeat-folder")),
+            MenuEntry::Line,
+            MenuEntry::item(action, t!("cmd-playback-shuffle")).checked(shuffle),
+        ],
+    };
+    (cx.kind == MediaKind::Audio).then_some(menu)
 }
 
 fn speed_menu(speed: f32) -> ControlMenu {

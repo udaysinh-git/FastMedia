@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use std::{fs, io};
 
 use fm_config::schema::Store;
-use fm_config::{OpenRule, Settings};
+use fm_config::{Keys, OpenRule, Settings};
 use fm_core::{Location, Mark, PlaceId, Timeline, VPath, ViewId};
 use fm_engine::{Command as EngineCommand, Engine, Event, ThumbKinds};
 use fm_gpu::{Software, SurfaceError};
@@ -20,9 +20,11 @@ use winit::event_loop::{
 };
 use winit::window::WindowId;
 
+use crate::ahead;
 use crate::args::remote_url;
 use crate::browser::{self, Way};
 use crate::commands::{self, Request, StateCx};
+use crate::input::Keymap;
 use crate::keep;
 use crate::menu;
 use crate::open::{OpenRequest, Placement, WindowSummary, place_open};
@@ -38,6 +40,8 @@ use crate::system::System;
 use crate::viewer;
 use crate::window::AppWindow;
 
+/// For the last frames, when the program ends.
+const GPU_REST: Duration = Duration::from_millis(300);
 /// The window appears after this time even if no picture is ready.
 const SHOW_AFTER: Duration = Duration::from_millis(100);
 /// A busy swapchain is asked again after this time, then after twice as long each time.
@@ -260,6 +264,7 @@ impl Shell {
             },
             startup,
             windows: Vec::new(),
+            closed: Vec::new(),
             views: 0,
             uses: 0,
             pending: self.waker.pending,
@@ -285,6 +290,8 @@ impl Shell {
         shutdown::stage("media panel");
         app.system = System::default();
         shutdown::stage("windows");
+        app.windows.append(&mut app.closed);
+        app.leave_a_busy_gpu();
         app.windows.clear();
         shutdown::stage("GPU device");
         app.shared.gpu = None;
@@ -305,6 +312,8 @@ struct App {
     shared: Shared,
     startup: Startup,
     windows: Vec<AppWindow>,
+    /// The last window, once the user has closed it. It goes when the event loop has ended.
+    closed: Vec<AppWindow>,
     /// Views given out so far.
     views: u32,
     /// Counts how often a window got the focus.
@@ -360,7 +369,8 @@ impl App {
             window.keep_place();
             viewer::remember::closing(&mut window.state.viewer);
         }
-        shutdown::begin(self.options.watchdog);
+        let problem = self.result.as_ref().err().map(ToString::to_string);
+        shutdown::begin(self.options.watchdog, problem);
         event_loop.exit();
     }
 
@@ -383,8 +393,26 @@ impl App {
         let count = &self.shared.counters.0.windows;
         count.fetch_sub(1, Ordering::Relaxed);
         if self.windows.is_empty() {
+            self.closed.push(window);
             self.quit(event_loop);
         }
+    }
+
+    /// To drop a swapchain or a device means to wait until the GPU has drawn all it was given. That
+    /// takes seconds without a real GPU, after a film that fills the window. So what still has work
+    /// stays, and goes with the process.
+    fn leave_a_busy_gpu(&mut self) {
+        let Some(gpu) = &self.shared.gpu else { return };
+        if gpu.context.rests_within(GPU_REST) {
+            return;
+        }
+        tracing::info!("the GPU still draws, the program ends without it");
+        for window in &mut self.windows {
+            window.window.set_visible(false);
+            std::mem::forget(window.screen.take());
+        }
+        std::mem::forget(gpu.context.clone());
+        shutdown::leave_gpu();
     }
 
     /// Makes the swapchain of a window once there is a device.
@@ -478,12 +506,9 @@ impl App {
                     self.dirty_first(Dirty::MEDIA);
                 }
                 Message::Config(config) => {
-                    let limit = match config.settings.storage.thumbnails_mb {
-                        0 => u64::MAX,
-                        megabytes => u64::from(megabytes) << 20,
-                    };
+                    Keymap::set_current(Arc::clone(&config.keymap));
                     let engine = &self.shared.engine;
-                    engine.set_thumb_folder(&config.thumbs, limit);
+                    engine.set_thumb_folder(&config.thumbs, config.thumbs_limit);
                     follow(engine, &config.settings);
                     for window in &mut self.windows {
                         window.configure(&config);
@@ -497,6 +522,14 @@ impl App {
                 }
                 Message::Settings(problems) => {
                     self.settings_changed();
+                    if let Some(window) = self.windows.first_mut() {
+                        for problem in problems {
+                            window.state.viewer.say(Notice::new(problem));
+                        }
+                    }
+                }
+                Message::Keys(keys, problems) => {
+                    self.use_keys(&keys);
                     if let Some(window) = self.windows.first_mut() {
                         for problem in problems {
                             window.state.viewer.say(Notice::new(problem));
@@ -575,6 +608,22 @@ impl App {
         config.settings = new;
     }
 
+    /// Every window, its buttons and its menus go by these keys from now on.
+    fn use_keys(&mut self, keys: &Keys) {
+        let (keymap, problems) = Keymap::with_user(keys);
+        for problem in problems {
+            tracing::warn!(?problem, "keys.toml");
+        }
+        let keymap = Arc::new(keymap);
+        Keymap::set_current(Arc::clone(&keymap));
+        for window in &mut self.windows {
+            window.set_keymap(Arc::clone(&keymap));
+        }
+        if let Some(config) = &mut self.config {
+            config.keymap = keymap;
+        }
+    }
+
     /// From the settings page.
     fn change_settings(&mut self, changes: &[Change]) {
         let Some(config) = &self.config else {
@@ -622,6 +671,11 @@ impl App {
         for event in &events {
             match event {
                 Event::SetOpened { op, set, focus } => {
+                    if let Some(config) = &self.config {
+                        // With the places as they are now.
+                        let rules = ahead::rules(&config.settings);
+                        self.shared.engine.set_index_rules(rules);
+                    }
                     let window = self.windows.iter_mut().find(|w| w.opening == Some(*op));
                     if let Some(old) = window.and_then(|window| window.set_opened(*set, *focus))
                         && self.windows.iter().all(|w| w.state.set != Some(old))
@@ -830,6 +884,12 @@ impl App {
                     Request::Open(request) => self.ask_to_open(request),
                     Request::OpenHere(files) => self.send_open(index, &files, false),
                     Request::CopyText(text) => self.windows[index].copy_text(text),
+                    Request::Keys(keys) => {
+                        self.use_keys(&keys);
+                        if let Some(config) = &self.config {
+                            config.reload.change_keys(keys, &self.startup.mailbox);
+                        }
+                    }
                     Request::Change(changes) => self.change_settings(&changes),
                     Request::ShowSettingsFile => {
                         if let Some(config) = &self.config {
@@ -939,6 +999,14 @@ impl App {
         #[cfg(feature = "automation")]
         if self.windows[index].timers.take_due(Timer::Script, now) {
             self.step_script(event_loop);
+        }
+        #[cfg(feature = "video")]
+        {
+            // Music goes on in a window that nobody sees.
+            let window = &mut self.windows[index];
+            if window.state.dirty.contains(Dirty::MEDIA) && !window.wants_frame() {
+                viewer::queue::unseen(&mut window.state, &self.shared.engine);
+            }
         }
         let window = &self.windows[index];
         if window.wants_frame() {
@@ -1093,6 +1161,14 @@ impl App {
                 for event in &events {
                     window.event(&self.shared.engine, event);
                 }
+                window.timers.set(Timer::Script, now);
+            }
+            ScriptStep::Chord(chord) => {
+                window.press_chord(&self.shared.engine, chord, now);
+                window.timers.set(Timer::Script, now);
+            }
+            ScriptStep::Type(events) => {
+                window.type_events(events);
                 window.timers.set(Timer::Script, now);
             }
             ScriptStep::Shot(file) => {
@@ -1264,6 +1340,7 @@ fn follow(engine: &Engine, settings: &Settings) {
     let browser = &settings.browser;
     engine.send(EngineCommand::Watch(browser.watch));
     engine.set_folder_thumbs(browser.folder_thumbnails, browser.folder_thumbnails_remote);
+    engine.set_index_rules(ahead::rules(settings));
     engine.set_thumb_kinds(ThumbKinds {
         pictures: settings.is_on("browser.thumbs_pictures"),
         films: settings.is_on("browser.thumbs_video"),

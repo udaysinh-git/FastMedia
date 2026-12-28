@@ -468,6 +468,12 @@ impl WindowPlaces {
         }
     }
 
+    /// Rows that have scrolled away are not under the pointer any more.
+    #[cfg(feature = "automation")]
+    pub(crate) fn forget_rows(&self) {
+        self.rows.borrow_mut().clear();
+    }
+
     #[cfg(feature = "automation")]
     pub(crate) fn note_row(&self, name: &str, at: [f32; 2]) {
         self.rows.borrow_mut().insert(name.to_owned(), at);

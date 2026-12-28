@@ -170,6 +170,8 @@ pub(crate) enum Message {
     /// The file of the settings was changed by another program, or could not be written. With what
     /// is wrong. The settings themselves are in [`Reload`].
     Settings(Vec<String>),
+    /// Another program has changed `keys.toml`. With what is wrong in it.
+    Keys(Keys, Vec<String>),
     /// Another thread has changed what the interface of a window shows.
     Repaint(WindowId),
     Gpu(Result<Box<Gpu>, FatalError>),
@@ -199,6 +201,8 @@ pub(crate) struct Config {
     pub reload: Arc<Reload>,
     /// For `Engine::set_thumb_folder`.
     pub thumbs: PathBuf,
+    /// Bytes that it may take.
+    pub thumbs_limit: u64,
 }
 
 impl Config {
@@ -211,7 +215,11 @@ impl Config {
         }
         crate::settings::tune(&settings);
         crate::keep::load(&paths);
-        let (keys, wrong) = Keys::load(&paths);
+        // The palette opens within a frame when its list is there.
+        if let Err(error) = spawn("index", crate::palette::warm_up) {
+            tracing::warn!(%error, "the list of commands is made later");
+        }
+        let (keys, wrong) = reload.read_keys();
         problems.extend(wrong);
         let (keymap, wrong) = Keymap::with_user(&keys);
         for problem in wrong {
@@ -219,11 +227,12 @@ impl Config {
         }
         let thumbs = settings.cache_folder(&paths).join("thumbs");
         Self {
-            settings,
             keymap: Arc::new(keymap),
             problems,
             reload,
+            thumbs_limit: crate::ahead::limit(&settings, &thumbs),
             thumbs,
+            settings,
         }
     }
 }
@@ -399,6 +408,7 @@ impl Startup {
         let thumbs = Arc::new(crate::media_thumbs::Maker::default());
         #[cfg(any(feature = "video", feature = "model3d"))]
         engine.set_media_thumbs(thumbs.clone());
+        engine.set_index_host(crate::ahead::HOST);
         // On Linux the engine knows by itself.
         if cfg!(any(windows, target_os = "macos")) {
             engine.set_memory_probe(Arc::new(|| {

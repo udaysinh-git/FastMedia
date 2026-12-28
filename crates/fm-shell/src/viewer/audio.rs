@@ -3,13 +3,14 @@
 
 use egui::{Align2, Context, Id, Order, pos2, vec2};
 use fm_gpu::Rect;
-use fm_ui::audio::{AudioModel, audio};
+use fm_ui::audio::{AudioModel, QueueAction, audio, queue as list};
 use fm_ui::theme::space;
 use fm_video::Stage;
 
-use super::Facts;
 use super::strip::theme_on;
-use crate::screen::ScreenCx;
+use super::{Facts, queue};
+use crate::commands::Command;
+use crate::screen::{ScreenCx, ScreenOut};
 
 /// Points. The largest cover, and the smallest that still helps.
 const COVER: [f32; 2] = [96.0, 480.0];
@@ -20,6 +21,8 @@ const NARROW: f32 = 600.0;
 /// The controller and its margins at the lower edge.
 const BELOW: f32 = 88.0 + 2.0 * space::S12;
 const TEXT_BELOW: f32 = 64.0;
+/// The list of the queue needs this much below the text.
+const LIST: f32 = 96.0;
 
 /// In physical pixels, on whole ones.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,7 +65,13 @@ pub(super) fn places(region: Rect, scale: f32) -> Places {
     }
 }
 
-pub(super) fn show(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts, region: Rect) {
+pub(super) fn show(
+    ctx: &Context,
+    cx: &ScreenCx<'_>,
+    facts: &Facts,
+    region: Rect,
+    out: &mut ScreenOut,
+) {
     let viewer = &cx.window.viewer;
     let Some(playback) = viewer.film.playback() else {
         return;
@@ -85,7 +94,35 @@ pub(super) fn show(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts, region: Rect
         egui::Rect::from_min_size(at, vec2(rect.width, rect.height) / cx.scale)
     };
     let places = places(region, cx.scale);
-    let (cover, text) = (points(places.cover), points(places.text));
+    let (cover, mut text) = (points(places.cover), points(places.text));
+    let songs = queue::songs(viewer);
+    if songs.0 > 1 && text.left() > cover.right() && text.height() >= TEXT_BELOW + LIST {
+        let (above, below) = text.split_top_bottom_at_y(text.top() + TEXT_BELOW);
+        text = above;
+        egui::Area::new(Id::unique("viewer queue"))
+            .order(Order::Middle)
+            .fixed_pos(below.min)
+            .constrain(false)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                ui.set_clip_rect(below);
+                let row = |index| queue::row(viewer, cx.engine, index);
+                let (action, rows) = list(ui, &theme, below, songs, row);
+                if queue::note_rows(viewer, &rows) {
+                    // The next frame asks for their tags.
+                    ctx.request_repaint();
+                }
+                let command = action.map(|action| match action {
+                    QueueAction::Play(index) => ("playback.play_queued", index.to_string()),
+                    QueueAction::Remove(index) => ("playback.unqueue", index.to_string()),
+                    QueueAction::Move(from, to) => ("playback.move_queued", format!("{from} {to}")),
+                });
+                out.commands.extend(command.map(|(name, arg)| Command {
+                    arg: Some(arg.into()),
+                    ..Command::new(name)
+                }));
+            });
+    }
     egui::Area::new(Id::unique("viewer song"))
         .order(Order::Middle)
         .pivot(Align2::LEFT_TOP)

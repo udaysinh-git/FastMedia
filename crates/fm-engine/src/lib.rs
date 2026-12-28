@@ -37,6 +37,7 @@ pub use ops::{
 };
 pub use remotes::{AskTrust, Servers, is_remote_file, is_remote_url};
 pub use thumbs::ThumbKinds;
+pub use thumbs::index::{IndexHost, IndexPower, IndexRules, IndexScope, IndexStatus};
 pub use view::{FileTrouble, ItemView, ThumbFacts, ThumbHint, ThumbState};
 
 pub use fm_core::{Demand, SetSnapshot, ViewId};

@@ -73,6 +73,10 @@ pub(super) const ROWS: &[Setting] = &[
     )
     .applies(Applies::NewThumbnails)
     .wired(),
+    choice("browser.thumbs_ahead", "near", &["off", "near", "places"]).wired(),
+    list("browser.thumbs_ahead_folders", 100, true)
+        .wired()
+        .needs("browser.thumbs_ahead"),
     toggle("browser.exact_thumbs", false)
         .applies(Applies::NewThumbnails)
         .wired(),

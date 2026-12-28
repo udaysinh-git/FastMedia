@@ -6,6 +6,7 @@
 //! every window and to the file.
 
 mod control;
+mod keys;
 mod page;
 mod search;
 pub(crate) mod usual;
@@ -24,10 +25,12 @@ use fm_ui::widgets::Notice;
 use rfd::AsyncFileDialog;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use crate::commands::{Command, CommandCx, Outcome, Request};
+use crate::commands::{self, Command, CommandCx, Outcome, Request};
+use crate::input::Heard;
 use crate::redraw::Dirty;
 use crate::startup::{Mailbox, Message, spawn};
 
+pub(crate) use control::value_text;
 pub(crate) use page::draw;
 
 /// Changes that can be taken back while the page is open.
@@ -46,7 +49,7 @@ pub struct Change {
     pub value: SettingValue,
 }
 
-type Values = HashMap<&'static str, SettingValue>;
+pub(crate) type Values = HashMap<&'static str, SettingValue>;
 
 /// The page of one window.
 #[derive(Default)]
@@ -60,7 +63,7 @@ pub struct SettingsPage {
     /// The setting that a command has asked for, and since when it is on screen.
     target: Option<(&'static str, Option<Instant>)>,
     /// What each change has replaced, the newest last.
-    undo: Vec<Vec<Change>>,
+    undo: Vec<Request>,
     /// The slider that is being moved. Its way is one step for the undo.
     moving: Option<&'static str>,
     /// Texts that are being typed.
@@ -68,6 +71,7 @@ pub struct SettingsPage {
     /// The entry of a list that is being typed, with its place when it was there before.
     entry: Option<(&'static str, Option<usize>, String)>,
     asks_reset: bool,
+    keys: keys::KeyList,
     picked: Picked,
     index: Option<search::Index>,
     /// For the event loop, after the pass.
@@ -145,13 +149,13 @@ impl SettingsPage {
         }
         if !goes_on && let Some(old) = old {
             let value = old.clone();
-            self.remember(vec![Change { setting, value }]);
+            self.remember(Request::Change(vec![Change { setting, value }]));
         }
         self.requests
             .push(Request::Change(vec![Change { setting, value }]));
     }
 
-    fn remember(&mut self, old: Vec<Change>) {
+    fn remember(&mut self, old: Request) {
         self.undo.push(old);
         if self.undo.len() > UNDO {
             self.undo.remove(0);
@@ -183,14 +187,28 @@ impl SettingsPage {
         self.said
             .push((Notice::new(text).action(t!("settings-undo")), undo));
         self.requests.push(Request::Change(new));
-        self.remember(old);
+        self.remember(Request::Change(old));
     }
 
     /// Takes back the last change. The request goes to the loop with the next frame.
     fn take_back(&mut self) -> Option<Request> {
         self.drafts.clear();
         self.moving = None;
-        self.undo.pop().map(Request::Change)
+        self.undo.pop()
+    }
+
+    /// A key or a mouse button is waited for. It must not do anything else.
+    pub(crate) fn listens(&self) -> bool {
+        self.is_open && self.keys.listens()
+    }
+
+    /// The same for a mouse button anywhere in the window.
+    pub(crate) fn hears_mouse(&self) -> bool {
+        self.is_open && self.keys.is_waiting()
+    }
+
+    pub(crate) fn hear(&mut self, heard: Heard) {
+        self.keys.hear(heard);
     }
 
     /// Types into the search.
@@ -208,6 +226,23 @@ impl SettingsPage {
     #[cfg(feature = "automation")]
     pub(crate) fn control(&self, key: &str) -> Option<[f32; 2]> {
         self.script.controls.get(key).copied()
+    }
+
+    /// The button for another key of a command.
+    #[cfg(feature = "automation")]
+    pub(crate) fn key_button(&self, command: &str) -> Option<[f32; 2]> {
+        self.keys.button(command)
+    }
+
+    /// Presses a button of the dialog about a key.
+    #[cfg(feature = "automation")]
+    pub(crate) fn press(&self, button: &str) -> bool {
+        self.keys.press(button)
+    }
+
+    #[cfg(feature = "automation")]
+    pub(crate) fn key_shown(&self) -> String {
+        self.keys.shown()
     }
 
     /// The name of the open section, `search` or `closed`.
@@ -234,6 +269,7 @@ impl SettingsPage {
 /// `app.settings`: opens and closes the page. With the name of a section or the key of a setting it
 /// opens there.
 pub(crate) fn command(cx: &mut CommandCx<'_>) -> Outcome {
+    cx.window.palette.close();
     let page = &mut cx.window.page;
     match cx.arg {
         Some(TAKE_BACK) => match page.take_back() {
@@ -259,6 +295,20 @@ pub(crate) fn command(cx: &mut CommandCx<'_>) -> Outcome {
     }
     cx.window.dirty |= Dirty::all();
     Outcome::Done
+}
+
+/// `app.keys`: the list of keys. With a command it looks for this one.
+pub(crate) fn show_keys(cx: &mut CommandCx<'_>) -> Outcome {
+    let is_known = |name: &str| commands::parse(name).is_some();
+    if cx.arg.is_some_and(|name| !is_known(name)) {
+        return Outcome::Ignored;
+    }
+    let name = cx.arg.replace("input");
+    let outcome = command(cx);
+    cx.arg = name;
+    cx.window.page.target = None;
+    cx.window.page.keys.want(name);
+    outcome
 }
 
 /// Whether a key belongs to the page and not to the commands.
@@ -293,7 +343,7 @@ pub(crate) fn takes_key(key: &Key, held: ModifiersState) -> bool {
 }
 
 /// The values on the page: those of `settings.toml` and those that the browser keeps.
-fn values(settings: &Settings) -> Values {
+pub(crate) fn values(settings: &Settings) -> Values {
     let mut values = settings.values();
     values.extend(usual::values());
     values
