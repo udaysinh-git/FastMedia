@@ -353,8 +353,8 @@ impl Core {
                 continue;
             };
             let is_photo = |row: Row<'_>| {
-                let is_small = row.size.is_some_and(|size| size < net_lane::SMALL_JPEG);
-                row.kind == MediaKind::Image && !is_small && job::is_jpeg(Some(row.name))
+                let is_large = row.size.is_some_and(|size| size >= net_lane::SMALL_JPEG);
+                row.kind == MediaKind::Image && is_large && job::is_jpeg(Some(row.name))
             };
             if !set.snapshot.row(wanted.0).is_some_and(is_photo)
                 || !matches!(self.maker(&set.snapshot, wanted.0), Some(Maker::Decoder))
