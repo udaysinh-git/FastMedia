@@ -128,6 +128,8 @@ bitflags::bitflags! {
         const PLACEHOLDER = 1 << 4;
         /// The file is gone. Its slot stays taken.
         const DELETED = 1 << 5;
+        /// Opened by name, so no rule hides it, also when no listing has it.
+        const OPENED = 1 << 7;
     }
 }
 

@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering as Atomic};
+use std::sync::{Condvar, Mutex};
 
 use fm_core::{ByteSource, GridSource, ItemDetails, ItemId, PlaceId, Version};
 use proptest::prelude::*;
@@ -25,6 +26,15 @@ struct Fake {
     /// Cancels after so many pages.
     cancel_after: Option<usize>,
     stats: Arc<AtomicUsize>,
+    /// Folders below wait for each other, until this many are read at the same time.
+    together: Option<Arc<Together>>,
+}
+
+struct Together {
+    wanted: usize,
+    /// Those that are read now, and the most so far.
+    count: Mutex<[usize; 2]>,
+    changed: Condvar,
 }
 
 fn file(name: &str, size: u64, mtime_ns: i64) -> Entry {
@@ -84,6 +94,16 @@ impl Storage for Fake {
         page: &mut dyn FnMut(ListPage) -> Result<(), VfsError>,
     ) -> Result<(), VfsError> {
         let path = folder.to_string_lossy();
+        if let Some(together) = self.together.as_ref().filter(|_| path != "top") {
+            let mut count = together.count.lock().unwrap();
+            count[0] += 1;
+            count[1] = count[1].max(count[0]);
+            together.changed.notify_all();
+            let waits = |count: &mut [usize; 2]| count[1] < together.wanted;
+            let patience = Duration::from_secs(10);
+            let waited = together.changed.wait_timeout_while(count, patience, waits);
+            waited.unwrap().0[0] -= 1;
+        }
         let entries = self.folders.get(&*path).ok_or(VfsErrorKind::NotFound)?;
         for (n, entries) in entries.chunks(self.page).enumerate() {
             if self.cancel_after == Some(n) {
@@ -429,6 +449,35 @@ fn folders_below() {
     fake.top().retain(|entry| entry.name.display() != "broken");
     let set = last(&fake, &request(Some(set), view));
     assert_eq!(paths(&set), all[..2]);
+}
+
+#[test]
+fn four_folders_below_are_read_at_the_same_time() {
+    let mut fake = Fake::of(&["a.jpg"]);
+    let together = Arc::new(Together {
+        wanted: 4,
+        count: Mutex::default(),
+        changed: Condvar::new(),
+    });
+    fake.together = Some(Arc::clone(&together));
+    for n in 0..9 {
+        fake.top().push(folder(&format!("{n}")));
+        let mut entries = vec![file("b.jpg", 1, 1)];
+        if n == 0 {
+            entries.push(folder("deep"));
+        }
+        fake.folders.insert(format!("top/{n}"), entries);
+    }
+    let one = vec![file("c.jpg", 1, 1)];
+    fake.folders.insert("top/0/deep".into(), one);
+    let view = FolderView {
+        subfolders: true,
+        media_only: true,
+        ..FolderView::default()
+    };
+    let set = last(&fake, &request(None, view));
+    assert_eq!(set.len(), 11);
+    assert_eq!(*together.count.lock().unwrap(), [0, 4]);
 }
 
 #[test]
