@@ -94,6 +94,18 @@ printf '\377\330\377\340 no picture follows' >broken/notes.jpg
 printf '8BPS\0\001 no decoder reads this' >broken/poster.psd
 limited 300 "$program" --script "$script" --data-dir data pictures/1.jpg
 echo "The script went through the viewer"
+
+rm -rf edits
+mkdir -p edits
+cp "$corpus/a.jpg" edits/1.jpg
+limited 300 "$program" --script "$(dirname "$script")/edit.script" --data-dir data edits/1.jpg
+cmp "$corpus/a.jpg" edits/1.jpg.bak
+[ "$(ls -A edits | wc -l)" -eq 2 ] || {
+  ls -lA edits
+  echo "A save has left a file behind"
+  exit 1
+}
+echo "The script turned, cut and saved a picture"
 limited 300 "$program" --script "$(dirname "$script")/morph.script" --data-dir data pictures
 echo "The script flew between the grid and the viewer"
 
@@ -230,18 +242,6 @@ cp "$corpus/c.png" slides/4.png
 printf '[slideshow]\nseconds = 1\nloop = false\nfade_ms = 200\n' >shows/config/settings.toml
 limited 300 "$program" --script "$(dirname "$script")/slideshow.script" --data-dir shows slides/1.jpg
 echo "The script watched a slideshow"
-
-rm -rf edits
-mkdir -p edits
-cp "$corpus/a.jpg" edits/1.jpg
-limited 300 "$program" --script "$(dirname "$script")/edit.script" --data-dir data edits/1.jpg
-cmp "$corpus/a.jpg" edits/1.jpg.bak
-[ "$(ls -A edits | wc -l)" -eq 2 ] || {
-  ls -lA edits
-  echo "A save has left a file behind"
-  exit 1
-}
-echo "The script turned, cut and saved a picture"
 
 rm -rf models
 mkdir -p models
