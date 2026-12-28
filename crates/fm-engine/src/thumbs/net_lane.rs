@@ -418,7 +418,9 @@ impl Core {
             let (Some(slot), true) = (slot, count.count() < AHEAD) else {
                 return;
             };
-            if self.thumbs.answers.is_cold() {
+            // Without open requests there is no queue, however slow the last answers were.
+            let is_asked = running.iter().any(|job| job.pace == Pace::ServerPicture);
+            if is_asked && self.thumbs.answers.is_cold() {
                 return;
             }
             let Some((folder, batch)) = self.next_batch() else {
