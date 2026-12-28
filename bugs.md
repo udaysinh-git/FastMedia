@@ -306,3 +306,8 @@ Problems found during development. They get fixed after the first working build.
 | 300 | Documents | Low. The page that a file was left at is known until the window closes and is not saved. | M5 | Open |
 | 301 | Settings | Medium. The field that waits for a key cannot tell the digits of the number pad, some media keys and the Windows key by itself, because egui does not pass them on. The router has to hand them over with `heard`. | M5 | Open |
 | 302 | Settings | Low. A slider with stops cannot be typed into. Its value changes with the line and the arrow keys only. | M5 | Open |
+| 303 | Thumbnails | Medium. Films, songs and models on servers have no thumbnails, because their libraries want a path on a local disk. | M5 | Open |
+| 304 | Thumbnails | Low. The tile of a folder stays old when a file inside changes and the date of the folder does not. Of a folder with more than 512 entries, or 256 on a server, only the first ones that the place names are looked at. | M5 | Open |
+| 305 | Thumbnails | Low. A folder without pictures and a song without a cover are looked at again after each start, because the store does not keep that there is nothing. | M5 | Open |
+| 306 | Thumbnails | Low. A model above 200 MB or 20 million triangles keeps the plate. The buffers and textures beside a model file do not count towards the 200 MB. | M5 | Open |
+| 307 | Build | Low. `fm-shell` does not compile without the features `video` and `model3d`, since `window.rs` uses `waker` in every build. CI does not build it that way. | M5 | Open |
