@@ -30,8 +30,11 @@ const OPTIONS: &[(&str, &str)] = &[
     ("vo", "libmpv"),
     // zimg cuts a film that is scaled into columns that fit the cache of the processor. A column may
     // begin or end at an odd pixel, for which mpv ends the whole program with an assertion in
-    // `repack.c`. swscale has no such columns.
+    // `repack.c`. swscale has no such columns. With its usual options it needs 15 ms for a frame of
+    // 1080p and 30 ms for 4K, and with these it is about as fast as zimg.
     ("sws-allow-zimg", "no"),
+    ("sws-fast", "yes"),
+    ("sws-scaler", "bilinear"),
     ("hwdec", "auto-copy"),
     ("idle", "yes"),
     // The last frame stays at the end.
