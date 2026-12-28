@@ -28,6 +28,8 @@ pub struct EguiHost {
     pixels_per_point: f32,
     /// The next pass does not draw the browser, whose layer stays as it is.
     pub keep_browser: bool,
+    /// Scale or glyphs have changed since the browser was drawn.
+    browser_moved: bool,
 }
 
 /// The part that belongs to one device. Two renderers, since each has one vertex buffer that is
@@ -113,6 +115,7 @@ impl EguiHost {
             textures: TexturesDelta::default(),
             pixels_per_point: 1.0,
             keep_browser: false,
+            browser_moved: false,
         }
     }
 
@@ -201,7 +204,10 @@ impl EguiHost {
         let moved =
             deltas.any(ImageDelta::is_whole) || self.pixels_per_point != output.pixels_per_point;
         self.pixels_per_point = output.pixels_per_point;
-        if !self.keep_browser {
+        if self.keep_browser {
+            self.browser_moved |= moved;
+        } else {
+            let moved = moved | std::mem::take(&mut self.browser_moved);
             self.browser.replace(browser, moved);
         }
         self.chrome.replace(chrome, moved);
