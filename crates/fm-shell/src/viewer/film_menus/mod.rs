@@ -13,6 +13,7 @@ use fm_ui::{t, text};
 use fm_video::{Playback, Track, TrackKind};
 
 use super::controls::button;
+use super::film_picture::Shape;
 
 mod marks;
 mod picture;
@@ -34,6 +35,7 @@ pub(super) struct MenuCx<'a> {
     pub turns: Turns,
     pub now: &'a Playback,
     pub kind: MediaKind,
+    pub shape: &'a Shape,
 }
 
 /// `1.0`, `1.25`
@@ -62,7 +64,7 @@ pub(super) fn model(cx: &MenuCx<'_>) -> ControllerModel {
         model: TimelineModel {
             position: now.position,
             length: now.duration.unwrap_or_default(),
-            cached: Vec::new(),
+            cached: now.cached.clone(),
             chapters: chapters
                 .iter()
                 .map(|chapter| (chapter.at, chapter.title.clone()))

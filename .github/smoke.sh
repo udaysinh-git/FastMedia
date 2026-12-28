@@ -38,7 +38,7 @@ for picture in a.jpg b.jpg c.png a.jpg; do
   timing="$out/$picture.json"
   rm -f "$timing"
   limited 120 "$program" "$corpus/$picture" --exit-after-first-frame --timing-json "$timing"
-  jq -e 'length == 6 and all(.[]; . != null)' "$timing" >/dev/null || {
+  jq -e 'all(.file_read, .preview_ready, .fit_ready, .device_ready, .first_present, .sharp_present; . != null)' "$timing" >/dev/null || {
     echo "$picture: a mark is missing in $(cat "$timing")"
     exit 1
   }
@@ -94,6 +94,18 @@ printf '\377\330\377\340 no picture follows' >broken/notes.jpg
 printf '8BPS\0\001 no decoder reads this' >broken/poster.psd
 limited 300 "$program" --script "$script" --data-dir data pictures/1.jpg
 echo "The script went through the viewer"
+
+rm -rf edits
+mkdir -p edits
+cp "$corpus/a.jpg" edits/1.jpg
+limited 300 "$program" --script "$(dirname "$script")/edit.script" --data-dir data edits/1.jpg
+cmp "$corpus/a.jpg" edits/1.jpg.bak
+[ "$(ls -A edits | wc -l)" -eq 2 ] || {
+  ls -lA edits
+  echo "A save has left a file behind"
+  exit 1
+}
+echo "The script turned, cut and saved a picture"
 limited 300 "$program" --script "$(dirname "$script")/morph.script" --data-dir data pictures
 echo "The script flew between the grid and the viewer"
 
@@ -130,7 +142,13 @@ mkdir -p desk/to
 cp "$corpus/a.jpg" desk/a.jpg
 cp "$corpus/c.png" desk/b.png
 cp "$corpus/b.jpg" desk/to/a.jpg
-dd if=/dev/zero of=desk/large.bin bs=1 count=0 seek=3221225472 2>/dev/null
+# The script stops this copy after the picture of its progress. Some runners copy 3 GB before that
+# picture is saved, so there are 12. The file is sparse and takes no room itself.
+: >desk/large.bin
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  fsutil sparse setflag "$(cygpath -w "$PWD/desk/large.bin")"
+fi
+dd if=/dev/zero of=desk/large.bin bs=1 count=0 seek=12884901888 2>/dev/null
 limited 300 "$program" --script "$(dirname "$script")/transfer.script" --data-dir data desk
 rm desk/large.bin
 if [ "$(uname -s)" = Darwin ]; then
@@ -201,6 +219,23 @@ subtitle loose/dropped.srt "Dropped on the film"
 limited 300 "$program" --script "$(dirname "$script")/subtitles.script" --data-dir data subtitles/1.mp4
 grep -q "scale = 1.5" data/config/settings.toml
 echo "The script saw subtitles"
+rm -rf shapes frames shapes-data
+mkdir -p shapes shapes-data/config
+cp "$corpus/../crates/fm-video/tests/bars.mp4" shapes/1.mp4
+cp "$corpus/../crates/fm-video/tests/upright.mp4" shapes/2.mp4
+subtitle shapes/2.srt "Upright like the film"
+frames=$PWD/frames
+if command -v cygpath >/dev/null; then
+  frames=$(cygpath -m "$frames")
+fi
+printf '[playback]\nframe_folder = "%s"\nresume = false\n' "$frames" >shapes-data/config/settings.toml
+limited 300 "$program" --script "$(dirname "$script")/film-picture.script" --data-dir shapes-data shapes/1.mp4
+# The third and the fourth number of a PNG are its sides.
+sides() { od -An -tu1 -j16 -N8 "$1" | awk 'NF == 8 { print $3 * 256 + $4 "x" $7 * 256 + $8 }'; }
+[ "$(sides frames/1\ *.png)" = 1920x1080 ]
+[ "$(sides frames/2\ *.png)" = 360x640 ]
+grep -q 'turn = 8' shapes-data/config/progress.toml
+echo "The script cut, turned and saved the picture of a film"
 rm -rf kept remembered
 mkdir -p kept
 cp "$corpus/../crates/fm-video/tests/long.mp4" kept/1.mp4
@@ -257,6 +292,25 @@ cp "$corpus/c.png" models/z.png
 printf 'glTF\002\000\000\000 cut off' >models/broken.glb
 limited 300 "$program" --script "$(dirname "$script")/model.script" --data-dir data models/a.jpg
 echo "The script looked at 3D models"
+rm -rf measure shots measure-data
+mkdir -p measure measure-data/config
+cp "$corpus/measure/cube.stl" measure
+shots=$PWD/shots
+if command -v cygpath >/dev/null; then
+  shots=$(cygpath -m "$shots")
+fi
+printf '[playback]\nframe_folder = "%s"\n[model]\nshot_size = "4k"\n' "$shots" >measure-data/config/settings.toml
+limited 300 "$program" --script "$(dirname "$script")/model-view.script" --data-dir measure-data measure/cube.stl
+[ "$(sides shots/cube\ view.png | cut -dx -f1)" = 3840 ]
+grep -q 'unit = "mm"' measure-data/config/progress.toml
+echo "The script measured a model and saved a view of it"
+rm -rf moving
+mkdir -p moving
+cp "$corpus/animated/BoxAnimated.glb" "moving/1 box.glb"
+cp "$corpus/animated/Fox.glb" "moving/2 fox.glb"
+cp "$corpus/animated/AnimatedMorphCube.glb" "moving/3 cube.glb"
+limited 300 "$program" --script "$(dirname "$script")/model-clips.script" --data-dir data "moving/1 box.glb"
+echo "The script played the animations of models"
 
 rm -rf documents
 mkdir -p documents

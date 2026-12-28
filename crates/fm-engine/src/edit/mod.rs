@@ -2,7 +2,11 @@
 //! docs/research/09-viewer-gaps.md.
 
 mod adjust;
-mod crop;
+pub(crate) mod crop;
 mod draw;
 pub(crate) mod encode;
+mod jpeg;
 pub(crate) mod pixels;
+mod png;
+pub(crate) mod save;
+mod tags;

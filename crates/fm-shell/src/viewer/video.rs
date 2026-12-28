@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use fm_config::Settings;
 use fm_core::{
     Cancel, DecodeError, FormatId, GridSource as _, ItemId, Location, MediaKind, Orientation,
-    SetSnapshot, Size,
+    SetSnapshot, Size, VfsError, VfsErrorKind,
 };
 use fm_engine::{Engine, ItemView};
 use fm_gpu::{Rect, wgpu};
@@ -24,13 +24,13 @@ use fm_ui::theme::radius;
 use fm_ui::widgets::Notice;
 use fm_ui::{ControllerModel, t, text};
 use fm_video::{
-    Command as Order, Options, Playback, Player, Stage as Phase, Track, TrackKind, Wake,
+    Command as Order, OpenSource, Options, Playback, Player, Stage as Phase, Track, TrackKind, Wake,
 };
 use winit::event::MouseButton;
 
 use super::controls::{Playing, Readout};
 use super::film_menus::{self, MenuCx, Turns, speed_text, track_name};
-use super::film_picture::Shape;
+use super::film_picture::{Placed, Shape};
 use super::image::{SWIPE, Swipe};
 use super::remember::Places;
 use super::{Side, Stage, SyncCx, ViewerState, audio, film_click};
@@ -43,6 +43,8 @@ use crate::state::{Mode, WindowState};
 const RESIZE_AFTER: Duration = Duration::from_millis(100);
 /// A wheel that has moved on to a video goes further while its notches follow this closely.
 const WHEEL_CARRIES: Duration = Duration::from_millis(400);
+/// A seek on a server takes a moment, which is not worth a text.
+const WAIT_SAYS: Duration = Duration::from_millis(1500);
 
 /// The player of a window and what it plays. The player starts with the first video or sound and
 /// then stays for the next ones.
@@ -75,6 +77,8 @@ pub(crate) struct Film {
     parked: Option<Box<dyn MediaView>>,
     /// What the interface knows.
     seen: Playback,
+    /// Since when nothing comes from the server.
+    waits: Option<Instant>,
 }
 
 /// Something to play.
@@ -122,6 +126,30 @@ impl Film {
     /// What plays. A file of a server has its address here.
     pub fn file(&self) -> Option<&Path> {
         self.item.as_ref().map(|(_, file)| file.as_path())
+    }
+
+    /// Where the file is that plays.
+    pub(super) fn location(&self) -> Option<&Location> {
+        self.at.as_ref().filter(|_| self.item.is_some())
+    }
+
+    /// See [`Player::lend`].
+    pub(super) fn lend(&self, name: &str, open: OpenSource) -> Option<Vec<u8>> {
+        Some(self.player.as_ref()?.lend(name, open))
+    }
+
+    /// Opens a file again that has failed. Returns false for one that plays.
+    pub(crate) fn try_again(&mut self) -> bool {
+        let is_broken =
+            self.item.is_some() && (self.seen.lost || matches!(self.seen.stage, Phase::Failed(_)));
+        if is_broken {
+            self.places.try_again();
+        }
+        is_broken
+    }
+
+    pub(super) fn wants_no_subtitles(&self) -> bool {
+        self.places.wants_no_subtitles()
     }
 
     /// What plays, in the viewer or aside.
@@ -182,6 +210,9 @@ impl Film {
         let start = self
             .places
             .start(engine, settings, (file.item, file.kind, &file.path));
+        if let Some(order) = self.shape.open(self.places.turn(), settings) {
+            player.command(order);
+        }
         load(player, engine, &file.at, &file.path, start);
         self.places.opened(player, settings);
         self.at = Some(file.at.clone());
@@ -197,7 +228,7 @@ impl Film {
 
     /// For the controller, which has nothing to do before a file opens and after a failure.
     pub fn playing(&self) -> Playing {
-        let open = |now: &Playback| matches!(now.stage, Phase::Opening | Phase::Ready);
+        let open = |now: &Playback| matches!(now.stage, Phase::Opening | Phase::Ready) && !now.lost;
         let Some(now) = self.playback().filter(open) else {
             return Playing::default();
         };
@@ -265,6 +296,20 @@ impl Film {
         &mut self.places
     }
 
+    pub(crate) fn shape(&self) -> &Shape {
+        &self.shape
+    }
+
+    /// Turns or mirrors the film, also for the next time.
+    pub(crate) fn turn(&mut self, turn: Orientation) -> Outcome {
+        if self.kind() != Some(MediaKind::Video) {
+            return Outcome::Ignored;
+        }
+        let turn = self.shape.add_turn(turn);
+        self.places.set_turn(turn);
+        Outcome::Done
+    }
+
     /// Space turns the sound on when it is off only because of the way to this film.
     pub fn play_or_pause(&mut self) -> Outcome {
         if self.places.unhush() {
@@ -311,6 +356,10 @@ impl Film {
                     reason.to_string(),
                 )))
             }
+            Phase::Ready if self.seen.lost => Some(Arc::new(DecodeError::Source(VfsError {
+                source: Some(t!("places-error-lost").into()),
+                ..VfsErrorKind::ConnectionLost.into()
+            }))),
             _ => None,
         };
     }
@@ -491,6 +540,8 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
             wheel: is_new.then_some(cx.now),
             moved_on: false,
             swipe: Swipe::default(),
+            placed: None,
+            before: None,
         };
         let old = viewer.view.replace(Box::new(view));
         if let Some(old) = old.filter(|old| !is_film(old.kind())) {
@@ -499,6 +550,7 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
         window.dirty |= Dirty::CHROME;
     }
 
+    film.shape.update(&player);
     let mut playback = film.shape.read(&player);
     let mut stage = viewer.stage.borrow_mut();
     stage.camera.set_viewport(match kind {
@@ -530,6 +582,24 @@ fn load(player: &Player, engine: &Engine, at: &Location, path: &Path, start: Opt
     let extension = path.extension().unwrap_or_default().to_string_lossy();
     let open = move |cancel: &Cancel| servers.read(&location, cancel);
     player.load_source(Arc::new(open), &extension, start);
+}
+
+/// Says that the server is the reason when nothing moves. Once per frame.
+pub(super) fn follow_wait(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut super::Wake) {
+    let viewer = &mut window.viewer;
+    let film = &mut viewer.film;
+    let waits = film.seen.waits && !film.seen.lost && !film.seen.paused && film.item.is_some();
+    if !waits {
+        film.waits = None;
+        return;
+    }
+    let since = *film.waits.get_or_insert(cx.now);
+    if wake.over(since, WAIT_SAYS, cx.now) {
+        viewer.controls.tell(t!("playback-waiting"), cx.now);
+        // The text goes by itself, so it is said again while it lasts.
+        wake.at(Some(cx.now + WAIT_SAYS));
+        window.dirty |= Dirty::CHROME;
+    }
 }
 
 /// An option from the settings, such as `deband=yes`. mpv reports a wrong one and goes on.
@@ -578,6 +648,10 @@ struct VideoView {
     /// The next item was asked for, and this view is still there.
     moved_on: bool,
     swipe: Swipe,
+    /// The place of the last frame, with the number of its cut.
+    placed: Option<(u64, Placed)>,
+    /// The place before the last cut.
+    before: Option<Placed>,
 }
 
 impl VideoView {
@@ -607,9 +681,10 @@ fn cut(rect: Rect, other: Rect) -> Rect {
 
 /// The sides of the stored picture for those of the upright one, and the other way round.
 fn turned([width, height]: [u32; 2], orientation: Orientation) -> [u32; 2] {
-    match orientation {
-        Orientation::Rotate90 | Orientation::Rotate270 => [height, width],
-        _ => [width, height],
+    if orientation.swaps_axes() {
+        [height, width]
+    } else {
+        [width, height]
     }
 }
 
@@ -697,10 +772,12 @@ impl MediaView for VideoView {
     fn controller(&self) -> ControllerModel {
         let now = self.shape.read(&self.player);
         match now.stage {
+            _ if now.lost => ControllerModel::default(),
             Phase::Opening | Phase::Ready => film_menus::model(&MenuCx {
                 turns: self.turns.get(),
                 now: &now,
                 kind: self.kind,
+                shape: &self.shape,
             }),
             Phase::Idle | Phase::Failed(_) => ControllerModel::default(),
         }
@@ -711,14 +788,25 @@ impl MediaSurface for VideoView {
     fn prepare(&mut self, cx: &mut FrameCx<'_>) -> Next {
         // A frame was drawn, so the item in focus is the one of this view.
         self.moved_on = false;
+        self.player.set_gpu(cx.gpu);
         let playback = self.shape.read(&self.player);
         self.quad = None;
-        if playback.size.is_none() {
+        if playback.size.is_none() || playback.lost {
             return Next::Idle;
         }
-        let dst = self.place();
-        let upright = [dst.width as u32, dst.height as u32];
-        let size = turned(upright, playback.orientation);
+        let goal = Placed::new(self.place(), self.shape.source());
+        let whole = goal.size();
+        let size = turned([whole.width, whole.height], playback.orientation);
+        let (change, covered) = self.shape.change();
+        if let Some((last, placed)) = self.placed
+            && last != change
+        {
+            self.before = Some(placed);
+        }
+        let before = self.before.filter(|_| covered < 1.0);
+        let placed = before.map_or(goal, |before| goal.from(before, covered));
+        self.placed = Some((change, placed));
+        let dst = placed.shown;
         let since = match self.wanted {
             Some((known, since)) if known == size => since,
             // The first size is needed at once.
@@ -747,8 +835,9 @@ impl MediaSurface for VideoView {
         self.quad = frame
             .filter(|frame| frame.generation == cx.gpu.generation)
             .map(|frame| {
-                let is_exact = frame.size == size;
+                let is_exact = frame.size == size && placed == goal;
                 MediaQuad {
+                    src: placed.source(),
                     orient: playback.orientation,
                     clip,
                     filter: if is_exact {

@@ -7,6 +7,7 @@ mod canvas;
 pub mod clipboard;
 mod drag;
 mod drives;
+mod fatal;
 mod libraries;
 mod media_keys;
 mod memory;
@@ -21,7 +22,9 @@ mod strip;
 #[cfg_attr(not(any(windows, target_os = "macos")), path = "linux/mod.rs")]
 mod system;
 mod time;
+mod unplug;
 mod usual;
+mod volume;
 pub mod wallpaper;
 
 use winit::window::{Window, WindowAttributes};
@@ -32,17 +35,20 @@ pub use canvas::paint_canvas;
 pub use drives::Drive;
 #[cfg(windows)]
 pub use drives::drives;
+pub use fatal::show_error;
 pub use libraries::missing_library;
 pub use media_keys::{Cover, MediaKey, MediaPanel, NowPlaying};
 pub use memory::{MemoryStatus, memory_status};
-pub use process::end_process;
+pub use process::{attach_console, cpu_time, end_process, process_age, step_back};
 pub use scale::expected_scale;
 pub use strip::{
     EventSink, FrameError, MenuItem, PlatformEvent, StripButton, StripLayout, StripRect,
     WindowFrame,
 };
-pub use time::{date_text, local_time};
+pub use time::{date_text, decimal_mark, local_time};
+pub use unplug::can_be_unplugged;
 pub use usual::{double_click_time, high_contrast, reduces_motion};
+pub use volume::volume_of;
 
 /// Hooks into the program: files that the system opens, and the menu bar on macOS.
 ///

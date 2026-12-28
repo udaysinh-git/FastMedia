@@ -12,10 +12,11 @@ mod renderer;
 mod still;
 mod surface;
 
+pub use anim::Posed;
 pub use light::Lighting;
 pub use model::GpuModel;
 pub use renderer::{RenderError, Renderer};
-pub use still::still;
+pub use still::{shot, still};
 pub use surface::{Look, ModelSurface, Shading};
 
 /// Adds the shaders of this crate.

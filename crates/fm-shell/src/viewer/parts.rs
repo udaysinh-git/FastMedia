@@ -6,7 +6,7 @@ use egui::Ui;
 use super::{SyncCx, Wake};
 use super::{
     compare, context, document_outline, document_text, episodes, go_to, inspect, lyrics,
-    model_parts, model_tools, remember, slideshow, stats, tools,
+    model_parts, remember, slideshow, stats, tools,
 };
 use crate::commands::Contexts;
 use crate::screen::{ScreenCx, ScreenOut};
@@ -24,7 +24,6 @@ pub(crate) struct Parts {
     pub stats: stats::State,
     pub episodes: episodes::State,
     pub lyrics: lyrics::State,
-    pub model_tools: model_tools::State,
     pub model_parts: model_parts::State,
     pub document_outline: document_outline::State,
     pub document_text: document_text::State,
@@ -42,7 +41,8 @@ const SHOWN: &[fn(&mut Ui, &ScreenCx<'_>, &mut ScreenOut)] = &[
     lyrics::show,
     episodes::show,
     inspect::show,
-    model_tools::show,
+    #[cfg(feature = "model3d")]
+    super::model_tools::show,
     model_parts::show,
     document_outline::show,
     document_text::show,
@@ -65,9 +65,14 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
 pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
     remember::follow(window, cx);
     #[cfg(feature = "video")]
+    super::film_picture::follow(window, cx, wake);
+    #[cfg(feature = "video")]
     super::subtitle_room::follow(window, cx, wake);
     #[cfg(feature = "video")]
+    super::video::follow_wait(window, cx, wake);
+    #[cfg(feature = "video")]
     super::queue::follow(window, cx, wake);
+    tools::follow(window, cx, wake);
     episodes::follow(window, cx, wake);
     slideshow::follow(window, cx, wake);
 }

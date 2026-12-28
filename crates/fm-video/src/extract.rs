@@ -16,6 +16,8 @@ use fm_core::{Alpha, Cancel, MediaKind, Orientation, PixelBuf, PixelFormat, Size
 use fm_mpv_sys::{Error, Event, Format, Handle, Library, Mpv, RenderContext, Value};
 
 use crate::player::file_name;
+use crate::software::Colors;
+use crate::tone::FrameMapper;
 
 /// How long a worker keeps its mpv without work.
 const IDLE: Duration = Duration::from_secs(10);
@@ -56,6 +58,9 @@ const OPTIONS: &[(&str, &str)] = &[
     ("vd-lavc-fast", "yes"),
     ("vd-lavc-skiploopfilter", "nonkey"),
     ("sws-scaler", "bilinear"),
+    // zimg cuts a large film into columns that fit the cache of the processor. A column may begin
+    // or end at an odd pixel, for which mpv ends the whole program with an assertion in `repack.c`.
+    ("sws-allow-zimg", "no"),
     ("hr-seek", "no"),
     ("cache", "no"),
     ("demuxer-readahead-secs", "0"),
@@ -450,6 +455,12 @@ impl Tool {
         self.pixels.resize(stride * size.height as usize, 0);
         self.frames
             .draw([size.width, size.height], stride, &mut self.pixels)?;
+        // Without zimg nobody else does it.
+        if let Value::Text(gamma) = handle.get("video-params/gamma", Format::Text)
+            && let Colors::Hdr(curve) = Colors::new("", &gamma)
+        {
+            FrameMapper::new(curve).map(&mut self.pixels);
+        }
         let mut pixels = PixelBuf::new(PixelFormat::Rgba8, size, Alpha::Opaque)
             .map_err(|error| ExtractError::Failed(error.to_string()))?;
         pixels.color_assumed = false;

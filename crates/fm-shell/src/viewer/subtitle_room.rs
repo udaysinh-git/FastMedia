@@ -7,11 +7,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use fm_config::{Settings, SubtitleSearch};
-use fm_core::{MediaKind, Orientation};
+use fm_core::{Cancel, Location, MediaKind, Orientation, VPath};
+use fm_engine::Servers;
 use fm_ui::t;
 use fm_video::{Command as Order, Playback, Stage, Track, TrackKind, file_name};
 
 use super::film_menus::track_name;
+use super::video::Film;
 use super::{SyncCx, ViewerState, Wake};
 use crate::args::remote_url;
 use crate::redraw::Dirty;
@@ -35,9 +37,41 @@ pub(crate) struct State {
     pub waiting: Vec<PathBuf>,
     /// A worker looks for them.
     found: Arc<Mutex<Option<Beside>>>,
+    /// Of a film on a server, which has the files as well.
+    server: Option<Server>,
     /// `sub-pos` and `secondary-sub-pos`, as they were sent last.
     places: Option<[f64; 2]>,
     telling: Option<Telling>,
+}
+
+struct Server {
+    servers: Servers,
+    film: Location,
+    /// Of the worker that looks for files.
+    cancel: Cancel,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+impl Server {
+    /// Lets the player read a file of the server, and gives the order for it.
+    fn order(&self, player: &Film, command: &str, file: &Path, how: &str) -> Option<Order> {
+        let path = file.to_str()?;
+        let name = file.file_name()?.to_str()?;
+        let servers = self.servers.clone();
+        let at = Location {
+            path: VPath::remote(path),
+            ..self.film.clone()
+        };
+        let open = move |cancel: &Cancel| servers.read(&at, cancel);
+        let address = player.lend(name, Arc::new(open))?;
+        let order = vec![command.into(), address, how.into()];
+        Some(Order::Run(order))
+    }
 }
 
 /// What a command has changed.
@@ -71,18 +105,38 @@ impl State {
         });
     }
 
-    fn open(&mut self, file: &Path, settings: &Settings, wake: Option<fm_engine::Wake>) {
+    fn open(
+        &mut self,
+        file: &Path,
+        settings: &Settings,
+        wake: Option<fm_engine::Wake>,
+        server: Option<(Servers, Location)>,
+    ) {
         *self = Self {
             file: Some(file.to_owned()),
             ..Self::default()
         };
         let search = settings.subtitles.search;
-        if search == SubtitleSearch::Off || remote_url(file).is_some() {
+        if search == SubtitleSearch::Off || remote_url(file).is_some() && server.is_none() {
             return;
         }
+        self.server = server.map(|(servers, film)| Server {
+            servers,
+            film,
+            cancel: Cancel::new(),
+        });
         let (file, found) = (file.to_owned(), Arc::clone(&self.found));
+        let server = self.server.as_ref();
+        let server = server.map(|one| (one.servers.clone(), one.film.clone(), one.cancel.clone()));
         let look = move || {
-            let beside = beside::find(&file, search);
+            let beside = match server {
+                Some((servers, film, cancel)) => {
+                    let list = |folder: &Path| names(&servers, &film, folder, &cancel);
+                    let path = film.path.to_string_lossy().into_owned();
+                    beside::find_remote(Path::new(&path), search, &list)
+                }
+                None => beside::find(&file, search),
+            };
             *found.lock().unwrap_or_else(PoisonError::into_inner) = Some(beside);
             if let Some(wake) = wake {
                 wake();
@@ -94,7 +148,7 @@ impl State {
     }
 
     /// The orders for the files that have come.
-    fn load(&mut self, now: Instant) -> Vec<Order> {
+    fn load(&mut self, now: Instant, player: &Film, wants_none: bool) -> Vec<Order> {
         let mut orders = Vec::new();
         let mut files = std::mem::take(&mut self.waiting);
         beside::drop_pictures(&mut files);
@@ -118,11 +172,45 @@ impl State {
             let add = |command: &[u8], file: &PathBuf| {
                 Order::Run(vec![command.to_vec(), file_name(file), b"auto".to_vec()])
             };
-            orders.extend(found.subtitles.iter().map(|file| add(b"sub-add", file)));
-            orders.extend(found.sounds.iter().map(|file| add(b"audio-add", file)));
+            if let Some(server) = &self.server {
+                // mpv would choose the first one with the name of the film.
+                let mut how = if wants_none { "auto" } else { "select" };
+                for file in &found.own {
+                    orders.extend(server.order(player, "sub-add", file, how));
+                    how = "auto";
+                }
+                let add = |command, file: &PathBuf| server.order(player, command, file, "auto");
+                orders.extend(
+                    found
+                        .subtitles
+                        .iter()
+                        .filter_map(|file| add("sub-add", file)),
+                );
+                orders.extend(
+                    found
+                        .sounds
+                        .iter()
+                        .filter_map(|file| add("audio-add", file)),
+                );
+            } else {
+                orders.extend(found.subtitles.iter().map(|file| add(b"sub-add", file)));
+                orders.extend(found.sounds.iter().map(|file| add(b"audio-add", file)));
+            }
         }
         orders
     }
+}
+
+/// The paths of what is in a folder of a server. Empty when it cannot be read.
+fn names(servers: &Servers, film: &Location, folder: &Path, cancel: &Cancel) -> Vec<PathBuf> {
+    let folder = folder.to_string_lossy().into_owned();
+    let names = servers.names(film, &VPath::remote(folder.as_str()), cancel);
+    let names = names.inspect_err(|error| tracing::debug!(%error, "no subtitles from a server"));
+    let mut names = names.unwrap_or_default();
+    names.sort();
+    let folder = folder.trim_end_matches('/');
+    let paths = names.iter().map(|name| format!("{folder}/{name}").into());
+    paths.collect()
 }
 
 /// The subtitles that show.
@@ -211,7 +299,11 @@ fn visible(viewer: &ViewerState, now: &Playback, cx: &SyncCx<'_>) -> Option<[f64
     let start = f64::from(cx.viewport.y);
     let end = f64::from(cx.viewport.y + cx.viewport.height - covered);
     let top = view.centre.y - height / 2.0;
-    Some([start, end].map(|at| (at - top) / height * 100.0))
+    // The text counts from the edges of the whole picture, also when its black bars are cut away.
+    let source = viewer.film.shape().source();
+    let (first, part) = (f64::from(source.y), f64::from(source.height));
+    let visible = [start, end].map(|at| ((at - top) / height).clamp(0.0, 1.0));
+    Some(visible.map(|at| (first + at * part) * 100.0))
 }
 
 /// The places of both subtitles. In steps, since each change draws the picture again.
@@ -246,13 +338,17 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
     let visible = visible(viewer, &now, cx);
     let state = &mut viewer.parts.subtitles;
     if state.file.as_deref() != Some(file) {
-        state.open(file, &window.settings, viewer.wake.clone());
+        let at = viewer.film.location();
+        let at = at.filter(|at| at.path.as_local().is_none()).cloned();
+        let server = at.map(|at| (cx.engine.servers(), at));
+        state.open(file, &window.settings, viewer.wake.clone(), server);
     }
     state.waiting.extend(window.places.subtitle.take());
     state.waiting.extend(window.places.take_subtitles());
     match now.stage {
         Stage::Ready => {
-            for order in state.load(cx.now) {
+            let wants_none = viewer.film.wants_no_subtitles();
+            for order in state.load(cx.now, &viewer.film, wants_none) {
                 viewer.film.order(order);
             }
         }

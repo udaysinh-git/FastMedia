@@ -1,7 +1,7 @@
 use fm_core::tune;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use fm_core::{
     SetSnapshot, Size, SurfaceKey, ThumbBucket, Uploader, VPath, VfsError, ViewId,
 };
 use fm_decode::Animation;
-use fm_vfs::{FolderView, ListRequest, ListSource};
+use fm_vfs::{FolderView, ListRequest, ListSource, OnScreen};
 
 use crate::core::{Core, Input, USUAL_MEMORY};
 use crate::edit::pixels::Original;
@@ -58,6 +58,7 @@ struct Handle {
     ops: Ops,
     facts: Facts,
     index: Arc<Report>,
+    thumbs: Mutex<Option<Arc<PackThumbs>>>,
 }
 
 impl Drop for Handle {
@@ -96,6 +97,8 @@ impl Engine {
             outside: Arc::clone(&outside),
             budget: DecodeBudget::new(config.cache_bytes.unwrap_or(budget_for(total))),
             probe: Mutex::new(Arc::new(system_memory)),
+            step_back: OnceLock::new(),
+            unplugs: OnceLock::new(),
             rates: Rates::default(),
         };
         let shared = Shared::new(wake, bench);
@@ -120,6 +123,7 @@ impl Engine {
                 ops: Ops::default(),
                 facts: Facts::default(),
                 index,
+                thumbs: Mutex::default(),
             }),
         }
     }
@@ -138,12 +142,38 @@ impl Engine {
             .unwrap_or_else(PoisonError::into_inner) = probe;
     }
 
+    /// Runs once on each thread that makes thumbnails, before its first one, to put it behind the
+    /// interface. Only the first call counts, and it comes right after the start.
+    pub fn set_thumb_priority(&self, step_back: fn()) {
+        let _ = self.handle.shared.bench.step_back.set(step_back);
+    }
+
+    /// Tells whether a folder lies on a disk that the user may want to unplug. Such a folder is not
+    /// held open while it is watched. Only the first call counts, and it comes right after the start.
+    pub fn set_unplugs(&self, unplugs: fn(&Path) -> bool) {
+        let _ = self.handle.shared.bench.unplugs.set(unplugs);
+    }
+
     /// Where thumbnails are kept between two runs. Before this call they are made anew. The folder
     /// belongs to the engine alone. Above `limit` bytes the thumbnails of the folders that were not
     /// opened for the longest time go.
     pub fn set_thumb_folder(&self, folder: impl Into<PathBuf>, limit: u64) {
-        let store = PackThumbs::new(folder, limit);
-        self.handle.shared.send(Input::ThumbStore(Arc::new(store)));
+        let store = Arc::new(PackThumbs::new(folder, limit));
+        *self.thumbs() = Some(Arc::clone(&store));
+        self.handle.shared.send(Input::ThumbStore(store));
+    }
+
+    /// Another limit for the folder of [`Engine::set_thumb_folder`]. What is above it goes now, on
+    /// a thread of its own.
+    pub fn set_thumb_limit(&self, limit: u64) {
+        if let Some(store) = &*self.thumbs() {
+            store.set_limit(limit);
+        }
+    }
+
+    fn thumbs(&self) -> MutexGuard<'_, Option<Arc<PackThumbs>>> {
+        let thumbs = self.handle.thumbs.lock();
+        thumbs.unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Who makes the thumbnails of films. Without one they have none.
@@ -258,6 +288,12 @@ impl Engine {
         self.handle.shared.send(Input::IndexRules(rules));
     }
 
+    /// Decodes the pictures in memory again, for a setting that changes how they are decoded.
+    /// Thumbnails stay.
+    pub fn decode_again(&self) {
+        self.handle.shared.send(Input::DecodeAgain);
+    }
+
     /// What this work has to ask the system.
     pub fn set_index_host(&self, host: IndexHost) {
         self.handle.shared.send(Input::IndexHost(host));
@@ -282,6 +318,34 @@ impl Engine {
     /// The folders inside a folder in natural order, without the hidden ones. `folder` is a path or
     /// an address. Waits for the disk or the server, so it does not belong on the interface thread.
     pub fn folders_in(&self, folder: &Path, cancel: &Cancel) -> Result<Vec<PathBuf>, VfsError> {
+        self.entries_in(folder, FolderView::default(), usize::MAX, cancel, |kind| {
+            kind == MediaKind::Folder
+        })
+    }
+
+    /// The first file inside a folder that the viewer shows, in natural order. Waits like
+    /// [`Self::folders_in`].
+    pub fn first_file_in(
+        &self,
+        folder: &Path,
+        cancel: &Cancel,
+    ) -> Result<Option<PathBuf>, VfsError> {
+        let view = FolderView {
+            media_only: true,
+            ..FolderView::default()
+        };
+        let is_file = |kind| kind != MediaKind::Folder;
+        Ok(self.entries_in(folder, view, 1, cancel, is_file)?.pop())
+    }
+
+    fn entries_in(
+        &self,
+        folder: &Path,
+        view: FolderView,
+        most: usize,
+        cancel: &Cancel,
+        wanted: impl Fn(MediaKind) -> bool,
+    ) -> Result<Vec<PathBuf>, VfsError> {
         let outside = &self.handle.shared.bench.outside;
         let url = folder.to_str().filter(|url| is_remote_url(url));
         let at = match url {
@@ -295,8 +359,9 @@ impl Engine {
         let request = ListRequest {
             set: SetId(0),
             source: ListSource::Folder(at),
-            view: FolderView::default(),
+            view,
             known: None,
+            visible: OnScreen::default(),
         };
         let mut last = None;
         outside.list(&request, cancel, &mut |set| last = Some(set))?;
@@ -305,9 +370,9 @@ impl Engine {
         };
         let slots = set.order.iter().filter(|slot| {
             let row = set.store.row(**slot);
-            row.is_some_and(|row| row.kind == MediaKind::Folder)
+            row.is_some_and(|row| wanted(row.kind))
         });
-        let paths = slots.filter_map(|slot| {
+        let paths = slots.take(most).filter_map(|slot| {
             let at = set.store.location(*slot)?;
             match at.path.as_local() {
                 Some(path) => Some(path.to_owned()),
@@ -350,6 +415,20 @@ impl Engine {
         Original::new(outside, location, page)
     }
 
+    /// This program has written a file. Its folder is listed again at once.
+    pub fn file_saved(&self, file: &Location) {
+        let folder = file.path.as_local().and_then(Path::parent);
+        let Some(folder) = folder else { return };
+        let folder = Location {
+            place: PlaceId::LOCAL,
+            path: VPath::local(folder.to_owned()),
+            member: None,
+        };
+        let shared = &self.handle.shared;
+        shared.send(Input::OwnFiles(vec![file.clone()]));
+        shared.send(Input::FoldersChanged(vec![folder]));
+    }
+
     /// Appends all waiting events to `out`. The interface calls it once at the start of a frame.
     pub fn drain(&self, out: &mut Vec<Event>) {
         self.handle.shared.drain(out);
@@ -358,6 +437,8 @@ impl Engine {
     /// Cancels everything and waits for the threads for at most `wait`. Blocks, so it comes after
     /// the last window has closed.
     pub fn shutdown(&self, wait: Duration) {
+        // They remove what they have written in part.
+        self.handle.ops.stop();
         self.handle.shared.stop();
         self.handle.shared.wait_for_end(wait);
     }
@@ -368,7 +449,7 @@ impl Engine {
     }
 }
 
-/// While a grid is in front. The interface and the driver keep two.
+/// While a grid is in front. They run behind the interface, so they may use every processor.
 fn thumb_threads() -> usize {
     if let Some(workers) = fm_core::trace::workers() {
         return workers;
@@ -377,7 +458,7 @@ fn thumb_threads() -> usize {
         return (tune::THREADS.get() as usize).max(1);
     }
     let logical = thread::available_parallelism().map_or(4, usize::from);
-    logical.saturating_sub(2).clamp(2, 12)
+    logical.clamp(2, 16)
 }
 
 /// One less than the physical cores. The standard library knows only the logical ones.

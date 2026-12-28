@@ -40,6 +40,9 @@ const LANDING: f32 = 0.1;
 /// Models and folders. More of them would only wait for the same disk.
 const SLOW_JOBS: usize = 2;
 
+/// These cannot be opened, or only after a download that nobody has asked for.
+const ABSENT: EntryFlags = EntryFlags::PLACEHOLDER.union(EntryFlags::DELETED);
+
 type Wanted = (ItemId, ThumbBucket);
 
 /// Which files have a thumbnail. The others have an icon.
@@ -77,6 +80,11 @@ impl ThumbKinds {
     }
 }
 
+/// A job that takes so long does not look at its limit of 5 seconds.
+const STUCK: Duration = Duration::from_secs(60);
+/// Threads that may be given up in a session. Each goes on with what it does.
+const MAX_ABANDONED: u32 = 4;
+
 #[derive(Default)]
 pub(crate) struct Thumbs {
     pub store: Option<Arc<dyn ThumbStore>>,
@@ -88,6 +96,10 @@ pub(crate) struct Thumbs {
     /// How often something inside these folders was seen to change. Their date does not tell.
     changed: HashMap<Location, u64>,
     running: Vec<Running>,
+    /// When the jobs that use a decoder began.
+    begun: HashMap<JobId, Duration>,
+    /// Threads that were given up.
+    abandoned: u32,
     answers: Arc<net_lane::Answers>,
     /// Fetched from servers before they come into view, or tried.
     ahead: HashSet<Wanted>,
@@ -111,6 +123,8 @@ struct Known {
     state: State,
     /// As the listing had it when the job started.
     version: Option<Version>,
+    /// The file is gone or in the cloud, so nothing was tried.
+    is_absent: bool,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -175,6 +189,11 @@ impl Pace {
         }
     }
 
+    /// By a thread of ours, from a file that is here.
+    fn is_decoded_here(self) -> bool {
+        matches!(self, Self::Picture | Self::Head | Self::Film | Self::Slow)
+    }
+
     fn is_net(self) -> bool {
         matches!(
             self,
@@ -193,7 +212,40 @@ fn is_decoded(kind: MediaKind) -> bool {
 
 impl Core {
     /// Cancels what has been scrolled past and starts what is missing.
-    pub(crate) fn schedule_thumbs(&mut self) {
+    pub(crate) fn schedule_thumbs(&mut self, now: Duration) {
+        self.give_up_stuck_thumbs(now);
+        self.start_thumbs();
+        let Thumbs { running, begun, .. } = &mut self.thumbs;
+        begun.retain(|id, _| running.iter().any(|job| job.id == *id));
+        for job in running.iter().filter(|job| job.pace.is_decoded_here()) {
+            begun.entry(job.id).or_insert(now);
+        }
+        let due = begun.values().min().map(|first| *first + STUCK);
+        if let Some(due) = due.filter(|_| self.thumbs.abandoned < MAX_ABANDONED) {
+            self.wake_at(due);
+        }
+    }
+
+    /// Code that never looks at its deadline cannot be stopped. Its thread gets a successor, and its
+    /// file shows its icon.
+    fn give_up_stuck_thumbs(&mut self, now: Duration) {
+        while self.thumbs.abandoned < MAX_ABANDONED {
+            let Thumbs { running, begun, .. } = &mut self.thumbs;
+            let is_stuck = |job: &Running| begun.get(&job.id).is_some_and(|at| now >= *at + STUCK);
+            let Some(index) = running.iter().position(is_stuck) else {
+                return;
+            };
+            let job = running.swap_remove(index);
+            job.cancel.cancel();
+            self.thumbs.abandoned += 1;
+            self.out.abandoned.push(job.slot);
+            if self.sets.contains_key(&job.wanted.0.set) {
+                self.know(job.wanted, State::Failed, job.version);
+            }
+        }
+    }
+
+    fn start_thumbs(&mut self) {
         let wanted = self.wanted_thumbs();
         let current: HashSet<Wanted> = wanted.iter().map(|(_, wanted)| *wanted).collect();
         for job in &self.thumbs.running {
@@ -418,7 +470,7 @@ impl Core {
     /// screen in the direction of travel, then one behind. The number is 0 for those on screen.
     fn wanted_thumbs(&mut self) -> Vec<(u8, Wanted)> {
         let mut wanted = Vec::new();
-        let mut hopeless = Vec::new();
+        let mut hopeless: Vec<(Wanted, bool)> = Vec::new();
         let mut visible = HashSet::new();
         for (range, nav) in self.shown_ranges() {
             let Some(set) = self.sets.get(&range.set) else {
@@ -465,24 +517,29 @@ impl Core {
                 if (start..end).contains(&at) {
                     visible.insert(entry);
                 }
-                let absent = EntryFlags::PLACEHOLDER | EntryFlags::DELETED;
+                // The thumbnail of a file that is only in the cloud may be here from before.
+                let is_there = !row.flags.intersects(ABSENT)
+                    || !row.flags.contains(EntryFlags::DELETED) && self.is_stored(&entry);
                 let can_make = self.maker(snapshot, item).is_some();
-                if can_make && !row.flags.intersects(absent) {
+                if can_make && is_there {
                     // Files are not opened for cells that are about to leave.
                     let stays = !nav.held && landing.contains(&at);
                     if stays || lane > 0 || self.is_stored(&entry) {
                         wanted.push((lane, entry));
                     }
                 } else if !self.thumbs.known.contains_key(&entry) {
-                    hopeless.push(entry);
+                    hopeless.push((entry, row.flags.intersects(ABSENT)));
                 }
             }
         }
         // Stable, so the first view wins among equals.
         wanted.sort_by_key(|(lane, _)| *lane);
         self.thumbs.visible = visible;
-        for entry in hopeless {
+        for (entry, is_absent) in hopeless {
             self.know(entry, State::Failed, None);
+            if let Some(known) = self.thumbs.known.get_mut(&entry) {
+                known.is_absent = is_absent;
+            }
         }
         self.tell_quiet();
         wanted
@@ -545,7 +602,12 @@ impl Core {
 
     /// Writes a state to where the interface reads it.
     fn know(&mut self, wanted: Wanted, state: State, version: Option<Version>) {
-        self.thumbs.known.insert(wanted, Known { state, version });
+        let known = Known {
+            state,
+            version,
+            is_absent: false,
+        };
+        self.thumbs.known.insert(wanted, known);
         let shown = match state {
             State::Ready(key) => ThumbState::Ready(key),
             State::Failed => ThumbState::Failed,
@@ -685,6 +747,13 @@ impl Core {
             return;
         };
         let store = Arc::clone(store);
+        // A file has come from the cloud. Nobody has opened it before, so there was no version.
+        self.forget_thumbs(|(item, _), known| {
+            let row = store.row(item.slot).filter(|_| item.set == set);
+            known.state == State::Failed
+                && known.is_absent
+                && row.is_some_and(|row| !row.flags.intersects(ABSENT))
+        });
         let differs = |old: &Version, new: &Version| {
             matches!((old.size, new.size), (Some(a), Some(b)) if a != b)
                 || matches!((old.mtime_ns, new.mtime_ns), (Some(a), Some(b)) if a != b)

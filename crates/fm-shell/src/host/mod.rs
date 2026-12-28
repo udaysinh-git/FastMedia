@@ -4,6 +4,7 @@
 pub mod media_slot;
 
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use egui::epaint::textures::{TextureOptions, TexturesDelta};
@@ -12,6 +13,7 @@ use egui::{Context, LayerId, Order, PlatformOutput, RawInput, TextureId, Viewpor
 use egui_wgpu::{RendererOptions, ScreenDescriptor};
 use fm_gpu::{GpuContext, wgpu};
 use fm_scene::{Compositor, Layer};
+use fm_ui::text::set_decimal_mark;
 use fm_ui::theme::{FontStage, Theme, install_fonts};
 
 /// Stands between the shapes of the browser and those of the chrome. No renderer ever sees it.
@@ -30,6 +32,8 @@ pub struct EguiHost {
     pub keep_browser: bool,
     /// Scale or glyphs have changed since the browser was drawn.
     browser_moved: bool,
+    /// A menu or another popup was open at the end of the last pass.
+    has_popup: bool,
 }
 
 /// The part that belongs to one device. Two renderers, since each has one vertex buffer that is
@@ -66,20 +70,27 @@ pub struct Visible {
 }
 
 impl Renderers {
-    /// Compiles the pipelines. Works on any thread.
+    /// Compiles the pipelines on two threads. Works on any thread.
     pub fn new(gpu: &GpuContext) -> Self {
         let options = RendererOptions::default();
         let new = || egui_wgpu::Renderer::new(&gpu.device, Compositor::LAYER_FORMAT, options);
-        Self {
-            browser: new(),
-            chrome: new(),
-        }
+        thread::scope(|scope| {
+            let browser = scope.spawn(new);
+            let chrome = new();
+            Self {
+                browser: browser.join().unwrap_or_else(|_| new()),
+                chrome,
+            }
+        })
     }
 }
 
 /// A context with fonts whose first pass is done, so that the first real one is fast. Works on any
 /// thread.
 pub fn prepare(theme: &Theme) -> Context {
+    if let Some(mark) = fm_platform::decimal_mark() {
+        set_decimal_mark(mark);
+    }
     let ctx = Context::default();
     install_fonts(&ctx, FontStage::First);
     theme.apply(&ctx);
@@ -116,6 +127,7 @@ impl EguiHost {
             pixels_per_point: 1.0,
             keep_browser: false,
             browser_moved: false,
+            has_popup: false,
         }
     }
 
@@ -127,6 +139,13 @@ impl EguiHost {
             if std::thread::current().id() != own {
                 wake();
             }
+        });
+    }
+
+    /// The longest time between the two clicks of a double click.
+    pub fn set_double_click(&self, time: Duration) {
+        self.ctx.options_mut(|options| {
+            options.input_options.max_double_click_delay = time.as_secs_f64()
         });
     }
 
@@ -187,8 +206,11 @@ impl EguiHost {
     /// Runs one pass of egui. `show` draws the browser into the given `Ui` and everything else into
     /// areas of order `Middle` or higher. egui may call it twice to correct a layout.
     pub fn run(&mut self, input: RawInput, mut show: impl FnMut(&mut egui::Ui)) -> Pass {
+        let mut has_popup = false;
         let mut output = self.ctx.run_ui(input, |ui| {
             show(ui);
+            // Between two passes egui answers for the pass before the last one.
+            has_popup = ui.ctx().any_popup_open();
             let marker = egui::PaintCallback {
                 rect: egui::Rect::NOTHING,
                 callback: Arc::new(Marker),
@@ -198,6 +220,7 @@ impl EguiHost {
             let last = LayerId::new(Order::Background, egui::Id::unique("layer marker"));
             ui.layer_painter(last).add(marker);
         });
+        self.has_popup = has_popup;
         let (browser, chrome) = split(std::mem::take(&mut output.shapes));
         // A new font texture moves the glyphs of shapes that look the same.
         let mut deltas = output.textures_delta.set.values().flatten();
@@ -241,9 +264,7 @@ impl EguiHost {
 
     /// A click elsewhere means something to egui.
     pub fn is_active(&self) -> bool {
-        self.ctx.egui_is_using_pointer()
-            || self.ctx.text_edit_focused()
-            || self.ctx.any_popup_open()
+        self.ctx.egui_is_using_pointer() || self.ctx.text_edit_focused() || self.has_popup
     }
 
     /// Paints the visible layers whose contents have changed. The result has to be submitted before

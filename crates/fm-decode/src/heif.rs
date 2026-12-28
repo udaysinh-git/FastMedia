@@ -8,16 +8,19 @@ use std::time::Duration;
 use bytes::Bytes;
 use fm_core::{
     Alpha, AnimInfo, ByteSource, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, Decoder,
-    DecoderCaps, DecoderId, FormatId, Frame, FrameReader, ImageInfo, ImageReader, PixelBuf,
-    PixelFormat, Quality, Size, Target,
+    DecoderCaps, DecoderId, FormatId, Frame, FrameReader, ImageInfo, ImageReader, MemorySource,
+    Orientation, PixelBuf, PixelFormat, Quality, Size, Target,
 };
 use heifer::{DecodeControl, HeifFile, Image, Options, PreviewOptions, ReadError, SequenceReader};
 use heifer_isobmff::boxes::{ColorInfo as FileColor, Property};
+use heifer_isobmff::track::parse_tracks;
 
 use crate::anim::{Clock, no_checkpoints};
 use crate::buffer::{rgba8, rgba16};
 use crate::exif::ExifData;
-use crate::rows::{decode_whole, decoded, no_regions, still};
+use crate::jpeg::ZuneJpeg;
+use crate::rows::{decode_whole, decoded, no_regions, spoiled, still};
+use crate::thumb::turned;
 use crate::{coded, input, profile};
 
 /// Several pictures are decoded at the same time, so one does not take all cores.
@@ -163,6 +166,38 @@ fn control(ctx: &DecodeCtx) -> DecodeControl {
 }
 
 impl HeifReader {
+    fn jpeg_preview(&self, ctx: &DecodeCtx) -> Result<Option<Decoded>, DecodeError> {
+        let Some((data, turns)) = jpeg_thumbnail(&self.bytes) else {
+            return Ok(None);
+        };
+        let small = ZuneJpeg
+            .open(Arc::new(MemorySource::new(data)), ctx)
+            .and_then(|mut reader| reader.decode(&DecodeReq::FULL, ctx));
+        let small = match small {
+            Ok(small) => small.base,
+            Err(e @ (DecodeError::Cancelled | DecodeError::TimedOut)) => return Err(e),
+            Err(_) => return Ok(None),
+        };
+        let Some(small) = Arc::into_inner(small).filter(|p| p.format == PixelFormat::Rgba8) else {
+            return Ok(None);
+        };
+        let mut small = turns.into_iter().try_fold(small, turned)?;
+        let (size, full) = (small.size(), self.info.size);
+        // Another shape is another picture.
+        let [across, down] = [
+            u64::from(size.width) * u64::from(full.height),
+            u64::from(size.height) * u64::from(full.width),
+        ];
+        if across.abs_diff(down) * 50 > across.max(down) {
+            return Ok(None);
+        }
+        small.color = self.info.color.clone();
+        small.color_assumed = self.info.color_assumed;
+        let mut picture = decoded(small, &self.info, true);
+        picture.quality = Quality::Preview;
+        Ok(Some(picture))
+    }
+
     fn whole(&self, control: &DecodeControl, ctx: &DecodeCtx) -> Result<PixelBuf, DecodeError> {
         let options = options(ctx);
         let failed = |e| map_error(e, ctx);
@@ -180,6 +215,27 @@ impl HeifReader {
         };
         wide(&self.info, image)
     }
+}
+
+/// The JPEG that belongs to the main picture, and what turns it upright.
+fn jpeg_thumbnail(bytes: &[u8]) -> Option<(Vec<u8>, Vec<Orientation>)> {
+    let file = HeifFile::parse(bytes).ok()?;
+    let small = file.referencing_items(file.primary_id, b"thmb").into_iter();
+    let small = { small }.find(|id| {
+        let item = file.item(*id);
+        item.is_ok_and(|item| item.item_type.0 == *b"jpeg")
+    })?;
+    let turns = coded::turns(&file, small)?;
+    Some((file.item_data(small).ok()?.into_owned(), turns))
+}
+
+/// How often an animation is shown. `None` repeats for ever, as browsers do with files that say
+/// nothing. A number of rounds is in the list of frames already.
+fn loops(bytes: &[u8], track: u32) -> Option<u32> {
+    let tracks = parse_tracks(bytes).ok()?;
+    let track = tracks.iter().find(|found| found.id == track)?;
+    let is_endless = track.edits.is_empty() || track.repeats_forever();
+    (!is_endless).then_some(1)
 }
 
 fn wide(info: &ImageInfo, mut image: Image) -> Result<PixelBuf, DecodeError> {
@@ -201,10 +257,10 @@ impl ImageReader for HeifReader {
             return Ok(None);
         }
         ctx.check()?;
-        // Some cameras store it as JPEG, which the crate cannot give.
         let small = heifer::decode_thumbnail_with_options(&self.bytes, &options(ctx));
         let Ok(Some(small)) = small else {
-            return Ok(None);
+            // Some cameras store it as JPEG, which the crate cannot give.
+            return self.jpeg_preview(ctx);
         };
         // It may have other colours than the picture, but no file says so in practice.
         let mut picture = decoded(wide(&self.info, small)?, &self.info, true);
@@ -273,8 +329,7 @@ impl ImageReader for HeifReader {
         let frames = HeifFrames {
             anim: AnimInfo {
                 size: self.info.size,
-                // AVIF files that say nothing are shown for ever by browsers.
-                loops: None,
+                loops: loops(&self.bytes, sequence.track_id),
                 frames: u32::try_from(delays.len()).ok(),
             },
             delays,
@@ -323,7 +378,7 @@ impl FrameReader for HeifFrames {
     }
 
     fn rewind(&mut self) -> Result<(), DecodeError> {
-        self.rows = start(&self.bytes).map_err(|e| DecodeError::damaged(e.to_string()))?;
+        self.rows = start(&self.bytes).map_err(spoiled)?;
         self.clock = Clock::default();
         Ok(())
     }
@@ -335,7 +390,7 @@ fn map_read_error(error: ReadError, ctx: &DecodeCtx) -> DecodeError {
     match error {
         ReadError::Io(e) => e.into(),
         ReadError::Heif(e) => map_error(e, ctx),
-        other => DecodeError::damaged(other.to_string()),
+        other => spoiled(other),
     }
 }
 
@@ -347,6 +402,79 @@ fn map_error(error: heifer::Error, ctx: &DecodeCtx) -> DecodeError {
             needed: ctx.limits.max_output_bytes.saturating_add(1),
             allowed: ctx.limits.max_output_bytes,
         },
-        other => DecodeError::damaged(other.to_string()),
+        other => spoiled(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fm_core::{Cancel, Limits};
+    use fm_testkit::corpus_bytes;
+
+    use super::*;
+
+    fn boxed(name: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
+        let body = parts.concat();
+        [&(body.len() as u32 + 8).to_be_bytes()[..], name, &body].concat()
+    }
+
+    fn reader(file: Vec<u8>, ctx: &DecodeCtx) -> Box<dyn ImageReader> {
+        Heif.open(Arc::new(MemorySource::new(file)), ctx).unwrap()
+    }
+
+    #[test]
+    fn a_thumbnail_can_be_a_jpeg() {
+        let jpeg = corpus_bytes("a.jpg");
+        let entry = |id: u16, kind: &[u8; 4]| {
+            boxed(
+                b"infe",
+                &[&[2, 0, 0, 0], &id.to_be_bytes(), &[0, 0], kind, &[0]],
+            )
+        };
+        let place = |at: usize| {
+            let extent = [at as u32, jpeg.len() as u32].map(u32::to_be_bytes);
+            // Item 2 has one part.
+            [&[0, 2, 0, 0, 0, 1][..], extent.as_flattened()].concat()
+        };
+        let link = boxed(b"thmb", &[&[0, 2, 0, 1, 0, 1]]);
+        let file = |at: usize| {
+            let meta = boxed(
+                b"meta",
+                &[
+                    &[0; 4],
+                    &boxed(b"hdlr", &[&[0; 8], b"pict", &[0; 13]]),
+                    &boxed(b"pitm", &[&[0, 0, 0, 0, 0, 1]]),
+                    &boxed(
+                        b"iinf",
+                        &[&[0, 0, 0, 0, 0, 2], &entry(1, b"hvc1"), &entry(2, b"jpeg")],
+                    ),
+                    &boxed(b"iloc", &[&[0, 0, 0, 0, 0x44, 0, 0, 1], &place(at)]),
+                    &boxed(b"iref", &[&[0; 4], &link]),
+                ],
+            );
+            let start = boxed(b"ftyp", &[b"heic\0\0\0\0heicmif1"]);
+            [start, meta, boxed(b"mdat", &[&jpeg])].concat()
+        };
+        let at = file(0).len() - jpeg.len();
+        let (found, turns) = jpeg_thumbnail(&file(at)).unwrap();
+        assert!(found == jpeg && turns.is_empty());
+    }
+
+    #[test]
+    fn animations_end_when_the_file_says_so() {
+        let (cancel, limits) = (Cancel::new(), Limits::for_open());
+        let ctx = DecodeCtx::new(&cancel, &limits);
+        let mut file = corpus_bytes("animated.avif");
+        let loops = |file: &[u8]| {
+            let frames = reader(file.to_vec(), &ctx).frames().unwrap();
+            frames.info().loops
+        };
+        assert_eq!(loops(&file), None);
+        // The flag of the edit list that repeats it.
+        let list = file.windows(4).position(|name| name == b"elst").unwrap();
+        file[list + 7] = 0;
+        assert_eq!(loops(&file), Some(1));
+        file[list..list + 4].copy_from_slice(b"free");
+        assert_eq!(loops(&file), None);
     }
 }

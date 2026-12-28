@@ -214,7 +214,7 @@ fn step(window: &mut WindowState, engine: &Engine, is_seen: bool) {
         return;
     };
     let failed = is_aside && matches!(now.stage, Stage::Failed(_));
-    if !now.ended && !failed {
+    if (!now.ended || now.lost) && !failed {
         queue.answered = false;
         if now.is_playing() {
             queue.failures = 0;

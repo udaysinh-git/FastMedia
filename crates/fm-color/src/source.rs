@@ -57,6 +57,8 @@ fn transfer_curve(code: u8) -> Option<Curve> {
         5 => Curve::gamma(2.8),
         7 => Curve::SMPTE240,
         8 => Curve::LINEAR,
+        9 => Curve::logarithm(2.0),
+        10 => Curve::logarithm(2.5),
         16 => Curve::Pq,
         17 => Curve::parametric(&[2.6, (52.37f32 / 48.0).powf(1.0 / 2.6), 0.0])?,
         18 => Curve::Hlg,
@@ -138,6 +140,17 @@ fn tone_curve(curve: &ToneReprCurve) -> Option<Curve> {
     }
 }
 
+/// The way for which the profile has a table.
+pub fn intent(profile: &ColorProfile) -> RenderingIntent {
+    if profile.lut_a_to_b_perceptual.is_some() {
+        RenderingIntent::Perceptual
+    } else if profile.lut_a_to_b_colorimetric.is_some() {
+        RenderingIntent::RelativeColorimetric
+    } else {
+        RenderingIntent::Saturation
+    }
+}
+
 fn lut(profile: &ColorProfile) -> Result<Conversion, ColorError> {
     let mut working = ColorProfile::new_bt2020();
     let srgb =
@@ -148,13 +161,7 @@ fn lut(profile: &ColorProfile) -> Result<Conversion, ColorError> {
     working.blue_trc = Some(srgb);
     let rgba = moxcms::Layout::Rgba;
     let options = TransformOptions {
-        rendering_intent: if profile.lut_a_to_b_perceptual.is_some() {
-            RenderingIntent::Perceptual
-        } else if profile.lut_a_to_b_colorimetric.is_some() {
-            RenderingIntent::RelativeColorimetric
-        } else {
-            RenderingIntent::Saturation
-        },
+        rendering_intent: intent(profile),
         ..TransformOptions::default()
     };
     let transform = profile.create_transform_f32(rgba, &working, rgba, options);

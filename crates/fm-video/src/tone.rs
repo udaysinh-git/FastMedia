@@ -1,4 +1,6 @@
-//! HDR to sRGB, for pictures as small as thumbnails.
+//! HDR to sRGB, for thumbnails and for films that go through main memory.
+
+use std::thread;
 
 /// Brightness of white in the parts of a film that are not highlights, ITU-R BT.2408.
 const WHITE: f32 = 203.0;
@@ -67,21 +69,75 @@ impl Mapper {
                 let value = u16::from_le_bytes([from[at], from[at + 1]]);
                 self.light[(usize::from(value) * STEPS) >> 16]
             };
-            let [r, g, b] = [channel(0), channel(2), channel(4)];
-            // All three by the same factor, which keeps the hue.
-            let most = r.max(g).max(b);
-            let factor = if most > KNEE {
-                let over = (most - KNEE) / (1.0 - KNEE);
-                (KNEE + (1.0 - KNEE) * over / (1.0 + over)) / most
-            } else {
-                1.0
-            };
-            let [r, g, b] = [r * factor, g * factor, b * factor];
-            // BT.2020 to BT.709.
-            let r709 = 1.6605 * r - 0.5876 * g - 0.0728 * b;
-            let g709 = -0.1246 * r + 1.1329 * g - 0.0083 * b;
-            let b709 = -0.0182 * r - 0.1006 * g + 1.1187 * b;
-            *to = [encoded(r709), encoded(g709), encoded(b709), 255];
+            let [r, g, b] = on_screen([channel(0), channel(2), channel(4)]).map(encoded);
+            *to = [r, g, b, 255];
+        }
+    }
+}
+
+/// Light in BT.2020 as light in BT.709 that a screen for SDR can show.
+fn on_screen([r, g, b]: [f32; 3]) -> [f32; 3] {
+    // All three by the same factor, which keeps the hue.
+    let most = r.max(g).max(b);
+    let factor = if most > KNEE {
+        let over = (most - KNEE) / (1.0 - KNEE);
+        (KNEE + (1.0 - KNEE) * over / (1.0 + over)) / most
+    } else {
+        1.0
+    };
+    let [r, g, b] = [r * factor, g * factor, b * factor];
+    [
+        1.6605 * r - 0.5876 * g - 0.0728 * b,
+        -0.1246 * r + 1.1329 * g - 0.0083 * b,
+        -0.0182 * r - 0.1006 * g + 1.1187 * b,
+    ]
+}
+
+/// The same for whole frames, where each value has 8 bits.
+pub(crate) struct FrameMapper {
+    pub curve: Curve,
+    light: [f32; 256],
+    encoded: Vec<u8>,
+}
+
+impl FrameMapper {
+    /// One thread is enough for fewer bytes.
+    const SMALL: usize = 1 << 20;
+    const THREADS: usize = 4;
+
+    pub fn new(curve: Curve) -> Self {
+        let last = (STEPS - 1) as f32;
+        Self {
+            curve,
+            light: std::array::from_fn(|value| curve.light(value as f32 / 255.0)),
+            encoded: (0..STEPS).map(|step| encoded(step as f32 / last)).collect(),
+        }
+    }
+
+    /// `pixels` are RGBA. Rows do not matter.
+    pub fn map(&self, pixels: &mut [u8]) {
+        if pixels.len() <= Self::SMALL {
+            return self.map_part(pixels);
+        }
+        let part = pixels.len().div_ceil(Self::THREADS).next_multiple_of(4);
+        thread::scope(|scope| {
+            for part in pixels.chunks_mut(part) {
+                scope.spawn(|| self.map_part(part));
+            }
+        });
+    }
+
+    fn map_part(&self, pixels: &mut [u8]) {
+        let last = (STEPS - 1) as f32;
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            let [r, g, b, _] = *pixel;
+            let light = [r, g, b].map(|value| self.light[usize::from(value)]);
+            let [r, g, b] = on_screen(light).map(|light| {
+                // A cast keeps the sum between both ends.
+                let step = (light * last + 0.5) as usize;
+                self.encoded[step.min(STEPS - 1)]
+            });
+            *pixel = [r, g, b, 255];
         }
     }
 }
@@ -122,6 +178,28 @@ mod tests {
         // 58% of PQ is the white of SDR, which leaves room for highlights.
         let white = gray(Curve::Pq, 0.58)[0];
         assert!((210..245).contains(&white), "{white}");
+    }
+
+    #[test]
+    fn frames_look_like_thumbnails() {
+        for curve in [Curve::Pq, Curve::Hlg] {
+            // More than one thread takes.
+            let count = FrameMapper::SMALL / 4 + 1000;
+            let values = (0..count).map(|at| [at, at / 7, at / 1000].map(|value| value as u8));
+            let values: Vec<[u8; 3]> = values.collect();
+            let mut frame: Vec<u8> = { values.iter() }
+                .flat_map(|[r, g, b]| [*r, *g, *b, 0])
+                .collect();
+            FrameMapper::new(curve).map(&mut frame);
+            let wide = |value: u8| u16::from_le_bytes([value, value]).to_le_bytes();
+            let deep: Vec<u8> = { values.iter() }
+                .flat_map(|[r, g, b]| [wide(*r), wide(*g), wide(*b), [255; 2]].concat())
+                .collect();
+            let mut thumb = vec![0; frame.len()];
+            Mapper::new(curve).map(&deep, &mut thumb);
+            let most = frame.iter().zip(&thumb).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(most.is_some_and(|most| most <= 4), "{curve:?} {most:?}");
+        }
     }
 
     #[test]

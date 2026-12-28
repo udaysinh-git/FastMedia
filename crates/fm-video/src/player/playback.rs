@@ -1,10 +1,13 @@
 //! What the interface knows about the player.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
 use fm_core::Orientation;
+
+use crate::port::FramePath;
 
 #[cfg(doc)]
 use super::{Command, Options};
@@ -21,6 +24,12 @@ pub struct Playback {
     pub position: Duration,
     /// `None` while it is unknown, and for live streams.
     pub duration: Option<Duration>,
+    /// The parts of a file from a server that are here, in whole seconds. Empty for local files.
+    pub cached: Vec<Range<Duration>>,
+    /// Nothing moves because the bytes that come next are not here yet.
+    pub waits: bool,
+    /// The server did not come back in time. The file has to be opened again.
+    pub lost: bool,
     /// Displayed size of the video before `orientation` is applied. `None` for sound alone.
     pub size: Option<[u32; 2]>,
     /// To be applied when a frame is drawn, since the frames are not turned.
@@ -34,6 +43,7 @@ pub struct Playback {
     /// A chosen subtitle track can be hidden all the same.
     pub subtitles_shown: bool,
     pub about: Arc<About>,
+    pub frames: FramePath,
     /// Properties of mpv by name, as text: those of [`Options::watch`], and what the last
     /// [`Command::Read`] has found. Lists are in JSON. One that has no value now is missing.
     pub watched: Arc<BTreeMap<String, String>>,
@@ -115,15 +125,16 @@ impl Playback {
 
     /// Time passes and nothing stands still.
     pub fn is_playing(&self) -> bool {
-        self.stage == Stage::Ready && !self.paused && !self.ended
+        self.stage == Stage::Ready && !self.paused && !self.ended && !self.lost
     }
 
     /// The size on screen at 100%, after the turn.
     pub fn upright_size(&self) -> Option<[u32; 2]> {
         let [width, height] = self.size?;
-        Some(match self.orientation {
-            Orientation::Rotate90 | Orientation::Rotate270 => [height, width],
-            _ => [width, height],
+        Some(if self.orientation.swaps_axes() {
+            [height, width]
+        } else {
+            [width, height]
         })
     }
 }

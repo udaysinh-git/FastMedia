@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 use fm_gpu::{Acquired, GpuContext, SurfaceError, SurfaceOptions, WindowSurface, wgpu};
 use winit::window::Window;
 
+#[cfg(feature = "automation")]
+use crate::redraw::Dirty;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presented {
     /// The final frame: the picture, or what is shown when there is none.
@@ -39,6 +42,7 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(gpu: &GpuContext, window: Arc<Window>) -> Result<Self, SurfaceError> {
+        crate::dialog::add(&window);
         let size = window.inner_size().into();
         let surface = WindowSurface::new(gpu, window, size, SurfaceOptions::default())?;
         Ok(Self {
@@ -48,6 +52,7 @@ impl Screen {
     }
 
     pub fn acquire(&mut self, gpu: &GpuContext, size: [u32; 2]) -> Acquired {
+        let _step = crate::bench::start::step("acquire");
         self.surface.resize(gpu, size);
         self.surface.acquire(gpu)
     }
@@ -71,6 +76,9 @@ pub struct FrameTimes {
     /// Another frame was due right after this one.
     pub moving: bool,
     pub resized: bool,
+    /// What the frame was drawn for.
+    #[cfg(feature = "automation")]
+    pub cause: Dirty,
 }
 
 /// The last frames of a window. Answers how long a frame takes and how old the input in it is.
@@ -94,6 +102,27 @@ impl FrameLog {
         pairs
             .filter(|(a, _)| a.moving)
             .map(|(a, b)| (b.presented, b.presented - a.presented))
+    }
+
+    /// The last frames one by one, for a script that has failed.
+    #[cfg(feature = "automation")]
+    pub fn last(&self, count: usize) -> String {
+        let now = Instant::now();
+        let ms = |time: Duration| time.as_secs_f64() * 1000.0;
+        let frames = self.0.iter().skip(self.0.len().saturating_sub(count));
+        let lines = frames.map(|frame| {
+            let input = frame.input.map_or_else(String::new, |input| {
+                format!(", input {:.0} ms before", ms(frame.presented - input))
+            });
+            format!(
+                "{:>8.0} ms ago, wait {:.0}, work {:.0}, {}{input}\n",
+                ms(now - frame.presented),
+                ms(frame.waited),
+                ms(frame.work),
+                frame.cause,
+            )
+        });
+        lines.collect()
     }
 
     /// More than one frame in ten of the last two seconds came at least half a refresh late.
@@ -161,6 +190,8 @@ mod tests {
                 input: None,
                 moving,
                 resized: false,
+                #[cfg(feature = "automation")]
+                cause: Dirty::MEDIA,
             });
         }
         log

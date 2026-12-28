@@ -1,6 +1,7 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use directories::{BaseDirs, ProjectDirs, UserDirs};
 
@@ -21,12 +22,18 @@ impl Paths {
     /// Looks at `data_dir` from the command line, `FASTMEDIA_DATA_DIR`, a writable `data` folder
     /// beside the program and the system folders, in this order. Creates no folder.
     pub fn resolve(data_dir: Option<PathBuf>) -> Self {
+        // To see whether the folder beside the program takes files costs two writes, and a start asks
+        // some times.
+        static USUAL: OnceLock<Paths> = OnceLock::new();
         let named = env::var_os("FASTMEDIA_DATA_DIR").filter(|folder| !folder.is_empty());
-        let program = env::current_exe().ok();
-        Self::choose(
-            data_dir.or_else(|| named.map(PathBuf::from)),
-            program.as_deref().and_then(Path::parent),
-        )
+        if let Some(folder) = data_dir.or_else(|| named.map(PathBuf::from)) {
+            return Self::choose(Some(folder), None);
+        }
+        let usual = USUAL.get_or_init(|| {
+            let program = env::current_exe().ok();
+            Self::choose(None, program.as_deref().and_then(Path::parent))
+        });
+        usual.clone()
     }
 
     fn choose(named: Option<PathBuf>, program: Option<&Path>) -> Self {

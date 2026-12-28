@@ -11,7 +11,7 @@ const REC2020: Primaries = [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046], D65]
 /// D50 as the ICC standard rounds it.
 const D50: DVec3 = DVec3::new(0.9642, 1.0, 0.8249);
 
-/// The row of ITU-T H.273, table 2. 10 is missing: XYZ has no primaries in this sense.
+/// The row of ITU-T H.273, table 2.
 pub fn cicp(code: u8) -> Option<Mat3> {
     let primaries = match code {
         // Unspecified counts as sRGB, like a picture without any tag.
@@ -21,6 +21,8 @@ pub fn cicp(code: u8) -> Option<Mat3> {
         6 | 7 => [[0.630, 0.340], [0.310, 0.595], [0.155, 0.070], D65],
         8 => [[0.681, 0.319], [0.243, 0.692], [0.145, 0.049], C],
         9 => REC2020,
+        // The values are XYZ, whose white has three equal ones.
+        10 => [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [1.0 / 3.0, 1.0 / 3.0]],
         11 => [
             [0.680, 0.320],
             [0.265, 0.690],
@@ -32,9 +34,13 @@ pub fn cicp(code: u8) -> Option<Mat3> {
         _ => return None,
     };
     let to_d65 = adapt(xyz(primaries[3]), xyz(D65));
-    Some(columns(
-        rgb_to_xyz(&REC2020).inverse() * to_d65 * rgb_to_xyz(&primaries),
-    ))
+    // The numbers of XYZ would divide by zero, and its matrix changes nothing.
+    let to_xyz = if code == 10 {
+        DMat3::IDENTITY
+    } else {
+        rgb_to_xyz(&primaries)
+    };
+    Some(columns(rgb_to_xyz(&REC2020).inverse() * to_d65 * to_xyz))
 }
 
 pub fn srgb() -> Mat3 {
@@ -123,14 +129,14 @@ mod tests {
 
     #[test]
     fn white_stays_white() {
-        for code in [1, 4, 5, 6, 7, 8, 9, 11, 12, 22] {
+        for code in [1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 22] {
             let matrix = cicp(code).unwrap();
             for row in 0..3 {
                 let sum: f32 = matrix.iter().map(|column| column[row]).sum();
                 assert!((sum - 1.0).abs() < 1e-5, "{code}: {sum}");
             }
         }
-        assert_eq!((cicp(10), cicp(0)), (None, None));
+        assert_eq!((cicp(3), cicp(0)), (None, None));
     }
 
     #[test]

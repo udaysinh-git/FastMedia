@@ -28,12 +28,17 @@ impl Offers {
         let is_new = !told.is_empty();
         for (notice, command) in told {
             let number = notices.push(notice, now);
-            self.open.retain(|(open, _)| *open != number);
-            self.open.push((number, command));
+            self.offer(number, command);
         }
+        is_new
+    }
+
+    /// What the button of a notice does that is on screen already.
+    pub(crate) fn offer(&mut self, number: u64, command: Command) {
+        self.open.retain(|(open, _)| *open != number);
+        self.open.push((number, command));
         let old = self.open.len().saturating_sub(KEPT);
         self.open.drain(..old);
-        is_new
     }
 
     pub(crate) fn pressed(&mut self, event: NoticeEvent) -> Option<Command> {

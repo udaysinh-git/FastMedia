@@ -4,7 +4,7 @@
 #![cfg_attr(not(all(feature = "video", feature = "automation")), allow(dead_code))]
 
 use fm_core::tune;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use egui::{Context, Id, Order, pos2, vec2};
@@ -69,6 +69,7 @@ pub(crate) struct Controls {
     /// From the last pass of egui, in physical pixels.
     area: Cell<Option<Rect>>,
     parts: Cell<Parts>,
+    menus: RefCell<Vec<(String, Rect)>>,
     busy: Cell<bool>,
 }
 
@@ -92,6 +93,7 @@ impl Default for Controls {
             zone: None,
             area: Cell::default(),
             parts: Cell::default(),
+            menus: RefCell::default(),
             busy: Cell::default(),
         }
     }
@@ -139,6 +141,13 @@ impl Controls {
 
     pub fn parts(&self) -> Parts {
         self.parts.get()
+    }
+
+    /// The button of a menu in the bar.
+    pub fn menu(&self, title: &str) -> Option<Rect> {
+        let menus = self.menus.borrow();
+        let found = menus.iter().find(|(name, _)| name == title);
+        found.map(|(_, rect)| *rect)
     }
 
     /// The pointer calls it below this line, in physical pixels.
@@ -241,6 +250,7 @@ pub(crate) fn button(command: &'static str, icon: Icon) -> ControlButton {
             .next()
             .map(|key| key.to_string()),
         large: false,
+        on: None,
     }
 }
 
@@ -302,6 +312,9 @@ pub fn show(ctx: &Context, cx: &ScreenCx<'_>, region: Rect, out: &mut ScreenOut)
         timeline: done.timeline.map(pixels),
         play: done.play.map(pixels),
     });
+    let menus = done.menus.into_iter();
+    let menus = menus.map(|(title, rect)| (title, pixels(rect)));
+    controls.menus.replace(menus.collect());
     if controls.busy.replace(done.busy) && !done.busy {
         // The next frame decides when it leaves.
         ctx.request_repaint();

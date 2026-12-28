@@ -130,3 +130,40 @@ pub fn date_text([year, month, day, hour, minute, _]: [u32; 6]) -> Option<String
 pub fn date_text(_: [u32; 6]) -> Option<String> {
     None
 }
+
+/// What the user has chosen in the system between the whole and the broken part of a number. `None`
+/// where the system has no such setting.
+#[cfg(windows)]
+pub fn decimal_mark() -> Option<String> {
+    use windows_sys::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SDECIMAL};
+    // At most three characters and the zero at the end.
+    let mut mark = [0_u16; 4];
+    // SAFETY: the buffer is as long as said, and no name means the format of the user.
+    let length = unsafe {
+        GetLocaleInfoEx(
+            std::ptr::null(),
+            LOCALE_SDECIMAL,
+            mark.as_mut_ptr(),
+            mark.len() as i32,
+        )
+    };
+    // The length counts the zero, and is 0 after a failure.
+    let length = usize::try_from(length).ok()?.checked_sub(1)?;
+    let mark = String::from_utf16(mark.get(..length)?).ok()?;
+    (!mark.is_empty()).then_some(mark)
+}
+
+/// What the user has chosen in the system between the whole and the broken part of a number. `None`
+/// where the system has no such setting.
+#[cfg(not(windows))]
+pub fn decimal_mark() -> Option<String> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn windows_has_a_decimal_mark() {
+        assert_eq!(super::decimal_mark().is_some(), cfg!(windows));
+    }
+}

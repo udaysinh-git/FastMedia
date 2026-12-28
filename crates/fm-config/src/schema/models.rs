@@ -27,7 +27,8 @@ pub(super) const ROWS: &[Setting] = &[
         &["perspective", "parallel"],
     )
     .look(Look::Segments)
-    .applies(Applies::NextFile),
+    .applies(Applies::NextFile)
+    .wired(),
     choice("model.up_stl", "z", &["z", "y"])
         .look(Look::Segments)
         .applies(Applies::NextFile)
@@ -36,16 +37,21 @@ pub(super) const ROWS: &[Setting] = &[
         .look(Look::Segments)
         .applies(Applies::NextFile)
         .wired(),
-    choice("model.unit", "ask", &["ask", "mm", "cm", "inch", "m"]),
-    toggle("model.autoplay", true).applies(Applies::NextFile),
-    toggle("model.turntable", false).applies(Applies::NextFile),
+    choice("model.unit", "ask", &["ask", "mm", "cm", "inch", "m"]).wired(),
+    toggle("model.autoplay", true)
+        .applies(Applies::NextFile)
+        .wired(),
+    toggle("model.turntable", false)
+        .applies(Applies::NextFile)
+        .wired(),
     number(
         "model.turntable_seconds",
         20.0,
         [1.0, 600.0],
         1.0,
         Unit::Seconds,
-    ),
+    )
+    .wired(),
     choice("model.drag", "model", &["model", "camera"])
         .look(Look::Segments)
         .wired(),
@@ -56,8 +62,10 @@ pub(super) const ROWS: &[Setting] = &[
         &["canvas", "grey", "environment"],
     )
     .look(Look::Segments),
-    choice("model.shot_size", "window", &["window", "4k"]).look(Look::Segments),
-    toggle("model.shot_background", true),
+    choice("model.shot_size", "window", &["window", "4k"])
+        .look(Look::Segments)
+        .wired(),
+    toggle("model.shot_background", true).wired(),
     number(
         "model.overhang_degrees",
         45.0,

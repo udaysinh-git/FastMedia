@@ -36,6 +36,15 @@ cmd-playback-set-subtitle-delay = Set the subtitle delay
 cmd-playback-loop-file = Repeat the file
 cmd-playback-loop-point = Set a point of the A-B loop
 cmd-playback-copy-frame = Copy this picture
+cmd-playback-save-frame = Save this picture
+cmd-playback-crop-bars = Cut black bars away
+cmd-playback-aspect = Next aspect ratio
+cmd-playback-deinterlace = Remove comb lines
+cmd-playback-hardware-decoding = Hardware decoding
+cmd-playback-turn-right = Turn the film right
+cmd-playback-turn-left = Turn the film left
+cmd-playback-mirror = Mirror the film
+cmd-playback-adjust = Adjust the picture of the film
 cmd-playback-set-speed = Set the speed
 cmd-playback-set-audio = Choose an audio track
 cmd-playback-set-subtitle = Choose a subtitle track
@@ -50,6 +59,9 @@ cmd-playback-play-queued = Play a file of the queue
 cmd-playback-unqueue = Take a file out of the queue
 cmd-playback-move-queued = Move a file in the queue
 cmd-playback-open-queued = Open the next file of the queue
+
+# Of a file on a server
+playback-waiting = Waiting for the server
 
 # The controller
 playback-position = Position

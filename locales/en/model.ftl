@@ -11,6 +11,20 @@ cmd-model-environment = Next light
 cmd-model-wireframe = Wireframe
 cmd-model-ground-grid = Ground grid
 cmd-model-up-axis = Switch the up axis
+cmd-model-perspective = View without perspective
+cmd-model-turntable = Turn the model slowly
+cmd-model-unit = Unit of the model
+cmd-model-save-view = Save a picture of the model
+cmd-model-copy-view = Copy a picture of the model
+cmd-model-measure = Measure
+cmd-model-play = Play or pause the animation
+cmd-model-next-clip = Next animation
+cmd-model-previous-clip = Previous animation
+cmd-model-repeat-clip = Repeat the animation
+cmd-model-clip = Choose an animation
+cmd-model-clip-speed = Speed of the animation
+cmd-model-seek-to = Go to a time of the animation
+cmd-model-seek = Move in the animation
 
 # Title strip
 model-triangles = Triangles: { $count }

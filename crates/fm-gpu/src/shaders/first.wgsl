@@ -5,13 +5,16 @@ const ALPHA_STRAIGHT: u32 = 1u;
 const ALPHA_PREMULTIPLIED: u32 = 2u;
 const ALPHA_STRAIGHT_FILTERED: u32 = 3u;
 
+const KIND_SOLID: u32 = 1u;
+const KIND_HDR: u32 = 2u;
+
 struct Draw {
     to_working: mat3x3<f32>, // primaries of the picture to linear Rec.2020
     clip: vec4<f32>,         // top left corner and size in clip space
     uv_axes: vec4<f32>,      // change of uv along the width (xy) and the height (zw)
     uv_origin: vec2<f32>,
     alpha: u32,
-    solid: u32,              // 1: fill with `color` and ignore the picture
+    kind: u32,               // 1: fill with `color` and ignore the picture, 2: light above white
     color: vec4<f32>,        // already encoded for the surface
 }
 
@@ -57,7 +60,7 @@ fn sample_straight(uv: vec2<f32>) -> vec4<f32> {
 @fragment
 fn fs_main(in: Varying) -> @location(0) vec4<f32> {
     var texel = textureSampleLevel(picture, picture_sampler, in.uv, 0.0);
-    if draw.solid == 1u {
+    if draw.kind == KIND_SOLID {
         return draw.color;
     }
     if draw.alpha == ALPHA_STRAIGHT_FILTERED {
@@ -71,5 +74,9 @@ fn fs_main(in: Varying) -> @location(0) vec4<f32> {
         alpha = texel.a;
         rgb = rgb / max(alpha, 0.00001);
     }
-    return vec4(encode_display(draw.to_working * rgb) * alpha, alpha);
+    var light = draw.to_working * rgb;
+    if draw.kind == KIND_HDR {
+        light = roll_off(light);
+    }
+    return vec4(encode_display(light) * alpha, alpha);
 }

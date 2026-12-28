@@ -237,9 +237,33 @@ pub(crate) fn canvas(viewer: &ViewerState) -> &'static str {
     word(CANVASES, &viewer.options.canvas)
 }
 
+/// The file has only this in place of a path or an address.
+#[cfg(any(feature = "video", feature = "model3d"))]
+fn digest(name: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    use fm_core::{Location, PlaceId, SourceKey, VPath, Version};
+
+    let location = Location {
+        place: PlaceId::LOCAL,
+        path: VPath::remote(name),
+        member: None,
+    };
+    let key = SourceKey::new(b"progress", &location, &Version::default());
+    key.0.iter().fold(String::new(), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
+
+/// The key of the folder of a file.
+#[cfg(feature = "model3d")]
+pub(super) fn folder_key(file: &std::path::Path) -> Option<String> {
+    Some(digest(file.parent()?.as_os_str().as_encoded_bytes()))
+}
+
 #[cfg(feature = "video")]
 mod films {
-    use std::fmt::Write as _;
     use std::path::Path;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -247,16 +271,14 @@ mod films {
     use fm_config::{
         FilePlace, FolderTracks, RememberSpeed, Settings, Sound, TrackChoice, WhenPaging,
     };
-    use fm_core::{
-        GridSource as _, ItemId, Location, MediaKind, PlaceId, SetId, SourceKey, VPath, Version,
-        tune,
-    };
+    use fm_core::{GridSource as _, ItemId, MediaKind, Orientation, SetId, tune};
     use fm_engine::Engine;
     use fm_ui::t;
     use fm_ui::widgets::Notice;
     use fm_video::{Command as Order, Playback, Player, Stage, TrackKind};
 
     use super::super::SyncCx;
+    use super::digest;
     use crate::commands::{Command, playback};
     use crate::keep;
     use crate::redraw::Dirty;
@@ -316,6 +338,8 @@ mod films {
         start: Option<Duration>,
         resumes: bool,
         speed: RememberSpeed,
+        /// What the user has added to the turn of the file.
+        turn: Orientation,
         /// The player has told a position.
         has_begun: bool,
         tracks: Known,
@@ -332,20 +356,6 @@ mod films {
         New,
         Asked(Tracks, Instant),
         Is(Tracks),
-    }
-
-    /// The file has only this in place of a path or an address.
-    fn digest(name: &[u8]) -> String {
-        let location = Location {
-            place: PlaceId::LOCAL,
-            path: VPath::remote(name),
-            member: None,
-        };
-        let key = SourceKey::new(b"progress", &location, &Version::default());
-        key.0.iter().fold(String::new(), |mut text, byte| {
-            let _ = write!(text, "{byte:02x}");
-            text
-        })
     }
 
     fn version(engine: &Engine, item: ItemId) -> Option<(u64, Option<i64>)> {
@@ -368,6 +378,23 @@ mod films {
         /// Whether the file that plays has to be opened again.
         pub fn again(&self) -> bool {
             self.again
+        }
+
+        /// Opens the file again and goes on where it was left.
+        pub fn try_again(&mut self) {
+            self.again = true;
+        }
+
+        /// The user has turned the subtitles off for the films of this folder.
+        pub fn wants_no_subtitles(&self) -> bool {
+            let keys = self.open.as_ref().and_then(|open| open.keys.as_ref());
+            keys.is_some_and(|keys| {
+                keep::read(|state| {
+                    let kept = state.progress.folder(&keys.folder)?;
+                    Some(kept.subtitles.as_ref()?.number == 0)
+                })
+                .unwrap_or(false)
+            })
         }
 
         /// The next file is not one that the user pages to.
@@ -422,6 +449,7 @@ mod films {
             let seconds = kept.as_ref().and_then(|kept| kept.seconds);
             let start = seconds.filter(|_| resumes);
             let start = start.and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+            let turn = kept.as_ref().and_then(|kept| kept.turn);
             self.open = Some(Open {
                 item,
                 kind,
@@ -431,6 +459,7 @@ mod films {
                 start,
                 resumes,
                 speed: settings.playback.remember_speed,
+                turn: Orientation::from_exif(turn.unwrap_or_default().into()),
                 has_begun: false,
                 tracks: Known::New,
                 told: false,
@@ -483,6 +512,17 @@ mod films {
             }
         }
 
+        /// How the user has turned the film.
+        pub fn turn(&self) -> Orientation {
+            self.open.as_ref().map(|open| open.turn).unwrap_or_default()
+        }
+
+        pub fn set_turn(&mut self, turn: Orientation) {
+            if let Some(open) = &mut self.open {
+                open.turn = turn;
+            }
+        }
+
         /// Whether the sound was off only because of the way here. It is on from now on.
         pub fn unhush(&mut self) -> bool {
             std::mem::take(&mut self.hush) != Hush::No
@@ -532,8 +572,9 @@ mod films {
                 date: open.version.and_then(|(_, date)| date),
                 seconds,
                 speed,
+                turn: Some(open.turn.exif()).filter(|turn| *turn != 1),
             };
-            let is_empty = place.seconds.is_none() && place.speed.is_none();
+            let is_empty = place.is_empty();
             let is_known = keep::read(|state| match state.progress.file(&keys.file) {
                 Some(known) => *known == place,
                 None => is_empty,

@@ -225,7 +225,8 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
             watch,
         } = core.step(start.elapsed(), inputs);
         if let Some(folders) = watch {
-            watcher.watch(&folders);
+            let unplugs = shared.bench.unplugs.get().copied();
+            watcher.watch(&folders, unplugs.unwrap_or(|_| false));
         }
         for slot in abandoned {
             pool.replace(slot);
@@ -360,8 +361,16 @@ impl Pool {
 }
 
 fn work(shared: &Arc<Shared>, tasks: &Receiver<Task>) {
+    let mut is_behind = false;
     for task in tasks {
         let crashed = task.crashed();
+        // These threads do nothing else: thumbnails have slots of their own.
+        if matches!(task, Task::Thumb(_)) && !is_behind {
+            is_behind = true;
+            if let Some(step_back) = shared.bench.step_back.get() {
+                step_back();
+            }
+        }
         let work = AssertUnwindSafe(|| match task {
             Task::Picture(job) => {
                 let id = job.id;

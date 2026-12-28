@@ -6,6 +6,13 @@ pub(super) const ROWS: &[Setting] = &[
     toggle("playback.hardware_decoding", true)
         .group("playback-picture")
         .wired(),
+    toggle("playback.films_on_gpu", true)
+        .applies(Applies::NextFile)
+        .wired(),
+    toggle("playback.hdr_on_gpu", true)
+        .needs("playback.films_on_gpu")
+        .applies(Applies::NextFile)
+        .wired(),
     choice(
         "playback.largest_picture",
         "1080p",
@@ -19,7 +26,8 @@ pub(super) const ROWS: &[Setting] = &[
         "playback.crop_bars",
         "manual",
         &["manual", "automatic", "off"],
-    ),
+    )
+    .wired(),
     choice(
         "playback.tone_mapping",
         "automatic",
@@ -164,6 +172,10 @@ pub(super) const ROWS: &[Setting] = &[
     )
     .wired(),
     toggle("subtitles.override_styled", false).wired(),
-    folder("playback.frame_folder").group("playback-frames"),
-    choice("playback.frame_format", "png", &["png", "jpg"]).look(Look::Segments),
+    folder("playback.frame_folder")
+        .group("playback-frames")
+        .wired(),
+    choice("playback.frame_format", "png", &["png", "jpg"])
+        .look(Look::Segments)
+        .wired(),
 ];

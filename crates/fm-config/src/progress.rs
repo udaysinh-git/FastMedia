@@ -18,6 +18,16 @@ const MOST_FOLDERS: usize = 200;
 pub struct Progress {
     files: Vec<FilePlace>,
     folders: Vec<FolderTracks>,
+    units: Vec<FolderUnit>,
+}
+
+/// What the numbers in the models of a folder count.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+struct FolderUnit {
+    key: String,
+    /// The word that `model.unit` has for it.
+    unit: String,
 }
 
 /// Where one file was left.
@@ -32,6 +42,8 @@ pub struct FilePlace {
     pub date: Option<i64>,
     pub seconds: Option<f64>,
     pub speed: Option<f32>,
+    /// How the user has turned a film, as a number of EXIF.
+    pub turn: Option<u8>,
 }
 
 /// What the user has chosen for a film of a folder.
@@ -54,6 +66,11 @@ pub struct TrackChoice {
 }
 
 impl FilePlace {
+    /// Nothing is worth keeping.
+    pub fn is_empty(&self) -> bool {
+        self.seconds.is_none() && self.speed.is_none() && self.turn.is_none()
+    }
+
     /// Whether it can be the same file. What is not known yet does not count.
     pub fn is_of(&self, size: Option<u64>, date: Option<i64>) -> bool {
         fn agree<T: PartialEq>(one: Option<T>, other: Option<T>) -> bool {
@@ -86,11 +103,10 @@ impl Progress {
         self.files.iter().find(|file| file.key == key)
     }
 
-    /// Takes the place of what was known of the file. One without a position and a speed is
-    /// forgotten.
+    /// Takes the place of what was known of the file. One that is empty is forgotten.
     pub fn note(&mut self, place: FilePlace) {
         self.files.retain(|file| file.key != place.key);
-        if place.seconds.is_some() || place.speed.is_some() {
+        if !place.is_empty() {
             self.files.insert(0, place);
             self.files.truncate(MOST_FILES);
         }
@@ -104,6 +120,21 @@ impl Progress {
         self.folders.retain(|folder| folder.key != tracks.key);
         self.folders.insert(0, tracks);
         self.folders.truncate(MOST_FOLDERS);
+    }
+
+    pub fn unit(&self, folder: &str) -> Option<&str> {
+        let found = self.units.iter().find(|one| one.key == folder);
+        found.map(|one| one.unit.as_str())
+    }
+
+    pub fn choose_unit(&mut self, folder: &str, unit: &str) {
+        self.units.retain(|one| one.key != folder);
+        let one = FolderUnit {
+            key: folder.to_owned(),
+            unit: unit.to_owned(),
+        };
+        self.units.insert(0, one);
+        self.units.truncate(MOST_FOLDERS);
     }
 }
 
@@ -135,6 +166,9 @@ mod tests {
             }),
             subtitles: Some(TrackChoice::default()),
         });
+        progress.choose_unit("a", "mm");
+        progress.choose_unit("a", "inch");
+        assert_eq!(progress.unit("a"), Some("inch"));
         progress.save(&paths).unwrap();
         let mut read = Progress::load(&paths);
         assert_eq!(read, progress);

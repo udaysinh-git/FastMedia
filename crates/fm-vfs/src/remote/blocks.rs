@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use fm_core::{ByteSource, Cancel, VPath, Version, VfsError, VfsErrorKind};
@@ -11,6 +11,9 @@ use super::{Remote, lock, retrying};
 const BLOCK: u64 = 64 << 10;
 /// Blocks in memory for each open file.
 const KEEP: usize = 512;
+/// A request of a reader that goes through a file does not grow when the last one took longer than
+/// this. It has to end before the next place in the file can be read.
+const SLOW: Duration = Duration::from_millis(600);
 /// Between two looks at the cancel token while another thread fetches.
 const LOOK: Duration = Duration::from_millis(50);
 
@@ -37,6 +40,8 @@ struct State {
     next: u64,
     /// Blocks of the last request.
     grown: u64,
+    /// How long it took.
+    took: Duration,
 }
 
 struct Block {
@@ -113,6 +118,8 @@ impl BlockFile {
             0 => 1,
             _ if !goes_on => 1,
             1 => 8,
+            grown if state.took > 2 * SLOW => (grown / 2).max(4),
+            grown if state.took > SLOW => grown,
             grown => (grown * 2).min(max),
         };
         let end = (first + state.grown.max(wanted).min(max)).min(self.len.div_ceil(BLOCK));
@@ -197,8 +204,10 @@ impl ByteSource for BlockFile {
             drop(state);
             let fetching = Fetching(self);
             let start = first * BLOCK;
+            let begun = Instant::now();
             let bytes = self.fetch(start, (end * BLOCK).min(self.len) - start, cancel)?;
             state = lock(&self.state);
+            state.took = begun.elapsed();
             state.insert(first, &bytes);
             let count = state.copy(offset, buf);
             drop(state);

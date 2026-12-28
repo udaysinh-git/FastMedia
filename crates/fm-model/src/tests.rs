@@ -99,6 +99,65 @@ fn gltf_with_a_hierarchy() {
     ));
 }
 
+/// A triangle of which the last corner follows the second joint, and the first one a shape.
+const MOVES: &str = r#"{"asset":{"version":"2.0"},"scenes":[{"nodes":[0,1]}],"nodes":[{"mesh":0,"skin":0,"translation":[9,9,9]},{"children":[2]},{"translation":[0,0,0]}],"skins":[{"joints":[1,2]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"targets":[{"POSITION":3}]}]}],"animations":[{"name":"Go","samplers":[{"input":4,"output":5},{"input":4,"output":6,"interpolation":"STEP"}],"channels":[{"sampler":0,"target":{"node":2,"path":"translation"}},{"sampler":1,"target":{"node":0,"path":"weights"}}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5121,"count":3,"type":"VEC4"},{"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"},{"bufferView":3,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":4,"componentType":5126,"count":2,"type":"SCALAR"},{"bufferView":5,"componentType":5126,"count":2,"type":"VEC3"},{"bufferView":6,"componentType":5126,"count":2,"type":"SCALAR"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":12},{"buffer":0,"byteOffset":48,"byteLength":48},{"buffer":0,"byteOffset":96,"byteLength":36},{"buffer":0,"byteOffset":132,"byteLength":8},{"buffer":0,"byteOffset":140,"byteLength":24},{"buffer":0,"byteOffset":164,"byteLength":8}],"buffers":[{"byteLength":172,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAEAAAABAAAAAQAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAIBAAAAAAAAAAAAAAAAAAACAPw=="}]}"#;
+
+#[test]
+fn joints_and_shapes_bend_a_mesh() {
+    let scene = read("a.gltf", MOVES.as_bytes()).unwrap();
+    let clips = &scene.rig.as_ref().unwrap().clips;
+    assert_eq!(
+        (clips.len(), &*clips[0].name, clips[0].length),
+        (1, "Go", 2.0)
+    );
+    let corners = |seconds| scene.pose(0, seconds).unwrap().bent[0].positions.clone();
+    // The place of the node itself does not count for a mesh with joints.
+    assert_eq!(corners(0.0), [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+    assert_eq!(corners(1.0)[2], [2.0, 1.0, 0.0]);
+    let end = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [4.0, 1.0, 0.0]];
+    assert_eq!(corners(5.0), end);
+    assert!(scene.pose(1, 0.0).is_none());
+}
+
+/// The numbers come from a script that knows nothing of this crate.
+#[test]
+fn known_models_are_where_they_should_be() {
+    let bounds = |name: &str, clip: usize, seconds: f32| {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/animated/");
+        let scene = open(Path::new(&format!("{folder}{name}")), &Cancel::new()).unwrap();
+        let pose = scene.pose(clip, seconds).unwrap();
+        let mut bounds = Aabb::EMPTY;
+        for (number, node) in scene.nodes.iter().enumerate() {
+            for index in &node.meshes {
+                let bent = pose.bent(number, *index);
+                let points = bent.map_or(&scene.meshes[*index].positions, |bent| &bent.positions);
+                for point in points {
+                    bounds
+                        .add(pose.places[number].transform_point3(glam::Vec3::from_array(*point)));
+                }
+            }
+        }
+        [bounds.min.to_array(), bounds.max.to_array()]
+    };
+    let near = |found: [[f32; 3]; 2], wanted: [[f32; 3]; 2]| {
+        let pairs = found.as_flattened().iter().zip(wanted.as_flattened());
+        let is_near = pairs.into_iter().all(|(a, b)| (a - b).abs() < 2e-3);
+        assert!(is_near, "{found:?} in place of {wanted:?}");
+    };
+    let half = [-0.5; 3];
+    near(bounds("BoxAnimated.glb", 0, 1.0), [half, [0.5, 2.516, 0.5]]);
+    near(
+        bounds("BoxAnimated.glb", 0, 3.0),
+        [half, [0.5, 1.9772, 0.5]],
+    );
+    let walk = [[-12.6409, -1.1132, -91.4482], [12.5445, 75.4747, 69.9818]];
+    near(bounds("Fox.glb", 1, 0.3), walk);
+    let run = [[-17.1011, 4.5821, -96.7824], [14.731, 70.4507, 66.1876]];
+    near(bounds("Fox.glb", 2, 1.0), run);
+    let shape = [[-1.0; 3], [1.0, 1.0, -0.2942]];
+    near(bounds("AnimatedMorphCube.glb", 0, 1.0), shape);
+}
+
 /// Every prefix, and every byte replaced in turn. The answers do not matter.
 #[test]
 fn damaged_files_do_not_panic() {
@@ -106,20 +165,26 @@ fn damaged_files_do_not_panic() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../corpus/models/cube.glb"
     ));
-    let files: [(&str, &[u8]); 5] = [
+    let files: [(&str, &[u8]); 6] = [
         ("a.obj", OBJ.as_bytes()),
         ("a.ply", PLY.as_bytes()),
         ("a.stl", STL.as_bytes()),
         ("a.gltf", GLTF.as_bytes()),
+        ("b.gltf", MOVES.as_bytes()),
         ("a.glb", &glb.unwrap()[..1500]),
     ];
     for (name, bytes) in files {
         let mut bytes = bytes.to_vec();
         for at in 0..bytes.len() {
-            let _ = read(name, &bytes[..at]);
+            let look = |bytes: &[u8]| {
+                if let Ok(scene) = read(name, bytes) {
+                    let _ = scene.pose(0, 1.0);
+                }
+            };
+            look(&bytes[..at]);
             for new in [0, b'9', 0xFF] {
                 let old = std::mem::replace(&mut bytes[at], new);
-                let _ = read(name, &bytes);
+                look(&bytes);
                 bytes[at] = old;
             }
         }

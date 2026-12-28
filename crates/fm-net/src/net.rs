@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use fm_config::{Connection, Connections, Paths, Protocol};
 use fm_core::{Cancel, Location, PlaceId, SourceKey, VPath, Version, VfsError, VfsErrorKind};
-use fm_vfs::{Originals, Remote, RemoteStorage};
+use fm_vfs::{Listings, Originals, Remote, RemoteStorage};
 
 use crate::access::{self, Access, AskTrust, Keeper, Secret};
 
@@ -11,6 +11,7 @@ use crate::access::{self, Access, AskTrust, Keeper, Secret};
 pub struct Net {
     keeper: Arc<Keeper>,
     originals: Arc<Originals>,
+    listings: Arc<Listings>,
     /// Passwords that were given for this session, by the key of the connection.
     secrets: Mutex<HashMap<String, Secret>>,
 }
@@ -38,6 +39,7 @@ impl Net {
     /// Touches neither the disk nor the network.
     pub fn new(paths: Paths) -> Self {
         let folder = paths.cache.join("originals");
+        let listings = paths.cache.join("listings");
         Self {
             keeper: Arc::new(Keeper {
                 paths,
@@ -46,6 +48,7 @@ impl Net {
                 approved: Mutex::default(),
             }),
             originals: Arc::new(Originals::following_settings(folder)),
+            listings: Arc::new(Listings::new(listings)),
             secrets: Mutex::default(),
         }
     }
@@ -117,12 +120,15 @@ impl Net {
 
     /// Bytes of opened files that this computer keeps of a server. Reads the disk.
     pub fn kept(&self, connection: &Connection) -> u64 {
-        self.originals.size_of(Self::place(connection))
+        let place = Self::place(connection);
+        self.originals.size_of(place) + self.listings.size_of(place)
     }
 
     /// Removes these files.
     pub fn forget_files(&self, connection: &Connection) -> std::io::Result<()> {
-        self.originals.forget(Self::place(connection))
+        let place = Self::place(connection);
+        self.originals.forget(place)?;
+        self.listings.forget(place)
     }
 
     /// The same in every session, so that kept thumbnails and originals are found again.
@@ -145,7 +151,8 @@ impl Net {
         drop(secrets);
         let remote = self.remote(connection, secret, false)?;
         let originals = connection.cache_files.then(|| Arc::clone(&self.originals));
-        Ok(RemoteStorage::new(remote, originals))
+        let listings = connection.cache_files.then(|| Arc::clone(&self.listings));
+        Ok(RemoteStorage::new(remote, originals).with_listings(listings))
     }
 
     /// Connects and lists the first folder, without saving anything. Blocks.

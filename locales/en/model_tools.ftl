@@ -1,0 +1,24 @@
+# Bar and measurements of 3D models
+model-shading = Surface
+model-light = Light
+model-view = View
+model-size = Size
+model-front = Front
+model-back = Back
+model-right = Right
+model-left = Left
+model-top = Top
+model-bottom = Bottom
+model-parallel = Without perspective
+model-turning = Turn slowly
+model-units = units
+model-unit-mm = mm
+model-unit-cm = cm
+model-unit-inch = inch
+model-unit-m = m
+model-length = { $length } { $unit }
+model-numbers-are = Numbers in the file are
+model-show-lengths = Show lengths
+model-with-perspective = With perspective
+model-measure-help = Click two points of the model
+model-shot-name = { $name } view

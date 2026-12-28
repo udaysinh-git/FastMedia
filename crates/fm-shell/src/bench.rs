@@ -2,6 +2,9 @@
 //! viewer and tells how long each step took. There is no window, and the textures go nowhere. The
 //! folder can be the address of one on a server, with the login that the viewer has saved for it.
 
+#[cfg(feature = "video")]
+pub mod film;
+pub mod start;
 pub mod window;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -102,6 +105,9 @@ pub fn command(args: impl IntoIterator<Item = OsString>) -> Option<Result<(), St
     let mut args = args.into_iter();
     match args.next()?.to_str()? {
         FLAG => Some(run(args)),
+        start::FLAG => Some(start::run(args)),
+        #[cfg(feature = "video")]
+        film::FLAG => Some(film::run(args)),
         window::FLAG => Some(window::run(args)),
         window::PASS => Some(window::pass(args)),
         _ => None,
@@ -154,6 +160,7 @@ fn measure(options: &Options, folder: &Path, store: &Path) -> Result<Vec<Report>
 }
 
 fn say(text: &str) -> Result<(), String> {
+    fm_platform::attach_console();
     let mut out = io::stdout().lock();
     let said = out.write_all(text.as_bytes()).and_then(|()| out.flush());
     said.map_err(|error| error.to_string())
@@ -195,6 +202,7 @@ fn pass(
     };
     let rings = Arc::clone(&bell);
     let engine = Engine::start(config, Arc::new(move || rings.ring()));
+    engine.set_thumb_priority(fm_platform::step_back);
     engine.set_memory_probe(Arc::new(|| match fm_platform::memory_status() {
         Some(status) => Some(Memory {
             total: status.total,

@@ -142,6 +142,11 @@ fn is_folder_meant(window: &WindowState) -> bool {
 }
 
 fn reveal(cx: &mut CommandCx<'_>) -> Outcome {
+    // From a notice about a file that was written.
+    if let Some(path) = cx.arg {
+        start(cx.window.view, path.into(), Work::Reveal);
+        return Outcome::Done;
+    }
     if is_folder_meant(cx.window) {
         let Some(folder) = cx.window.browser.folder() else {
             return Outcome::Ignored;

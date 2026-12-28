@@ -18,6 +18,8 @@ DefaultDirName={autopf}\FastMedia
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\fastmedia.exe
 WizardStyle=modern dynamic
+Compression=lzma2/ultra64
+SolidCompression=yes
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputName}
 
@@ -25,7 +27,8 @@ OutputBaseFilename={#OutputName}
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{autoprograms}\FastMedia"; Filename: "{app}\fastmedia.exe"
+; The program gives Windows the same id, see crates/fm-platform/src/windows/mod.rs.
+Name: "{autoprograms}\FastMedia"; Filename: "{app}\fastmedia.exe"; AppUserModelID: "FastMedia.FastMedia"
 
 [Run]
 Filename: "{app}\fastmedia.exe"; Description: "Start FastMedia"; Flags: nowait postinstall skipifsilent

@@ -12,6 +12,7 @@ use fm_engine::{Command as EngineCommand, Engine, Event, ThumbKinds};
 use fm_gpu::{Software, SurfaceError};
 use fm_platform::{EventSink, PlatformEvent};
 use fm_ui::t;
+use fm_ui::theme::{FontStage, install_fonts};
 use fm_ui::widgets::Notice;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -22,10 +23,13 @@ use winit::window::WindowId;
 
 use crate::ahead;
 use crate::args::remote_url;
+use crate::bench;
 use crate::browser::{self, Way};
 use crate::commands::{self, Request, StateCx};
+use crate::files;
 use crate::input::Keymap;
 use crate::keep;
+use crate::log;
 use crate::menu;
 use crate::open::{OpenRequest, Placement, WindowSummary, place_open};
 use crate::present::{Presented, Screen};
@@ -34,8 +38,10 @@ use crate::redraw::{Dirty, Timer};
 use crate::script::{Script, ScriptStep};
 use crate::settings::{self, Change};
 use crate::shutdown;
-use crate::startup::{Config, FatalError, Gpu, Message, Startup, build_layers, leave, spawn};
-use crate::state::{Mode, Origin};
+use crate::startup::{
+    Config, FatalError, Gpu, Layers, Message, Startup, build_layers, leave, spawn, was_full_screen,
+};
+use crate::state::{Mode, Origin, WindowState};
 use crate::system::System;
 use crate::viewer;
 use crate::window::AppWindow;
@@ -56,6 +62,9 @@ const RETRY_AT_MOST: Duration = Duration::from_secs(5);
 /// For the threads of the engine at the end.
 const SHUTDOWN: Duration = Duration::from_secs(1);
 
+/// As many are listed when a script fails, or at its end with `FASTMEDIA_FRAME_LOG`.
+#[cfg(feature = "automation")]
+const FRAMES: usize = 30;
 /// Until then the window of a script is at rest.
 #[cfg(feature = "automation")]
 const SEND_AFTER: Duration = Duration::from_secs(1);
@@ -216,6 +225,7 @@ impl Shell {
             return Err(ShellError::MissingLibrary(library));
         }
         let event_loop = EventLoop::with_user_event().build()?;
+        Timeline::global().mark(Mark::LoopReady);
         let waker = Waker {
             proxy: event_loop.create_proxy(),
             pending: Arc::default(),
@@ -252,6 +262,11 @@ impl Shell {
         if let Err(error) = fm_platform::install(&sink) {
             tracing::warn!(%error, "files opened by the system do not arrive");
         }
+        let early = if startup.is_plain() {
+            Early::Expected
+        } else {
+            Early::None
+        };
         let mut app = App {
             options,
             shared: Shared {
@@ -269,6 +284,7 @@ impl Shell {
             uses: 0,
             pending: self.waker.pending,
             fonts: None,
+            early,
             config: None,
             system: System::default(),
             losses: Losses::default(),
@@ -307,6 +323,14 @@ impl Shell {
     }
 }
 
+/// The pipelines of the interface for a start without a picture, made before the window needs them.
+enum Early {
+    /// The window asks for its own, after the first frame.
+    None,
+    Expected,
+    Ready(Box<Layers>),
+}
+
 struct App {
     options: Options,
     shared: Shared,
@@ -321,6 +345,7 @@ struct App {
     pending: Arc<AtomicU32>,
     /// A context with fonts that no window has taken yet.
     fonts: Option<egui::Context>,
+    early: Early,
     /// `None` until the files are read.
     config: Option<Box<Config>>,
     system: System,
@@ -349,6 +374,7 @@ impl App {
         let title = if first { &self.startup.title } else { "" };
         let view = ViewId(self.views);
         let mut window = AppWindow::open(event_loop, &self.shared, view, mode, title, activation)?;
+        Timeline::global().mark(Mark::WindowReady);
         self.views += 1;
         window.first = first;
         if let Some(config) = &self.config {
@@ -366,17 +392,36 @@ impl App {
     /// Leaves the event loop. What the windows remember is kept first, in case a later step hangs.
     fn quit(&mut self, event_loop: &ActiveEventLoop) {
         for window in &mut self.windows {
-            window.keep_place();
+            keep_window(window);
             viewer::remember::closing(&mut window.state.viewer);
+            viewer::tools::save::closing(&mut window.state, &self.shared.engine);
         }
         let problem = self.result.as_ref().err().map(ToString::to_string);
         shutdown::begin(self.options.watchdog, problem);
         event_loop.exit();
     }
 
+    /// The last window takes the program with it, and with that the work on files.
+    fn may_close(&mut self, index: usize) -> bool {
+        self.windows.len() > 1 || self.may_end(index, "window.close")
+    }
+
+    /// If not, this window asks the user.
+    fn may_end(&mut self, index: usize, command: &'static str) -> bool {
+        let window = &mut self.windows[index];
+        if files::leave::may_end(&mut window.state, command) {
+            return true;
+        }
+        // It can be closed from the taskbar.
+        window.window.set_minimized(false);
+        window.window.focus_window();
+        window.window.request_redraw();
+        false
+    }
+
     fn close_window(&mut self, event_loop: &ActiveEventLoop, index: usize) {
         let mut window = self.windows.remove(index);
-        window.keep_place();
+        keep_window(&window);
         viewer::remember::closing(&mut window.state.viewer);
         // The rest can take a while.
         window.window.set_visible(false);
@@ -384,6 +429,7 @@ impl App {
             eprint!("{}", window.log);
         }
         let engine = &self.shared.engine;
+        viewer::tools::save::closing(&mut window.state, engine);
         engine.close_view(window.state.view);
         if let Some(set) = window.state.set
             && self.windows.iter().all(|w| w.state.set != Some(set))
@@ -423,6 +469,7 @@ impl App {
         let window = &mut self.windows[index];
         match Screen::new(&gpu.context, window.window.clone()) {
             Ok(screen) => {
+                Timeline::global().mark(Mark::SurfaceReady);
                 window.screen = Some(screen);
                 window.slow_queue = false;
                 window.state.dirty |= Dirty::DISPLAY;
@@ -454,6 +501,7 @@ impl App {
             window.device_lost();
         }
         self.shared.uploads = false;
+        self.early = Early::None;
         let gpu = self.shared.gpu.take()?;
         self.shared.engine.gpu_lost();
         Some(gpu)
@@ -486,6 +534,7 @@ impl App {
     /// Takes in what other threads have finished.
     fn receive(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ShellError> {
         for message in self.startup.mailbox.take() {
+            let _step = bench::start::step(message.name());
             match message {
                 Message::Picture(picture) => {
                     // One of the last device can still be on its way after a loss.
@@ -517,6 +566,12 @@ impl App {
                         for problem in &config.problems {
                             window.state.viewer.say(Notice::new(problem.as_str()));
                         }
+                    }
+                    if let Some(folder) = &config.first_folder
+                        && let Some(window) = self.windows.first_mut()
+                        && let Some(open) = browser::begin(&mut window.state, folder)
+                    {
+                        window.run(engine, vec![open], Instant::now());
                     }
                     self.config = Some(config);
                 }
@@ -567,8 +622,17 @@ impl App {
                 Message::Layers(id, layers) => {
                     if let Some(window) = self.windows.iter_mut().find(|w| w.window.id() == id) {
                         window.attach_layers(&self.shared, &self.startup.mailbox, *layers);
+                        Timeline::global().mark(Mark::LayersReady);
                     }
                 }
+                Message::EarlyLayers(layers) => {
+                    // They can be faster than the message with their device.
+                    let now = self.shared.gpu.as_ref().map(|gpu| gpu.context.generation);
+                    let layers =
+                        layers.filter(|layers| now.is_none_or(|now| now == layers.generation));
+                    self.early = layers.map_or(Early::None, Early::Ready);
+                }
+                Message::Thread(thread) => self.threads.push(thread),
                 Message::LayersFailed(error) => {
                     let lost = self.shared.gpu.as_ref();
                     // Then the next device builds them again.
@@ -600,7 +664,15 @@ impl App {
         let new = config.reload.settings();
         settings::tune(&new);
         if new != config.settings {
-            follow(&self.shared.engine, &new);
+            let engine = &self.shared.engine;
+            follow(engine, &new);
+            if new.storage.thumbnails_mb != config.settings.storage.thumbnails_mb {
+                engine.set_thumb_limit(ahead::limit(&new, &config.thumbs));
+            }
+            let profiles = |settings: &Settings| settings.is_on("image.use_profiles");
+            if profiles(&new) != profiles(&config.settings) {
+                engine.decode_again();
+            }
         }
         for window in &mut self.windows {
             window.settings_changed(&new);
@@ -671,6 +743,7 @@ impl App {
         for event in &events {
             match event {
                 Event::SetOpened { op, set, focus } => {
+                    Timeline::global().mark(Mark::Listed);
                     if let Some(config) = &self.config {
                         // With the places as they are now.
                         let rules = ahead::rules(&config.settings);
@@ -740,6 +813,12 @@ impl App {
                 self.system
                     .press(key, &mut self.windows, &self.shared.engine);
             }
+            PlatformEvent::StripPointer(id, at) => {
+                if let Some(window) = self.windows.iter_mut().find(|w| w.window.id() == id) {
+                    let scale = window.scale();
+                    follow_strip_pointer(&mut window.state, at, scale, Instant::now());
+                }
+            }
             _ => {}
         }
     }
@@ -768,7 +847,7 @@ impl App {
             .map(|window| WindowSummary {
                 view: window.state.view,
                 mode: window.state.mode,
-                busy: false,
+                busy: viewer::is_busy(&window.state),
                 last_used: window.last_used,
             })
             .collect();
@@ -871,10 +950,16 @@ impl App {
             let view = self.windows[index].state.view;
             for request in requests {
                 match request {
-                    Request::Quit => self.quit(event_loop),
+                    Request::Quit => {
+                        if self.may_end(index, "app.quit") {
+                            self.quit(event_loop);
+                        }
+                    }
                     Request::CloseWindow => {
-                        self.close_window(event_loop, index);
-                        break;
+                        if self.may_close(index) {
+                            self.close_window(event_loop, index);
+                            break;
+                        }
                     }
                     Request::NewWindow => {
                         self.open_window(event_loop, Mode::Browser, None)?;
@@ -916,6 +1001,7 @@ impl App {
         if let Some(since) = self.engine_waits
             && (since.elapsed() >= ENGINE_WAITS || !self.windows.iter().any(AppWindow::wants_frame))
         {
+            let _step = bench::start::step("engine events");
             self.engine_events();
         }
         self.serve_requests(event_loop)?;
@@ -925,7 +1011,9 @@ impl App {
                 return Ok(());
             }
         }
+        let following = bench::start::step("system");
         self.system.follow(&mut self.windows, &self.shared.sink);
+        drop(following);
         let now = Instant::now();
         let drawing = self.windows.iter().any(AppWindow::wants_frame);
         let mut next = self.windows.iter().filter_map(|w| w.timers.next()).min();
@@ -990,7 +1078,13 @@ impl App {
         if window.timers.take_due(Timer::Release, now) {
             window.release_layers();
         }
+        let taking = bench::start::step("take layers");
+        self.take_early_layers(index);
+        drop(taking);
+        let window = &mut self.windows[index];
+        window.waits = window.first && !matches!(self.early, Early::None);
         let ready = window.screen.is_some()
+            && !window.waits
             && (!window.first || self.startup.progress() != Presented::Canvas);
         if !window.shown && (window.timers.take_due(Timer::Show, now) || ready) {
             self.show(event_loop, index)?;
@@ -1021,14 +1115,24 @@ impl App {
         let window = &mut self.windows[index];
         let paint = |window: &AppWindow| fm_platform::paint_canvas(&window.window, window.canvas());
         if !drawn {
-            // Enough on macOS. Windows keeps nothing that is painted while hidden.
             paint(window);
         }
         if std::mem::take(&mut window.maximize) {
             window.window.set_maximized(true);
         }
+        let fills_screen = window.first && was_full_screen();
+        // macOS moves a window to a space of its own only when it is there.
+        if fills_screen && !cfg!(target_os = "macos") {
+            window.set_full_screen(true);
+        }
+        let showing = bench::start::step("set_visible");
         window.window.set_visible(true);
+        drop(showing);
+        if fills_screen && cfg!(target_os = "macos") {
+            window.set_full_screen(true);
+        }
         window.shown = true;
+        Timeline::global().mark(Mark::Shown);
         window.timers.clear(Timer::Show);
         if !drawn {
             // Some systems have no swapchain image for a hidden window. Now they have.
@@ -1036,6 +1140,29 @@ impl App {
             paint(window);
         }
         Ok(())
+    }
+
+    /// Gives the first window what was made before it had a surface.
+    fn take_early_layers(&mut self, index: usize) {
+        let window = &mut self.windows[index];
+        let Some(screen) = window.screen.as_ref().filter(|_| window.first) else {
+            return;
+        };
+        let Early::Ready(layers) = &self.early else {
+            return;
+        };
+        if layers.format != screen.surface.format() || window.compositor.is_some() {
+            self.early = Early::None;
+            return;
+        }
+        // They are on their way.
+        let Some(ctx) = self.fonts.take() else { return };
+        install_fonts(&ctx, FontStage::All);
+        if let Early::Ready(mut layers) = std::mem::replace(&mut self.early, Early::None) {
+            layers.ctx = Some(ctx);
+            window.attach_layers(&self.shared, &self.startup.mailbox, *layers);
+            Timeline::global().mark(Mark::LayersReady);
+        }
     }
 
     /// Starts the later pipelines after the first picture, so that they do not delay it.
@@ -1048,6 +1175,7 @@ impl App {
             || self.options.exit_after_first_frame
             || window.compositor.is_some()
             || window.layers_asked
+            || window.first && !matches!(self.early, Early::None)
         {
             return Ok(());
         }
@@ -1070,6 +1198,11 @@ impl App {
     fn draw(&mut self, event_loop: &ActiveEventLoop, index: usize) -> Result<bool, ShellError> {
         self.engine_events();
         let window = &mut self.windows[index];
+        if window.waits {
+            return Ok(false);
+        }
+        // A file that came while the program started is in the first frame, which then ends this.
+        let was_first = window.first;
         let presented = window.draw(&mut self.shared, &mut self.startup);
         match presented {
             Presented::Busy | Presented::Occluded => {
@@ -1096,7 +1229,7 @@ impl App {
                     .fetch_add(1, Ordering::Relaxed);
                 window.drawn = true;
                 window.finished |= presented == Presented::Picture;
-                if window.first {
+                if was_first {
                     self.pictured |= presented != Presented::Canvas;
                     self.after_picture(event_loop, presented == Presented::Picture)?;
                 }
@@ -1121,6 +1254,8 @@ impl App {
             return Ok(());
         }
         self.finished = true;
+        Timeline::global().mark(Mark::SharpPresent);
+        self.startup.mailbox.started();
         if let Some(path) = self.options.timing_json.take() {
             fs::write(path, Timeline::global().to_json()).map_err(ShellError::Timing)?;
         }
@@ -1198,6 +1333,9 @@ impl App {
             ScriptStep::Wait(until) => window.timers.put(Timer::Script, until),
             ScriptStep::End(result) => {
                 self.script = None;
+                if result.is_err() || self.options.frame_log {
+                    eprint!("The last frames:\n{}", window.log.last(FRAMES));
+                }
                 if let Err(error) = result {
                     self.result = Err(ShellError::Script(error));
                 }
@@ -1273,7 +1411,9 @@ impl ApplicationHandler<Wake> for App {
         let window = &mut self.windows[index];
         match &event {
             WindowEvent::CloseRequested => {
-                self.close_window(event_loop, index);
+                if self.may_close(index) {
+                    self.close_window(event_loop, index);
+                }
                 return;
             }
             WindowEvent::RedrawRequested => {
@@ -1295,6 +1435,8 @@ impl ApplicationHandler<Wake> for App {
                     screen.release();
                 }
                 window.resized = true;
+                let is_full = window.window.fullscreen().is_some();
+                follow_full_screen(&mut window.state, is_full, Instant::now());
                 window.retry_now();
                 window.monitor_changed = true;
                 window.state.dirty |= Dirty::GEOMETRY;
@@ -1325,6 +1467,7 @@ impl ApplicationHandler<Wake> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if !event_loop.exiting() {
+            let _step = bench::start::step("turn");
             let result = self.turn(event_loop);
             self.check(event_loop, result);
             if event_loop.exiting() {
@@ -1335,8 +1478,43 @@ impl ApplicationHandler<Wake> for App {
     }
 }
 
+/// Remembers place, size and full screen for the next start.
+fn keep_window(window: &AppWindow) {
+    window.keep_place();
+    if window.shown && window.state.settings.is_on("general.remember_windows") {
+        let on = window.state.full_screen;
+        keep::change(|state| state.full_screen = Some(on));
+    }
+}
+
+/// The system can take a window into full screen and out of it without a command, for example with
+/// the green button of macOS. winit does not hear of it on X11.
+fn follow_full_screen(state: &mut WindowState, is_full: bool, now: Instant) {
+    if state.full_screen != is_full {
+        state.full_screen = is_full;
+        state.viewer.name_shown(now);
+        state.dirty |= Dirty::DISPLAY;
+    }
+}
+
+/// The pointer is where the system keeps its movements for itself, or has left the window there. To
+/// the panels it is like any other place in the window.
+fn follow_strip_pointer(state: &mut WindowState, at: Option<[f32; 2]>, scale: f32, now: Instant) {
+    let is_seen = match at {
+        Some(at) => state.viewer.pointer_moved(at, scale, now),
+        None => {
+            state.viewer.pointer_left();
+            !state.viewer.options.strip || state.viewer.panels.notices(None, scale)
+        }
+    };
+    if is_seen {
+        state.dirty |= Dirty::MEDIA;
+    }
+}
+
 /// The settings that the engine follows while it runs.
 fn follow(engine: &Engine, settings: &Settings) {
+    log::follow(settings);
     let browser = &settings.browser;
     engine.send(EngineCommand::Watch(browser.watch));
     engine.set_folder_thumbs(browser.folder_thumbnails, browser.folder_thumbnails_remote);
@@ -1385,7 +1563,57 @@ impl Losses {
 
 #[cfg(test)]
 mod tests {
+    use fm_motion::{MotionMode, Step};
+    use fm_ui::edge::Side;
+
     use super::*;
+
+    fn viewer() -> WindowState {
+        let from = Origin::System;
+        WindowState::new(ViewId(0), Mode::Viewer { from })
+    }
+
+    #[test]
+    fn full_screen_follows_the_system() {
+        let mut window = viewer();
+        for on in [true, false] {
+            window.dirty = Dirty::empty();
+            follow_full_screen(&mut window, on, Instant::now());
+            assert_eq!(window.full_screen, on);
+            assert!(window.dirty.contains(Dirty::DISPLAY));
+        }
+        window.dirty = Dirty::empty();
+        follow_full_screen(&mut window, false, Instant::now());
+        assert!(window.dirty.is_empty(), "nothing has changed");
+    }
+
+    /// The filmstrip hangs below the title strip, where the system takes the pointer.
+    #[test]
+    fn a_filmstrip_stays_while_the_pointer_is_in_the_strip_above_it() {
+        let mut window = viewer();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let frame = |window: &mut WindowState, ms| {
+            let step = Step {
+                dt: 0.016,
+                mode: MotionMode::Off,
+            };
+            viewer::edges::step(window, [1200.0, 800.0], 1.0, step, at(ms));
+            window.viewer.panels.edges.is_open(Side::Top)
+        };
+        frame(&mut window, 0);
+        window.viewer.pointer_moved([600.0, 40.0], 1.0, at(10));
+        frame(&mut window, 10);
+        assert!(frame(&mut window, 1000), "the pointer has called it");
+        // What Windows sends on the way up.
+        window.viewer.pointer_left();
+        follow_strip_pointer(&mut window, Some([600.0, 20.0]), 1.0, at(1100));
+        frame(&mut window, 1100);
+        assert!(frame(&mut window, 3000));
+        follow_strip_pointer(&mut window, None, 1.0, at(3100));
+        frame(&mut window, 3100);
+        assert!(!frame(&mut window, 3500), "it is out of the window");
+    }
 
     #[test]
     fn three_losses_in_a_minute_lead_to_software() {

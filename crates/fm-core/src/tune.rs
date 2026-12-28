@@ -76,7 +76,11 @@ tunes! {
     OPEN_WITH = "browser.open_with", 0.0;
     TYPE_TO_FIND = "input.type_to_find", 1.0;
 
-    /// 1080p, 1440p, 2160p, and no limit.
+    /// Films are drawn by the GPU and never come back to main memory, where the system can do that.
+    FILMS_ON_GPU = "playback.films_on_gpu", 1.0;
+    /// The same for HDR films.
+    HDR_ON_GPU = "playback.hdr_on_gpu", 1.0;
+    /// 1080p, 1440p, 2160p, and no limit. Only for frames through main memory.
     LARGEST_PICTURE = "playback.largest_picture", 0.0;
     SHORT_STEP = "playback.short_step", 5.0;
     LONG_STEP = "playback.long_step", 60.0;
@@ -152,10 +156,15 @@ tunes! {
     ANSWER_SECONDS = "remote.answer_seconds", 20.0;
     KNOWN_HOSTS = "remote.known_hosts", 1.0;
     ORIGINALS_MB = "cache.originals_limit_mb", 5120.0;
+    KEEP_LISTINGS = "cache.keep_listings", 1.0;
+    RECONNECT = "remote.reconnect", 1.0;
     SERVER_PREVIEWS = "remote.server_previews", 1.0;
     /// The preview in the file, that and small files, all files, nothing.
     THUMBS_WITHOUT_SERVER = "remote.thumbs_without_server", 1.0;
     THUMB_MB = "remote.thumb_mb", 8.0;
+
+    /// In minutes. How long a film waits for a server that has gone.
+    VIDEO_RETRY = "video.network_retry_minutes", 2.0;
 
     /// Z, Y.
     UP_STL = "model.up_stl", 0.0;

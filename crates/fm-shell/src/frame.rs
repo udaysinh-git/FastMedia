@@ -7,8 +7,8 @@
 
 use std::time::{Duration, Instant};
 
-use fm_core::Size;
 use fm_core::trace::{self, Stage};
+use fm_core::{Mark, Size, Timeline};
 use fm_gpu::{Acquired, FirstPipeline, Rect, SkipReason, TexturePool, wgpu};
 use fm_scene::{FrameCx, Layer, Media, Next, Pane, Scene, ThumbQuad};
 
@@ -146,10 +146,16 @@ impl AppWindow {
             self.state.viewer.maximized = maximized;
             self.state.dirty |= Dirty::CHROME;
         }
-        // Before the layout, so that this frame can draw what has come.
-        let mut thumbs_wait = false;
+        let mut encoder = gpu
+            .context
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        // Before the viewer and the layout, so that this frame can draw what has come. The first
+        // view of a picture is made only when its texture is there, and no other frame would follow
+        // to look again.
         if let Some(pool) = &gpu.pool {
             let _copying = trace::span(Stage::Copy);
+            let _step = bench::start::step("copy");
             let is_new = self.state.browser.is_new(now);
             let (most, time) = if is_new {
                 (NEW_THUMB_BYTES, None)
@@ -157,7 +163,11 @@ impl AppWindow {
                 (THUMB_BYTES, Some(THUMB_TIME))
             };
             startup.mailbox.records_uploads();
-            thumbs_wait = pool.record_thumbs(&gpu.context, most, time);
+            let thumbs_wait = pool.record_thumbs(&gpu.context, most, time);
+            *uploads = pool.record_pictures(&gpu.context, &mut encoder, COPY_BYTES) || thumbs_wait;
+            if *uploads {
+                self.state.dirty |= Dirty::MEDIA;
+            }
             // A pass is worth it only for a cell that has waited for one of them.
             let waits = self.state.browser.waits_for_textures();
             let has_new = self.painted.0 != pool.thumb_revision();
@@ -185,6 +195,7 @@ impl AppWindow {
                 step,
                 now,
             };
+            let syncing = bench::start::step("sync");
             let wake = viewer::sync(&mut self.state, &cx);
             browser::sync(&mut self.state, engine, sides, scale);
             let cx = transition::SyncCx {
@@ -198,6 +209,7 @@ impl AppWindow {
                 plate: self.theme.color.panel.to_array(),
             };
             transition::sync(&mut self.state, &cx);
+            drop(syncing);
             // The viewer does not move the grid behind it.
             let rest = self.state.browser.rests_at();
             let rest = rest.filter(|_| self.shows_browser());
@@ -230,6 +242,7 @@ impl AppWindow {
                     if is_behind && (self.state.flights.take_back() || lost) {
                         self.lay_out_behind(engine, textures, now);
                     }
+                    let _step = bench::start::step("lay_out");
                     self.lay_out(engine, textures, step.dt, now);
                 }
             }
@@ -243,15 +256,7 @@ impl AppWindow {
         let view = texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = gpu
-            .context
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         if let Some(pool) = &gpu.pool {
-            *uploads = pool.record_pictures(&gpu.context, &mut encoder, COPY_BYTES) || thumbs_wait;
-            if *uploads {
-                self.state.dirty |= Dirty::MEDIA;
-            }
             let is_old = self.state.viewer.panels.is_old(pool.thumb_revision());
             if layered && !self.shows_browser() && is_old {
                 self.state.dirty |= Dirty::CHROME;
@@ -263,6 +268,7 @@ impl AppWindow {
                 // Without what has come to its end in this frame, so that the picture settles.
                 moving: self.state.dirty.contains(Dirty::FLIGHT),
             };
+            let _step = bench::start::step("compose");
             self.compose(engine, gpu, startup, encoder, &view, size, time)
         } else {
             // A picture that is on its way into the pool keeps the first pipeline in use.
@@ -296,6 +302,7 @@ impl AppWindow {
 
         let submitted = work.elapsed();
         if let Some(screen) = &self.screen {
+            let _step = bench::start::step("present");
             self.window.pre_present_notify();
             screen.surface.present(&gpu.context, texture);
         }
@@ -306,8 +313,16 @@ impl AppWindow {
             input: self.input.take(),
             moving: !self.state.dirty.is_empty(),
             resized: std::mem::take(&mut self.resized),
+            #[cfg(feature = "automation")]
+            cause: dirty,
         });
         self.send_demand(engine);
+        if layered {
+            Timeline::global().mark(Mark::InterfacePresent);
+            if bench::start::is_on() && self.shows_browser() {
+                bench::start::presented(engine, self.demand.as_ref(), &self.out);
+            }
+        }
         if trace::is_on() {
             let demand = self.demand.as_ref();
             let steps = [copied, laid_out, submitted, work.elapsed()];
@@ -402,7 +417,7 @@ impl AppWindow {
         let notices = std::mem::take(&mut self.state.viewer.notices);
         let mut browser = std::mem::take(&mut self.state.browser);
         let mut focus = self.state.focus;
-        let mut input = ui.input.take_egui_input(&self.window);
+        let mut input = ui.take_input(&self.window);
         input.predicted_dt = if dt > 0.0 {
             dt
         } else {
@@ -432,8 +447,20 @@ impl AppWindow {
         let grid = (std::mem::take(&mut out.thumbs), out.grid.take());
         ui.host.keep_browser = !in_browser;
         let mut pressed = None;
+        // egui may ask for the pass again, and only the first one has the input. What that one asks
+        // for stays.
+        let mut kept = Vec::new();
+        out.commands.clear();
+        out.notices.clear();
+        out.resize = None;
+        let passing = bench::start::step("pass");
         let pass = ui.host.run(input, |ui| {
-            *out = ScreenOut::default();
+            kept.append(&mut out.commands);
+            *out = ScreenOut {
+                notices: std::mem::take(&mut out.notices),
+                resize: out.resize.take(),
+                ..ScreenOut::default()
+            };
             if on_page {
                 settings::draw(ui, &cx, &mut page, out);
             } else if in_browser {
@@ -445,7 +472,14 @@ impl AppWindow {
             let above = cx.window.viewer.controls.height();
             pressed = pressed.or(notices.show(ui.ctx(), above));
         });
+        drop(passing);
+        kept.retain(|command| !out.commands.contains(command));
+        out.commands.splice(0..0, kept);
         ui.host.keep_browser = false;
+        // What lay under the pointer may have closed.
+        let pointer = ui.host.ctx().pointer_latest_pos();
+        let any_layer = in_browser || on_page || palette.is_open();
+        ui.over = ui.over && pointer.is_some_and(|at| ui.host.covers(at, any_layer));
         if !in_browser {
             (out.thumbs, out.grid) = grid;
         }
@@ -459,7 +493,9 @@ impl AppWindow {
         }
         self.state.page = page;
         self.state.palette = palette;
+        let output = bench::start::step("platform output");
         ui.input.handle_platform_output(&self.window, pass.platform);
+        drop(output);
         match pass.again {
             Some(Duration::ZERO) => {
                 self.timers.clear(Timer::Ui);
@@ -481,6 +517,7 @@ impl AppWindow {
         }
         let mut commands = std::mem::take(&mut self.out.commands);
         commands.extend(pressed.and_then(|event| self.state.offers.pressed(event)));
+        let _step = bench::start::step("commands");
         self.run(engine, commands, now);
         self.serve_palette(engine, now);
     }

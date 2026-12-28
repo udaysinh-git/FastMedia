@@ -77,10 +77,11 @@ impl Originals {
     }
 
     /// `None` as well for a file of another size, which was cut off by a crash.
-    pub(super) fn get(&self, place: PlaceId, key: &SourceKey, size: u64) -> Option<Bytes> {
+    /// Without a size any file will do.
+    pub(super) fn get(&self, place: PlaceId, key: &SourceKey, size: Option<u64>) -> Option<Bytes> {
         let path = self.path(place, key);
         let bytes = fs::read(&path).ok()?;
-        if bytes.len() as u64 != size {
+        if size.is_some_and(|size| bytes.len() as u64 != size) {
             return None;
         }
         let touched = File::options()

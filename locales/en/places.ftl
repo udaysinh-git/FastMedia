@@ -32,6 +32,16 @@ places-status-connecting = Connecting to { $name }
 places-status-connected = { $name }: connected
 places-status-plain = { $name }: connected, not encrypted
 places-status-offline = { $name }: offline
+places-status-again = { $name }: offline, trying again in { $seconds } s
+places-status-asking = { $name }: offline, trying again
+places-checked-now = Checked just now
+places-checked-minutes = Checked { $count } min ago
+places-checked-hours = Checked { $count } h ago
+places-checked-days =
+    { $count ->
+        [one] Checked { $count } day ago
+       *[other] Checked { $count } days ago
+    }
 places-status-login = { $name }: sign in needed
 places-status-trust = { $name }: identity not approved
 

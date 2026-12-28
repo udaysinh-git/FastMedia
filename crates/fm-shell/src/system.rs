@@ -54,8 +54,13 @@ impl System {
     }
 }
 
+/// How long the end of the program waits for a picture that is being saved.
+/// The windows are gone by then, so nobody sees it.
+pub(crate) const SAVES: Duration = Duration::from_secs(20);
+
 impl Drop for System {
     fn drop(&mut self) {
+        crate::viewer::tools::save::finish(SAVES);
         media::clip::clean();
     }
 }
@@ -155,6 +160,15 @@ impl Reply {
         Self {
             view: window.view,
             wake: window.viewer.wake.clone(),
+        }
+    }
+
+    /// For tests without a window.
+    #[cfg(all(test, any(feature = "video", feature = "model3d")))]
+    pub fn to_nobody() -> Self {
+        Self {
+            view: ViewId(0),
+            wake: None,
         }
     }
 

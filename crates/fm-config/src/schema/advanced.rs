@@ -56,5 +56,5 @@ pub(super) const ROWS: &[Setting] = &[
     list("advanced.mpv_options", 50, false)
         .applies(Applies::NextFile)
         .wired(),
-    choice("advanced.log_level", "info", &["warn", "info", "debug"]),
+    choice("advanced.log_level", "info", &["warn", "info", "debug"]).wired(),
 ];

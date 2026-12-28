@@ -1,4 +1,4 @@
-//! One picture of a model in main memory, for its thumbnail.
+//! One picture of a model in main memory, for its thumbnail or a file.
 
 use std::sync::Arc;
 use std::sync::mpsc::channel;
@@ -8,6 +8,7 @@ use fm_core::{Alpha, PixelBuf, PixelFormat, Size};
 use fm_gpu::{GpuContext, wgpu};
 use fm_model::{Orbit, Scene};
 
+use crate::anim::Posed;
 use crate::model::{GpuModel, extent};
 use crate::renderer::RenderError;
 use crate::surface::{Look, ModelSurface};
@@ -34,17 +35,30 @@ pub fn still(
         bounds: scene.bounds.moved(&root),
         ..Look::default()
     };
-    let edge = edge.clamp(1, gpu.caps.max_texture_2d);
-    let row = (edge * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-    let (buffer, submitted) = gpu.checked(|| {
+    shot(gpu, model, (look, None), [edge; 2], None)
+}
+
+/// Draws a model as `look` says, at a moment of a clip if there is one. Without a `background`, which is in sRGB, it is transparent.
+/// `None` when nothing of the model can be seen. Waits for the GPU, so not for the interface
+/// thread.
+pub fn shot(
+    gpu: &GpuContext,
+    model: &Arc<GpuModel>,
+    look: (Look, Option<Posed>),
+    size: [u32; 2],
+    background: Option<[u8; 3]>,
+) -> Result<Option<PixelBuf>, RenderError> {
+    let [width, height] = size.map(|side| side.clamp(1, gpu.caps.max_texture_2d));
+    let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let drawn = gpu.checked(|| {
         let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("model still"),
-            size: u64::from(row) * u64::from(edge),
+            size: u64::from(row) * u64::from(height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        let picture = ModelSurface::once(gpu, model, look, [edge; 2], &mut encoder);
+        let picture = ModelSurface::once(gpu, model, look, [width, height], &mut encoder)?;
         encoder.copy_texture_to_buffer(
             picture.texture().as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -55,11 +69,12 @@ pub fn still(
                     rows_per_image: None,
                 },
             },
-            extent([edge; 2]),
+            extent([width, height]),
         );
         let submitted = gpu.queue.submit([encoder.finish()]);
-        (buffer, submitted)
+        Ok::<_, RenderError>((buffer, submitted))
     })?;
+    let (buffer, submitted) = drawn?;
     let (sender, mapped) = channel();
     buffer.map_async(wgpu::MapMode::Read, .., move |result| {
         // Nobody waits any more when this fails.
@@ -77,17 +92,25 @@ pub fn still(
     let bytes = buffer.get_mapped_range(..);
     let bytes = bytes.map_err(|error| lost(error.to_string()))?;
 
-    let out = PixelBuf::new(PixelFormat::Rgba8, Size::new(edge, edge), Alpha::Straight);
+    let out = PixelBuf::new(
+        PixelFormat::Rgba8,
+        Size::new(width, height),
+        Alpha::Straight,
+    );
     let mut out = out.map_err(|error| lost(error.to_string()))?;
     out.color_assumed = false;
     let light: Vec<f32> = (0..=255_u8).map(to_light).collect();
+    let behind = background.map(|color| color.map(to_light));
     let mut is_empty = true;
     let rows = bytes.chunks_exact(row as usize);
-    for (from, to) in rows.zip(out.bytes_mut().chunks_exact_mut(edge as usize * 4)) {
-        let (from, _) = from[..edge as usize * 4].as_chunks::<4>();
+    for (from, to) in rows.zip(out.bytes_mut().chunks_exact_mut(width as usize * 4)) {
+        let (from, _) = from[..width as usize * 4].as_chunks::<4>();
         for (from, to) in from.iter().zip(to.as_chunks_mut::<4>().0) {
-            *to = straight(*from, &light);
-            is_empty &= to[3] == 0;
+            is_empty &= from[3] == 0;
+            *to = match behind {
+                Some(behind) => over(*from, behind, &light),
+                None => straight(*from, &light),
+            };
         }
     }
     Ok((!is_empty).then_some(out))
@@ -104,6 +127,16 @@ fn straight([r, g, b, alpha]: [u8; 4], light: &[f32]) -> [u8; 4] {
             [r, g, b, alpha]
         }
     }
+}
+
+/// On a background in linear light.
+fn over([r, g, b, alpha]: [u8; 4], behind: [f32; 3], light: &[f32]) -> [u8; 4] {
+    let rest = 1.0 - f32::from(alpha) / 255.0;
+    let mix = |value: u8, behind: f32| match alpha {
+        255 => value,
+        _ => to_byte(light[usize::from(value)] + behind * rest),
+    };
+    [mix(r, behind[0]), mix(g, behind[1]), mix(b, behind[2]), 255]
 }
 
 fn to_light(value: u8) -> f32 {
@@ -128,6 +161,14 @@ fn to_byte(light: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_background_shows_where_the_model_does_not() {
+        let light: Vec<f32> = (0..=255_u8).map(to_light).collect();
+        let behind = [40, 41, 42].map(to_light);
+        assert_eq!(over([0; 4], behind, &light), [40, 41, 42, 255]);
+        assert_eq!(over([9, 8, 7, 255], behind, &light), [9, 8, 7, 255]);
+    }
 
     #[test]
     fn colours_survive_a_soft_edge() {

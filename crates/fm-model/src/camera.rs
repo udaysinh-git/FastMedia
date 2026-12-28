@@ -1,6 +1,6 @@
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
-use crate::{Scene, Topology};
+use crate::{Pose, Scene, Topology};
 use fm_core::tune;
 
 /// A camera that turns around a point. +Y is up, and at yaw and pitch 0 it looks along -Z.
@@ -14,6 +14,8 @@ pub struct Orbit {
     pub distance: f32,
     /// Radians from the lower to the upper edge.
     pub fov: f32,
+    /// Without perspective. The plane through the pivot keeps its size on screen.
+    pub flat: bool,
     /// Of the model, for the limits of the distance.
     radius: f32,
 }
@@ -42,12 +44,21 @@ impl Default for Orbit {
             pitch: 20.0_f32.to_radians(),
             distance: 3.0,
             fov: 35.0_f32.to_radians(),
+            flat: false,
             radius: 1.0,
         }
     }
 }
 
 impl Orbit {
+    /// Where every model is seen from first.
+    pub fn new(flat: bool) -> Self {
+        Self {
+            flat,
+            ..Self::default()
+        }
+    }
+
     /// Moves in or out until a sphere fills most of a view with these proportions. The direction
     /// stays.
     pub fn frame(&mut self, middle: Vec3, radius: f32, aspect: f32) {
@@ -56,6 +67,23 @@ impl Orbit {
         self.pivot = middle;
         self.radius = radius;
         self.distance = radius / (FILLS * half).atan().sin();
+    }
+
+    /// Part of the way to another camera, 0 to 1. Its turn is the shorter one.
+    pub fn toward(&self, goal: &Self, part: f32) -> Self {
+        use std::f32::consts::{PI, TAU};
+        let part = part.clamp(0.0, 1.0);
+        if part >= 1.0 {
+            return *goal;
+        }
+        let turn = (goal.yaw - self.yaw + PI).rem_euclid(TAU) - PI;
+        Self {
+            pivot: self.pivot.lerp(goal.pivot, part),
+            yaw: self.yaw + turn * part,
+            pitch: self.pitch + (goal.pitch - self.pitch) * part,
+            distance: self.distance * (goal.distance / self.distance).powf(part),
+            ..*goal
+        }
     }
 
     /// A drag by physical pixels in a view of this height, which is one full turn.
@@ -107,6 +135,18 @@ impl Orbit {
         let row = |axis: Vec3| axis.extend(-axis.dot(eye));
         let view = Mat4::from_cols(row(right), row(up), row(back), Vec4::W).transpose();
         let scale = 1.0 / (self.fov * 0.5).tan();
+        if self.flat {
+            let scale = scale / self.distance;
+            let reach = self.reach();
+            let depth = 0.5 / reach;
+            let projection = Mat4::from_cols(
+                Vec4::new(scale / aspect.max(1e-3), 0.0, 0.0, 0.0),
+                Vec4::new(0.0, scale, 0.0, 0.0),
+                Vec4::new(0.0, 0.0, depth, 0.0),
+                Vec4::new(0.0, 0.0, (self.distance + reach) * depth, 1.0),
+            );
+            return projection * view;
+        }
         let near = self.distance / 1000.0;
         let projection = Mat4::from_cols(
             Vec4::new(scale / aspect.max(1e-3), 0.0, 0.0, 0.0),
@@ -117,6 +157,11 @@ impl Orbit {
         projection * view
     }
 
+    /// Without perspective this much before and behind the pivot is seen.
+    fn reach(&self) -> f32 {
+        self.distance + self.radius * 20.0
+    }
+
     /// Through a place in a view of this size, both in pixels from the upper left.
     pub fn ray(&self, at: Vec2, size: Vec2) -> Ray {
         let half = (self.fov * 0.5).tan();
@@ -124,6 +169,13 @@ impl Orbit {
         let x = (at.x * 2.0 - size.x) / size.y * half;
         let y = (size.y - at.y * 2.0) / size.y * half;
         let (right, up, back) = self.axes();
+        if self.flat {
+            let beside = (right * x + up * y) * self.distance;
+            return Ray {
+                origin: self.pivot + beside + back * self.reach(),
+                direction: -back,
+            };
+        }
         Ray {
             origin: self.eye(),
             direction: (right * x + up * y - back).normalize(),
@@ -134,39 +186,68 @@ impl Orbit {
     pub fn on_pivot_plane(&self, ray: &Ray) -> Vec3 {
         let back = self.axes().2;
         let along = -ray.direction.dot(back);
-        ray.origin + ray.direction * (self.distance / along.max(1e-3))
+        let far = (ray.origin - self.pivot).dot(back);
+        ray.origin + ray.direction * (far / along.max(1e-3))
     }
+
+    /// Where a point stands in a view of this size, in pixels from the upper left. `None` behind
+    /// the eye.
+    pub fn project(&self, point: Vec3, size: Vec2) -> Option<Vec2> {
+        let clip = self.view_projection(size.x / size.y.max(1.0)) * point.extend(1.0);
+        (clip.w > 0.0 && clip.z < clip.w)
+            .then(|| (Vec2::new(clip.x, -clip.y) / clip.w + 1.0) * 0.5 * size)
+    }
+}
+
+/// Where a ray meets a triangle, both in the axes of the file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Touch {
+    pub point: Vec3,
+    pub corners: [Vec3; 3],
 }
 
 impl Scene {
     /// The first point of a triangle on the ray, which is in the axes of the file. Looks at every
-    /// triangle, so it is for a click and not for each movement.
-    pub fn hit(&self, ray: &Ray) -> Option<Vec3> {
+    /// triangle, so it is for a click and not for each movement. With a `pose` it finds the model
+    /// as it is then.
+    pub fn hit(&self, ray: &Ray, pose: Option<&Pose>) -> Option<Touch> {
         let mut nearest = f32::INFINITY;
-        for node in &self.nodes {
-            let back = node.world.inverse();
+        let mut touched = [Vec3::ZERO; 3];
+        for (number, node) in self.nodes.iter().enumerate() {
+            let world = pose.and_then(|pose| pose.places.get(number));
+            let world = world.copied().unwrap_or(node.world);
+            let back = world.inverse();
             if !back.is_finite() {
                 continue;
             }
             // Not normalized, so distances along it are those of the scene.
             let origin = back.transform_point3(ray.origin);
             let direction = back.transform_vector3(ray.direction);
-            for mesh in node.meshes.iter().filter_map(|mesh| self.meshes.get(*mesh)) {
+            for index in &node.meshes {
+                let Some(mesh) = self.meshes.get(*index) else {
+                    continue;
+                };
                 if mesh.topology != Topology::Triangles {
                     continue;
                 }
-                let at = |index: u32| Vec3::from_array(mesh.positions[index as usize]);
+                let bent = pose.and_then(|pose| pose.bent(number, *index));
+                let positions = bent.map_or(&mesh.positions, |bent| &bent.positions);
+                let at = |index: u32| Vec3::from_array(positions[index as usize]);
                 for corners in mesh.indices.as_chunks::<3>().0 {
                     let (a, b, c) = (at(corners[0]), at(corners[1]), at(corners[2]));
-                    if let Some(far) = triangle(origin, direction, a, b - a, c - a) {
-                        nearest = nearest.min(far);
+                    if let Some(far) = triangle(origin, direction, a, b - a, c - a)
+                        && far < nearest
+                    {
+                        nearest = far;
+                        touched = [a, b, c].map(|corner| world.transform_point3(corner));
                     }
                 }
             }
         }
-        nearest
-            .is_finite()
-            .then(|| ray.origin + ray.direction * nearest)
+        nearest.is_finite().then(|| Touch {
+            point: ray.origin + ray.direction * nearest,
+            corners: touched,
+        })
     }
 }
 
@@ -222,6 +303,44 @@ mod tests {
         assert!(project(&camera, point).distance(at) < 0.1);
         camera.dolly(3.0, point);
         assert!(project(&camera, point).distance(at) < 0.1);
+    }
+
+    #[test]
+    fn without_perspective_depth_changes_nothing() {
+        let mut camera = Orbit {
+            flat: true,
+            ..Orbit::default()
+        };
+        camera.frame(Vec3::new(1.0, 2.0, 3.0), 2.0, SIZE.x / SIZE.y);
+        let back = camera.axes().2;
+        let point = camera.pivot + Vec3::X;
+        let place = project(&camera, point);
+        assert!(project(&camera, point - back * 3.0).distance(place) < 0.1);
+        let ray = camera.ray(place, SIZE);
+        assert!((ray.origin - point).cross(ray.direction).length() < 1e-3);
+        assert!((camera.on_pivot_plane(&ray) - camera.pivot).dot(back).abs() < 1e-3);
+        // What lies on the plane of the pivot stays when the perspective comes back.
+        let side = camera.pivot + camera.axes().0;
+        let flat = project(&camera, side);
+        camera.flat = false;
+        assert!(project(&camera, side).distance(flat) < 0.1);
+    }
+
+    #[test]
+    fn the_way_to_another_camera_is_the_short_one() {
+        let from = Orbit {
+            yaw: 170.0_f32.to_radians(),
+            ..Orbit::default()
+        };
+        let to = Orbit {
+            yaw: -170.0_f32.to_radians(),
+            pitch: 0.0,
+            ..from
+        };
+        let half = from.toward(&to, 0.5);
+        assert!((half.yaw.to_degrees() - 180.0).abs() < 1e-3);
+        assert!((half.pitch.to_degrees() - 10.0).abs() < 1e-3);
+        assert_eq!(from.toward(&to, 1.0), to);
     }
 
     #[test]

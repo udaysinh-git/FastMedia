@@ -31,16 +31,18 @@ mod film_click;
 #[cfg(feature = "video")]
 mod film_menus;
 #[cfg(feature = "video")]
-mod film_picture;
+pub(crate) mod film_picture;
 mod folder_walk;
 pub(crate) mod go_to;
 mod inspect;
 mod lyrics;
 mod mini;
 #[cfg(feature = "model3d")]
-mod model_clips;
+pub(crate) mod model_clips;
 mod model_parts;
-mod model_shot;
+#[cfg(feature = "model3d")]
+pub(crate) mod model_shot;
+#[cfg(feature = "model3d")]
 mod model_tools;
 mod parts;
 #[cfg(feature = "video")]
@@ -84,7 +86,7 @@ use fm_ui::t;
 use fm_ui::theme::Canvas;
 use fm_ui::widgets::{Notice, Notices};
 
-use crate::commands::CommandId;
+use crate::commands::{Command, CommandId};
 use crate::info::{Info, InfoCx};
 use crate::media::MediaView;
 use crate::places;
@@ -462,15 +464,33 @@ impl ViewerState {
         self.stage.borrow().camera.view().orient
     }
 
-    /// Turns or flips the picture on screen. Nothing is written to the file.
+    /// Turns or flips the picture on screen. The file changes when the user saves it.
     pub(crate) fn turn(&mut self, turn: Orientation) -> bool {
         let Some(item) = self.shown.filter(|_| self.has_picture()) else {
             return false;
         };
-        let orient = self.stage.borrow_mut().camera.turn(turn);
+        if !self.parts.tools.may_turn(item) {
+            return false;
+        }
+        let mut stage = self.stage.borrow_mut();
+        let orient = stage.camera.turn(turn);
+        let file = stage.picture.as_ref();
+        let file = file.map(|picture| (picture.orientation, picture.key.source));
+        drop(stage);
+        self.parts.tools.turned(item, turn, file);
         self.turns.insert(item, orient);
         true
     }
+}
+
+/// Whether other files must not take the place of what the window shows.
+pub(crate) fn is_busy(window: &WindowState) -> bool {
+    // A song goes on in no other window, so the next one may replace it.
+    #[cfg(feature = "video")]
+    if window.viewer.film.kind() == Some(MediaKind::Video) && window.viewer.film.is_playing() {
+        return true;
+    }
+    tools::save::is_unsaved(window)
 }
 
 pub(crate) fn is_light([r, g, b]: [u8; 3]) -> bool {
@@ -522,7 +542,7 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     ctx.set_cursor_icon(if look.no_pointer {
         egui::CursorIcon::None
     } else {
-        egui::CursorIcon::Default
+        cx.window.viewer.parts.tools.cursor()
     });
 }
 
@@ -702,7 +722,12 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
         window.dirty |= Dirty::CHROME;
     }
     if let Some(notice) = viewer.about_item.take() {
-        viewer.about_shown = Some(viewer.notices.push(notice, now));
+        let has_button = notice.action.is_some();
+        let number = viewer.notices.push(notice, now);
+        if has_button {
+            window.offers.offer(number, Command::new("view.reload"));
+        }
+        viewer.about_shown = Some(number);
         window.dirty |= Dirty::CHROME;
     }
     let was_empty = viewer.notices.is_empty();
@@ -766,7 +791,7 @@ fn sync_controls(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
     }
 }
 
-/// Reads more about the item while the info panel shows.
+/// Reads more about the item while the info panel or the whole status line shows.
 fn sync_info(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
     wake.at(window.viewer.panels.wake);
     let viewer = &mut window.viewer;
@@ -774,14 +799,19 @@ fn sync_info(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
         window.dirty |= Dirty::CHROME;
     }
     let is_open = viewer.panels.edges.is_open(fm_ui::edge::Side::Right);
+    let has_status = window.full_screen && viewer.options.status == Status::Full;
     if let Some(focused) = viewer.focused
-        && is_open
+        && (is_open || has_status)
         && matches!(window.mode, Mode::Viewer { .. })
     {
         let set = window.set.and_then(|set| cx.engine.snapshot(set));
         let engine = cx.engine;
-        let set = set.as_deref();
-        wake.at(viewer.info.follow(InfoCx { engine, set }, focused, cx.now));
+        let info = InfoCx {
+            engine,
+            set: set.as_deref(),
+            counts: is_open,
+        };
+        wake.at(viewer.info.follow(info, focused, cx.now));
     }
 }
 
@@ -860,6 +890,9 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
                 orientation: item.orientation,
                 full_size,
             };
+            if viewer.parts.tools.is_saved(id, key.source) {
+                viewer.turns.remove(&id);
+            }
             let orient = viewer.turns.get(&id).copied();
             let orient = orient.unwrap_or(item.orientation);
             let is_new = viewer.shown != Some(id);
@@ -910,7 +943,7 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
             DecodeError::Damaged { .. } => t!("view-damaged-part"),
             _ => t!("view-no-detail"),
         };
-        viewer.about_item = Some(Notice::new(text));
+        viewer.about_item = Some(Notice::new(text).action(t!("view-try-again")));
     }
 }
 

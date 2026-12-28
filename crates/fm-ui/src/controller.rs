@@ -79,6 +79,8 @@ pub struct ControlButton {
     pub key: Option<String>,
     /// The play button.
     pub large: bool,
+    /// For a switch.
+    pub on: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -140,6 +142,8 @@ pub struct ControllerOutput {
     pub busy: bool,
     pub timeline: Option<Rect>,
     pub play: Option<Rect>,
+    /// The buttons of the menus, by the titles of these.
+    pub menus: Vec<(String, Rect)>,
 }
 
 impl ControllerModel {
@@ -294,6 +298,9 @@ fn show_control(ui: &mut Ui, control: &Control, width: f32, out: &mut Controller
             if button.large {
                 icon = icon.large();
             }
+            if let Some(on) = button.on {
+                icon = icon.on(on);
+            }
             let response = ui.add(icon);
             watch(&response, out);
             if button.large {
@@ -349,6 +356,7 @@ fn show_control(ui: &mut Ui, control: &Control, width: f32, out: &mut Controller
                 }
             };
             watch(&response, out);
+            out.menus.push((menu.title.clone(), response.rect));
             let chosen = Menu::button(&response).name(&menu.title);
             out.actions.extend(chosen.show(&menu.entries).cloned());
         }
@@ -486,6 +494,7 @@ mod tests {
                     title: "Play".into(),
                     key: None,
                     large: true,
+                    on: None,
                 }),
                 Control::Slider(ControlSlider {
                     command: "set_volume",

@@ -27,6 +27,7 @@ use crate::files;
 use crate::host::EguiHost;
 #[cfg(feature = "automation")]
 use crate::input::Chord;
+use crate::input::gesture::double_click;
 use crate::input::{Heard, Keymap, Mods, RouteCx, Routed, Router};
 use crate::media::{Handled, PointerKind, ViewCx};
 use crate::present::{FrameLog, Screen};
@@ -99,6 +100,9 @@ pub(crate) struct AppWindow {
     pub occluded: bool,
     /// Shows the picture of `Startup`.
     pub first: bool,
+    /// The interface comes in a moment, so an empty frame is not worth it. The next frame would
+    /// also have to wait until the system has shown that one.
+    pub waits: bool,
     /// A frame has been presented.
     pub drawn: bool,
     /// A frame with the final picture has been presented.
@@ -115,7 +119,9 @@ pub(crate) struct Interface {
     pub host: EguiHost,
     pub input: egui_winit::State,
     /// The pointer is over the interface.
-    over: bool,
+    pub over: bool,
+    /// Arrival of the newest press or release that no pass has seen.
+    clicked: Option<Instant>,
 }
 
 impl AppWindow {
@@ -238,6 +244,7 @@ impl AppWindow {
             shown: false,
             occluded: false,
             first: false,
+            waits: false,
             drawn: false,
             finished: false,
             window,
@@ -317,18 +324,10 @@ impl AppWindow {
         self.clock.mode = settings::motion(settings);
     }
 
-    /// The grid takes its clicks from egui, which has a time of its own.
+    /// The grid takes its clicks from egui, whose own time is shorter than that of the systems.
     fn set_clicks(&self) {
-        const USUAL: f64 = 0.3;
         if let Some(ui) = &self.ui {
-            let time = if tune::DOUBLE_CLICK.is_on() {
-                tune::DOUBLE_CLICK.get() / 1e3
-            } else {
-                USUAL
-            };
-            ui.host
-                .ctx()
-                .options_mut(|options| options.input_options.max_double_click_delay = time);
+            ui.host.set_double_click(double_click());
         }
     }
 
@@ -476,6 +475,8 @@ impl AppWindow {
             ui.host
                 .on_repaint(move || mailbox.send(Message::Repaint(id)));
             self.ui = Some(ui);
+            // The settings came before the interface.
+            self.set_clicks();
         }
         let Some(ui) = &mut self.ui else { return };
         ui.input
@@ -812,6 +813,9 @@ impl AppWindow {
             _ => repaint,
         };
         if wanted {
+            if matches!(event, WindowEvent::MouseInput { .. }) {
+                ui.clicked = Some(Instant::now());
+            }
             self.state.dirty |= Dirty::CHROME;
             if browser && !covered {
                 self.state.dirty |= Dirty::BROWSER;
@@ -831,6 +835,7 @@ impl AppWindow {
     pub fn wants_frame(&self) -> bool {
         let size = self.window.inner_size();
         self.shown
+            && !self.waits
             // The loop would spin until the device is there.
             && self.screen.is_some()
             && !self.state.dirty.is_empty()
@@ -918,7 +923,19 @@ impl Interface {
             host: EguiHost::new(ctx),
             input,
             over: false,
+            clicked: None,
         }
+    }
+
+    /// The input since the last pass. egui knows no time but that of the pass, which can wait for
+    /// the display, so a pass with a click gets the time at which the click came.
+    pub fn take_input(&mut self, window: &Window) -> egui::RawInput {
+        let mut input = self.input.take_egui_input(window);
+        if let (Some(time), Some(clicked)) = (&mut input.time, self.clicked.take()) {
+            let last = self.host.ctx().input(|input| input.time);
+            *time = (*time - clicked.elapsed().as_secs_f64()).max(last);
+        }
+        input
     }
 
     /// A text field and a menu take every key. A button that has the focus takes those that press
