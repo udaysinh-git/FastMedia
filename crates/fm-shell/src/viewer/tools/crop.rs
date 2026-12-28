@@ -283,9 +283,10 @@ impl Tool {
             // The picture under the frame can still get larger.
             PointerKind::Scroll { .. } | PointerKind::Pinch { .. } => return Handled::No,
             PointerKind::Move | PointerKind::Leave => {
-                let at = event.position.filter(|_| event.kind == PointerKind::Move);
-                let over =
-                    at.and_then(|at| self.edges_at(&view, at.map(f64::from), cx.scale.into()));
+                let at = event.position.map(f64::from);
+                let is_here = event.kind == PointerKind::Move;
+                let over = self.edges_at(&view, at, cx.scale.into());
+                let over = over.filter(|_| is_here);
                 if over != self.over {
                     self.over = over;
                     *cx.dirty |= Dirty::CHROME;
