@@ -216,7 +216,7 @@ mod panel {
     use fm_core::{Cancel, MediaKind, ViewId};
     use fm_engine::{Wake, encode_png, turned};
     use fm_platform::{Cover, EventSink, MediaPanel, NowPlaying};
-    use fm_video::{Films, Playback, Stage};
+    use fm_video::{Playback, Stage};
 
     use crate::startup::spawn;
     use crate::window::AppWindow;
@@ -355,7 +355,7 @@ mod panel {
     }
 
     fn make_cover(file: &Path) -> io::Result<Cover> {
-        let still = Films::default().still(file, COVER, &Cancel::new());
+        let still = fm_engine::film(file, COVER, &Cancel::new());
         let still = still.map_err(io::Error::other)?;
         let pixels = turned(still.pixels, still.orientation).map_err(io::Error::other)?;
         Cover::new(encode_png(&pixels).map_err(io::Error::other)?)

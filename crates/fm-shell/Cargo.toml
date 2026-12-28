@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-video = ["dep:fm-video"]
+video = ["dep:fm-video", "fm-engine/worker"]
 model3d = ["dep:fm-3d", "dep:fm-model", "fm-engine/model3d"]
 splat = ["model3d", "dep:fm-splat"]
 shader-reload = ["fm-gpu/shader-reload"]

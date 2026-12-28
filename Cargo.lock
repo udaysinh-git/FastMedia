@@ -2014,7 +2014,13 @@ dependencies = [
 name = "fm-isolate"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "fm-core",
+ "postcard",
+ "rustix 1.1.7",
+ "serde",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2214,6 +2220,10 @@ dependencies = [
  "fm-core",
  "fm-decode",
  "fm-isolate",
+ "fm-testkit",
+ "fm-video",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

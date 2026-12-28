@@ -1,14 +1,14 @@
 //! Picks who makes the still of a film: FFmpeg, and libmpv for what FFmpeg cannot do.
 
 use std::path::Path;
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use fm_core::trace::{self, Stage};
-use fm_core::{Cancel, MediaKind};
+use fm_core::{ByteSource, Cancel, MediaKind};
 
 use crate::extract::{ExtractError, Extractor, Still};
-use crate::extract_ffmpeg::{FilmError, film_still};
+use crate::extract_ffmpeg::{FilmError, FilmStill, StillTimes, film_still, film_still_from};
 
 /// Each instance of mpv has threads and memory of its own, so more of them make nothing faster.
 const MOST_MPV: usize = 2;
@@ -28,28 +28,67 @@ impl Films {
     /// A picture with a long edge of `edge`, or smaller for a small film. Blocks, and returns soon
     /// after `cancel`.
     pub fn still(&self, file: &Path, edge: u32, cancel: &Cancel) -> Result<Still, ExtractError> {
-        match film_still(file, edge, cancel) {
+        let is_song = MediaKind::from_name(&file.to_string_lossy()) == MediaKind::Audio;
+        let made = film_still(file, edge, cancel);
+        let mpv = || self.mpv.still(file, edge, cancel);
+        let (still, times) = self.choose(made, is_song, cancel, mpv)?;
+        trace::add(Stage::FilmOpen, times.open);
+        trace::add(Stage::FilmSeek, times.seek);
+        trace::add(Stage::FilmDecode, times.decode);
+        trace::add(Stage::FilmScale, times.scale);
+        Ok(still)
+    }
+
+    /// The same for a file that has no path.
+    pub fn still_from(
+        &self,
+        source: Arc<dyn ByteSource>,
+        extension: &str,
+        is_song: bool,
+        edge: u32,
+        cancel: &Cancel,
+    ) -> Result<(Still, StillTimes), ExtractError> {
+        let kind = if is_song {
+            MediaKind::Audio
+        } else {
+            MediaKind::Video
+        };
+        let made = film_still_from(&*source, extension, kind, edge, cancel);
+        let mpv = || {
+            self.mpv
+                .still_from(source, extension, is_song, edge, cancel)
+        };
+        self.choose(made, is_song, cancel, mpv)
+    }
+
+    fn choose(
+        &self,
+        made: Result<FilmStill, FilmError>,
+        is_song: bool,
+        cancel: &Cancel,
+        mpv: impl FnOnce() -> Result<Still, ExtractError>,
+    ) -> Result<(Still, StillTimes), ExtractError> {
+        match made {
             Ok(made) => {
-                let times = made.times;
-                trace::add(Stage::FilmOpen, times.open);
-                trace::add(Stage::FilmSeek, times.seek);
-                trace::add(Stage::FilmDecode, times.decode);
-                trace::add(Stage::FilmScale, times.scale);
-                tracing::debug!(?times, codec = made.codec, file = %file.display(), "a still");
-                Ok(made.still)
+                tracing::debug!(times = ?made.times, codec = made.codec, "a still");
+                Ok((made.still, made.times))
             }
             Err(FilmError::Cancelled) => Err(ExtractError::Cancelled),
             // mpv would not be faster, and it finds no other covers.
             Err(error @ FilmError::TimedOut) => Err(ExtractError::Failed(error.to_string())),
-            Err(FilmError::NoPicture) if is_song(file) => Err(ExtractError::NoPicture),
+            Err(FilmError::NoPicture) if is_song => Err(ExtractError::NoPicture),
             Err(error) => {
-                tracing::debug!(%error, file = %file.display(), "mpv makes a still");
-                self.by_mpv(file, edge, cancel)
+                tracing::debug!(%error, "mpv makes a still");
+                Ok((self.by_mpv(cancel, mpv)?, StillTimes::default()))
             }
         }
     }
 
-    fn by_mpv(&self, file: &Path, edge: u32, cancel: &Cancel) -> Result<Still, ExtractError> {
+    fn by_mpv(
+        &self,
+        cancel: &Cancel,
+        mpv: impl FnOnce() -> Result<Still, ExtractError>,
+    ) -> Result<Still, ExtractError> {
         let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
         while *busy >= MOST_MPV {
             if cancel.is_cancelled() {
@@ -60,13 +99,9 @@ impl Films {
         }
         *busy += 1;
         drop(busy);
-        let still = self.mpv.still(file, edge, cancel);
+        let still = mpv();
         *self.busy.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
         self.changed.notify_one();
         still
     }
-}
-
-fn is_song(file: &Path) -> bool {
-    MediaKind::from_name(&file.to_string_lossy()) == MediaKind::Audio
 }
