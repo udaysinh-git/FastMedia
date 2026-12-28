@@ -34,6 +34,8 @@ pub(crate) use dialog::{PICKED, show};
 use form::{Form, Login, Removal};
 pub use local::LocalPlace;
 pub(crate) use local::is_removed;
+#[cfg(feature = "video")]
+pub(crate) use pick::is_subtitle;
 pub(crate) use pick::{Picked, Picks};
 pub(crate) use trouble::{explain, reason};
 
@@ -366,6 +368,9 @@ pub struct WindowPlaces {
     ctx: RefCell<Option<Context>>,
     /// Files on their way from the dialog of the system or from another program.
     pub(crate) picks: Picks,
+    /// From the dialog for a subtitle file.
+    #[cfg(feature = "video")]
+    pub(crate) subtitle: pick::PickedFile,
     /// Dropped on the window since the last pass, one event for each.
     dropped: RefCell<Vec<PathBuf>>,
     /// The files in the viewer were opened from the browser, so Esc leads back there.
@@ -410,6 +415,18 @@ impl WindowPlaces {
 
     pub(crate) fn drop_file(&self, path: PathBuf) {
         self.dropped.borrow_mut().push(path);
+    }
+
+    /// Subtitles that were dropped on a film. When something else came with them, all of it opens
+    /// as usual.
+    #[cfg(feature = "video")]
+    pub(crate) fn take_subtitles(&self) -> Vec<PathBuf> {
+        let mut dropped = self.dropped.borrow_mut();
+        if dropped.iter().all(|file| pick::is_subtitle(file)) {
+            std::mem::take(&mut *dropped)
+        } else {
+            Vec::new()
+        }
     }
 
     fn register(&self, ctx: &Context) {

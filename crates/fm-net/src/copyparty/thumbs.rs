@@ -104,6 +104,11 @@ impl Learned {
         }
     }
 
+    /// Whether this kind of file has been asked for.
+    fn knows(&self, path: &[u8]) -> bool {
+        lock(&self.kinds).contains_key(&extension(path))
+    }
+
     fn has_made(&self, extension: &[u8]) -> bool {
         lock(&self.kinds).get(extension).is_some_and(|t| t.made > 0)
     }
@@ -142,6 +147,25 @@ fn form(names: &[&str]) -> String {
 
 impl Copyparty {
     pub(super) fn thumb(
+        &self,
+        path: &VPath,
+        kind: MediaKind,
+        edge: u32,
+        cancel: &Cancel,
+    ) -> Result<Bytes, VfsError> {
+        let is_film = matches!(kind, MediaKind::Video | MediaKind::Audio);
+        let is_new = is_film && !self.learned.knows(path.as_bytes());
+        match self.one_thumb(path, kind, edge, cancel) {
+            // An FFmpeg without WebP, such as the one of Homebrew, fails with the first film. The
+            // server makes JPEG files from then on.
+            Err(error) if error.kind == VfsErrorKind::Unsupported && is_new => {
+                self.one_thumb(path, kind, edge, cancel)
+            }
+            result => result,
+        }
+    }
+
+    fn one_thumb(
         &self,
         path: &VPath,
         kind: MediaKind,

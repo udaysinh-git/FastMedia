@@ -29,6 +29,8 @@
 //! | `choose <button>` | presses a button of that dialog, for instance `test` or `save` |
 //! | `expect dialog\|tested\|place\|folder "<text>"` | the open dialog, the last test, the state of the place, the address on screen |
 //! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats\|panels\|volume\|canvas\|device "<text>"` | asks again for a while |
+//! | `drop <path>` | a file from another program falls on the window |
+//! | `expect subtitles "<text>"` | the chosen track, or `off` |
 //! | `keep`, `kept` | notes the place in the grid, and checks that it is the same |
 //! | `shot <path>` | writes the frame as a PNG file |
 
@@ -85,6 +87,7 @@ enum Step {
     Fill(String, String),
     Choose(String),
     Expect(What, String),
+    Drop(PathBuf),
     Shot(PathBuf),
     Keep,
     Kept,
@@ -120,6 +123,8 @@ enum What {
     Time,
     /// `shown` or `hidden`.
     Controller,
+    /// The name of the chosen track, or `off`.
+    Subtitles,
     /// What the title strip says about a model.
     Stats,
     /// `form`, `login`, `trust`, `remove` or `none`.
@@ -252,6 +257,7 @@ impl Script {
                 return match step {
                     Step::Run(command) => ScriptStep::Run(command),
                     Step::Open(path) => ScriptStep::Open(path),
+                    Step::Drop(path) => ScriptStep::Input(vec![WindowEvent::DroppedFile(path)]),
                     Step::Shot(path) => ScriptStep::Shot(path),
                     Step::Speed(speed) => ScriptStep::Speed(speed),
                     Step::Move(x, y) => ScriptStep::Input(vec![pointer(x, y)]),
@@ -344,6 +350,7 @@ fn step(line: &str) -> Option<Step> {
     let mut words = rest.split_whitespace();
     let step = match verb {
         "open" if !rest.is_empty() => Step::Open(rest.into()),
+        "drop" if !rest.is_empty() => Step::Drop(rest.into()),
         "shot" if !rest.is_empty() => Step::Shot(rest.into()),
         "wait" if rest == "idle" => Step::Idle,
         "wait" if let Some(part) = rest.strip_prefix("flight ") => {
@@ -394,6 +401,7 @@ fn step(line: &str) -> Option<Step> {
                 "playback" => What::Playback,
                 "time" => What::Time,
                 "controller" => What::Controller,
+                "subtitles" => What::Subtitles,
                 "stats" => What::Stats,
                 "dialog" => What::Dialog,
                 "tested" => What::Tested,
@@ -455,6 +463,13 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
             let now = window.viewer.film.playback();
             now.map(|now| fm_ui::text::duration(now.position))
         }
+        #[cfg(feature = "video")]
+        What::Subtitles => window.viewer.film.playback().map(|now| {
+            let track = crate::viewer::subtitle_room::chosen(&now);
+            track.map_or_else(|| "off".into(), crate::viewer::subtitle_room::name)
+        }),
+        #[cfg(not(feature = "video"))]
+        What::Subtitles => None,
         #[cfg(feature = "video")]
         What::Volume => {
             let now = window.viewer.film.playback();

@@ -28,6 +28,8 @@ pub(crate) struct Parts {
     pub document_outline: document_outline::State,
     pub document_text: document_text::State,
     pub tools: tools::State,
+    #[cfg(feature = "video")]
+    pub subtitles: super::subtitle_room::State,
     pub remember: remember::State,
 }
 
