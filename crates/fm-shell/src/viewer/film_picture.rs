@@ -220,10 +220,6 @@ impl Shape {
         })
     }
 
-    pub fn turn(&self) -> Orientation {
-        self.0.borrow().turn
-    }
-
     /// Turns or mirrors what is on screen. Returns the turn to keep.
     pub fn add_turn(&self, turn: Orientation) -> Orientation {
         let mut state = self.0.borrow_mut();
