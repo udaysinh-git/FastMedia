@@ -15,7 +15,7 @@ use crate::startup::spawn;
 const GRACE: Duration = Duration::from_secs(5);
 /// For the last work of the watchdog itself, which may hang as well.
 const LAST: Duration = Duration::from_secs(2);
-/// For changes of the settings and the state that are still being written.
+/// For changes of the state that are still being written.
 const SAVE: Duration = Duration::from_secs(1);
 /// Exit code of a process that the watchdog has ended.
 const STUCK: i32 = 70;

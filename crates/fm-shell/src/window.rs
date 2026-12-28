@@ -14,9 +14,9 @@ use fm_ui::Theme;
 use fm_ui::theme::ThemeKind;
 use fm_ui::widgets::Notice;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Fullscreen, Window, WindowLevel};
 
 use crate::browser;
@@ -28,6 +28,7 @@ use crate::media::{Handled, PointerKind, ViewCx};
 use crate::present::{FrameLog, Screen};
 use crate::redraw::{Dirty, Timer, Timers};
 use crate::screen::{ScreenOut, StripEnds};
+use crate::settings;
 use crate::startup::{Config, Layers, Mailbox, Message};
 use crate::state::{Layer, Mode, WindowState};
 use crate::transition::{self, Flying};
@@ -211,12 +212,46 @@ impl AppWindow {
         }
     }
 
-    /// The file of the settings was changed while the program runs. Keys, theme and motion follow
-    /// at the next start.
+    /// The settings were changed on their page or in their file. Keys follow at the next start.
     pub fn settings_changed(&mut self, settings: &Settings) {
-        self.state.viewer.configure(settings);
-        self.state.settings = Arc::new(settings.clone());
-        self.state.dirty |= Dirty::CHROME | Dirty::MEDIA;
+        let old = std::mem::replace(&mut self.state.settings, Arc::new(settings.clone()));
+        let (looks, before) = (&settings.appearance, &old.appearance);
+        // What the user has changed in this window alone stays until its own setting changes.
+        if settings.viewer != old.viewer
+            || settings.image != old.image
+            || settings.playback != old.playback
+            || settings.subtitles != old.subtitles
+            || looks.canvas != before.canvas
+        {
+            self.state.viewer.configure(settings);
+        }
+        if (looks.motion, looks.motion_speed) != (before.motion, before.motion_speed) {
+            self.set_motion(settings);
+        }
+        if looks.ui_scale != before.ui_scale {
+            self.set_ui_scale(looks.ui_scale);
+        }
+        if looks.theme != before.theme {
+            self.theme_choice = looks.theme;
+            self.set_theme();
+        }
+        self.state.dirty |= Dirty::UI | Dirty::MEDIA;
+    }
+
+    fn set_motion(&mut self, settings: &Settings) {
+        self.clock.speed = settings.appearance.motion_speed;
+        self.clock.mode = match settings.appearance.motion {
+            Motion::System | Motion::On => MotionMode::On,
+            Motion::Reduced => MotionMode::Reduced,
+            Motion::Off => MotionMode::Off,
+        };
+    }
+
+    fn set_ui_scale(&mut self, scale: f32) {
+        self.ui_scale = scale;
+        if let Some(ui) = &self.ui {
+            ui.host.ctx().set_zoom_factor(scale);
+        }
     }
 
     /// Takes over the settings and the keys of the user.
@@ -226,16 +261,8 @@ impl AppWindow {
         self.state.settings = Arc::new(settings.clone());
         browser::take_usual(&mut self.state);
         self.router.set_keymap(config.keymap.clone());
-        self.clock.speed = settings.appearance.motion_speed;
-        self.clock.mode = match settings.appearance.motion {
-            Motion::System | Motion::On => MotionMode::On,
-            Motion::Reduced => MotionMode::Reduced,
-            Motion::Off => MotionMode::Off,
-        };
-        self.ui_scale = settings.appearance.ui_scale;
-        if let Some(ui) = &self.ui {
-            ui.host.ctx().set_zoom_factor(self.ui_scale);
-        }
+        self.set_motion(settings);
+        self.set_ui_scale(settings.appearance.ui_scale);
         self.theme_choice = settings.appearance.theme;
         self.set_theme();
         self.state.dirty |= Dirty::all() - Dirty::FLIGHT;
@@ -318,6 +345,10 @@ impl AppWindow {
     }
 
     fn contexts(&self) -> Contexts {
+        if self.state.page.is_open() {
+            // No arrow and no letter turns the picture below.
+            return Contexts::EVERYWHERE;
+        }
         let mode = match self.state.mode {
             Mode::Browser => Contexts::BROWSER,
             Mode::Viewer { .. } | Mode::Look => Contexts::VIEWER,
@@ -444,7 +475,12 @@ impl AppWindow {
         }
         let is_key = matches!(event, WindowEvent::KeyboardInput { .. });
         let asks = is_key && (self.state.places.asks() || self.state.files.asks());
-        let wants_keys = asks || self.ui.as_ref().is_some_and(|ui| ui.wants(event));
+        let (on_page, held) = (self.state.page.is_open(), self.router.modifiers());
+        let wants_keys = asks
+            || self
+                .ui
+                .as_ref()
+                .is_some_and(|ui| ui.wants(event, on_page, held));
         let routed = self.route(now, wants_keys, |router, cx| router.route(event, cx));
         // egui needs these for its own records, whoever acts on them.
         let record = matches!(
@@ -474,7 +510,7 @@ impl AppWindow {
         egui_wants_keys: bool,
         ask: impl FnOnce(&mut Router, &RouteCx<'_>) -> Routed,
     ) -> Routed {
-        let browser = self.shows_browser();
+        let browser = self.shows_browser() || self.state.page.is_open();
         let cx = RouteCx {
             contexts: self.contexts(),
             regions: &self.out.regions,
@@ -493,6 +529,12 @@ impl AppWindow {
 
     fn serve(&mut self, engine: &Engine, routed: Routed, now: Instant) {
         for event in &routed.pointer {
+            if self.state.page.is_open() {
+                if event.kind == PointerKind::Click(MouseButton::Back) {
+                    self.run(engine, vec![Command::new("window.back")], now);
+                }
+                continue;
+            }
             let mut commands = Vec::new();
             let (viewport, scale) = (self.viewport(), self.scale());
             let in_browser = self.shows_browser();
@@ -595,7 +637,7 @@ impl AppWindow {
     /// Gives the event to egui, and asks for a pass only when the interface can change by it. A
     /// pointer that moves over the picture costs no layout.
     fn feed(&mut self, event: &WindowEvent) {
-        let browser = self.shows_browser();
+        let browser = self.shows_browser() || self.state.page.is_open();
         let Some(ui) = &mut self.ui else { return };
         let before = ui.input.egui_input().events.len();
         // In a field they belong to its text, and elsewhere to the commands.
@@ -622,7 +664,7 @@ impl AppWindow {
         };
         if wanted {
             self.state.dirty |= Dirty::CHROME;
-            if browser {
+            if browser && !self.state.page.is_open() {
                 self.state.dirty |= Dirty::BROWSER;
             }
         } else {
@@ -732,11 +774,17 @@ impl Interface {
 
     /// A text field and a menu take every key. A button that has the focus takes those that press
     /// it and move on, so the arrows still go to the next picture.
-    fn wants(&self, event: &WindowEvent) -> bool {
+    ///
+    /// The settings page takes everything that moves on it or types. Other keys keep their
+    /// commands, also while its search has the focus.
+    fn wants(&self, event: &WindowEvent, on_page: bool, held: ModifiersState) -> bool {
         let WindowEvent::KeyboardInput { event, .. } = event else {
             return false;
         };
         let ctx = self.host.ctx();
+        if on_page && !ctx.any_popup_open() {
+            return settings::takes_key(&event.logical_key, held);
+        }
         if ctx.text_edit_focused() || ctx.any_popup_open() {
             return true;
         }

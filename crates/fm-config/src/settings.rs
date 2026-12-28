@@ -1,14 +1,17 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 
 use toml_edit::{Item, Table, Value};
 
+use crate::schema::{self, Setting, SettingValue, Store};
 use crate::{Paths, file};
 
 const FILE: &str = "settings.toml";
 
 /// The contents of `settings.toml`. Shared as an `Arc` and replaced as a whole after a change.
 ///
-/// Holds the settings that M1 uses. A later task adds its own fields through the coordinator.
+/// [`schema`](crate::schema) has all keys. Those that began as a field here still are one, and the
+/// others are read by their key: `settings.is_on("browser.names")`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     /// "Open files in same or new window".
@@ -31,6 +34,8 @@ pub struct Settings {
     pub remote: RemoteSettings,
     pub video: VideoSettings,
     pub transfers: TransferSettings,
+    /// Settings without a field that differ from their defaults, by key.
+    pub(crate) others: BTreeMap<&'static str, SettingValue>,
 }
 
 /// A value as the file writes it.
@@ -62,17 +67,125 @@ impl Settings {
     /// it is. Fails when the file is not valid TOML.
     pub fn save(&self, paths: &Paths) -> io::Result<()> {
         file::edit(&paths.config.join(FILE), |root| {
-            let mut old = Self::from_table(root, "").0;
-            let mut before = Vec::new();
-            old.fields(&mut |_, _, field| before.push(field.write().to_string()));
-            let mut before = before.into_iter();
+            let old = Self::from_table(root, "").0.values();
+            let new = self.values();
+            for setting in in_the_file() {
+                let value = new.get(setting.key);
+                if value != old.get(setting.key) {
+                    write(root, setting, value);
+                }
+            }
+        })
+    }
+
+    /// Writes only the settings with these keys. Those with their default leave the file.
+    pub fn save_keys(&self, paths: &Paths, keys: &[&str]) -> io::Result<()> {
+        let values = self.values();
+        file::edit(&paths.config.join(FILE), |root| {
+            for setting in in_the_file().filter(|setting| keys.contains(&setting.key)) {
+                write(root, setting, values.get(setting.key));
+            }
+        })
+    }
+
+    /// Makes the file when there is none, so that an editor can open it.
+    pub fn create_file(paths: &Paths) -> io::Result<std::path::PathBuf> {
+        let path = paths.config.join(FILE);
+        file::edit(&path, |_| {})?;
+        Ok(path)
+    }
+
+    /// The value of a setting of any kind.
+    pub fn get(&self, setting: &Setting) -> SettingValue {
+        let mut found = self.others.get(setting.key).cloned();
+        if found.is_none() {
             self.clone().fields(&mut |section, key, field| {
-                let value = field.write();
-                if before.next() != Some(value.to_string()) {
-                    file::set(root, section, key, value);
+                if setting.place() == (section, key) {
+                    found = SettingValue::from_toml(&field.write());
                 }
             });
+        }
+        found.unwrap_or_else(|| setting.default.value())
+    }
+
+    /// All settings of `settings.toml` with their values.
+    pub fn values(&self) -> HashMap<&'static str, SettingValue> {
+        let mut values: HashMap<_, _> = in_the_file()
+            .map(|setting| (setting.key, setting.default.value()))
+            .collect();
+        self.clone().fields(&mut |section, key, field| {
+            if let Some(value) = values.get_mut(&*format!("{section}.{key}"))
+                && let Some(present) = SettingValue::from_toml(&field.write())
+            {
+                *value = present;
+            }
+        });
+        values.extend(self.others.iter().map(|(key, value)| (*key, value.clone())));
+        values
+    }
+
+    /// Returns false and changes nothing when the value does not fit.
+    pub fn set(&mut self, setting: &Setting, value: &SettingValue) -> bool {
+        let mut done = None;
+        let item = Item::Value(value.to_toml());
+        self.fields(&mut |section, key, field| {
+            if setting.place() == (section, key) {
+                done = Some(field.read(&item));
+            }
+        });
+        done.unwrap_or_else(|| {
+            let fits = setting.takes(value);
+            if fits && *value == setting.default.value() {
+                self.others.remove(setting.key);
+            } else if fits {
+                self.others.insert(setting.key, value.clone());
+            }
+            fits
         })
+    }
+
+    /// Of a setting that is on or off.
+    pub fn is_on(&self, key: &str) -> bool {
+        self.of(key) == Some(SettingValue::On(true))
+    }
+
+    /// Of a number.
+    pub fn number(&self, key: &str) -> f64 {
+        match self.of(key) {
+            Some(SettingValue::Number(value)) => value,
+            _ => 0.0,
+        }
+    }
+
+    /// The name of a choice, a path or a text.
+    pub fn text(&self, key: &str) -> String {
+        match self.of(key) {
+            Some(SettingValue::Text(text)) => text,
+            _ => String::new(),
+        }
+    }
+
+    /// Of a list, or the names with a tick.
+    pub fn list(&self, key: &str) -> Vec<String> {
+        match self.of(key) {
+            Some(SettingValue::List(list)) => list,
+            _ => Vec::new(),
+        }
+    }
+
+    fn of(&self, key: &str) -> Option<SettingValue> {
+        let setting = schema::find(key);
+        debug_assert!(setting.is_some(), "no setting has the key {key}");
+        setting.map(|setting| self.get(setting))
+    }
+
+    /// The keys that are fields.
+    pub(crate) fn field_keys(&self) -> HashSet<String> {
+        let mut keys = HashSet::new();
+        self.clone().fields(&mut |section, key, _| {
+            keys.insert(format!("{section}.{key}"));
+        });
+        keys
     }
 
     /// `text` is the source of the table, for the line numbers.
@@ -89,10 +202,29 @@ impl Settings {
                 ));
             }
         });
+        let known = settings.field_keys();
+        for setting in in_the_file().filter(|setting| !known.contains(setting.key)) {
+            let (section, key) = setting.place();
+            let Some(item) = file::get(root, section, key) else {
+                continue;
+            };
+            match setting.read(item) {
+                Some(value) if value == setting.default.value() => {}
+                Some(value) => {
+                    settings.others.insert(setting.key, value);
+                }
+                None => {
+                    let line = file::line(text, item.span());
+                    messages.push(format!(
+                        "{FILE}, line {line}: {section}.{key} has a value that does not fit"
+                    ));
+                }
+            }
+        }
         (settings, messages)
     }
 
-    /// The only list of sections and keys, for reading and for writing.
+    /// The settings that are fields.
     fn fields(&mut self, see: &mut dyn FnMut(&str, &str, &mut dyn Field)) {
         let Self {
             open,
@@ -155,6 +287,20 @@ impl Settings {
         see("storage", "thumbnails_mb", &mut storage.thumbnails_mb);
         media::fields(self, see);
         remote::fields(self, see);
+    }
+}
+
+/// Everything of the tables that stands in this file.
+fn in_the_file() -> impl Iterator<Item = &'static Setting> {
+    schema::all().filter(|setting| setting.store == Store::Settings)
+}
+
+/// A default has no line, so that a later change of it reaches the user.
+fn write(root: &mut Table, setting: &Setting, value: Option<&SettingValue>) {
+    let (section, key) = setting.place();
+    match value.filter(|value| **value != setting.default.value()) {
+        Some(value) => file::set(root, section, key, value.to_toml()),
+        None => file::remove(root, section, key),
     }
 }
 
@@ -692,5 +838,41 @@ mod tests {
         settings.storage.thumbnails_mb = 200;
         settings.save(&paths).unwrap();
         assert_eq!(Settings::load(&paths).0, settings);
+        let written = fs::read_to_string(&path).unwrap();
+        assert!(!written.contains("open_files_in"), "{written}");
+    }
+
+    #[test]
+    fn a_setting_without_a_field_goes_to_the_file_and_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config: folder.path().to_owned(),
+            ..Paths::default()
+        };
+        let path = folder.path().join(FILE);
+        let text = "[viewer]\n# mine\nzoom_step = 900\nlater = 1\n[browser]\nnames = false\n";
+        fs::write(&path, text).unwrap();
+        let (mut settings, messages) = Settings::load(&paths);
+        assert_eq!(
+            messages,
+            ["settings.toml, line 3: viewer.zoom_step has a value that does not fit"]
+        );
+        assert!(!settings.is_on("browser.names"));
+        assert_eq!(settings.number("viewer.zoom_step"), 25.0);
+        assert_eq!(settings.text("viewer.fit"), "shrink");
+
+        let step = schema::find("viewer.zoom_step").unwrap();
+        let names = schema::find("browser.names").unwrap();
+        assert!(!settings.set(step, &SettingValue::On(true)));
+        assert!(settings.set(step, &SettingValue::Number(40.0)));
+        assert!(settings.set(names, &names.default.value()));
+        settings.save_keys(&paths, &[step.key, names.key]).unwrap();
+        let written = fs::read_to_string(&path).unwrap();
+        assert!(
+            written.contains("# mine\nzoom_step = 40\nlater = 1\n"),
+            "{written}"
+        );
+        assert!(!written.contains("names"), "{written}");
+        assert_eq!(Settings::load(&paths), (settings, Vec::new()));
     }
 }

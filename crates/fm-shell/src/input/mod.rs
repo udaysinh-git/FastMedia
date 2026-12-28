@@ -231,6 +231,10 @@ impl Router {
         routed
     }
 
+    pub(crate) fn modifiers(&self) -> ModifiersState {
+        self.modifiers
+    }
+
     pub(crate) fn keymap(&self) -> Arc<Keymap> {
         self.keymap.clone().unwrap_or_else(Keymap::standard)
     }

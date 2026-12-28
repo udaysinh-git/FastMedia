@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
-use fm_config::{Settings, SubtitleSearch, SubtitleSettings};
+use fm_config::{Settings, SubtitleSearch, SubtitleSettings, schema};
 use fm_core::MediaKind;
 use fm_video::Command as Order;
 
 use super::{held, needs, once, order, say, with};
-use crate::commands::{CommandCx, CommandDef, Outcome};
+use crate::commands::{CommandCx, CommandDef, Outcome, Request};
 use crate::redraw::Dirty;
+use crate::settings::Change;
 use crate::viewer::controls::Readout;
 use crate::viewer::subtitle_room::{self, Tell};
 
@@ -228,9 +229,15 @@ fn change(
         return Outcome::Ignored;
     }
     let window = &mut *cx.window;
+    let old = Arc::clone(&window.settings);
     change(&mut Arc::make_mut(&mut window.settings).subtitles);
     window.viewer.film.configure(&window.settings);
-    window.viewer.parts.subtitles.changed(cx.now);
+    // For the file and the other windows.
+    let changes = schema::all().filter_map(|setting| {
+        let value = window.settings.get(setting);
+        (value != old.get(setting)).then_some(Change { setting, value })
+    });
+    cx.requests.push(Request::Change(changes.collect()));
     tell(cx, Outcome::Done, what)
 }
 

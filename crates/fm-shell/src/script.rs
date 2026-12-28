@@ -26,6 +26,9 @@
 //! | `wheel <notches> [ctrl]` | above zero is up |
 //! | `press`, `release` | the left button, or with `right` the right one |
 //! | `move server <name>` | a row in the list of places |
+//! | `move setting <key>` | the control of a setting on screen |
+//! | `fill search <text>` | types into the search of the settings page |
+//! | `expect section\|settings\|setting "<text>"` | what the settings page shows, how many rows it lists, a setting as `key = value` |
 //! | `fill <field> <text>` | types into the open dialog about a server, `$NAME` is taken from the environment |
 //! | `choose <button>` | presses a button of that dialog, for instance `test` or `save` |
 //! | `expect dialog\|tested\|place\|folder "<text>"` | the open dialog, the last test, the state of the place, the address on screen |
@@ -39,6 +42,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use fm_config::schema;
 use fm_core::{DecodeError, GridSource as _, ItemId, ListState, Quality};
 use fm_engine::Engine;
 use fm_ui::edge::Side;
@@ -90,6 +94,8 @@ enum Step {
     Fill(String, String),
     Choose(String),
     Expect(What, String),
+    /// Key and value of a setting.
+    ExpectSetting(String, String),
     Drop(PathBuf),
     Shot(PathBuf),
     Keep,
@@ -100,6 +106,7 @@ enum Step {
 #[derive(Clone, Debug, PartialEq)]
 enum Place {
     Server(String),
+    Setting(String),
     Bottom,
     Timeline(f32),
     Play,
@@ -142,6 +149,10 @@ enum What {
     Place,
     /// The names from the disk or the server to the folder, with ` / ` between them.
     Folder,
+    /// The open section of the settings page, `search` or `closed`.
+    Section,
+    /// How many settings the page lists.
+    Settings,
     /// The open panels at the edges: `filmstrip, tools, info` or `none`.
     Panels,
     /// In percent, without a decimal.
@@ -241,7 +252,7 @@ impl Script {
                     },
                     None => text,
                 };
-                if !window.places.fill(&field, &text) {
+                if !window.page.fill(&field, &text) && !window.places.fill(&field, &text) {
                     if now >= since + PATIENCE {
                         return fail(format!("no dialog has the field {field}"));
                     }
@@ -260,6 +271,14 @@ impl Script {
                 let found = find(what, window, engine);
                 if found.as_deref() != Some(&*wanted) && now >= since + PATIENCE {
                     return fail(format!("{what:?} is {found:?} and not {wanted:?}"));
+                }
+                found.as_deref() == Some(&*wanted)
+            }
+            Step::ExpectSetting(key, wanted) => {
+                let found = schema::find(&key);
+                let found = found.map(|setting| window.settings.get(setting).to_string());
+                if found.as_deref() != Some(&*wanted) && now >= since + PATIENCE {
+                    return fail(format!("{key} is {found:?} and not {wanted:?}"));
                 }
                 found.as_deref() == Some(&*wanted)
             }
@@ -321,6 +340,7 @@ fn find_place(place: Place, window: &WindowState, engine: &Engine) -> Option<[f3
         // A little above the bar, so that nothing is under the pointer.
         Place::Bottom => return controls.zone().map(|zone| [300.0, zone + 4.0]),
         Place::Server(name) => return window.places.row(&name),
+        Place::Setting(key) => return window.page.control(&key),
         Place::Timeline(part) => (controls.parts().timeline?, part),
         Place::Play => (controls.parts().play?, 0.5),
         Place::Edge(side) => return Some(window.viewer.panels.caller(side)),
@@ -372,6 +392,9 @@ fn step(line: &str) -> Option<Step> {
         "move" if let Some(name) = rest.strip_prefix("server ") => {
             Step::MoveTo(Place::Server(name.trim().into()))
         }
+        "move" if let Some(key) = rest.strip_prefix("setting ") => {
+            Step::MoveTo(Place::Setting(key.trim().into()))
+        }
         "move" if let Some(part) = rest.strip_prefix("timeline ") => {
             Step::MoveTo(Place::Timeline(part.trim().parse::<f32>().ok()? / 100.0))
         }
@@ -394,6 +417,11 @@ fn step(line: &str) -> Option<Step> {
         "press" => Step::Button(ElementState::Pressed, mouse_button(rest)?),
         "keep" => Step::Keep,
         "kept" => Step::Kept,
+        "expect" if let Some(rest) = rest.strip_prefix("setting ") => {
+            let text = rest.trim().strip_prefix('"')?.strip_suffix('"')?;
+            let (key, value) = text.split_once(" = ")?;
+            Step::ExpectSetting(key.into(), value.into())
+        }
         "release" => Step::Button(ElementState::Released, mouse_button(rest)?),
         "expect" => {
             let (what, text) = rest.split_once(' ')?;
@@ -418,6 +446,8 @@ fn step(line: &str) -> Option<Step> {
                 "place" => What::Place,
                 "folder" => What::Folder,
                 "panels" => What::Panels,
+                "section" => What::Section,
+                "settings" => What::Settings,
                 "volume" => What::Volume,
                 "canvas" => What::Canvas,
                 "device" => What::Device,
@@ -458,6 +488,8 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         What::Size => facts.dimensions(),
         What::Stats => Some(facts.stats.join(", ")).filter(|stats| !stats.is_empty()),
         What::Panels => Some(window.viewer.panels.names()),
+        What::Section => Some(window.page.name().into()),
+        What::Settings => Some(window.page.rows().to_string()),
         What::Canvas => Some(remember::canvas(&window.viewer).into()),
         What::Device => Some(window.settings.playback.device.clone()),
         What::Slideshow => Some(slideshow::word(window).into()),

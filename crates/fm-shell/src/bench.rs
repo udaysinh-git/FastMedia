@@ -208,18 +208,20 @@ fn pass(
     #[cfg(feature = "video")]
     engine.set_media_thumbs(Arc::new(crate::media_thumbs::Maker::default()));
     engine.gpu_ready(Arc::new(Nowhere::default()));
-    let result = make_all(name, options, folder, &engine, &bell);
+    let made = make_all(options, folder, &engine, &bell);
+    // The last files are on the screen before their jobs have ended.
     engine.shutdown(Duration::from_secs(5));
-    result
+    let events = trace::take();
+    made.map(|(files, start, took)| Report::new(name, start, took, &files, &events))
 }
 
+/// The files, and when and for how long the engine worked on them.
 fn make_all(
-    name: &'static str,
     options: &Options,
     folder: &Path,
     engine: &Engine,
     bell: &Bell,
-) -> Result<Report, String> {
+) -> Result<(HashSet<String>, Instant, Duration), String> {
     let set = open(folder, engine, bell)?;
     let items: Vec<_> = (0..set.len())
         .filter_map(|at| set.item_at(at))
@@ -257,9 +259,7 @@ fn make_all(
             return Err("the engine makes no more thumbnails".into());
         }
     }
-    let took = start.elapsed();
-    let events = trace::take();
-    Ok(Report::new(name, start, took, &files, &events))
+    Ok((files, start, start.elapsed()))
 }
 
 fn open(folder: &Path, engine: &Engine, bell: &Bell) -> Result<Arc<SetSnapshot>, String> {

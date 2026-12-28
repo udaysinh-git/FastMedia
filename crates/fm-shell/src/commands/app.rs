@@ -7,6 +7,7 @@ use super::{
 use crate::args::remote_url;
 use crate::browser::Way;
 use crate::places::{PICKED, Picked};
+use crate::settings;
 use crate::state::Mode;
 
 pub const COMMANDS: &[CommandDef] = &[
@@ -48,6 +49,19 @@ pub const COMMANDS: &[CommandDef] = &[
         }),
         palette: true,
         run: |cx| ask(cx, true),
+        state: |_| CommandState::Enabled,
+    },
+    // Opens and closes the page. The argument is a section or the key of a setting.
+    CommandDef {
+        name: "app.settings",
+        contexts: Contexts::EVERYWHERE,
+        repeat: Repeat::Ignored,
+        menu: Some(MenuPath {
+            path: &[menus::FILE],
+            group: 8,
+        }),
+        palette: true,
+        run: settings::command,
         state: |_| CommandState::Enabled,
     },
     CommandDef {

@@ -24,6 +24,7 @@ mod reload;
 pub mod screen;
 #[cfg(feature = "automation")]
 pub mod script;
+pub mod settings;
 #[cfg(feature = "automation")]
 mod shot;
 pub mod shutdown;
