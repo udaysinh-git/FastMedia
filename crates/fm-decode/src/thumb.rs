@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
+use fm_core::trace::{self, Stage};
 use fm_core::{
     Alpha, Cancel, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, ImageReader,
     MemorySource, Orientation, PixelBuf, PixelFormat, Size, UploadError, UploadFormat, UploadLease,
@@ -38,6 +39,7 @@ pub fn embedded_thumb(
     if reader.info().size.long_edge() <= 2 * least {
         return Ok(None);
     }
+    let _span = trace::span(Stage::Preview);
     match reader.preview(least, ctx) {
         Ok(Some(preview)) if preview.base.size().long_edge() >= least => {
             finish(&preview, most, ctx).map(Some)
@@ -55,6 +57,7 @@ pub fn decode_thumb(
     edge: u32,
     ctx: &DecodeCtx,
 ) -> Result<Thumb, DecodeError> {
+    let _span = trace::span(Stage::Decode);
     let request = DecodeReq::fit(fitted(reader.info().full_size(), 2 * edge));
     let picture = match reader.decode(&request, ctx) {
         Err(DecodeError::Damaged {
@@ -75,11 +78,13 @@ pub fn shrink_thumb(
     if pixels.size().long_edge() <= edge {
         return Ok(Arc::clone(pixels));
     }
+    let _span = trace::span(Stage::Resize);
     resize(pixels, fitted(pixels.size(), edge), ctx).map(Arc::new)
 }
 
 fn finish(picture: &Decoded, edge: u32, ctx: &DecodeCtx) -> Result<Thumb, DecodeError> {
     let small = shrink_thumb(&picture.base, edge, ctx)?;
+    let _span = trace::span(Stage::Color);
     let pixels = turned(to_srgb(&small, ctx)?, picture.orientation)?;
     Ok(Thumb {
         pixels: Arc::new(pixels),
