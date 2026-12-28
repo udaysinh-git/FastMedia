@@ -139,7 +139,7 @@ mod tests {
     fn a_dark_scene_has_no_bars() {
         let mut finder = BarFinder::default();
         assert_eq!(finder.look("", SIZE, 1), None);
-        let mut look = |x, y, w, h| {
+        let look = |x, y, w, h| {
             let mut finder = BarFinder::default();
             finder.look(&answer(x, y, w, h), SIZE, 1)
         };

@@ -745,15 +745,15 @@ impl MediaSurface for VideoView {
         let goal = Placed::new(self.place(), self.shape.source());
         let whole = goal.size();
         let size = turned([whole.width, whole.height], playback.orientation);
-        let (cut, covered) = self.shape.change();
+        let (change, covered) = self.shape.change();
         if let Some((last, placed)) = self.placed
-            && last != cut
+            && last != change
         {
             self.before = Some(placed);
         }
         let before = self.before.filter(|_| covered < 1.0);
         let placed = before.map_or(goal, |before| goal.from(before, covered));
-        self.placed = Some((cut, placed));
+        self.placed = Some((change, placed));
         let dst = placed.shown;
         let since = match self.wanted {
             Some((known, since)) if known == size => since,
