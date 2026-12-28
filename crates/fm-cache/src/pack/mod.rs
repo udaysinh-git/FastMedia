@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use fm_core::trace::{self, Stage};
 use fm_core::{Location, PixelFormat, Size, SourceKey, ThumbBucket, VPath, Version};
 
 use folder::{Folder, INDEX, TINY_BYTES};
@@ -219,6 +220,7 @@ struct Counts {
 impl Counts {
     fn read(&self, bytes: usize) {
         self.reads.fetch_add(1, Ordering::Relaxed);
+        trace::note(Stage::StoreBytes, bytes as u64);
         self.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
     }
 }

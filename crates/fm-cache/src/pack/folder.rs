@@ -9,6 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
+use fm_core::trace::{self, Stage};
+
 use super::index::{self, ALIGN, Level, Record};
 use super::sum::sum;
 use super::{Counts, NewThumb, Tier};
@@ -66,11 +68,13 @@ fn append(file: &mut File, align: u64, bytes: &[u8]) -> io::Result<u64> {
 
 fn open(path: &Path, writes: bool, counts: &Counts) -> io::Result<File> {
     counts.opens.fetch_add(1, Ordering::Relaxed);
+    trace::note(Stage::StoreOpen, 0);
     OpenOptions::new().read(true).write(writes).open(path)
 }
 
 fn create(path: &Path, counts: &Counts) -> io::Result<File> {
     counts.opens.fetch_add(1, Ordering::Relaxed);
+    trace::note(Stage::StoreOpen, 0);
     OpenOptions::new()
         .read(true)
         .write(true)
