@@ -5,7 +5,7 @@
 set -euo pipefail
 program=$1
 scripts=$2
-rm -rf outside inside
+rm -rf outside inside copied
 mkdir outside inside
 case "$(uname -s)" in
   MINGW* | MSYS*)
@@ -14,7 +14,10 @@ case "$(uname -s)" in
     cmp desk/a.jpg outside/a.jpg
     cp desk/to/b.png outside/c.png
     shell copy outside/c.png &
-    sleep 10
+    for _ in $(seq 60); do
+      if [ -e copied ]; then break; fi
+      sleep 1
+    done
     ;;
   Darwin)
     found=$(osascript -e 'POSIX path of (the clipboard as «class furl»)')
