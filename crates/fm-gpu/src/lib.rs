@@ -25,7 +25,10 @@ pub use color::{
     DisplayTransform, Encoding, Mat3, P3_TO_REC2020, REC2020, REC2020_TO_P3, REC2020_TO_SRGB,
     SRGB_TO_REC2020,
 };
-pub use context::{DeviceLost, GpuCaps, GpuContext, GpuError, GpuOptions, GpuPreference, Software};
+pub use context::{
+    DeviceLost, Display, DisplaySource, GpuCaps, GpuContext, GpuError, GpuOptions, GpuPreference,
+    Software,
+};
 pub use first::{FirstFrame, FirstPipeline, PictureDraw, PipelineError, Sampling, Strip};
 pub use mips::{MipPipelines, level_count as mip_levels, record as record_mips};
 pub use picture::{PictureAlpha, PictureData, PictureError, PictureFormat, PictureTexture};

@@ -8,7 +8,7 @@ use std::io::{self, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -44,6 +44,8 @@ use crate::window::SIZE;
 
 /// How long the program waits for a driver that still loads when the last window is closed.
 const LEAVE_AFTER: Duration = Duration::from_secs(1);
+/// Longer than any event loop takes to start.
+const LOOP_STARTS: Duration = Duration::from_secs(10);
 
 /// Every GPU that we support has textures of this size.
 const MAX_SIDE: u32 = 8192;
@@ -83,12 +85,32 @@ pub struct Startup {
     options: GpuOptions,
     /// No file was named, so the interface is the first thing to see.
     is_plain: bool,
-    /// The GPU thread needs the display connection of the event loop.
-    waiting: Option<(Sender<Job>, Receiver<Job>)>,
+    /// Only OpenGL on Wayland needs it, so the slowest step does not wait for the event loop.
+    display: Arc<LateDisplay>,
     gpu_thread: Option<JoinHandle<()>>,
     /// Gets each device.
     #[cfg(feature = "model3d")]
     thumbs: Arc<crate::media_thumbs::Maker>,
+}
+
+/// The display connection of the event loop, for the GPU thread that runs before there is one.
+#[derive(Default)]
+struct LateDisplay(Mutex<Option<fm_gpu::Display>>, Condvar);
+
+impl LateDisplay {
+    fn set(&self, display: fm_gpu::Display) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(display);
+        self.1.notify_all();
+    }
+
+    /// `None` when the event loop does not start.
+    fn wait(&self) -> Option<fm_gpu::Display> {
+        let display = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let waited = self
+            .1
+            .wait_timeout_while(display, LOOP_STARTS, |display| display.is_none());
+        waited.unwrap_or_else(PoisonError::into_inner).0.clone()
+    }
 }
 
 /// The device with everything that lives as long as it.
@@ -488,12 +510,15 @@ impl Startup {
                 })
             }));
         }
+        let display = Arc::<LateDisplay>::default();
         let options = {
             let mailbox = mailbox.clone();
+            let display = Arc::clone(&display);
             let first = FIRST.get_or_init(First::default);
             GpuOptions {
                 preference: first.preference,
                 first_backend: first.backend,
+                display: Some(Arc::new(move || display.wait())),
                 on_lost: Some(Arc::new(move |lost| mailbox.send(Message::Lost(lost)))),
                 ..Default::default()
             }
@@ -513,19 +538,15 @@ impl Startup {
             detail,
             sizes: Some(sizes),
             asked: expected,
-            jobs: Some(jobs.clone()),
+            jobs: Some(jobs),
             options,
             is_plain,
-            waiting: Some((jobs, work)),
+            display,
             gpu_thread: None,
             #[cfg(feature = "model3d")]
             thumbs,
         };
-        // Only OpenGL on Wayland needs the display connection, so elsewhere the slowest step
-        // does not wait for the event loop.
-        if !cfg!(target_os = "linux") {
-            startup.open_gpu()?;
-        }
+        startup.open_gpu(work)?;
         let mailbox = startup.mailbox.clone();
         spawn("fonts", move || {
             let ctx = host::prepare(&Theme::new(Default::default()));
@@ -549,19 +570,16 @@ impl Startup {
     /// Connects the results of the threads to the event loop of `shell`.
     pub(crate) fn connect(&mut self, shell: &Shell) -> Result<(), ShellError> {
         self.mailbox.lock().waker = Some(shell.waker());
-        self.options.display = Some(Arc::new(shell.display()));
+        self.display.set(Arc::new(shell.display()));
         let (mailbox, data_dir) = (self.mailbox.clone(), self.data_dir.take());
         let is_plain = self.is_plain;
         spawn("config", move || {
             mailbox.send(Message::Config(Box::new(Config::load(data_dir, is_plain))));
         })?;
-        self.open_gpu()
+        Ok(())
     }
 
-    fn open_gpu(&mut self) -> Result<(), ShellError> {
-        let Some((_, work)) = self.waiting.take() else {
-            return Ok(());
-        };
+    fn open_gpu(&mut self, work: Receiver<Job>) -> Result<(), ShellError> {
         let worker = GpuWorker {
             mailbox: self.mailbox.clone(),
             engine: self.engine.clone(),
@@ -757,7 +775,6 @@ impl Drop for Startup {
         // The decoder waits for sizes and the GPU thread for pictures.
         self.sizes = None;
         self.jobs = None;
-        self.waiting = None;
         if let Some(thread) = self.gpu_thread.take() {
             leave(thread);
         }

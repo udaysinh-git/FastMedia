@@ -53,6 +53,10 @@ pub struct DeviceLost {
     pub message: String,
 }
 
+/// May wait until there is one.
+pub type DisplaySource = Arc<dyn Fn() -> Option<Display> + Send + Sync>;
+pub type Display = Arc<dyn wgpu::wgt::WgpuHasDisplayHandle>;
+
 #[derive(Clone, Default)]
 pub struct GpuOptions {
     pub preference: GpuPreference,
@@ -65,7 +69,8 @@ pub struct GpuOptions {
     /// backend that has no hardware on this machine.
     pub first_backend: Option<Backend>,
     /// Display connection of the event loop. OpenGL on Wayland cannot make a surface without it.
-    pub display: Option<Arc<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
+    /// Called for OpenGL only, so that Vulkan does not wait for the event loop.
+    pub display: Option<DisplaySource>,
     /// Called on any thread when the driver resets or the adapter goes away.
     pub on_lost: Option<Arc<dyn Fn(DeviceLost) + Send + Sync>>,
 }
@@ -395,8 +400,12 @@ fn instance(backend: Backend, options: &GpuOptions) -> Instance {
     descriptor.backends = backend.into();
     // Part of Windows, so there is no compiler to ship.
     descriptor.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
-    if let Some(display) = &options.display {
-        descriptor = descriptor.with_display_handle(Box::new(display.clone()));
+    let source = options.display.as_ref();
+    if let Some(display) = source
+        .filter(|_| backend == Backend::Gl)
+        .and_then(|ask| ask())
+    {
+        descriptor = descriptor.with_display_handle(Box::new(display));
     }
     let instance = Instance::new(descriptor);
     Timeline::global().mark(Mark::DriversLoaded);

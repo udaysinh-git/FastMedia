@@ -148,7 +148,9 @@ decode pool    open file, header, decode at display size ....|
 
 - The first frame uses one small pipeline, `first.wgsl`: a textured quad with nearest or linear sampling, the matrix and the display encoding. All other pipelines compile on a background thread after the first present.
 - Show the window at the first frame or after 100 ms, filled with the canvas colour.
-- On D3D12, wgpu compiles HLSL at run time and has no pipeline cache, since `PIPELINE_CACHE` is Vulkan only. If experiment X1 shows more than 20 ms for `first.wgsl`, ship its DXIL built in CI and load it with `create_shader_module_passthrough`, which wgpu 30 supports on D3D12.
+- On D3D12, wgpu compiles HLSL at run time and has no pipeline cache, since `PIPELINE_CACHE` is Vulkan only. A changed copy of wgpu-hal (`vendor/README.md`) keeps the output of FXC in `shaders-1.bin` in the cache folder, by the hash of the HLSL.
+- It also creates a device for every adapter during the enumeration. The copy opens only the adapter that DXGI names first.
+- On Windows the window is made visible behind a cloak (`DWMWA_CLOAK`) while the device opens, since the first `ShowWindow` takes 40 to 100 ms. The first frame lifts the cloak.
 - Use the FXC compiler that is part of Windows for the 2D shaders. The 3D milestone repeats the measurement and adds `dxcompiler.dll` only if 3D pipelines take more than 500 ms to compile.
 - Do not present the first frame through GDI or a CPU blit. It adds a second presentation path that has to hand over to DXGI without a flash. X1 can reopen this if a warm device takes more than 90 ms on the reference machine.
 - Cache Vulkan pipelines on disk, keyed by adapter, driver version and app version.
