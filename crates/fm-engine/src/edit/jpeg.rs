@@ -267,7 +267,8 @@ impl Reader {
         }
         (self.height, self.width) = (two(data, 1)?, two(data, 3)?);
         let (parts, _) = parts.as_chunks::<3>();
-        if self.height == 0 || self.width == 0 || *count == 0 || parts.len() != (*count).into() {
+        if self.height == 0 || self.width == 0 || *count == 0 || parts.len() != usize::from(*count)
+        {
             return Err(bad());
         }
         let is_alone = parts.len() == 1;
