@@ -446,7 +446,7 @@ fn model(_: &WindowState) -> Group {
     Group::default()
 }
 
-fn date([year, month, day, hour, minute, _]: [u32; 6]) -> String {
+pub(crate) fn date([year, month, day, hour, minute, _]: [u32; 6]) -> String {
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
 }
 

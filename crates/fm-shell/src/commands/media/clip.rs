@@ -7,6 +7,7 @@ use std::{env, fs, io, process};
 
 use fm_core::{Alpha, Cancel, Location, Orientation, PixelBuf, PixelFormat, ReadyFrame, Size};
 use fm_engine::{Original, encode_png, frame_pixels};
+use fm_platform::clipboard;
 use fm_platform::picture_clip::{self, Mark, Pasted, Picture};
 use fm_ui::{TextId, t, text_id};
 
@@ -107,6 +108,8 @@ fn copy(
     let work = move || match read().and_then(|pixels| put(pixels, beside)) {
         // The user has copied something else since then.
         Ok(false) => {}
+        // Said already.
+        Ok(true) if beside.is_some() => {}
         Ok(true) => reply.tell(t!("clip-copied")),
         Err(error) => {
             tracing::warn!(%error, "cannot copy the picture");
@@ -122,6 +125,22 @@ fn copy(
             Outcome::Ignored
         }
     }
+}
+
+/// Puts the pixels of the picture in the viewer beside its file, which is on the clipboard already.
+/// So it goes into a folder and into a chat. Elsewhere than on Windows and macOS there is only the
+/// file.
+pub(crate) fn join_files(cx: &mut CommandCx<'_>) {
+    if !matches!(clipboard::take(), Ok(Some(_))) {
+        return;
+    }
+    if picture_clip::CAN_ADD
+        && let Some(shown) = shown(cx)
+    {
+        let mark = picture_clip::mark();
+        copy(&Reply::to(cx.window), move || shown.read(), Some(mark));
+    }
+    cx.window.viewer.controls.tell(t!("clip-copied"), cx.now);
 }
 
 fn put(mut pixels: PixelBuf, beside: Option<Mark>) -> io::Result<bool> {
@@ -244,6 +263,10 @@ pub(crate) fn clean() {
 }
 
 fn paste(cx: &mut CommandCx<'_>) -> Outcome {
+    if let Ok(Some(files)) = clipboard::take() {
+        cx.requests.push(Request::OpenHere(files.paths));
+        return Outcome::Done;
+    }
     let reply = Reply::to(cx.window);
     let work = move || match pasted() {
         Ok(Some(file)) => reply.send(|window| window.requests.push(Request::OpenHere(vec![file]))),

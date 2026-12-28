@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+arboard.workspace = true
 fm-core.workspace = true
 raw-window-handle.workspace = true
 thiserror.workspace = true

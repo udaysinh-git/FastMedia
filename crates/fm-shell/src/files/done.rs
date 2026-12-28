@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use fm_core::{GridSource as _, ItemId, Location, MediaKind, SetSnapshot, VfsErrorKind};
-use fm_engine::{Engine, Event, FileOp, FileReport};
+use fm_engine::{Engine, Event, FileOp, FileReport, Transfer};
+use fm_platform::clipboard;
 use fm_ui::grid::Rename;
 use fm_ui::t;
 use fm_ui::widgets::Notice;
@@ -14,6 +15,7 @@ use super::confirm::{self, Question};
 use super::send;
 use crate::browser;
 use crate::commands::Command;
+use crate::files;
 use crate::redraw::Dirty;
 use crate::state::{Mode, WindowState};
 
@@ -53,10 +55,18 @@ pub(crate) fn name_of(item: &Location) -> String {
     name.unwrap_or_default().to_string_lossy().into_owned()
 }
 
-/// Deletes files, to the trash or for good. The viewer goes on to the next file at once, which also
+/// Sends an operation. Files can go away with it, to the trash, for good or to another folder. The viewer goes on to the next file at once, which also
 /// ends a film that would hold its file. Returns false when it has no other file to show.
 pub(crate) fn remove(window: &mut WindowState, engine: &Engine, op: FileOp) -> bool {
-    let (FileOp::Trash { items } | FileOp::Delete { items }) = &op else {
+    let (FileOp::Trash { items }
+    | FileOp::Delete { items }
+    | FileOp::Transfer {
+        items,
+        how: Transfer::Move,
+        ..
+    }) = &op
+    else {
+        send(window, engine, op);
         return true;
     };
     let mut goes_on = true;
@@ -112,7 +122,83 @@ pub(super) fn done(window: &mut WindowState, engine: &Engine, report: &FileRepor
             want(window, engine, report.created.clone(), true, None);
         }
         FileOp::Undo => undone(window, engine, report),
+        FileOp::Transfer { to, how, .. } => transferred(window, engine, report, to, *how),
         _ => {}
+    }
+}
+
+fn transferred(
+    window: &mut WindowState,
+    engine: &Engine,
+    report: &FileReport,
+    to: &Location,
+    how: Transfer,
+) {
+    let left = match how {
+        Transfer::Copy => None,
+        Transfer::Move => window.files.parts.done.left.take(),
+    };
+    let new: Vec<_> = match how {
+        Transfer::Copy => report.created.clone(),
+        Transfer::Move => report.moved.iter().map(|(_, now)| now.clone()).collect(),
+    };
+    let count = new.len();
+    if window.mode == Mode::Browser {
+        if window.browser.folder() == to.path.as_local() {
+            want(window, engine, new, false, None);
+        } else if how == Transfer::Move {
+            let gone: Vec<_> = report.moved.iter().map(|(old, _)| old.clone()).collect();
+            leave(window, engine, &gone);
+        }
+    } else if let Some((old, new)) = left
+        && count == 0
+        && window.focus == Some(new)
+    {
+        window.focus = Some(old);
+        window.dirty |= Dirty::MEDIA;
+    }
+    if report.moved.iter().any(|(old, _)| files::is_cut(old)) {
+        clear_cut(window);
+    }
+    let mut text = match how {
+        _ if count == 0 => String::new(),
+        Transfer::Copy => t!("transfer-copied", count = count),
+        Transfer::Move => t!("transfer-moved", count = count),
+    };
+    let mut add = |more: String| {
+        if !text.is_empty() {
+            text.push_str(". ");
+        }
+        text.push_str(&more);
+    };
+    if report.cancelled {
+        add(t!("transfer-cancelled"));
+    }
+    if let Some((_, error)) = report.failed.first() {
+        let failed = t!("transfer-failed", count = report.failed.len());
+        add(match error.kind {
+            VfsErrorKind::NameNotAllowed => t!("transfer-inside-itself"),
+            _ => with_reason(failed, &error.kind),
+        });
+    }
+    if text.is_empty() {
+        return;
+    }
+    if report.can_undo {
+        offer_undo(window, text);
+    } else {
+        say(window, text);
+    }
+}
+
+/// Files that were cut can be pasted once.
+fn clear_cut(window: &mut WindowState) {
+    files::look_at_clipboard(window);
+    if files::has_cut() {
+        files::set_cut(Vec::new());
+        if let Err(error) = clipboard::clear() {
+            tracing::debug!(%error, "cannot empty the clipboard");
+        }
     }
 }
 
@@ -262,6 +348,7 @@ fn with_reason(text: String, kind: &VfsErrorKind) -> String {
         VfsErrorKind::Unsupported => t!("files-not-here"),
         VfsErrorKind::AlreadyExists => t!("files-taken"),
         VfsErrorKind::NotFound => t!("files-gone"),
+        VfsErrorKind::NoSpace => t!("files-no-space"),
         _ => return text,
     };
     format!("{text}. {reason}.")
