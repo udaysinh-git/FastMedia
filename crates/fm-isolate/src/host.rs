@@ -116,6 +116,10 @@ impl Process {
         let _ = self.child().kill();
     }
 
+    fn is_alive(&self) -> bool {
+        matches!(self.child().try_wait(), Ok(None))
+    }
+
     fn child(&self) -> MutexGuard<'_, Child> {
         self.child.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -354,6 +358,8 @@ impl Lease {
     fn take(shared: &Arc<Shared>, file: u64, ctx: &DecodeCtx) -> Result<Self, NoWorker> {
         let is_thumb = ctx.limits.thumbnail;
         let mut state = shared.state();
+        // The system may have ended one for its memory, and the next file must not pay for that.
+        state.idle.retain(|worker| worker.process.is_alive());
         while is_thumb && state.thumbs >= shared.most_thumbs {
             ctx.check().map_err(NoWorker::Stopped)?;
             let waited = shared.free.wait_timeout(state, Duration::from_millis(20));
