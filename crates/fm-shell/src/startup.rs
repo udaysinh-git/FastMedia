@@ -240,16 +240,26 @@ pub(crate) struct Mailbox(Mutex<Inbox>);
 #[derive(Default)]
 struct Inbox {
     messages: Vec<Message>,
+    /// The loop knows that pictures wait for the next frame.
+    knows_uploads: bool,
     waker: Option<Waker>,
 }
 
 impl Mailbox {
     pub fn send(&self, message: Message) {
         let mut inbox = self.lock();
+        if matches!(message, Message::Upload) && std::mem::replace(&mut inbox.knows_uploads, true) {
+            return;
+        }
         inbox.messages.push(message);
         if let Some(waker) = &inbox.waker {
             waker.wake();
         }
+    }
+
+    /// Before the uploads are recorded. What comes after that has to wake the loop again.
+    pub fn records_uploads(&self) {
+        self.lock().knows_uploads = false;
     }
 
     pub fn take(&self) -> Vec<Message> {

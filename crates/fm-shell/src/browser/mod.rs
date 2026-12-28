@@ -29,15 +29,16 @@ mod search;
 mod status;
 mod usual;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_core::{
-    Demand, DemandMode, FirstScreen, GridSource as _, ItemId, ListState, SetId, SetSnapshot, Size,
-    SurfaceKey, ThumbBucket, VfsError, VfsErrorKind, ViewId, VisibleRange,
+    Demand, DemandMode, Direction, FirstScreen, GridSource as _, ItemId, ListState, Nav, SetId,
+    SetSnapshot, Size, SurfaceKey, SurfaceStage, ThumbBucket, VfsError, VfsErrorKind, ViewId,
+    VisibleRange,
 };
 use fm_engine::{Command as EngineCommand, Engine, Event, FolderView, Kinds, ThumbState};
 use fm_gpu::{Rect, TexturePool};
@@ -64,6 +65,14 @@ const STATUS: f32 = 24.0;
 const EDGE: usize = 2;
 /// Cells of the first folder, before the window has a size.
 const FIRST: usize = 60;
+/// The grid is at rest when it has not moved for this long.
+const REST: Duration = Duration::from_millis(80);
+/// Screens per second from which on no file is opened. Nobody can look at a picture then.
+const FLING: f64 = 4.0;
+/// Two steps of a scroll are not closer to each other than this.
+const REFRESH: Duration = Duration::from_millis(4);
+/// A cell without a picture has no icon for this long, since most pictures come before that.
+const ICON: Duration = Duration::from_millis(150);
 /// Pictures that come this soon after a folder belong to its opening.
 const NEW: Duration = Duration::from_millis(200);
 /// The folder before stays on screen for this long while a server answers.
@@ -116,6 +125,9 @@ pub struct BrowserState {
     area: Option<egui::Rect>,
     /// When a set last came into the grid.
     opened_at: Option<Instant>,
+    motion: Motion,
+    /// A cell on screen has a picture that was not on the GPU in the last pass.
+    waits: bool,
     /// Of the pictures whose thumbnail was there once, in points.
     shapes: HashMap<ItemId, [f32; 2]>,
     sum: Sum,
@@ -179,6 +191,54 @@ pub(crate) enum Way {
     Forward,
     /// The same folder once more.
     Again,
+}
+
+/// How the grid scrolls, for the engine to know which pictures are worth a file.
+#[derive(Default)]
+struct Motion {
+    last: Option<(Instant, f64)>,
+    /// Screens per second, negative on the way up.
+    speed: f64,
+    /// Of the last movement.
+    moved: Option<Instant>,
+}
+
+impl Motion {
+    fn step(&mut self, now: Instant, scroll: f64, height: f64) {
+        let last = self.last.replace((now, scroll));
+        let Some((then, old)) = last else { return };
+        if scroll != old {
+            let took = now.saturating_duration_since(then).max(REFRESH);
+            let speed = (scroll - old) / height.max(1.0) / took.as_secs_f64();
+            // One jump is no movement: the grid stays where it leads to.
+            if self.moved.replace(now).is_some() {
+                self.speed = (self.speed + speed) / 2.0;
+            }
+        } else if self.rests_at().is_none_or(|rest| rest <= now) {
+            *self = Self {
+                last: self.last,
+                ..Self::default()
+            };
+        }
+    }
+
+    fn rests_at(&self) -> Option<Instant> {
+        self.moved.map(|moved| moved + REST)
+    }
+
+    /// In steps, so that not every frame of a scroll has another one. `screen` is in items.
+    fn nav(&self, screen: usize) -> Nav {
+        let speed = (self.speed.abs() * 2.0).round() / 2.0;
+        Nav {
+            direction: if self.speed < 0.0 {
+                Direction::Backward
+            } else {
+                Direction::Forward
+            },
+            items_per_second: (speed * screen as f64) as f32,
+            held: speed > FLING,
+        }
+    }
 }
 
 /// Size of the chosen files, which costs a look at each of them.
@@ -253,6 +313,7 @@ impl BrowserState {
         self.restore = Some(to.restore);
         self.seen = None;
         self.opened_at = Some(Instant::now());
+        self.motion = Motion::default();
         self.shapes.clear();
         self.grid.reset();
     }
@@ -308,6 +369,15 @@ impl BrowserState {
     pub(crate) fn is_new(&self, now: Instant) -> bool {
         let since = self.opened_at.map(|at| now.saturating_duration_since(at));
         since.is_some_and(|since| since < NEW)
+    }
+
+    pub(crate) fn waits_for_textures(&self) -> bool {
+        self.waits
+    }
+
+    /// When the grid counts as standing still. Then a frame tells the engine.
+    pub(crate) fn rests_at(&self) -> Option<Instant> {
+        self.motion.rests_at()
     }
 
     /// The index of the cell in the middle of the grid.
@@ -502,6 +572,15 @@ pub(crate) fn thumb(
         return None;
     };
     let size = textures?.thumb_size(&key)?;
+    // The preview of a camera stands for a larger picture.
+    let bucket = match key.stage {
+        SurfaceStage::Thumb(stage) if stage != bucket => {
+            let [width, height] = size.map(|side| side as f32);
+            let factor = edge / width.max(height);
+            return Some((key, [width * factor, height * factor]));
+        }
+        _ => bucket,
+    };
     Some((key, shape(size, bucket, edge, scale)))
 }
 
@@ -603,6 +682,9 @@ pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], sc
         browser.grid.set_layout(layout, index);
         window.dirty |= Dirty::BROWSER;
     }
+    let scroll = browser.grid.scroll();
+    let height = f64::from(layout.height);
+    browser.motion.step(Instant::now(), scroll, height);
     let seen = Some((set.id, set.rev));
     if browser.seen == seen {
         return;
@@ -631,6 +713,7 @@ pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], sc
         (None, Some(index)) => browser.grid.reveal(index),
         (None, None) => {}
     }
+    browser.motion = Motion::default();
     if !matches!(set.state, ListState::Listing { .. }) {
         browser.restore = None;
     }
@@ -770,7 +853,10 @@ pub(crate) fn demand(
         mode: DemandMode::Browser,
         focus: Default::default(),
         canvas,
-        nav: Default::default(),
+        nav: window
+            .browser
+            .motion
+            .nav(window.browser.grid.visible().len()),
         visible: [range].into_iter().collect(),
         media_playing: false,
     })
@@ -862,13 +948,29 @@ fn grid(
 ) {
     let edge = browser.edge();
     let scroll = browser.grid.scroll();
+    let since = browser
+        .opened_at
+        .map(|at| cx.now.saturating_duration_since(at));
+    let early = since.filter(|since| *since < ICON);
+    let waits = Cell::new(false);
+    let blank = Cell::new(false);
     let ready = RefCell::new((&mut browser.shapes, HashMap::new()));
     let look = |item| {
         let (shapes, keys) = &mut *ready.borrow_mut();
         let thumb = thumb(cx.engine, cx.textures, item, edge * cx.scale, cx.scale);
         let (key, shape) = match thumb {
             Some((key, shape)) => (Some(key), Some(shape)),
-            None => stand_in(cx.engine, cx.textures, item, edge * cx.scale, cx.scale),
+            None => {
+                let bucket = bucket(edge * cx.scale);
+                let is_ready = matches!(cx.engine.thumb(item, bucket), ThumbState::Ready(_));
+                let found = stand_in(cx.engine, cx.textures, item, edge * cx.scale, cx.scale);
+                let has_tiny = cx
+                    .engine
+                    .thumb_hint(item, bucket)
+                    .is_some_and(|hint| hint.tiny.is_some());
+                waits.set(waits.get() || is_ready || found.0.is_none() && has_tiny);
+                found
+            }
         };
         if let Some(shape) = shape {
             shapes.insert(item, shape);
@@ -884,11 +986,22 @@ fn grid(
                 fill: CellFill::Picture,
                 ..look
             },
+            None if early.is_some() && matches!(look.fill, CellFill::Plate(_)) => {
+                blank.set(true);
+                CellLook {
+                    fill: CellFill::Blank,
+                    ..look
+                }
+            }
             None => look,
         }
     };
     let shown = browser.grid.show(ui, area, set, focus, &look);
     let (_, keys) = ready.into_inner();
+    browser.waits = waits.get();
+    if let Some(early) = early.filter(|_| blank.get()) {
+        ui.ctx().request_repaint_after(ICON - early);
+    }
     out.grid = Some(physical(area, cx.scale));
     if shown.pressed.is_some() || scroll != browser.grid.scroll() {
         browser.moved();
@@ -1064,6 +1177,31 @@ mod tests {
         assert_eq!(browser.opening_view(Path::new("a")).filter, "cat");
         let view = browser.opening_view(Path::new("b"));
         assert!(view.filter.is_empty() && view.hidden);
+    }
+
+    #[test]
+    fn a_scroll_has_a_speed_and_a_jump_has_none() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut motion = Motion::default();
+        motion.step(at(0), 0.0, 1000.0);
+        motion.step(at(16), 9000.0, 1000.0);
+        let nav = motion.nav(50);
+        assert_eq!((nav.items_per_second, nav.held), (0.0, false));
+        assert_eq!(motion.rests_at(), Some(at(96)));
+        motion.step(at(96), 9000.0, 1000.0);
+        assert_eq!(motion.rests_at(), None);
+        // Up by three screens in a second.
+        for step in 0..30 {
+            motion.step(at(100 + 10 * step), 9000.0 - 30.0 * step as f64, 1000.0);
+        }
+        let nav = motion.nav(50);
+        assert_eq!((nav.items_per_second, nav.held), (150.0, false));
+        assert_eq!(nav.direction, Direction::Backward);
+        for step in 0..30 {
+            motion.step(at(400 + 10 * step), 8130.0 + 90.0 * step as f64, 1000.0);
+        }
+        assert!(motion.nav(50).held);
     }
 
     #[test]

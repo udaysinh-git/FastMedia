@@ -150,8 +150,13 @@ impl AppWindow {
             let _copying = trace::span(Stage::Copy);
             let is_new = self.state.browser.is_new(now);
             let most = if is_new { NEW_THUMB_BYTES } else { THUMB_BYTES };
+            startup.mailbox.records_uploads();
             thumbs_wait = pool.record_thumbs(&gpu.context, most);
-            if self.shows_browser() && pool.thumb_revision() != self.painted.0 {
+            // A pass is worth it only for a cell that has waited for one of them.
+            let waits = self.state.browser.waits_for_textures();
+            let has_new = self.painted.0 != pool.thumb_revision();
+            self.painted.0 = pool.thumb_revision();
+            if waits && has_new && self.shows_browser() {
                 dirty |= Dirty::BROWSER;
             }
         }
@@ -186,7 +191,9 @@ impl AppWindow {
                 plate: self.theme.color.panel.to_array(),
             };
             transition::sync(&mut self.state, &cx);
-            self.timers.put(Timer::Viewer, wake);
+            let rest = self.state.browser.rests_at();
+            self.timers
+                .put(Timer::Viewer, wake.into_iter().chain(rest).min());
             self.set_title();
             if self.first && self.state.viewer.view.is_some() {
                 self.first = false;
@@ -234,10 +241,6 @@ impl AppWindow {
             *uploads = pool.record_pictures(&gpu.context, &mut encoder, COPY_BYTES) || thumbs_wait;
             if *uploads {
                 self.state.dirty |= Dirty::MEDIA;
-            }
-            // The layers have just come, and the next pass knows the shape of the new ones.
-            if layered && self.shows_browser() && pool.thumb_revision() != self.painted.0 {
-                self.state.dirty |= Dirty::BROWSER;
             }
             let is_old = self.state.viewer.panels.is_old(pool.thumb_revision());
             if layered && !self.shows_browser() && is_old {
@@ -524,11 +527,12 @@ impl AppWindow {
             .as_mut()
             .zip(gpu.pool.as_deref())
             .map(|(painter, pool)| {
-                let revision = pool.thumb_revision();
-                let is_new = in_browser && self.painted.0 != revision;
-                if browser && (is_new || self.painted.1 != self.out.thumbs) {
-                    self.painted = (revision, self.out.thumbs.clone());
+                if browser && self.painted.1 != self.out.thumbs {
+                    self.painted.1.clone_from(&self.out.thumbs);
                     ui.host.repaint_browser();
+                } else if browser {
+                    // They are in use, so others make room for new ones.
+                    pool.thumb_layers(self.out.thumbs.iter().map(|(key, _)| Some(*key)));
                 }
                 move |encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView| {
                     painter.draw(context, encoder, target, pool, Some(backdrop), grid, &quads);
