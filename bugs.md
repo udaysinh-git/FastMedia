@@ -233,7 +233,7 @@ Problems found during development. They get fixed after the first working build.
 | 227 | Remote places | Low. Without a key store (Linux without a secret service) passwords last only for the session. | M4 | Open |
 | 228 | Remote places | Low. The plan differs from the code: `Storage` stays blocking, the connection list is in `fm-config` and the key store in `fm-net`. | M4 | Open |
 | 229 | Remote places | Low. The key store uses `keyring-core` with one store crate for each system, since `keyring` 4.2 brings a zbus with RUSTSEC-2026-0724. On Windows it does not ask for local persistence yet, as the plan wants. | M4 | Open |
-| 230 | 3D models | Low. There is no parallel projection yet, and a change of the view jumps instead of moving there. | M5 | Open |
+| 230 | 3D models | Low. There is no parallel projection yet, and a change of the view jumps instead of moving there. | M5 | Fixed in 1f95416 |
 | 231 | 3D models | Low. The ground grid has no label for the size of its squares. | M5 | Open |
 | 232 | 3D models | Low. Reflections come from a computed studio. There are no environment maps and no shadows. | M5 | Open |
 | 233 | 3D models | Medium. glTF animation, skins and morph targets are skipped with a log line, and so are primitives with Draco or meshopt data and KTX2 textures. | M5 | Open |
@@ -399,7 +399,7 @@ Problems found during development. They get fixed after the first working build.
 | 393 | Queue | Low. The music bar in the browser shows a note in place of the cover. The browser draws thumbnails only inside the grid. | Viewer batch 5 | Open |
 | 394 | Queue | Low. Files dropped on a song open in its place. The UI spec adds them to the queue, which today only `playback.enqueue` (Ctrl+Shift+Enter in the browser) does. | Viewer batch 5 | Open |
 | 395 | Queue | Low. The list beside the cover shows file names for songs on a server until they play, since tags are read from local files only. | Viewer batch 5 | Open |
-| 396 | Tests | Low. `menu.script` failed once on Windows in run 52219279436: "line 67: Menu is Some("closed") and not "open"". The next two runs passed. The cause is not known. | Viewer batch 5 | Open |
+| 396 | Tests | Low. `menu.script` failed once on Windows in run 52219279436: "line 67: Menu is Some("closed") and not "open"". The next two runs passed. It failed at the same line in run 52257408243. The cause is not known. | Viewer batch 5 | Open |
 | 397 | Thumbnails | Low. Work ahead does not look at the load of other programs or at programs that fill the screen. It relies on the background mode of the system. Document 14 asks for less than 20% load. | M5 | Open |
 | 398 | Thumbnails | Low. On Linux the threads that make thumbnails ahead only have a nice value of 15. The disk is not told, so a slow disk may be busy with them while another program reads. | M5 | Open |
 | 399 | Thumbnails | Medium. Thumbnails ahead for folders on servers were never tried against a real server. The tests only cover which folders are allowed. Films and folder tiles there are left out. | M5 | Open |
