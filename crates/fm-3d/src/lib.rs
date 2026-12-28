@@ -8,6 +8,7 @@ mod anim;
 mod light;
 mod mips;
 mod model;
+mod order;
 mod renderer;
 mod still;
 mod surface;

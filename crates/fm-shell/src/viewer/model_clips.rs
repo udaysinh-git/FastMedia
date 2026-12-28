@@ -57,6 +57,10 @@ impl Player {
         self.posed.as_ref()
     }
 
+    pub fn clip(&self) -> usize {
+        self.clip
+    }
+
     fn count(&self) -> usize {
         self.scene.rig.as_ref().map_or(0, |rig| rig.clips.len())
     }

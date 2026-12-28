@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use fm_core::TextureAlpha;
@@ -10,7 +11,7 @@ use fm_scene::{
 
 use crate::anim::{Moved, Posed};
 use crate::light::Lighting;
-use crate::model::{GpuModel, extent};
+use crate::model::{GpuModel, buffer, extent};
 use crate::renderer::{COLOR, DEPTH, FRAME_BYTES, RenderError};
 
 /// How the surfaces are drawn.
@@ -61,6 +62,8 @@ pub struct ModelSurface {
     posed: Option<Posed>,
     /// The buffers for it, and whether they are up to date.
     moved: Option<(Moved, bool)>,
+    /// The sorted triangles of transparent parts, by the place in the list of draws.
+    sorted: HashMap<usize, wgpu::Buffer>,
     targets: Option<Targets>,
     /// The current model with this look is in the texture.
     drawn: Option<Look>,
@@ -93,6 +96,7 @@ impl ModelSurface {
             self.posed = None;
             self.moved = None;
             self.drawn = None;
+            self.sorted.clear();
         }
         self.look = look;
     }
@@ -135,6 +139,35 @@ impl ModelSurface {
         Ok(())
     }
 
+    /// Puts the triangles of transparent parts into the order that this camera needs.
+    fn sort(&mut self, gpu: &GpuContext) -> Result<(), RenderError> {
+        let Some(model) = &self.model else {
+            return Ok(());
+        };
+        let look = &self.look;
+        for (number, draw) in model.draws.iter().enumerate() {
+            let triangles = model.meshes[draw.mesh].triangles.as_ref();
+            let Some(triangles) = triangles.filter(|_| draw.blends.is_some()) else {
+                continue;
+            };
+            let pose = self.posed.as_ref().map(|posed| &posed.pose);
+            let world = pose.and_then(|pose| pose.places.get(draw.node));
+            let place = look.root * *world.unwrap_or(&draw.world);
+            let bent = pose.and_then(|pose| pose.bent(draw.node, draw.mesh));
+            let bent = bent.map(|bent| &*bent.positions);
+            let indices = triangles.sorted(&look.camera, &place, bent);
+            let bytes = bytemuck::cast_slice(indices.as_flattened());
+            if let Some(buffer) = self.sorted.get(&number) {
+                gpu.queue.write_buffer(buffer, 0, bytes);
+            } else {
+                let usage = wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST;
+                let made = buffer(gpu, "sorted indices", bytes, usage)?;
+                self.sorted.insert(number, made);
+            }
+        }
+        Ok(())
+    }
+
     /// Records a single picture with textures of its own and returns the one to read.
     pub(crate) fn once(
         gpu: &GpuContext,
@@ -153,6 +186,7 @@ impl ModelSurface {
             ..Self::default()
         };
         surface.upload(gpu)?;
+        surface.sort(gpu)?;
         surface.render(encoder, gpu);
         Ok(picture)
     }
@@ -202,7 +236,9 @@ impl ModelSurface {
         pass.set_bind_group(0, &targets.frame_group, &[]);
         let moved = self.moved.as_ref().map(|(moved, _)| moved);
         let places = moved.map_or(&model.places, |moved| &moved.group);
-        let draw = |pass: &mut wgpu::RenderPass<'_>, draw: &crate::model::Draw| {
+        let draw = |pass: &mut wgpu::RenderPass<'_>,
+                    draw: &crate::model::Draw,
+                    sorted: Option<&wgpu::Buffer>| {
             let mesh = &model.meshes[draw.mesh];
             pass.set_bind_group(1, places, &[draw.place]);
             pass.set_bind_group(2, &model.materials[draw.material], &[]);
@@ -210,6 +246,7 @@ impl ModelSurface {
             pass.set_vertex_buffer(0, bent.unwrap_or(&mesh.vertices).slice(..));
             match &mesh.indices {
                 Some(indices) => {
+                    let indices = sorted.unwrap_or(indices);
                     pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..mesh.count, 0, 0..1);
                 }
@@ -218,7 +255,7 @@ impl ModelSurface {
         };
         for one in model.draws.iter().filter(|draw| draw.blends.is_none()) {
             pass.set_pipeline(&one.pipeline);
-            draw(&mut pass, one);
+            draw(&mut pass, one, None);
         }
         if look.grid {
             pass.set_pipeline(&model.grid);
@@ -228,22 +265,23 @@ impl ModelSurface {
         let mut blended: Vec<_> = model
             .draws
             .iter()
-            .filter_map(|draw| {
+            .enumerate()
+            .filter_map(|(number, draw)| {
                 let middle = look.root.transform_point3(draw.blends?);
-                Some((middle.distance_squared(eye), draw))
+                Some((middle.distance_squared(eye), number, draw))
             })
             .collect();
-        blended.sort_by(|(a, _), (b, _)| b.total_cmp(a));
-        for (_, one) in blended {
+        blended.sort_by(|(a, ..), (b, ..)| b.total_cmp(a));
+        for (_, number, one) in blended {
             pass.set_pipeline(&one.pipeline);
-            draw(&mut pass, one);
+            draw(&mut pass, one, self.sorted.get(&number));
         }
         if look.wireframe
             && let Some(wire) = &model.wire
         {
             pass.set_pipeline(wire);
             for one in model.draws.iter().filter(|draw| draw.is_faces) {
-                draw(&mut pass, one);
+                draw(&mut pass, one, None);
             }
         }
     }
@@ -284,6 +322,13 @@ impl MediaSurface for ModelSurface {
             self.moved = None;
         }
         if self.drawn != Some(self.look) {
+            if let Err(error) = gpu
+                .checked(|| self.sort(gpu))
+                .unwrap_or_else(|error| Err(error.into()))
+            {
+                tracing::error!(%error, "a transparent part keeps the order of its file");
+                self.sorted.clear();
+            }
             self.render(cx.encoder, gpu);
             self.drawn = Some(self.look);
             self.revision += 1;

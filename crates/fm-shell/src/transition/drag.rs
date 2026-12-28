@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use fm_core::ItemId;
+use fm_core::{ItemId, MediaKind};
 use fm_engine::Engine;
 use fm_motion::tokens;
 use winit::event::MouseButton;
@@ -121,6 +121,14 @@ impl<F: Clone> Flights<F> {
     }
 }
 
+/// A drag turns a model and has its own meaning over a film.
+fn can_pull(kind: MediaKind) -> bool {
+    !matches!(
+        kind,
+        MediaKind::Model | MediaKind::Splat | MediaKind::Video | MediaKind::Audio
+    )
+}
+
 /// Gives the gestures over the viewer to the flight first. Returns true when it took this one.
 pub(crate) fn pointer(
     window: &mut WindowState,
@@ -139,7 +147,14 @@ pub(crate) fn pointer(
             let viewer = &window.viewer;
             let is_free = viewer.stage.borrow().camera.overflows() == [false; 2];
             let item = window.focus.filter(|_| {
-                viewer.options.drag_to_close && from_grid && is_free && viewer.has_picture()
+                viewer.options.drag_to_close
+                    && from_grid
+                    && is_free
+                    && viewer.has_picture()
+                    && viewer
+                        .view
+                        .as_ref()
+                        .is_some_and(|view| can_pull(view.kind()))
             });
             let Some(item) = item else {
                 return false;
@@ -167,4 +182,15 @@ pub(crate) fn pointer(
     }
     window.dirty |= Dirty::FLIGHT | Dirty::MEDIA;
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_pictures_are_pulled_out() {
+        assert!(can_pull(MediaKind::Image));
+        assert!(!can_pull(MediaKind::Model) && !can_pull(MediaKind::Video));
+    }
 }
