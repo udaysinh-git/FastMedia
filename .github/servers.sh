@@ -136,7 +136,7 @@ cat >"$work/s3.json" <<EOF
   "actions": ["Admin", "Read", "Write", "List", "Tagging"]}]}
 EOF
 mkdir -p "$work/bucket-data" "$work/many/many"
-nohup "$work/weed" -v=3 -logtostderr=true server -dir="$work/bucket-data" -ip=127.0.0.1 -ip.bind=127.0.0.1 -master.volumeSizeLimitMB=64 \
+nohup "$work/weed" server -dir="$work/bucket-data" -ip=127.0.0.1 -ip.bind=127.0.0.1 -master.volumeSizeLimitMB=64 \
   -volume.max=100 -volume.port=8380 -s3 -s3.port=8333 -s3.config="$work/s3.json" \
   >"$work/weed.log" 2>&1 </dev/null &
 wait_for 8333

@@ -522,6 +522,10 @@ impl S3 {
                     let name = key.rsplit('/').next().unwrap_or_default();
                     let mut stat = file(name, number(headers.get(CONTENT_LENGTH)), None);
                     stat.mtime_ns = modified(headers);
+                    // SeaweedFS answers like this for a folder with a mark, too.
+                    if stat.size.unwrap_or(0) == 0 && self.is_folder(session, bucket, key).await? {
+                        return Ok(folder(name));
+                    }
                     return Ok(stat);
                 }
                 Err(error) if error.kind == VfsErrorKind::NotFound => {}

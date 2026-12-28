@@ -102,9 +102,6 @@ jobs:
           FM_GPU_TESTS: required
           FM_VIDEO_TESTS: required
           FM_FILM_CLIPS: ${{ github.workspace }}/target/films
-      - if: failure()
-        shell: bash
-        run: grep -aE "CopyObject|DeleteMultiple|ListObjects|ErrorResponse|PutObjectHandler" /tmp/servers.*/weed.log | cut -c 1-300 | tail -n 200 || true
       - if: always()
         shell: bash
         run: cat target/gallery/film-*.md | tee -a "$GITHUB_STEP_SUMMARY"
