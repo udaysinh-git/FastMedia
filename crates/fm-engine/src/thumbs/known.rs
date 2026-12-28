@@ -106,7 +106,8 @@ impl KnownSet {
         let location = set.store.location(item.slot)?;
         let thumb = self.folder.get(self.name(&location)?)?;
         let size = row.size.filter(|_| row.kind != MediaKind::Folder);
-        thumb.may_be_for(size, row.mtime_ns).then_some(thumb)
+        let is_it = !thumb.is_nothing && thumb.may_be_for(size, row.mtime_ns);
+        is_it.then_some(thumb)
     }
 
     /// The store has this size of the file as it is now.

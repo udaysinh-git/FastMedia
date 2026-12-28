@@ -1,8 +1,38 @@
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
+
 use bytes::Bytes;
 use fm_core::{AllocError, ByteSource, DecodeCtx, DecodeError, SNIFF_LEN};
 
 const CHUNK: usize = 1 << 20;
 const HEAD: usize = 512 << 10;
+
+/// A file in memory for a decoder that reads it piece by piece. Each piece can be the last one.
+pub(crate) struct Checked<'a> {
+    file: Cursor<Bytes>,
+    ctx: DecodeCtx<'a>,
+}
+
+impl<'a> Checked<'a> {
+    pub fn new(bytes: &Bytes, ctx: &DecodeCtx<'a>) -> Self {
+        Self {
+            file: Cursor::new(bytes.clone()),
+            ctx: *ctx,
+        }
+    }
+}
+
+impl Read for Checked<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.ctx.check().map_err(io::Error::other)?;
+        self.file.read(buf)
+    }
+}
+
+impl Seek for Checked<'_> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
 
 /// Reads the first bytes of a file for sniffing.
 pub fn read_head(src: &dyn ByteSource, ctx: &DecodeCtx) -> Result<Bytes, DecodeError> {

@@ -483,6 +483,16 @@ impl ViewerState {
     }
 }
 
+/// Whether other files must not take the place of what the window shows.
+pub(crate) fn is_busy(window: &WindowState) -> bool {
+    // A song goes on in no other window, so the next one may replace it.
+    #[cfg(feature = "video")]
+    if window.viewer.film.kind() == Some(MediaKind::Video) && window.viewer.film.is_playing() {
+        return true;
+    }
+    tools::save::is_unsaved(window)
+}
+
 pub(crate) fn is_light([r, g, b]: [u8; 3]) -> bool {
     u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 1280
 }
