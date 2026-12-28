@@ -36,7 +36,7 @@ use crate::script::{Script, ScriptStep};
 use crate::settings::{self, Change};
 use crate::shutdown;
 use crate::startup::{Config, FatalError, Gpu, Message, Startup, build_layers, leave, spawn};
-use crate::state::{Mode, Origin};
+use crate::state::{Mode, Origin, WindowState};
 use crate::system::System;
 use crate::viewer;
 use crate::window::AppWindow;
@@ -754,6 +754,12 @@ impl App {
                 self.system
                     .press(key, &mut self.windows, &self.shared.engine);
             }
+            PlatformEvent::StripPointer(id, at) => {
+                if let Some(window) = self.windows.iter_mut().find(|w| w.window.id() == id) {
+                    let scale = window.scale();
+                    follow_strip_pointer(&mut window.state, at, scale, Instant::now());
+                }
+            }
             _ => {}
         }
     }
@@ -1035,7 +1041,6 @@ impl App {
         let window = &mut self.windows[index];
         let paint = |window: &AppWindow| fm_platform::paint_canvas(&window.window, window.canvas());
         if !drawn {
-            // Enough on macOS. Windows keeps nothing that is painted while hidden.
             paint(window);
         }
         if std::mem::take(&mut window.maximize) {
@@ -1312,6 +1317,8 @@ impl ApplicationHandler<Wake> for App {
                     screen.release();
                 }
                 window.resized = true;
+                let is_full = window.window.fullscreen().is_some();
+                follow_full_screen(&mut window.state, is_full, Instant::now());
                 window.retry_now();
                 window.monitor_changed = true;
                 window.state.dirty |= Dirty::GEOMETRY;
@@ -1349,6 +1356,31 @@ impl ApplicationHandler<Wake> for App {
                 event_loop.set_control_flow(ControlFlow::Poll);
             }
         }
+    }
+}
+
+/// The system can take a window into full screen and out of it without a command, for example with
+/// the green button of macOS. winit does not hear of it on X11.
+fn follow_full_screen(state: &mut WindowState, is_full: bool, now: Instant) {
+    if state.full_screen != is_full {
+        state.full_screen = is_full;
+        state.viewer.name_shown(now);
+        state.dirty |= Dirty::DISPLAY;
+    }
+}
+
+/// The pointer is where the system keeps its movements for itself, or has left the window there. To
+/// the panels it is like any other place in the window.
+fn follow_strip_pointer(state: &mut WindowState, at: Option<[f32; 2]>, scale: f32, now: Instant) {
+    let is_seen = match at {
+        Some(at) => state.viewer.pointer_moved(at, scale, now),
+        None => {
+            state.viewer.pointer_left();
+            !state.viewer.options.strip || state.viewer.panels.notices(None, scale)
+        }
+    };
+    if is_seen {
+        state.dirty |= Dirty::MEDIA;
     }
 }
 
@@ -1403,7 +1435,57 @@ impl Losses {
 
 #[cfg(test)]
 mod tests {
+    use fm_motion::{MotionMode, Step};
+    use fm_ui::edge::Side;
+
     use super::*;
+
+    fn viewer() -> WindowState {
+        let from = Origin::System;
+        WindowState::new(ViewId(0), Mode::Viewer { from })
+    }
+
+    #[test]
+    fn full_screen_follows_the_system() {
+        let mut window = viewer();
+        for on in [true, false] {
+            window.dirty = Dirty::empty();
+            follow_full_screen(&mut window, on, Instant::now());
+            assert_eq!(window.full_screen, on);
+            assert!(window.dirty.contains(Dirty::DISPLAY));
+        }
+        window.dirty = Dirty::empty();
+        follow_full_screen(&mut window, false, Instant::now());
+        assert!(window.dirty.is_empty(), "nothing has changed");
+    }
+
+    /// The filmstrip hangs below the title strip, where the system takes the pointer.
+    #[test]
+    fn a_filmstrip_stays_while_the_pointer_is_in_the_strip_above_it() {
+        let mut window = viewer();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let frame = |window: &mut WindowState, ms| {
+            let step = Step {
+                dt: 0.016,
+                mode: MotionMode::Off,
+            };
+            viewer::edges::step(window, [1200.0, 800.0], 1.0, step, at(ms));
+            window.viewer.panels.edges.is_open(Side::Top)
+        };
+        frame(&mut window, 0);
+        window.viewer.pointer_moved([600.0, 40.0], 1.0, at(10));
+        frame(&mut window, 10);
+        assert!(frame(&mut window, 1000), "the pointer has called it");
+        // What Windows sends on the way up.
+        window.viewer.pointer_left();
+        follow_strip_pointer(&mut window, Some([600.0, 20.0]), 1.0, at(1100));
+        frame(&mut window, 1100);
+        assert!(frame(&mut window, 3000));
+        follow_strip_pointer(&mut window, None, 1.0, at(3100));
+        frame(&mut window, 3100);
+        assert!(!frame(&mut window, 3500), "it is out of the window");
+    }
 
     #[test]
     fn three_losses_in_a_minute_lead_to_software() {
