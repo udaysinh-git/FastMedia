@@ -18,7 +18,7 @@ pub struct Root {
     pub buffer_views: Vec<BufferView>,
     pub buffers: Vec<Buffer>,
     pub skins: Vec<Skin>,
-    pub animations: Vec<IgnoredAny>,
+    pub animations: Vec<Animation>,
     pub extensions_required: Vec<String>,
 }
 
@@ -38,12 +38,14 @@ pub struct Node {
     pub translation: Option<[f32; 3]>,
     pub rotation: Option<[f32; 4]>,
     pub scale: Option<[f32; 3]>,
+    pub weights: Option<Vec<f32>>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Mesh {
     pub primitives: Vec<Primitive>,
+    pub weights: Vec<f32>,
 }
 
 #[derive(Default, Deserialize)]
@@ -53,7 +55,8 @@ pub struct Primitive {
     pub indices: Option<usize>,
     pub material: Option<usize>,
     pub mode: Option<u32>,
-    pub targets: Vec<IgnoredAny>,
+    /// Only positions and normals.
+    pub targets: Vec<Attributes>,
 }
 
 #[derive(Default, Deserialize)]
@@ -64,6 +67,8 @@ pub struct Attributes {
     pub texcoord_0: Option<usize>,
     pub texcoord_1: Option<usize>,
     pub color_0: Option<usize>,
+    pub joints_0: Option<usize>,
+    pub weights_0: Option<usize>,
 }
 
 #[derive(Default, Deserialize)]
@@ -246,4 +251,34 @@ pub struct Buffer {
 pub struct Skin {
     pub inverse_bind_matrices: Option<usize>,
     pub joints: Vec<usize>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Animation {
+    pub name: String,
+    pub channels: Vec<Channel>,
+    pub samplers: Vec<Keys>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Channel {
+    pub sampler: usize,
+    pub target: ChannelTarget,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct ChannelTarget {
+    pub node: Option<usize>,
+    pub path: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Keys {
+    pub input: usize,
+    pub output: usize,
+    pub interpolation: String,
 }

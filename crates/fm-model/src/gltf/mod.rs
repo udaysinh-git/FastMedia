@@ -1,11 +1,11 @@
-//! glTF 2.0, as JSON with files beside it and as GLB. Animation, skinning, morph targets and
-//! compressed geometry are left out.
+//! glTF 2.0, as JSON with files beside it and as GLB. Compressed geometry is left out.
 
 mod data;
 mod json;
+mod motion;
 
 use fm_core::{Cancel, DecodeError, FormatId};
-use glam::{Mat4, Quat, Vec3};
+use glam::Mat4;
 
 use self::data::{Buffers, resource};
 use self::json::{Root, TextureInfo};
@@ -43,13 +43,12 @@ pub fn load(bytes: &[u8], files: &dyn Files, cancel: &Cancel) -> Result<Scene, D
     if !root.extensions_required.is_empty() {
         tracing::info!(names = ?root.extensions_required, "the model asks for extensions");
     }
-    if !root.animations.is_empty() || !root.skins.is_empty() {
-        tracing::info!("the model is shown without its movements");
-    }
     let buffers = Buffers::new(&root, binary, files)?;
     let mut scene = Scene::default();
     let ranges = meshes(&buffers, &mut scene, cancel)?;
-    scene.nodes = nodes(&buffers, &ranges);
+    let shown;
+    (scene.nodes, shown) = nodes(&buffers, &ranges);
+    scene.rig = motion::rig(&buffers, &shown, cancel)?;
     let textures = textures(&buffers, &mut scene, files, cancel);
     check(cancel)?;
     let materials = root.materials.iter();
@@ -116,9 +115,6 @@ fn meshes(
             let Some(position) = primitive.attributes.position else {
                 continue;
             };
-            if !primitive.targets.is_empty() {
-                tracing::debug!("morph targets are left out");
-            }
             // Many primitives can name the same numbers, so they count each time.
             vertices = vertices.saturating_add(buffers.accessor(position)?.count);
             if let Some(index) = primitive.indices {
@@ -137,6 +133,18 @@ fn meshes(
                 None => (0..positions.len() as u32).collect(),
             };
             let (topology, list) = lists(primitive.mode.unwrap_or(4), list);
+            // Without a clip nothing moves, and the numbers would only take room.
+            let bend = if buffers.root.animations.is_empty() {
+                None
+            } else {
+                for target in &primitive.targets {
+                    let count = target.position.map(|index| buffers.accessor(index));
+                    let count = count.transpose()?.map_or(0, |accessor| accessor.count);
+                    vertices = vertices.saturating_add(count);
+                }
+                check_counts(vertices, indices)?;
+                motion::bend(buffers, primitive, positions.len())?
+            };
             scene.meshes.push(Mesh {
                 topology,
                 normals: normals.transpose()?.unwrap_or_default(),
@@ -150,6 +158,7 @@ fn meshes(
                 positions,
                 indices: list,
                 material: Some(primitive.material.unwrap_or(plain)),
+                bend,
                 ..Mesh::default()
             });
         }
@@ -187,8 +196,12 @@ fn lists(mode: u32, from: Vec<u32>) -> (Topology, Vec<u32>) {
     }
 }
 
-/// Multiplies the hierarchy out. A node counts once, so a circle ends.
-fn nodes(buffers: &Buffers<'_>, ranges: &[std::ops::Range<usize>]) -> Vec<Node> {
+/// Multiplies the hierarchy out. A node counts once, so a circle ends. The second list has every
+/// node that is shown, a parent before its children.
+fn nodes(
+    buffers: &Buffers<'_>,
+    ranges: &[std::ops::Range<usize>],
+) -> (Vec<Node>, Vec<motion::Shown>) {
     let root = buffers.root;
     let roots = root.scenes.get(root.scene.unwrap_or(0));
     let roots = match roots {
@@ -204,24 +217,26 @@ fn nodes(buffers: &Buffers<'_>, ranges: &[std::ops::Range<usize>]) -> Vec<Node> 
     let mut order = Vec::new();
     let mut open: Vec<_> = roots
         .into_iter()
-        .map(|node| (node, Mat4::IDENTITY))
+        .map(|node| (node, Mat4::IDENTITY, None))
         .collect();
     open.reverse();
-    while let Some((index, parent)) = open.pop() {
+    while let Some((index, parent, above)) = open.pop() {
         let (Some(node), Some(world)) = (root.nodes.get(index), worlds.get_mut(index)) else {
             continue;
         };
         if world.is_some() {
             continue;
         }
-        let moved = parent * local(node);
+        let moved = parent * motion::place(node).matrix();
         *world = Some(moved);
-        order.push(index);
-        open.extend(node.children.iter().rev().map(|child| (*child, moved)));
+        let joint = order.len();
+        order.push((index, above));
+        let children = node.children.iter().rev();
+        open.extend(children.map(|child| (*child, moved, Some(joint))));
     }
     let mut nodes = Vec::new();
     let mut places = 0;
-    for index in order {
+    for (joint, (index, _)) in order.iter().copied().enumerate() {
         let node = &root.nodes[index];
         let Some(meshes) = node.mesh.and_then(|mesh| ranges.get(mesh)) else {
             continue;
@@ -236,26 +251,11 @@ fn nodes(buffers: &Buffers<'_>, ranges: &[std::ops::Range<usize>]) -> Vec<Node> 
         nodes.push(Node {
             world,
             meshes: meshes.clone().collect(),
+            joint: Some(joint),
+            skin: node.skin,
         });
     }
-    nodes
-}
-
-fn local(node: &json::Node) -> Mat4 {
-    if let Some(matrix) = &node.matrix {
-        return Mat4::from_cols_array(matrix);
-    }
-    let rotation = Quat::from_array(node.rotation.unwrap_or([0.0, 0.0, 0.0, 1.0]));
-    let rotation = if rotation.length_squared() > 1e-12 {
-        rotation.normalize()
-    } else {
-        Quat::IDENTITY
-    };
-    Mat4::from_scale_rotation_translation(
-        Vec3::from_array(node.scale.unwrap_or([1.0; 3])),
-        rotation,
-        Vec3::from_array(node.translation.unwrap_or_default()),
-    )
+    (nodes, order)
 }
 
 /// A skinned mesh stands where its bones are and not where its node is. In the pose in which it was
