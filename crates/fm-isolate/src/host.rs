@@ -136,6 +136,9 @@ struct Worker {
     process: Arc<Process>,
     section: Arc<Section>,
     jobs: u32,
+    /// Whether it makes thumbnails. It never opens a picture for the user then, since it cannot get
+    /// its priority back.
+    is_thumb: bool,
     /// The file that it had last. A worker keeps the unpacked pages of an archive.
     file: u64,
     since: Instant,
@@ -356,11 +359,14 @@ impl Lease {
             let waited = shared.free.wait_timeout(state, Duration::from_millis(20));
             state = waited.unwrap_or_else(PoisonError::into_inner).0;
         }
-        let same = state.idle.iter().rposition(|worker| worker.file == file);
-        let worker = match same {
-            Some(place) => Some(state.idle.remove(place)),
-            None => state.idle.pop(),
+        let find = |file: Option<u64>| {
+            let fits = |worker: &Worker| {
+                worker.is_thumb == is_thumb && file.is_none_or(|file| worker.file == file)
+            };
+            state.idle.iter().rposition(fits)
         };
+        let worker = find(Some(file)).or_else(|| find(None));
+        let worker = worker.map(|place| state.idle.remove(place));
         if worker.is_none() && state.paused.is_some_and(|until| Instant::now() < until) {
             return Err(NoWorker::Broken);
         }
@@ -374,7 +380,7 @@ impl Lease {
         };
         let worker = match lease.worker.take() {
             Some(worker) => worker,
-            None => Worker::start(shared).map_err(|error| {
+            None => Worker::start(shared, is_thumb).map_err(|error| {
                 let program = shared.program.display();
                 tracing::error!(%error, %program, "no worker for decoders");
                 shared.state().paused = Some(Instant::now() + PAUSE);
@@ -518,7 +524,7 @@ impl Shared {
 }
 
 impl Worker {
-    fn start(shared: &Arc<Shared>) -> io::Result<Self> {
+    fn start(shared: &Arc<Shared>, is_thumb: bool) -> io::Result<Self> {
         let begun = Instant::now();
         let section = Arc::new(Section::create()?);
         let (child, guard, pipe, handle) = system::start(&shared.program, &section)?;
@@ -532,6 +538,7 @@ impl Worker {
             process,
             section,
             jobs: 0,
+            is_thumb,
             file: 0,
             since: begun,
         };
@@ -543,6 +550,7 @@ impl Worker {
                 version: version(),
                 section: handle,
                 libmpv: lock(&shared.libmpv).clone(),
+                is_thumb,
             },
         };
         send(&mut *worker.pipe.write, &hello)?;

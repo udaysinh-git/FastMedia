@@ -55,7 +55,8 @@ mod os {
     use windows_sys::Win32::System::Memory::{FILE_MAP_READ, FILE_MAP_WRITE};
     use windows_sys::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
     use windows_sys::Win32::System::Threading::{
-        DETACHED_PROCESS, GetCurrentProcess, OpenProcessToken,
+        BELOW_NORMAL_PRIORITY_CLASS, DETACHED_PROCESS, GetCurrentProcess, OpenProcessToken,
+        SetPriorityClass,
     };
 
     use super::*;
@@ -167,6 +168,12 @@ mod os {
         Section::open(unsafe { OwnedHandle::from_raw_handle(handle) })
     }
 
+    /// Puts the process behind those that the user waits for.
+    pub fn step_back() {
+        // SAFETY: the pseudo handle of this process is always valid.
+        unsafe { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS) };
+    }
+
     /// Gives up rights for good. The job of the host has the other limits.
     pub fn restrict(_: &str) -> String {
         match low_integrity() {
@@ -271,6 +278,13 @@ mod os {
         rustix::stdio::dup2_stdin(&nothing)?;
         rustix::stdio::dup2_stdout(&nothing)?;
         Section::open(file)
+    }
+
+    /// Puts the process behind those that the user waits for. Has to run before it has a second
+    /// thread. On macOS a lower class also means the slow cores.
+    pub fn step_back() {
+        #[cfg(target_os = "linux")]
+        let _ = rustix::process::setpriority_process(None, 5);
     }
 
     fn limit(resource: Resource, most: u64) -> io::Result<()> {

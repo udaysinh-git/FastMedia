@@ -36,6 +36,8 @@ pub enum Ask {
         /// Handle in the worker, on Windows.
         section: u64,
         libmpv: String,
+        /// It makes thumbnails, so it comes after everything that the user waits for.
+        is_thumb: bool,
     },
     Open(WireFile),
     TurnTo(u32),

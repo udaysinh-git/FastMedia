@@ -78,6 +78,7 @@ fn greet(service: &dyn Service) -> io::Result<Arc<Line>> {
         version: theirs,
         section,
         libmpv,
+        is_thumb,
     } = hello.ask
     else {
         return Err(io::ErrorKind::InvalidData.into());
@@ -90,6 +91,9 @@ fn greet(service: &dyn Service) -> io::Result<Arc<Line>> {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let section = Arc::new(system::open_section(section)?);
+    if is_thumb {
+        system::step_back();
+    }
     let limits = system::restrict(&libmpv);
     service.prepare(&libmpv);
     let version = version();
