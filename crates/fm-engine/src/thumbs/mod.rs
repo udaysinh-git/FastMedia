@@ -215,10 +215,8 @@ impl Core {
         for job in running.iter().filter(|job| job.pace.is_decoded_here()) {
             begun.entry(job.id).or_insert(now);
         }
-        if let Some(first) = begun.values().min()
-            && self.thumbs.abandoned < MAX_ABANDONED
-        {
-            let due = *first + STUCK;
+        let due = begun.values().min().map(|first| *first + STUCK);
+        if let Some(due) = due.filter(|_| self.thumbs.abandoned < MAX_ABANDONED) {
             self.wake_at(due);
         }
     }
