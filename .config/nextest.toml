@@ -8,10 +8,6 @@ threads-required = "num-test-threads"
 success-output = "immediate"
 slow-timeout = { period = "60s", terminate-after = 5 }
 
-[[profile.default.overrides]]
-filter = "test(the_first_pictures_are_timed)"
-success-output = "immediate"
-
 # One of them saves a password in the key store of the system, where the others would find it.
 [[profile.default.overrides]]
 filter = "package(fm-net) & binary(copyparty)"

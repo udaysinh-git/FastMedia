@@ -586,7 +586,8 @@ fn a_fling_opens_no_files() {
 #[test]
 fn a_folder_does_not_wait_long_for_the_store() {
     let mut opening = opening();
-    opening.list();
+    // No file is opened either, since the store may have its picture.
+    assert!(opening.list().thumbs.is_empty());
     assert!(!opening.is_open());
     let timer = opening.core.timer().unwrap();
     assert!(timer < Duration::from_millis(20));

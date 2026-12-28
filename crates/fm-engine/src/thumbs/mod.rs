@@ -303,6 +303,10 @@ impl Core {
         let Some(set) = self.sets.get(&item.set) else {
             return false;
         };
+        // The index of the store may name the very file that would be opened here.
+        if set.is_opening() && set.memory.waits_for_index() {
+            return false;
+        }
         let version = set.snapshot.store.version(item.slot);
         let is_listing = matches!(set.snapshot.state, ListState::Listing { .. });
         !is_listing || version.as_ref().is_some_and(is_exact)
