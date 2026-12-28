@@ -57,7 +57,6 @@ cmd-model-next-clip = Next animation
 cmd-model-previous-clip = Previous animation
 cmd-app-palette = All commands
 cmd-app-keys = Keys
-cmd-app-settings = Settings
 cmd-app-undo = Undo
 cmd-app-redo = Redo
 cmd-app-scale-up = Larger interface

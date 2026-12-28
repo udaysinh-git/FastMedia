@@ -1,5 +1,6 @@
 //! The values of the UI spec, section 11. Each exists once, in this folder.
 
+mod accents;
 mod colors;
 mod fonts;
 mod glyph;
@@ -10,6 +11,7 @@ use std::sync::Arc;
 
 use egui::{Color32, Id, Margin, Shadow, Stroke};
 
+pub use accents::named_accent;
 pub use colors::{Colors, contrast};
 pub use fonts::{FontStage, TextStyle, install_bundled_fonts, install_fonts, install_system_fonts};
 pub use glyph::Icon;

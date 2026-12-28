@@ -26,7 +26,7 @@ pub struct Linear {
     /// The file already stores linear light.
     is_linear: bool,
     /// Linear value of every 8 or 16 bit sample.
-    table: Vec<f32>,
+    table: &'static [f32],
 }
 
 impl Linear {
@@ -34,21 +34,17 @@ impl Linear {
     /// Returns `None` for formats that cannot be converted pixel by pixel.
     pub fn new(format: PixelFormat, alpha: Alpha, color: &ColorInfo) -> Option<Self> {
         let is_linear = matches!(color, ColorInfo::Cicp { transfer: 8, .. });
-        let steps = match format {
-            PixelFormat::Rgba8 | PixelFormat::Gray8 => 256,
-            PixelFormat::Rgba16 | PixelFormat::Gray16 => 65536,
-            PixelFormat::Rgba16F | PixelFormat::GrayF32 => 0,
+        let table = match format {
+            PixelFormat::Rgba8 | PixelFormat::Gray8 => values(false, is_linear),
+            PixelFormat::Rgba16 | PixelFormat::Gray16 => values(true, is_linear),
+            PixelFormat::Rgba16F | PixelFormat::GrayF32 => &[],
             _ => return None,
-        };
-        let value = |step: u32| {
-            let value = step as f32 / (steps - 1) as f32;
-            if is_linear { value } else { to_linear(value) }
         };
         Some(Self {
             format,
             has_alpha: alpha == Alpha::Straight,
             is_linear,
-            table: (0..steps).map(value).collect(),
+            table,
         })
     }
 
@@ -169,6 +165,20 @@ impl Linear {
             65535.0,
         ) as u16
     }
+}
+
+/// The linear value of every sample with 8 or 16 bits.
+fn values(is_wide: bool, is_linear: bool) -> &'static [f32] {
+    static VALUES: [OnceLock<Vec<f32>>; 4] = [const { OnceLock::new() }; 4];
+    let place = usize::from(is_wide) * 2 + usize::from(is_linear);
+    VALUES[place].get_or_init(|| {
+        let last = if is_wide { 65535 } else { 255 };
+        let value = |step: u32| {
+            let value = step as f32 / last as f32;
+            if is_linear { value } else { to_linear(value) }
+        };
+        (0..=last).map(value).collect()
+    })
 }
 
 fn gray(value: f32) -> Pixel {
@@ -298,6 +308,158 @@ impl BoxFilter {
     }
 }
 
+/// Steps of linear light in [`ByteFilter`].
+const STEPS: u64 = 8191;
+/// Pixels whose sum fits into the 21 bits that a channel has there.
+const RUN: usize = 256;
+
+/// Red, green and blue in one number, each with 21 bits. One addition is enough for all three.
+type Packed = [[u64; 256]; 3];
+
+fn packed(is_linear: bool) -> &'static Packed {
+    static TABLES: [OnceLock<Packed>; 2] = [const { OnceLock::new() }; 2];
+    TABLES[usize::from(is_linear)].get_or_init(|| {
+        let steps = values(false, is_linear);
+        [0, 21, 42].map(|place| {
+            std::array::from_fn(|byte| ((steps[byte] * STEPS as f32 + 0.5) as u64) << place)
+        })
+    })
+}
+
+fn unpacked(sum: u64) -> [u64; 3] {
+    [0, 21, 42].map(|place| sum >> place & 0x1f_ffff)
+}
+
+/// Does the work of [`Linear::decode`] and [`BoxFilter`] in one step, for pictures with 8 bits.
+pub struct ByteFilter {
+    tables: &'static Packed,
+    is_gray: bool,
+    has_alpha: bool,
+    factor: [u32; 2],
+    width: u32,
+    height: u32,
+    /// Sums of the colours, times alpha, and of alpha from 0 to 255.
+    sums: Vec<[u64; 4]>,
+    out: Vec<Pixel>,
+    /// Rows of the current block that have arrived.
+    rows: u32,
+}
+
+impl ByteFilter {
+    /// `None` for formats with more bits.
+    pub fn new(
+        linear: &Linear,
+        size: [u32; 2],
+        factor: [u32; 2],
+    ) -> Result<Option<Self>, AllocError> {
+        if !matches!(linear.format, PixelFormat::Rgba8 | PixelFormat::Gray8) {
+            return Ok(None);
+        }
+        let [width, height] = size;
+        let across = width.div_ceil(factor[0]) as usize;
+        Ok(Some(Self {
+            tables: packed(linear.is_linear),
+            is_gray: linear.format == PixelFormat::Gray8,
+            has_alpha: linear.has_alpha,
+            factor,
+            width,
+            height,
+            sums: zeroed(across)?,
+            out: zeroed(across)?,
+            rows: 0,
+        }))
+    }
+
+    /// Like [`BoxFilter::add`].
+    pub fn add(&mut self, y: u32, row: &[u8]) -> Option<&[Pixel]> {
+        let [across, down] = self.factor.map(|factor| factor as usize);
+        if self.rows == 0 {
+            self.sums.fill([0; 4]);
+        }
+        if self.is_gray {
+            self.add_gray(row, across);
+        } else {
+            let (row, _) = row.as_chunks::<4>();
+            if self.has_alpha {
+                self.add_clear(row, across);
+            } else {
+                self.add_opaque(row, across);
+            }
+        }
+        self.rows += 1;
+        let down = down as u32;
+        if self.rows < down.min(self.height - y / down * down) {
+            return None;
+        }
+        let mut rest = self.width;
+        for (out, sum) in self.out.iter_mut().zip(&self.sums) {
+            let count = self.rows as f32 * rest.min(self.factor[0]) as f32;
+            rest = rest.saturating_sub(self.factor[0]);
+            let scale = 1.0 / (count * STEPS as f32);
+            let [r, g, b, a] = sum.map(|sum| sum as f32);
+            let alpha = if self.has_alpha {
+                a / (count * 255.0)
+            } else {
+                1.0
+            };
+            *out = Pixel::new([r * scale, g * scale, b * scale, alpha]);
+        }
+        self.rows = 0;
+        Some(&self.out)
+    }
+
+    fn add_opaque(&mut self, row: &[[u8; 4]], across: usize) {
+        let [red, green, blue] = self.tables;
+        for (sum, block) in self.sums.iter_mut().zip(row.chunks(across)) {
+            for run in block.chunks(RUN) {
+                let mut all = 0;
+                for [r, g, b, _] in run {
+                    all += red[usize::from(*r)] + green[usize::from(*g)] + blue[usize::from(*b)];
+                }
+                for (sum, part) in sum.iter_mut().zip(unpacked(all)) {
+                    *sum += part;
+                }
+            }
+        }
+    }
+
+    fn add_clear(&mut self, row: &[[u8; 4]], across: usize) {
+        let [red, green, blue] = self.tables;
+        for (sum, block) in self.sums.iter_mut().zip(row.chunks(across)) {
+            for run in block.chunks(RUN) {
+                let mut all = 0;
+                for [r, g, b, a] in run {
+                    let color =
+                        red[usize::from(*r)] + green[usize::from(*g)] + blue[usize::from(*b)];
+                    match a {
+                        0 => continue,
+                        255 => all += color,
+                        a => {
+                            for (sum, part) in sum.iter_mut().zip(unpacked(color)) {
+                                *sum += (part * u64::from(*a) + 127) / 255;
+                            }
+                        }
+                    }
+                    sum[3] += u64::from(*a);
+                }
+                for (sum, part) in sum.iter_mut().zip(unpacked(all)) {
+                    *sum += part;
+                }
+            }
+        }
+    }
+
+    fn add_gray(&mut self, row: &[u8], across: usize) {
+        let [table, ..] = self.tables;
+        for (sum, block) in self.sums.iter_mut().zip(row.chunks(across)) {
+            let part: u64 = block.iter().map(|byte| table[usize::from(*byte)]).sum();
+            for sum in &mut sum[..3] {
+                *sum += part;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,6 +537,35 @@ mod tests {
         }
         for half in 0..0x7c00 {
             assert_eq!(to_half(from_half(half)), half);
+        }
+    }
+
+    #[test]
+    fn bytes_are_averaged_like_floats() {
+        let row: Vec<u8> = (0..700_u32 * 4).map(|i| ((i * 7919) >> 5) as u8).collect();
+        for (format, alpha, across) in [
+            (PixelFormat::Rgba8, Alpha::Opaque, 5),
+            (PixelFormat::Rgba8, Alpha::Straight, 3),
+            (PixelFormat::Rgba8, Alpha::Straight, 600),
+            (PixelFormat::Gray8, Alpha::Opaque, 7),
+        ] {
+            let linear = Linear::new(format, alpha, &ColorInfo::Srgb).unwrap();
+            let width = row.len() as u32 / format.block_bytes();
+            let mut pixels = vec![Pixel::default(); width as usize];
+            linear.decode(&row, &mut pixels);
+            let mut slow = BoxFilter::new(width, 3, [across, 2]).unwrap();
+            let mut fast = ByteFilter::new(&linear, [width, 3], [across, 2])
+                .unwrap()
+                .unwrap();
+            for y in 0..3 {
+                let (slow, fast) = (slow.add(y, &pixels), fast.add(y, &row));
+                assert_eq!(slow.is_some(), fast.is_some());
+                for (a, b) in slow.into_iter().flatten().zip(fast.into_iter().flatten()) {
+                    for (a, b) in a.0.iter().zip(b.0) {
+                        assert!((a - b).abs() < 1.0 / 8191.0, "{format:?}: {a} and {b}");
+                    }
+                }
+            }
         }
     }
 

@@ -168,6 +168,9 @@ pub struct Limits {
     pub max_input_bytes: u64,
     pub max_frames: u32,
     pub deadline: Instant,
+    /// Nobody needs more pixels than the target has, so a decoder may give half of its sides, or
+    /// reduce the picture while it reads.
+    pub thumbnail: bool,
 }
 
 impl Limits {
@@ -180,13 +183,16 @@ impl Limits {
             max_input_bytes: 1 << 30,
             max_frames: 100_000,
             deadline: Instant::now() + Duration::from_secs(10),
+            thumbnail: false,
         }
     }
 
+    /// As much memory as for an open file, since some decoders need the whole picture. What runs at
+    /// the same time is limited by the engine.
     pub fn for_thumbnail() -> Self {
         Self {
-            max_output_bytes: 64 << 20,
-            deadline: Instant::now() + Duration::from_secs(2),
+            deadline: Instant::now() + Duration::from_secs(5),
+            thumbnail: true,
             ..Self::for_open()
         }
     }

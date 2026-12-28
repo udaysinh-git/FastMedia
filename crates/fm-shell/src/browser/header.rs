@@ -201,6 +201,8 @@ fn entries(browser: &BrowserState) -> Vec<MenuEntry<Command>> {
             } else {
                 places::sidebar().shown
             }),
+        MenuEntry::Line,
+        MenuEntry::item(Command::new("app.settings"), t!("cmd-app-settings")).key("Ctrl+,"),
     ]);
     entries
 }
