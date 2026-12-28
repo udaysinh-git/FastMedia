@@ -4,18 +4,54 @@ use fm_core::tune;
 use std::sync::Arc;
 
 use fm_core::TextureAlpha;
-use fm_gpu::{GpuContext, SRGB_TO_REC2020, wgpu};
+use fm_gpu::{GpuContext, Mat3, P3_TO_REC2020, REC2020, SRGB_TO_REC2020, wgpu};
 use fm_mpv_sys::RenderContext;
 use fm_scene::{EyeLayout, SourceEncoding, SurfaceFrame};
 
-use crate::port::{FramePort, PortError};
+use crate::port::{Exchange, FramePort, PortError};
+use crate::tone::{Curve, FrameMapper};
 
 /// mpv asks for it, for the start of the pixels and for each row.
 const ALIGNMENT: usize = 64;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
-#[derive(Default)]
+/// How the values of a film are meant. mpv scales with swscale, which only knows the matrix, so the
+/// rest is done here.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Colors {
+    /// BT.709, and films that say nothing.
+    #[default]
+    Usual,
+    DisplayP3,
+    Bt2020,
+    Hdr(Curve),
+}
+
+impl Colors {
+    /// In the words of mpv.
+    pub fn new(primaries: &str, gamma: &str) -> Self {
+        match (primaries, gamma) {
+            (_, "pq") => Self::Hdr(Curve::Pq),
+            (_, "hlg") => Self::Hdr(Curve::Hlg),
+            ("bt.2020", _) => Self::Bt2020,
+            ("display-p3" | "dci-p3", _) => Self::DisplayP3,
+            _ => Self::Usual,
+        }
+    }
+
+    fn to_working(self) -> Mat3 {
+        match self {
+            Self::Usual | Self::Hdr(_) => SRGB_TO_REC2020,
+            Self::DisplayP3 => P3_TO_REC2020,
+            Self::Bt2020 => REC2020,
+        }
+    }
+}
+
 pub(crate) struct SoftwarePort {
+    /// Knows the colours of the film.
+    exchange: Arc<Exchange>,
+    mapper: Option<FrameMapper>,
     pixels: Vec<u8>,
     slots: Vec<Slot>,
     /// Size and device of the slots.
@@ -28,6 +64,19 @@ struct Slot {
     view: wgpu::TextureView,
     /// Shared with every frame that shows the texture.
     lease: Arc<()>,
+}
+
+impl SoftwarePort {
+    pub fn new(exchange: Arc<Exchange>) -> Self {
+        Self {
+            exchange,
+            mapper: None,
+            pixels: Vec::new(),
+            slots: Vec::new(),
+            made_for: None,
+            revision: 0,
+        }
+    }
 }
 
 impl FramePort for SoftwarePort {
@@ -46,7 +95,14 @@ impl FramePort for SoftwarePort {
         // Up to the next multiple, which the extra bytes have room for.
         let start = self.pixels.as_ptr().align_offset(ALIGNMENT).min(ALIGNMENT);
         let pixels = &mut self.pixels[start..start + bytes];
+        let colors = self.exchange.colors();
         mpv.draw(size, stride, pixels)?;
+        if let Colors::Hdr(curve) = colors {
+            let mapper = self.mapper.take().filter(|mapper| mapper.curve == curve);
+            let mapper = mapper.unwrap_or_else(|| FrameMapper::new(curve));
+            mapper.map(pixels);
+            self.mapper = Some(mapper);
+        }
 
         let made_for = Some((size, gpu.generation));
         if self.made_for != made_for {
@@ -77,7 +133,7 @@ impl FramePort for SoftwarePort {
             view: slot.view.clone(),
             size,
             encoding: SourceEncoding::SrgbHardware,
-            to_working: SRGB_TO_REC2020,
+            to_working: colors.to_working(),
             alpha: TextureAlpha::Opaque,
             gain_map: None,
             eyes: EyeLayout::Mono,
