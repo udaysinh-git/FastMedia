@@ -166,13 +166,13 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
             }
         }
     });
-    // The key that has opened the dialog takes the newest folder.
+    // The key that has opened the dialog takes the newest folder. The viewer has letters for it.
     let again = match question.how {
-        Transfer::Copy => Key::F8,
-        Transfer::Move => Key::F7,
+        Transfer::Copy => [Key::F8, Key::C],
+        Transfer::Move => [Key::F7, Key::M],
     };
     let mut hit = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
-    if hit(again) {
+    if again.into_iter().any(&mut hit) {
         let newest = keep::read(|state| state.targets.0.as_ref()?.first().map(PathBuf::from));
         chosen = question
             .folders

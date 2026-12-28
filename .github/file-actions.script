@@ -1,0 +1,86 @@
+# Next to smoke.sh in target/smoke with acts/: 1.jpg, 2.mp4, 3.mp3, 4.png and 5.jpg. The folder kept-files/
+# has the digit 1 for copying and moving. Everything is undone or checked by smoke.sh afterwards.
+expect name "1.jpg"
+expect counter "1 / 5"
+chord Delete
+expect name "2.mp4"
+expect counter "1 / 4"
+expect playback "playing"
+wait 500
+shot 130-trash-notice.png
+chord Ctrl+Z
+expect name "1.jpg"
+expect counter "1 / 5"
+
+# A film that plays.
+run nav.next
+expect playback "playing"
+chord Delete
+expect name "3.mp3"
+expect counter "2 / 4"
+expect playback "playing"
+chord Ctrl+Z
+expect name "2.mp4"
+expect counter "2 / 5"
+expect playback "playing"
+run app.redo
+expect name "3.mp3"
+expect counter "2 / 4"
+run app.undo
+expect name "2.mp4"
+expect playback "playing"
+
+# It gets another name and plays on.
+chord F2
+wait 500
+shot 131-rename.png
+key ctrl+A
+type 2 new.mp4
+key Enter
+expect name "2 new.mp4"
+expect counter "2 / 5"
+expect playback "playing"
+chord Ctrl+Z
+expect name "2.mp4"
+expect playback "playing"
+
+# The copy leaves the view as it is, and a move goes on to the next file.
+chord C
+wait 500
+shot 132-copy-to.png
+key 1
+wait 2000
+expect name "2.mp4"
+run nav.next
+expect name "3.mp3"
+expect playback "playing"
+chord M
+wait 500
+key M
+expect name "4.png"
+expect counter "3 / 4"
+run files.undo
+expect name "3.mp3"
+expect counter "3 / 5"
+chord M
+wait 500
+key 1
+expect name "4.png"
+
+# Nothing goes for good without the question.
+run nav.last
+expect name "5.jpg"
+run files.delete
+wait 500
+shot 133-delete-question.png
+key Enter
+wait 1000
+expect name "5.jpg"
+expect counter "4 / 4"
+
+# A song that plays in the browser, and the last file of the folder.
+open acts-song/1.mp3
+expect playback "playing"
+run files.trash
+expect mode "browser"
+wait 1000

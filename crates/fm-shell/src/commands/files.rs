@@ -9,13 +9,14 @@ use super::{Command, CommandCx, CommandDef, CommandState, Contexts, Outcome, Rep
 use crate::args::remote_url;
 use crate::browser;
 use crate::files::confirm::{self, AGREED, Question};
-use crate::files::{done, send};
+use crate::files::{done, history, send};
 use crate::redraw::Dirty;
 use crate::state::Mode;
 
 /// Also for the file in the viewer.
 const BOTH: Contexts = Contexts::BROWSER.union(Contexts::VIEWER);
 pub(super) const NOT_HERE: TextId = text_id!("files-not-here");
+const NOTHING_AGAIN: TextId = text_id!("trash-nothing-again");
 
 pub(super) const fn command(
     name: &'static str,
@@ -60,16 +61,28 @@ pub const COMMANDS: &[CommandDef] = &[
         },
         has_folder,
     ),
-    command(
-        "files.undo",
-        BOTH,
-        |cx| {
-            send(cx.window, cx.engine, FileOp::Undo);
-            Outcome::Done
-        },
-        enabled,
-    ),
+    command("files.undo", BOTH, undo, enabled),
 ];
+
+pub(super) fn undo(cx: &mut CommandCx<'_>) -> Outcome {
+    send(cx.window, cx.engine, FileOp::Undo);
+    Outcome::Done
+}
+
+pub(super) fn redo(cx: &mut CommandCx<'_>) -> Outcome {
+    match history::redo() {
+        Some(op) => remove(cx, op),
+        None => Outcome::Ignored,
+    }
+}
+
+pub(super) fn can_redo(_: &StateCx<'_>) -> CommandState {
+    if history::has_redo() {
+        CommandState::Enabled
+    } else {
+        CommandState::Disabled(NOTHING_AGAIN)
+    }
+}
 
 /// The selection of the grid, or the file in the viewer.
 pub(super) fn chosen(cx: &CommandCx<'_>) -> Result<Vec<Location>, Outcome> {

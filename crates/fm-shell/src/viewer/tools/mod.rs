@@ -1,4 +1,4 @@
-//! Tools that change a picture: crop, resize, adjust, send. Batch 8. While one is open,
+//! Tools that change a picture: crop, resize, adjust. Batch 8. While one is open,
 //! `WindowState::layers` has `Layer::Tool`, so Esc closes it.
 
 use std::collections::HashMap;
@@ -21,7 +21,6 @@ mod draw;
 mod resize;
 pub(crate) mod save;
 mod save_as;
-mod send;
 mod sound;
 
 /// Its own, in `viewer.parts.tools`.

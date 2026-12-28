@@ -2,6 +2,9 @@
 //! goes.
 
 use std::collections::HashSet;
+#[cfg(feature = "video")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use fm_core::{GridSource as _, ItemId, Location, MediaKind, SetSnapshot, VfsErrorKind};
@@ -29,6 +32,16 @@ pub(super) struct State {
     /// The viewer went from the first to the second when it sent the first to the trash.
     left: Option<(ItemId, ItemId)>,
     wanted: Option<Wanted>,
+    /// Places that the last operation has emptied, and until when the folder may still show them.
+    gone: Option<(Vec<PathBuf>, Instant)>,
+}
+
+impl State {
+    #[cfg(feature = "video")]
+    pub(super) fn has_gone(&self, file: &Path) -> bool {
+        let gone = self.gone.as_ref();
+        gone.is_some_and(|(gone, until)| files::is_in(file, gone) && Instant::now() < *until)
+    }
 }
 
 /// New files that get the focus as soon as the folder shows them.
@@ -55,8 +68,8 @@ pub(crate) fn name_of(item: &Location) -> String {
     name.unwrap_or_default().to_string_lossy().into_owned()
 }
 
-/// Sends an operation. Files can go away with it, to the trash, for good or to another folder. The viewer goes on to the next file at once, which also
-/// ends a film that would hold its file. Returns false when it has no other file to show.
+/// Sends an operation. Files can go away with it, to the trash, for good or to another folder. The
+/// viewer goes on to the next file at once. Returns false when it has no other file to show.
 pub(crate) fn remove(window: &mut WindowState, engine: &Engine, op: FileOp) -> bool {
     let (FileOp::Trash { items }
     | FileOp::Delete { items }
@@ -106,7 +119,10 @@ fn next(set: &SetSnapshot, focus: ItemId, gone: &[Location], folders: bool) -> O
 
 /// Every operation ends here, also one that has failed or was stopped.
 pub(super) fn done(window: &mut WindowState, engine: &Engine, report: &FileReport) {
-    window.dirty |= Dirty::CHROME | Dirty::BROWSER;
+    window.dirty |= Dirty::CHROME | Dirty::BROWSER | Dirty::MEDIA;
+    let gone = report.moved.iter().map(|(old, _)| old).chain(&report.gone);
+    let gone = gone.filter_map(|file| Some(file.path.as_local()?.to_owned()));
+    window.files.parts.done.gone = Some((gone.collect(), Instant::now() + LISTING));
     match &report.op {
         FileOp::Trash { .. } | FileOp::Delete { .. } => removed(window, engine, report),
         FileOp::Rename { item, name } => renamed(window, engine, report, item, name),
@@ -216,7 +232,11 @@ fn removed(window: &mut WindowState, engine: &Engine, report: &FileReport) {
     let to_trash = matches!(report.op, FileOp::Trash { .. });
     let count = report.gone.len();
     if count > 0 && to_trash {
-        offer_undo(window, t!("trash-done", count = count));
+        let text = match &report.gone[..] {
+            [item] => t!("trash-done-one", name = name_of(item)),
+            _ => t!("trash-done", count = count),
+        };
+        offer_undo(window, text);
     } else if count > 0 {
         say(window, t!("trash-deleted", count = count));
     }

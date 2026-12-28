@@ -4,6 +4,7 @@ trash-done =
         [one] { $count } file moved to the trash
        *[other] { $count } files moved to the trash
     }
+trash-done-one = { $name } moved to the trash
 trash-undo = Undo
 trash-undone =
     { $count ->
@@ -36,6 +37,7 @@ trash-failed =
        *[other] { $count } files could not be deleted
     }
 trash-nothing = There is nothing to undo
+trash-nothing-again = There is nothing to redo
 trash-undo-failed =
     { $count ->
         [one] { $count } change could not be undone

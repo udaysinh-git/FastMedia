@@ -284,6 +284,30 @@ cp "$corpus/a.jpg" songs/4.jpg
 limited 300 "$program" --script "$(dirname "$script")/queue.script" --data-dir data songs/1.mp3
 echo "The script heard three songs"
 
+rm -rf acts acts-song kept-files acts-data
+mkdir -p acts acts-song kept-files acts-data/config
+cp "$corpus/a.jpg" acts/1.jpg
+cp "$corpus/../crates/fm-video/tests/long.mp4" acts/2.mp4
+cp "$corpus/../crates/fm-video/tests/long.mp3" acts/3.mp3
+cp "$corpus/c.png" acts/4.png
+cp "$corpus/b.jpg" acts/5.jpg
+cp "$corpus/../crates/fm-video/tests/song.mp3" acts-song/1.mp3
+kept_files=$PWD/kept-files
+if command -v cygpath >/dev/null; then
+  kept_files=$(cygpath -m "$kept_files")
+fi
+printf '[files]\ntargets = ["%s"]\n' "$kept_files" >acts-data/config/settings.toml
+limited 300 "$program" --script "$(dirname "$script")/file-actions.script" --data-dir acts-data acts/1.jpg
+cmp "$corpus/a.jpg" acts/1.jpg
+cmp "$corpus/../crates/fm-video/tests/long.mp4" acts/2.mp4
+cmp "$corpus/../crates/fm-video/tests/long.mp4" kept-files/2.mp4
+cmp "$corpus/../crates/fm-video/tests/long.mp3" kept-files/3.mp3
+if [ "$(ls acts acts-song kept-files | tr '\n' ' ')" != "acts: 1.jpg 2.mp4 4.png 5.jpg  acts-song:  kept-files: 2.mp4 3.mp3 " ]; then
+  ls -AR acts acts-song kept-files
+  exit 1
+fi
+echo "The script moved files from the viewer and took it back"
+
 rm -rf models
 mkdir -p models
 cp "$corpus/models/"*.{glb,stl,ply,obj,mtl} models

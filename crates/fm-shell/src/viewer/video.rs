@@ -75,6 +75,8 @@ pub(crate) struct Film {
     parked: Option<Box<dyn MediaView>>,
     /// What the interface knows.
     seen: Playback,
+    /// The item in focus, while its file is being renamed or moved and has to stay closed.
+    held: Option<ItemId>,
 }
 
 /// Something to play.
@@ -313,6 +315,10 @@ impl Film {
 
     /// The engine decodes pictures only and calls everything else an error.
     pub fn correct(&self, item: Option<ItemId>, view: &mut ItemView) {
+        if self.held.is_some() && self.held == item {
+            view.error = None;
+            return;
+        }
         let Some((playing, path)) = &self.item else {
             return;
         };
@@ -404,6 +410,11 @@ fn wanted(window: &WindowState, engine: &Engine) -> Option<File> {
     File::of(engine, &set, item)
 }
 
+/// Whether an operation has the file.
+fn is_held(window: &WindowState, file: &File) -> bool {
+    file.at.path.as_local().is_some() && window.files.takes(&file.path)
+}
+
 /// Plays a song while the window shows something else. `rest` is the position where it waits for
 /// the user.
 pub(super) fn play_aside(
@@ -430,7 +441,7 @@ pub(super) fn play_aside(
 
 /// Opens the file that has come into focus while nobody sees the window, which draws no frames then.
 pub(super) fn play_unseen(window: &mut WindowState, engine: &Engine) {
-    let Some(file) = wanted(window, engine) else {
+    let Some(file) = wanted(window, engine).filter(|file| !is_held(window, file)) else {
         return;
     };
     let film = &mut window.viewer.film;
@@ -443,7 +454,13 @@ pub(super) fn play_unseen(window: &mut WindowState, engine: &Engine) {
 /// Plays what is in focus. Returns false when that is no film.
 pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     let wanted = wanted(window, cx.engine);
+    let held = wanted.as_ref().filter(|file| is_held(window, file));
+    window.viewer.film.held = held.map(|file| file.item);
     let viewer = &mut window.viewer;
+    if viewer.film.held.is_some() {
+        leave(viewer);
+        return true;
+    }
     let Some(file) = wanted else {
         step_aside(viewer);
         return false;

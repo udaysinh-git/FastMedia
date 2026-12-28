@@ -4,29 +4,35 @@
 //! has asked gets them. A dialog is drawn without changing the window, so its state is in a cell, as
 //! in `places`.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 mod batch_rename;
 pub(crate) mod confirm;
 mod conflict;
 pub(crate) mod done;
+pub(crate) mod history;
 pub(crate) mod progress;
 mod properties;
 pub(crate) mod targets;
 
 use fm_core::Location;
-use fm_engine::{Command, Engine, Event, FileOp, OpId};
+use fm_engine::{Command, Engine, Event, FileOp, OpId, Transfer};
 use fm_platform::clipboard;
 
 use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
 use crate::state::WindowState;
+#[cfg(feature = "video")]
+use crate::viewer::queue;
 
 /// The part of a window: its operations and its dialogs.
 #[derive(Default)]
 pub struct WindowFiles {
     /// Sent by this window and not at the end.
     ops: Vec<OpId>,
+    /// What those operations take from its place.
+    taken: Vec<(OpId, Vec<PathBuf>)>,
     parts: Parts,
 }
 
@@ -49,6 +55,14 @@ impl WindowFiles {
     /// The operation that this window has begun last, if it is not at its end.
     pub(crate) fn running(&self) -> Option<OpId> {
         self.ops.last().copied()
+    }
+
+    /// Whether a file is about to go, or has gone and the folder still shows it. The player leaves
+    /// it closed until then.
+    #[cfg(feature = "video")]
+    pub(crate) fn takes(&self, file: &Path) -> bool {
+        let taken = self.taken.iter().flat_map(|(_, files)| files);
+        is_in(file, taken) || self.parts.done.has_gone(file)
     }
 }
 
@@ -81,16 +95,54 @@ pub(crate) fn look_at_clipboard(window: &mut WindowState) {
     }
 }
 
-/// Starts an operation for this window.
+/// Whether it is one of `files` or in a folder among them.
+fn is_in<'a>(file: &Path, files: impl IntoIterator<Item = &'a PathBuf>) -> bool {
+    files.into_iter().any(|taken| file.starts_with(taken))
+}
+
+/// The files that an operation moves or deletes.
+fn taken_by(op: &FileOp) -> Vec<PathBuf> {
+    let items = match op {
+        FileOp::Trash { items }
+        | FileOp::Delete { items }
+        | FileOp::NewFolder { items, .. }
+        | FileOp::Transfer {
+            items,
+            how: Transfer::Move,
+            ..
+        } => &items[..],
+        FileOp::Rename { item, .. } => std::slice::from_ref(item),
+        FileOp::Undo => return history::files_of_undo(),
+        _ => &[],
+    };
+    let items = items.iter().filter_map(|item| item.path.as_local());
+    items.map(Path::to_owned).collect()
+}
+
+/// Starts an operation for this window. A film or song among its files is closed first, since
+/// Windows does not move a file that is open.
 pub(crate) fn send(window: &mut WindowState, engine: &Engine, op: FileOp) -> OpId {
+    let taken = taken_by(&op);
+    #[cfg(feature = "video")]
+    {
+        let playing = window.viewer.film.open_file();
+        if playing.is_some_and(|(_, _, file)| is_in(file, &taken)) {
+            queue::close_file(&mut window.viewer);
+            window.dirty |= Dirty::all();
+        }
+    }
     let id = engine.send(Command::File(op));
     window.files.ops.push(id);
+    window.files.taken.push((id, taken));
     id
 }
 
 /// One event of the engine. Every window gets every event.
 pub(crate) fn event(window: &mut WindowState, event: &Event, engine: &Engine) {
     done::listed(window, engine, event);
+    if let Event::FilesDone { op, report } = event {
+        history::ended(*op, report);
+    }
     let (Event::FileProgress { op, .. }
     | Event::FileConflict { op, .. }
     | Event::FilesDone { op, .. }) = event
@@ -105,6 +157,7 @@ pub(crate) fn event(window: &mut WindowState, event: &Event, engine: &Engine) {
         Event::FileConflict { op, conflict } => conflict::asked(window, engine, *op, conflict),
         Event::FilesDone { op, report } => {
             window.files.ops.retain(|open| open != op);
+            window.files.taken.retain(|(open, _)| open != op);
             progress::ended(window, *op);
             conflict::ended(window, *op);
             done::done(window, engine, report);
