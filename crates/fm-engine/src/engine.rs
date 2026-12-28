@@ -1,7 +1,7 @@
 use fm_core::tune;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -94,6 +94,7 @@ impl Engine {
             outside: Arc::clone(&outside),
             budget: DecodeBudget::new(config.cache_bytes.unwrap_or(budget_for(total))),
             probe: Mutex::new(Arc::new(system_memory)),
+            step_back: OnceLock::new(),
             rates: Rates::default(),
         };
         let shared = Shared::new(wake, bench);
@@ -134,6 +135,12 @@ impl Engine {
             .probe
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = probe;
+    }
+
+    /// Runs once on each thread that makes thumbnails, before its first one, to put it behind the
+    /// interface. Only the first call counts, and it comes right after the start.
+    pub fn set_thumb_priority(&self, step_back: fn()) {
+        let _ = self.handle.shared.bench.step_back.set(step_back);
     }
 
     /// Where thumbnails are kept between two runs. Before this call they are made anew. The folder
@@ -360,7 +367,7 @@ impl Engine {
     }
 }
 
-/// While a grid is in front. The interface and the driver keep two.
+/// While a grid is in front. They run behind the interface, so they may use every processor.
 fn thumb_threads() -> usize {
     if let Some(workers) = fm_core::trace::workers() {
         return workers;
@@ -369,7 +376,7 @@ fn thumb_threads() -> usize {
         return (tune::THREADS.get() as usize).max(1);
     }
     let logical = thread::available_parallelism().map_or(4, usize::from);
-    logical.saturating_sub(2).clamp(2, 12)
+    logical.clamp(2, 16)
 }
 
 /// One less than the physical cores. The standard library knows only the logical ones.

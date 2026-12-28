@@ -408,6 +408,7 @@ impl Startup {
         let thumbs = Arc::new(crate::media_thumbs::Maker::default());
         #[cfg(any(feature = "video", feature = "model3d"))]
         engine.set_media_thumbs(thumbs.clone());
+        engine.set_thumb_priority(fm_platform::step_back);
         engine.set_index_host(crate::ahead::HOST);
         // On Linux the engine knows by itself.
         if cfg!(any(windows, target_os = "macos")) {

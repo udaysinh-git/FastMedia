@@ -2,6 +2,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use wgpu::{Adapter, AdapterInfo, Backend, DeviceType, Features, Instance};
 
@@ -199,6 +200,16 @@ impl GpuContext {
     /// The driver was reset or the device destroyed. Nothing drawn with it arrives any more.
     pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Acquire)
+    }
+
+    /// Waits until the GPU has done all it was given, but not longer than `limit`. Returns whether it
+    /// has.
+    pub fn rests_within(&self, limit: Duration) -> bool {
+        let waited = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(limit),
+        });
+        !matches!(waited, Err(wgpu::PollError::Timeout))
     }
 
     /// Runs `create` and returns the first error the device reports for it. Without this, errors
