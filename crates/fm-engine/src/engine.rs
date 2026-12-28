@@ -1,7 +1,7 @@
 use fm_core::tune;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -56,6 +56,7 @@ struct Handle {
     ops: Ops,
     facts: Facts,
     index: Arc<Report>,
+    thumbs: Mutex<Option<Arc<PackThumbs>>>,
 }
 
 impl Drop for Handle {
@@ -119,6 +120,7 @@ impl Engine {
                 ops: Ops::default(),
                 facts: Facts::default(),
                 index,
+                thumbs: Mutex::default(),
             }),
         }
     }
@@ -147,8 +149,22 @@ impl Engine {
     /// belongs to the engine alone. Above `limit` bytes the thumbnails of the folders that were not
     /// opened for the longest time go.
     pub fn set_thumb_folder(&self, folder: impl Into<PathBuf>, limit: u64) {
-        let store = PackThumbs::new(folder, limit);
-        self.handle.shared.send(Input::ThumbStore(Arc::new(store)));
+        let store = Arc::new(PackThumbs::new(folder, limit));
+        *self.thumbs() = Some(Arc::clone(&store));
+        self.handle.shared.send(Input::ThumbStore(store));
+    }
+
+    /// Another limit for the folder of [`Engine::set_thumb_folder`]. What is above it goes now, on
+    /// a thread of its own.
+    pub fn set_thumb_limit(&self, limit: u64) {
+        if let Some(store) = &*self.thumbs() {
+            store.set_limit(limit);
+        }
+    }
+
+    fn thumbs(&self) -> MutexGuard<'_, Option<Arc<PackThumbs>>> {
+        let thumbs = self.handle.thumbs.lock();
+        thumbs.unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Who makes the thumbnails of films. Without one they have none.

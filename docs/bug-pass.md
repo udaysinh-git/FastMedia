@@ -60,15 +60,6 @@ Files: `fm-shell`: `window.rs`, `input/`, `media.rs`, `present.rs`, `viewer/mod.
 
 Files: `fm-engine/src/thumbs`, `fm-engine/src/media_thumbs.rs`, `fm-cache`, `fm-shell/src/media_thumbs.rs`. `thumbs/job.rs`, `known.rs` and `stored.rs` belong to pull request 32.
 
-- 184: Files that are only in the cloud get no thumbnail until a refresh.
-- 321: The thumbnails of deleted, renamed and moved files stay in the store until their folder makes room for others.
-- 322: Two programs at the same time: only the first one writes thumbnails.
-- 187: The filmstrip and the grid with other bucket sizes make their textures anew from the store.
-- 305: A folder without pictures and a song without a cover are looked at again after each start, because the store does not keep that there is nothing.
-- 381: The tile of a folder with more than 512 entries, or 256 on a server, is made from the first ones that the place names.
-- 355: A new size limit for thumbnails counts from the next start, because the running store holds the lock of its folder.
-- 306: A model above 200 MB or 20 million triangles keeps the plate.
-- 195: A cell takes the shape of its picture when the thumbnail arrives.
 
 ### 2.3 Colours of pictures
 
@@ -90,7 +81,6 @@ Files: `fm-color`, `fm-canvas`, `fm-gpu`, `fm-scene`, `fm-platform`, `fm-decode/
 Files: `fm-shell/src/transition`, `fm-shell/src/viewer/morph.rs`.
 
 - 211: A transparent picture flies without its checkerboard, which appears when it lands.
-- 212: A picture that the user has turned opens as a cut and fades out on closing, because its thumbnail does not show the turn.
 - 213: The title strip and the header of the browser change places in the first frame of a flight.
 - 214: The browser behind an opening flight is laid out once.
 - 215: The file is decoded when the item is opened.
