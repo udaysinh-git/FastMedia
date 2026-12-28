@@ -17,7 +17,8 @@ use std::time::Instant;
 
 use egui::Context;
 use fm_config::schema::{self, SECTIONS, Setting, Store};
-use fm_config::{Paths, SettingValue, Settings};
+use fm_config::{Motion, Paths, SettingValue, Settings};
+use fm_motion::MotionMode;
 use fm_ui::t;
 use fm_ui::widgets::Notice;
 use rfd::AsyncFileDialog;
@@ -298,6 +299,39 @@ fn values(settings: &Settings) -> Values {
     values
 }
 
+/// How things move, by the settings and the system.
+pub(crate) fn motion(settings: &Settings) -> MotionMode {
+    match settings.appearance.motion {
+        Motion::System if fm_platform::reduces_motion() => MotionMode::Reduced,
+        Motion::System | Motion::On => MotionMode::On,
+        Motion::Reduced => MotionMode::Reduced,
+        Motion::Off => MotionMode::Off,
+    }
+}
+
+/// Writes the numbers of [`fm_core::tune`], for the code that does not see the settings.
+pub(crate) fn tune(settings: &Settings) {
+    let values = settings.values();
+    for tune in fm_core::tune::ALL {
+        let value = schema::find(tune.key).zip(values.get(tune.key));
+        if let Some(number) = value.and_then(|(setting, value)| as_number(setting, value)) {
+            tune.set(number);
+        }
+    }
+}
+
+fn as_number(setting: &Setting, value: &SettingValue) -> Option<f64> {
+    match (setting.kind, value) {
+        (_, SettingValue::On(on)) => Some(f64::from(u8::from(*on))),
+        (_, SettingValue::Number(number)) => Some(*number),
+        (schema::Kind::Choice(names, _), SettingValue::Text(name)) => {
+            let at = names.iter().position(|one| one == name)?;
+            Some(at as f64)
+        }
+        _ => None,
+    }
+}
+
 /// Whether the program lets the user change it now.
 fn is_free(setting: &Setting) -> bool {
     setting.wired || setting.store == Store::Settings
@@ -367,6 +401,33 @@ pub(crate) fn show_file(paths: &Paths, mailbox: &Arc<Mailbox>) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tune_tests {
+    use super::*;
+
+    /// The program begins with the numbers of `fm_core::tune`, before the file is read.
+    #[test]
+    fn the_tuned_numbers_are_those_of_the_schema() {
+        for tune in fm_core::tune::ALL {
+            let setting = schema::find(tune.key).unwrap();
+            let usual = as_number(setting, &setting.default.value());
+            assert_eq!(Some(tune.get()), usual, "{}", tune.key);
+            assert!(setting.wired, "{} is in use", tune.key);
+        }
+    }
+
+    #[test]
+    fn a_changed_setting_reaches_the_code_below() {
+        let mut settings = Settings::default();
+        let setting = schema::find("browser.video_frame_at").unwrap();
+        assert!(settings.set(setting, &SettingValue::Number(35.0)));
+        tune(&settings);
+        assert_eq!(fm_core::tune::VIDEO_FRAME_AT.get(), 35.0);
+        tune(&Settings::default());
+        assert_eq!(fm_core::tune::VIDEO_FRAME_AT.get(), 10.0);
+    }
+}
 
 #[cfg(test)]
 mod state_tests {

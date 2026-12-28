@@ -4,8 +4,12 @@ use fm_core::{AllocError, DecodeCtx, DecodeError, FormatId, PixelBuf, Size};
 
 use crate::linear::{BoxFilter, ByteFilter, Linear, Pixel, zeroed};
 
-/// Rows of the result that are computed at once.
+/// Rows of the result that are computed at once. Each band reads some rows of its neighbours again
+/// and starts with new weights, so more are faster, but they need more memory.
 const BAND: u32 = 32;
+const NARROW_BAND: u32 = 128;
+/// Pixels across of the widest result that takes the larger bands.
+const NARROW: u32 = 1024;
 
 /// The filter reaches over this many pixels of the result on each side.
 const REACH: f64 = 3.0;
@@ -45,10 +49,15 @@ pub fn resize(pixels: &PixelBuf, size: Size, ctx: &DecodeCtx) -> Result<PixelBuf
         // The pixels are premultiplied already.
         .use_alpha(false);
     let mut resizer = Resizer::new();
-    let mut band = zeroed::<Pixel>(size.width as usize * BAND.min(size.height) as usize)?;
-    for first in (0..size.height).step_by(BAND as usize) {
+    let most = if size.width <= NARROW {
+        NARROW_BAND
+    } else {
+        BAND
+    };
+    let mut band = zeroed::<Pixel>(size.width as usize * most.min(size.height) as usize)?;
+    for first in (0..size.height).step_by(most as usize) {
         ctx.check()?;
-        let count = BAND.min(size.height - first);
+        let count = most.min(size.height - first);
         let (top, bottom) = (f64::from(first) * scale, f64::from(first + count) * scale);
         // One row more on each side, so that rounding never cuts off the filter.
         let start = (top - reach - 1.0).max(0.0) as u32;

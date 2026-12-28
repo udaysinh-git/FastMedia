@@ -66,6 +66,25 @@ impl Colors {
         }
     }
 
+    pub(super) fn take_accent(&mut self, name: &str, is_light: bool) {
+        let Some(accent) = super::named_accent(name) else {
+            return;
+        };
+        let toward = |end: u8, part: f32| {
+            let [r, g, b, _] = accent.to_array();
+            let mix = |from: u8| {
+                let from = f32::from(from);
+                (from + (f32::from(end) - from) * part).round() as u8
+            };
+            Color32::from_rgb(mix(r), mix(g), mix(b))
+        };
+        self.accent_fill = accent;
+        self.accent_fill_hover = toward(0xFF, 0.2);
+        self.accent_fill_pressed = toward(0x00, 0.08);
+        // Text and lines on a light ground.
+        self.accent = if is_light { toward(0x00, 0.6) } else { accent };
+    }
+
     pub(super) const fn dark() -> Self {
         Self {
             canvas: [0x18; 3],
@@ -226,6 +245,25 @@ mod tests {
                 colors.accent_fill_pressed,
             ] {
                 at_least(7.2, "on_accent", colors.on_accent, ("accent_fill", fill));
+            }
+        }
+    }
+
+    #[test]
+    fn each_accent_can_be_read() {
+        for name in ["blue", "green", "orange", "grey"] {
+            for (mut colors, is_light) in [(Colors::dark(), false), (Colors::light(), true)] {
+                colors.take_accent(name, is_light);
+                for surface in surfaces(&colors).into_iter().take(4) {
+                    at_least(4.0, name, colors.accent, surface);
+                }
+                for fill in [
+                    colors.accent_fill,
+                    colors.accent_fill_hover,
+                    colors.accent_fill_pressed,
+                ] {
+                    at_least(4.5, "on_accent", colors.on_accent, (name, fill));
+                }
             }
         }
     }

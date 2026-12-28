@@ -4,16 +4,21 @@
 //! has asked gets them. A dialog is drawn without changing the window, so its state is in a cell, as
 //! in `places`.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 mod batch_rename;
 pub(crate) mod confirm;
 mod conflict;
 pub(crate) mod done;
 pub(crate) mod progress;
 mod properties;
-mod targets;
+pub(crate) mod targets;
 
+use fm_core::Location;
 use fm_engine::{Command, Engine, Event, FileOp, OpId};
+use fm_platform::clipboard;
 
+use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
 use crate::state::WindowState;
 
@@ -22,12 +27,10 @@ use crate::state::WindowState;
 pub struct WindowFiles {
     /// Sent by this window and not at the end.
     ops: Vec<OpId>,
-    #[allow(dead_code, reason = "each part fills its own state")]
     parts: Parts,
 }
 
 #[derive(Default)]
-#[allow(dead_code, reason = "each part fills its own state")]
 struct Parts {
     confirm: confirm::State,
     conflict: conflict::State,
@@ -39,7 +42,42 @@ struct Parts {
 impl WindowFiles {
     /// Whether a dialog waits for an answer. It gets every key.
     pub(crate) fn asks(&self) -> bool {
-        self.parts.confirm.is_open()
+        let parts = &self.parts;
+        parts.confirm.is_open() || parts.conflict.is_open() || parts.targets.is_open()
+    }
+
+    /// The operation that this window has begun last, if it is not at its end.
+    pub(crate) fn running(&self) -> Option<OpId> {
+        self.ops.last().copied()
+    }
+}
+
+/// Files of all windows that wait to be moved by a paste.
+static CUT: Mutex<Vec<Location>> = Mutex::new(Vec::new());
+
+fn cut() -> MutexGuard<'static, Vec<Location>> {
+    CUT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Says which files are cut. An empty list is for a clipboard with something else.
+pub(crate) fn set_cut(files: Vec<Location>) {
+    *cut() = files;
+}
+
+/// Whether anything is cut at all, which is quicker to ask than [`is_cut`].
+pub(crate) fn has_cut() -> bool {
+    !cut().is_empty()
+}
+
+pub(crate) fn is_cut(file: &Location) -> bool {
+    cut().contains(file)
+}
+
+/// Another program can have used the clipboard while its window was in front.
+pub(crate) fn look_at_clipboard(window: &mut WindowState) {
+    if has_cut() && !matches!(clipboard::take(), Ok(Some(files)) if files.cut) {
+        set_cut(Vec::new());
+        window.dirty |= Dirty::BROWSER;
     }
 }
 
@@ -68,6 +106,7 @@ pub(crate) fn event(window: &mut WindowState, event: &Event, engine: &Engine) {
         Event::FilesDone { op, report } => {
             window.files.ops.retain(|open| open != op);
             progress::ended(window, *op);
+            conflict::ended(window, *op);
             done::done(window, engine, report);
         }
         _ => {}

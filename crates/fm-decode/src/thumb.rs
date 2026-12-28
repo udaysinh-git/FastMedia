@@ -1,5 +1,6 @@
 //! Thumbnails: small upright pictures in sRGB with 8 bits and straight alpha.
 
+use fm_core::tune;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -36,7 +37,7 @@ pub fn embedded_thumb(
     most: u32,
     ctx: &DecodeCtx,
 ) -> Result<Option<Thumb>, DecodeError> {
-    if reader.info().size.long_edge() <= 2 * least {
+    if tune::EXACT_THUMBS.is_on() || reader.info().size.long_edge() <= 2 * least {
         return Ok(None);
     }
     let _span = trace::span(Stage::Preview);
@@ -109,7 +110,7 @@ fn finish(picture: Decoded, edge: u32, ctx: &DecodeCtx) -> Result<Thumb, DecodeE
     })
 }
 
-fn fitted(size: Size, edge: u32) -> Size {
+pub(crate) fn fitted(size: Size, edge: u32) -> Size {
     let long = size.long_edge();
     if long <= edge {
         return size;
@@ -190,7 +191,7 @@ impl UploadLease for Rows {
     }
 }
 
-/// The same pixels upright. Only for `Rgba8`.
+/// The same pixels upright. Only for RGBA with 8 or 16 bits.
 pub fn turned(pixels: PixelBuf, orientation: Orientation) -> Result<PixelBuf, DecodeError> {
     if orientation == Orientation::Normal {
         return Ok(pixels);
@@ -199,9 +200,20 @@ pub fn turned(pixels: PixelBuf, orientation: Orientation) -> Result<PixelBuf, De
     let size = orientation.apply(stored);
     let mut out = PixelBuf::new(pixels.format, size, pixels.alpha)?;
     out.color_assumed = pixels.color_assumed;
+    let bytes = out.bytes_mut();
+    if pixels.format.block_bytes() == 8 {
+        turn::<8>(pixels.bytes(), bytes, stored, orientation);
+    } else {
+        turn::<4>(pixels.bytes(), bytes, stored, orientation);
+    }
+    Ok(out)
+}
+
+fn turn<const TEXEL: usize>(from: &[u8], to: &mut [u8], stored: Size, orientation: Orientation) {
+    let size = orientation.apply(stored);
     let (right, bottom) = (stored.width - 1, stored.height - 1);
-    let (from, _) = pixels.bytes().as_chunks::<4>();
-    let (to, _) = out.bytes_mut().as_chunks_mut::<4>();
+    let (from, _) = from.as_chunks::<TEXEL>();
+    let (to, _) = to.as_chunks_mut::<TEXEL>();
     for (y, row) in (0..).zip(to.chunks_exact_mut(size.width as usize)) {
         for (x, to) in (0..).zip(row) {
             let (x, y) = match orientation {
@@ -217,7 +229,6 @@ pub fn turned(pixels: PixelBuf, orientation: Orientation) -> Result<PixelBuf, De
             *to = from[y as usize * stored.width as usize + x as usize];
         }
     }
-    Ok(out)
 }
 
 /// The bytes for the store: a QOI file, which [`unpack_thumb`] and every viewer can read.

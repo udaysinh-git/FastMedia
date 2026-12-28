@@ -1,12 +1,15 @@
 //! Zoom and pan of the picture on screen, as plain numbers. The canvas draws what stands here.
 
 use fm_canvas::{DVec2, FitMode, MAX_ZOOM, MIN_ZOOM, ViewTransform, step_zoom};
-use fm_core::{Orientation, Size};
+use fm_core::{Orientation, Size, tune};
 use fm_gpu::Rect;
 use fm_motion::{Animated, Follow, Rest, Step, tokens};
 
 /// Factor of a wheel notch and of a key press.
-pub const NOTCH: f64 = 1.25;
+pub fn notch() -> f64 {
+    1.0 + tune::ZOOM_STEP.get() / 100.0
+}
+
 /// How much of a movement may be left when it ends, as a part of the whole.
 const REST: f64 = 1e-3;
 
@@ -247,6 +250,10 @@ impl Camera {
             return;
         }
         self.from = self.view;
+        if !tune::MOVE_ZOOM.is_on() {
+            self.jump(goal);
+            return;
+        }
         self.goal = goal;
         self.glide = Some(match glide {
             Glide::Zoom(mut follow) => {
@@ -316,7 +323,12 @@ impl Camera {
     /// 100% under the pointer while the button is down. Returns false when the picture is not
     /// smaller than that, and the press stays an ordinary one.
     pub fn hold(&mut self, at: [f32; 2]) -> bool {
-        if self.picture.is_empty() || self.goal.zoom >= 1.0 || self.overflows() != [false; 2] {
+        let is_off = !tune::HOLD_TO_ZOOM.is_on();
+        if is_off
+            || self.picture.is_empty()
+            || self.goal.zoom >= 1.0
+            || self.overflows() != [false; 2]
+        {
             return false;
         }
         self.held = Some(self.goal);
@@ -459,7 +471,7 @@ mod tests {
         let size = camera.picture();
         let start = camera.view().screen_to_image(point(pointer), size);
         for _ in 0..12 {
-            camera.zoom_step(NOTCH, Some(pointer));
+            camera.zoom_step(notch(), Some(pointer));
             for _ in 0..3 {
                 let _ = camera.step(FRAME);
                 let now = camera.view().screen_to_image(point(pointer), size);
@@ -478,14 +490,14 @@ mod tests {
         let fit = camera.zoom();
         let zooms: Vec<f64> = (0..10)
             .map(|_| {
-                camera.zoom_step(NOTCH, None);
+                camera.zoom_step(notch(), None);
                 camera.zoom()
             })
             .collect();
         assert!(zooms.contains(&1.0), "{zooms:?}");
         let mut back = false;
         for _ in 0..12 {
-            camera.zoom_step(1.0 / NOTCH, None);
+            camera.zoom_step(1.0 / notch(), None);
             back |= close(camera.zoom(), fit);
         }
         assert!(back);
@@ -524,7 +536,7 @@ mod tests {
         let mut camera = camera(6000, 4000);
         let fit = camera.zoom();
         for _ in 0..12 {
-            camera.zoom_step(NOTCH, Some([100.0, 100.0]));
+            camera.zoom_step(notch(), Some([100.0, 100.0]));
         }
         settle(&mut camera);
         let zoom = camera.zoom();

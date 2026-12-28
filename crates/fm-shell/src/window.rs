@@ -1,27 +1,29 @@
 //! One window: its state, input, interface and the timers that wake it.
 
+use fm_core::tune;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fm_config::{Motion, Settings, ThemeChoice};
+use fm_config::{Settings, ThemeChoice, WindowGeometry};
 use fm_core::{Demand, ItemId, SetId, SurfaceKey, ViewId};
 use fm_engine::{Engine, OpId};
 use fm_gpu::Rect;
-use fm_motion::{MotionClock, MotionMode};
+use fm_motion::MotionClock;
 use fm_platform::{StripButton, WindowFrame};
 use fm_scene::{Compositor, ThumbPainter};
 use fm_ui::Theme;
-use fm_ui::theme::ThemeKind;
+use fm_ui::theme::{Density, ThemeKind};
 use fm_ui::widgets::Notice;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
-use winit::window::{Fullscreen, Window, WindowLevel};
+use winit::window::{Fullscreen, Window, WindowAttributes, WindowLevel};
 
 use crate::browser;
 use crate::commands::{self, Command, CommandCx, Contexts, Outcome, Request};
 use crate::event_loop::{Shared, ShellError};
+use crate::files;
 use crate::host::EguiHost;
 use crate::input::{RouteCx, Routed, Router};
 use crate::media::{Handled, PointerKind, ViewCx};
@@ -29,7 +31,7 @@ use crate::present::{FrameLog, Screen};
 use crate::redraw::{Dirty, Timer, Timers};
 use crate::screen::{ScreenOut, StripEnds};
 use crate::settings;
-use crate::startup::{Config, Layers, Mailbox, Message};
+use crate::startup::{Config, Layers, Mailbox, Message, last_window};
 use crate::state::{Layer, Mode, WindowState};
 use crate::transition::{self, Flying};
 use crate::viewer::{self, canvas_region, strip_layout, tools};
@@ -39,6 +41,8 @@ pub(crate) const SIZE: LogicalSize<f64> = LogicalSize::new(1200.0, 800.0);
 const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(480.0, 320.0);
 /// Title bar, borders and task bar. winit does not know the work area of a monitor.
 const RESERVED: LogicalSize<f64> = LogicalSize::new(16.0, 96.0);
+/// So many pixels of a window have to be on a monitor for it to open there again.
+const GRIP: i32 = 48;
 /// When the monitor does not tell its refresh rate.
 const REFRESH: Duration = Duration::from_micros(16_667);
 /// Commands that start commands end here, so that two of them cannot call each other for ever.
@@ -83,7 +87,6 @@ pub(crate) struct AppWindow {
     /// Work for the event loop.
     pub requests: Vec<Request>,
     pub theme: Theme,
-    theme_choice: ThemeChoice,
     /// Points of the interface per logical pixel.
     ui_scale: f32,
     title: String,
@@ -97,6 +100,10 @@ pub(crate) struct AppWindow {
     pub drawn: bool,
     /// A frame with the final picture has been presented.
     pub finished: bool,
+    /// What the frame has added to the size that was asked for, in physical pixels.
+    grown: [f64; 2],
+    /// To be maximized as soon as it is shown. Windows would show it at once.
+    pub maximize: bool,
     pub window: Arc<Window>,
 }
 
@@ -109,6 +116,46 @@ pub(crate) struct Interface {
 }
 
 impl AppWindow {
+    /// Remembers place and size for the next start.
+    pub fn keep_place(&self) {
+        let window = &self.window;
+        if !self.shown
+            || !self.state.settings.is_on("general.remember_windows")
+            || window.is_minimized() == Some(true)
+            || window.fullscreen().is_some()
+        {
+            return;
+        }
+        let maximized = window.is_maximized();
+        let scale = window.scale_factor();
+        let inner = window.inner_size();
+        let now = WindowGeometry {
+            size: [
+                (f64::from(inner.width) - self.grown[0]) / scale,
+                (f64::from(inner.height) - self.grown[1]) / scale,
+            ],
+            position: window
+                .outer_position()
+                .ok()
+                .map(|at| [f64::from(at.x) / scale, f64::from(at.y) / scale]),
+            maximized,
+            scale,
+        };
+        crate::keep::change(|state| {
+            // A maximized window goes back to the size from before.
+            let last = match state.viewer {
+                Some(last) if maximized => WindowGeometry { maximized, ..last },
+                _ if maximized => WindowGeometry {
+                    size: SIZE.into(),
+                    ..now
+                },
+                _ => now,
+            };
+            state.viewer = Some(last);
+            state.browser = Some(last);
+        });
+    }
+
     /// Creates a hidden window.
     pub fn open(
         event_loop: &ActiveEventLoop,
@@ -124,9 +171,15 @@ impl AppWindow {
         let room = monitor.map(|monitor| monitor.size().to_logical(monitor.scale_factor()));
         let attributes = Window::default_attributes()
             .with_title(if title.is_empty() { "FastMedia" } else { title })
-            .with_inner_size(room.map_or(SIZE, fitting))
+            .with_inner_size(room.map_or(SIZE, |room| fitting(SIZE, room)))
             .with_min_inner_size(MIN_SIZE)
             .with_visible(false);
+        // Only the first one, so that the next does not hide it.
+        let last = last_window().filter(|_| view == ViewId(0));
+        let attributes = match last {
+            Some(last) => placed(attributes, &last, event_loop),
+            None => attributes,
+        };
         // The desktop finds the icon by the name of the desktop file.
         #[cfg(target_os = "linux")]
         let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
@@ -136,6 +189,7 @@ impl AppWindow {
         );
         let attributes = fm_platform::window_attributes(attributes, activation);
         let window = Arc::new(event_loop.create_window(attributes)?);
+        let before = window.inner_size();
         let frame = match fm_platform::attach_frame(&window, &shared.sink) {
             Ok(frame) => Some(frame),
             Err(error) => {
@@ -143,7 +197,13 @@ impl AppWindow {
                 None
             }
         };
+        let after = window.inner_size();
         let mut opened = Self {
+            maximize: last.is_some_and(|last| last.maximized),
+            grown: [
+                f64::from(after.width) - f64::from(before.width),
+                f64::from(after.height) - f64::from(before.height),
+            ],
             state: WindowState::new(view, mode),
             router: Router::default(),
             frame,
@@ -168,8 +228,7 @@ impl AppWindow {
             wheeled: false,
             opening: None,
             requests: Vec::new(),
-            theme: theme(&window, ThemeChoice::default()),
-            theme_choice: ThemeChoice::default(),
+            theme: theme(&window, &Settings::default()),
             ui_scale: 1.0,
             title: String::new(),
             last_used: 0,
@@ -205,34 +264,32 @@ impl AppWindow {
     }
 
     pub fn canvas(&self) -> [u8; 3] {
-        if self.state.full_screen {
-            self.theme.color.canvas_full
-        } else {
-            self.state.viewer.options.canvas.color(&self.theme)
-        }
+        let options = &self.state.viewer.options;
+        options.canvas_color(self.state.full_screen, &self.theme)
     }
 
     /// The settings were changed on their page or in their file. Keys follow at the next start.
     pub fn settings_changed(&mut self, settings: &Settings) {
         let old = std::mem::replace(&mut self.state.settings, Arc::new(settings.clone()));
         let (looks, before) = (&settings.appearance, &old.appearance);
-        // What the user has changed in this window alone stays until its own setting changes.
-        if settings.viewer != old.viewer
-            || settings.image != old.image
-            || settings.playback != old.playback
-            || settings.subtitles != old.subtitles
-            || looks.canvas != before.canvas
-        {
-            self.state.viewer.configure(settings);
-        }
+        self.state.viewer.configure(settings, Some(&old));
+        self.set_clicks();
         if (looks.motion, looks.motion_speed) != (before.motion, before.motion_speed) {
             self.set_motion(settings);
         }
         if looks.ui_scale != before.ui_scale {
             self.set_ui_scale(looks.ui_scale);
         }
-        if looks.theme != before.theme {
-            self.theme_choice = looks.theme;
+        let is_same = |key| settings.text(key) == old.text(key);
+        if looks.theme != before.theme
+            || ![
+                "appearance.contrast",
+                "appearance.accent",
+                "appearance.density",
+            ]
+            .into_iter()
+            .all(is_same)
+        {
             self.set_theme();
         }
         self.state.dirty |= Dirty::UI | Dirty::MEDIA;
@@ -240,11 +297,22 @@ impl AppWindow {
 
     fn set_motion(&mut self, settings: &Settings) {
         self.clock.speed = settings.appearance.motion_speed;
-        self.clock.mode = match settings.appearance.motion {
-            Motion::System | Motion::On => MotionMode::On,
-            Motion::Reduced => MotionMode::Reduced,
-            Motion::Off => MotionMode::Off,
-        };
+        self.clock.mode = settings::motion(settings);
+    }
+
+    /// The grid takes its clicks from egui, which has a time of its own.
+    fn set_clicks(&self) {
+        const USUAL: f64 = 0.3;
+        if let Some(ui) = &self.ui {
+            let time = if tune::DOUBLE_CLICK.is_on() {
+                tune::DOUBLE_CLICK.get() / 1e3
+            } else {
+                USUAL
+            };
+            ui.host
+                .ctx()
+                .options_mut(|options| options.input_options.max_double_click_delay = time);
+        }
     }
 
     fn set_ui_scale(&mut self, scale: f32) {
@@ -257,19 +325,19 @@ impl AppWindow {
     /// Takes over the settings and the keys of the user.
     pub fn configure(&mut self, config: &Config) {
         let settings = &config.settings;
-        self.state.viewer.configure(settings);
+        self.state.viewer.configure(settings, None);
+        self.set_clicks();
         self.state.settings = Arc::new(settings.clone());
         browser::take_usual(&mut self.state);
         self.router.set_keymap(config.keymap.clone());
         self.set_motion(settings);
         self.set_ui_scale(settings.appearance.ui_scale);
-        self.theme_choice = settings.appearance.theme;
         self.set_theme();
         self.state.dirty |= Dirty::all() - Dirty::FLIGHT;
     }
 
     fn set_theme(&mut self) {
-        self.theme = theme(&self.window, self.theme_choice);
+        self.theme = theme(&self.window, &self.state.settings);
         self.set_frame_theme();
         if let Some(ui) = &self.ui {
             self.theme.apply(ui.host.ctx());
@@ -426,7 +494,10 @@ impl AppWindow {
         match event {
             WindowEvent::ThemeChanged(_) => self.set_theme(),
             WindowEvent::Moved(_) => self.monitor_changed = true,
-            WindowEvent::Focused(true) => self.monitor_changed = true,
+            WindowEvent::Focused(true) => {
+                self.monitor_changed = true;
+                files::look_at_clipboard(&mut self.state);
+            }
             WindowEvent::DroppedFile(path) => {
                 self.state.places.drop_file(path.clone());
                 self.state.dirty |= Dirty::CHROME | Dirty::BROWSER;
@@ -573,6 +644,7 @@ impl AppWindow {
                     PointerKind::Wheel { y, .. } if !moves_on(&command) => y.unsigned_abs(),
                     _ => 1,
                 };
+                let command = if is_wheel { turned(command) } else { command };
                 commands.extend(std::iter::repeat_n(command, notches.clamp(1, 8) as usize));
             }
             let focus = self.state.focus;
@@ -801,23 +873,81 @@ fn moves_on(command: &Command) -> bool {
     command.id.0.starts_with("nav.") || list.lines().any(|line| line.starts_with("nav."))
 }
 
-fn theme(window: &Window, choice: ThemeChoice) -> Theme {
-    Theme::new(match (choice, window.theme()) {
+fn theme(window: &Window, settings: &Settings) -> Theme {
+    let contrast = match settings.text("appearance.contrast").as_str() {
+        "on" => true,
+        "off" => false,
+        _ => fm_platform::high_contrast(),
+    };
+    let density = match settings.text("appearance.density").as_str() {
+        "touch" => Density::Touch,
+        _ => Density::Regular,
+    };
+    let kind = match (settings.appearance.theme, window.theme()) {
+        _ if contrast => ThemeKind::HighContrast,
         (ThemeChoice::Light, _) | (ThemeChoice::System, Some(winit::window::Theme::Light)) => {
             ThemeKind::Light
         }
         _ => ThemeKind::Dark,
-    })
+    };
+    let accent = settings.text("appearance.accent");
+    Theme::new(kind).with_accent(&accent).with_density(density)
+}
+
+/// What a notch of the wheel does when the settings turn it round.
+fn turned(command: Command) -> Command {
+    let name = match command.id.0 {
+        "nav.next" if tune::REVERSE_WHEEL.is_on() => "nav.previous",
+        "nav.previous" if tune::REVERSE_WHEEL.is_on() => "nav.next",
+        "view.zoom_in" if tune::REVERSE_ZOOM.is_on() => "view.zoom_out",
+        "view.zoom_out" if tune::REVERSE_ZOOM.is_on() => "view.zoom_in",
+        _ => return command,
+    };
+    Command::new(name)
 }
 
 /// The size of a new window on a monitor with `room` logical pixels.
-fn fitting(room: LogicalSize<f64>) -> LogicalSize<f64> {
+/// Where the last window was, when a monitor still shows that place.
+fn placed(
+    attributes: WindowAttributes,
+    last: &WindowGeometry,
+    event_loop: &ActiveEventLoop,
+) -> WindowAttributes {
+    let position = last.position.map(|[x, y]| {
+        PhysicalPosition::new(
+            (x * last.scale).round() as i32,
+            (y * last.scale).round() as i32,
+        )
+    });
+    let monitor = position.and_then(|position| {
+        event_loop.available_monitors().find(|monitor| {
+            let (at, size) = (monitor.position(), monitor.size());
+            // Enough of the title bar to take hold of it.
+            let (x, y) = (position.x + GRIP, position.y + GRIP);
+            x >= at.x
+                && y >= at.y
+                && x < at.x + size.width as i32 - GRIP
+                && y < at.y + size.height as i32 - GRIP
+        })
+    });
+    let room = monitor
+        .as_ref()
+        .map(|monitor| monitor.size().to_logical(monitor.scale_factor()));
+    let size = LogicalSize::from(last.size);
+    let attributes = attributes.with_inner_size(room.map_or(size, |room| fitting(size, room)));
+    match position.filter(|_| monitor.is_some()) {
+        Some(position) => attributes.with_position(position),
+        None => attributes,
+    }
+}
+
+fn fitting(size: LogicalSize<f64>, room: LogicalSize<f64>) -> LogicalSize<f64> {
     let side = |wanted: f64, least: f64, room: f64, reserved: f64| {
         wanted.min(room - reserved).max(least).floor()
     };
     LogicalSize::new(
-        side(SIZE.width, MIN_SIZE.width, room.width, RESERVED.width),
-        side(SIZE.height, MIN_SIZE.height, room.height, RESERVED.height),
+        side(size.width, MIN_SIZE.width, room.width, RESERVED.width),
+        side(size.height, MIN_SIZE.height, room.height, RESERVED.height),
     )
 }
 
@@ -828,7 +958,7 @@ mod tests {
     #[test]
     fn a_new_window_fits_the_monitor() {
         let size = |width, height| {
-            let LogicalSize { width, height } = fitting(LogicalSize::new(width, height));
+            let LogicalSize { width, height } = fitting(SIZE, LogicalSize::new(width, height));
             [width, height]
         };
         assert_eq!(size(2560.0, 1440.0), [1200.0, 800.0]);

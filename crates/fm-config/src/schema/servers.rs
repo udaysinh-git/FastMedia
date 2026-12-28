@@ -17,7 +17,8 @@ pub(super) const ROWS: &[Setting] = &[
         1.0,
         Unit::Seconds,
     )
-    .applies(Applies::NewConnection),
+    .applies(Applies::NewConnection)
+    .wired(),
     number(
         "remote.answer_seconds",
         20.0,
@@ -25,12 +26,15 @@ pub(super) const ROWS: &[Setting] = &[
         5.0,
         Unit::Seconds,
     )
-    .applies(Applies::NewConnection),
+    .applies(Applies::NewConnection)
+    .wired(),
     toggle("remote.find_servers", true),
     toggle("remote.warn_plain_http", true),
     toggle("remote.use_ssh_agent", true).applies(Applies::NewConnection),
     toggle("remote.use_ssh_config", true).applies(Applies::NewConnection),
-    toggle("remote.known_hosts", true).applies(Applies::NewConnection),
+    toggle("remote.known_hosts", true)
+        .applies(Applies::NewConnection)
+        .wired(),
     file("remote.rclone_path").applies(Applies::NewConnection),
     stops(
         "cache.originals_limit_mb",
@@ -40,15 +44,19 @@ pub(super) const ROWS: &[Setting] = &[
         ],
         Unit::Megabytes,
     )
-    .group("servers-kept"),
+    .group("servers-kept")
+    .wired(),
     toggle("cache.keep_listings", true),
-    toggle("remote.server_previews", true).group("servers-previews"),
+    toggle("remote.server_previews", true)
+        .group("servers-previews")
+        .wired(),
     choice(
         "remote.thumbs_without_server",
         "embedded_and_small",
         &["embedded", "embedded_and_small", "all", "off"],
-    ),
-    slider("remote.thumb_mb", 8.0, [1.0, 100.0], 1.0, Unit::Megabytes),
+    )
+    .wired(),
+    slider("remote.thumb_mb", 8.0, [1.0, 100.0], 1.0, Unit::Megabytes).wired(),
     choice(
         "remote.video_thumbs",
         "server",
@@ -60,7 +68,8 @@ pub(super) const ROWS: &[Setting] = &[
         [0.0, 10.0],
         1.0,
         Unit::None,
-    ),
+    )
+    .wired(),
     stops(
         "video.network_cache_mb",
         150.0,
@@ -68,14 +77,16 @@ pub(super) const ROWS: &[Setting] = &[
         Unit::Megabytes,
     )
     .group("servers-films")
-    .applies(Applies::NextFile),
+    .applies(Applies::NextFile)
+    .wired(),
     stops(
         "video.network_back_mb",
         50.0,
         &[0.0, 50.0, 120.0],
         Unit::Megabytes,
     )
-    .applies(Applies::NextFile),
+    .applies(Applies::NextFile)
+    .wired(),
     stops(
         "video.network_retry_minutes",
         2.0,

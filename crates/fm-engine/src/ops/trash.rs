@@ -13,7 +13,7 @@ use super::journal::Step;
 use super::rename::{failed, local, outermost, patient};
 use super::{FileProgress, FileReport, LOOK, OpCx};
 
-pub(super) use system::Trashed;
+pub(super) use system::{Trashed, trash as put};
 
 /// A file fails with `Unsupported` when its drive has no trash. The interface then asks whether to
 /// delete it for good.

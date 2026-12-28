@@ -17,8 +17,9 @@ mod tone;
 pub use extract::{ExtractError, Extractor, Still};
 pub use extract_ffmpeg::{FilmError, FilmStill, StillTimes, film_still, film_still_from};
 pub use films::Films;
+pub use fm_mpv_sys::use_library;
 pub use player::{
     About, Chapter, Command, OpenSource, Options, Playback, Player, Stage, StreamFacts, Track,
     TrackKind, Wake, file_name,
 };
-pub use port::{FramePort, MOST_PIXELS};
+pub use port::FramePort;

@@ -11,13 +11,14 @@ mod scroll;
 mod selection;
 mod wheel;
 
+use fm_core::tune;
 use std::ops::Range;
 
 use egui::{
     Color32, PointerButton, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
     pos2, vec2,
 };
-use fm_core::{GridSource, ItemId};
+use fm_core::{GridSource, ItemId, MediaKind};
 
 use crate::theme::{Icon, RING, TextStyle, Theme, icon, radius, size};
 
@@ -116,6 +117,17 @@ pub struct GridOut {
     /// The visible cells with the places of their pictures in points of the window. The hidden one
     /// is missing.
     pub cells: Vec<(ItemId, Rect)>,
+}
+
+/// Without the extension when the settings say so.
+fn shown_name(name: &str, kind: MediaKind) -> &str {
+    if tune::EXTENSIONS.is_on() || kind == MediaKind::Folder {
+        return name;
+    }
+    match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => name,
+    }
 }
 
 impl GridState {
@@ -330,7 +342,8 @@ impl GridState {
             // Until here all chosen ones could have been dragged.
             self.selection.only(item);
         }
-        if response.double_clicked() {
+        let single = tune::OPEN_WITH.choice() == 1 && response.clicked() && !add && !extend;
+        if single || response.double_clicked() {
             out.open = under.map(|(_, item)| item);
         } else if response.clicked_by(PointerButton::Middle) {
             out.aside = under.map(|(_, item)| item);
@@ -446,9 +459,9 @@ impl GridState {
             let renamed = self.rename.as_ref().filter(|rename| rename.item == item);
             if renamed.is_some() {
                 field = Some(caption);
-            } else {
+            } else if tune::CELL_NAMES.is_on() {
                 Caption {
-                    name: row.name,
+                    name: shown_name(row.name, row.kind),
                     look: &look,
                     selected,
                     hovered: under == Some(item),

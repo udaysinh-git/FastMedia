@@ -11,6 +11,7 @@ mod sets;
 mod tests;
 mod watch;
 
+use fm_core::tune;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,7 +27,7 @@ use smallvec::{SmallVec, smallvec};
 use crate::front::Outbox;
 use crate::job::{Done, Gpu, Header, Job, JobId, Outside, Stage};
 use crate::memory::Memory;
-use crate::thumbs::{Folders, ThumbDone, ThumbJob, Thumbs, TinyBatch};
+use crate::thumbs::{Folders, ThumbDone, ThumbJob, ThumbKinds, Thumbs, TinyBatch};
 use crate::{Command, Event, MediaThumbs, OpId};
 use picture::Picture;
 use sets::Set;
@@ -60,6 +61,7 @@ pub(crate) enum Input {
     Known(SetId, Option<KnownFolder>),
     MediaThumbs(Arc<dyn MediaThumbs>),
     FolderThumbs(Folders),
+    ThumbKinds(ThumbKinds),
     Listed(Run, SetSnapshot),
     ListEnded(Run, Result<(), VfsError>),
     Arranged(Run, SetSnapshot),
@@ -260,6 +262,7 @@ impl Core {
             Input::ThumbStore(store) => self.set_thumb_store(store),
             Input::Known(set, folder) => self.store_known(set, folder),
             Input::FolderThumbs(folders) => self.set_folder_thumbs(folders),
+            Input::ThumbKinds(kinds) => self.set_thumb_kinds(kinds),
             Input::MediaThumbs(media) => self.set_media_thumbs(media),
             Input::Listed(run, snapshot) => self.listed(run, snapshot),
             Input::ListEnded(run, result) => {
@@ -273,7 +276,11 @@ impl Core {
     fn measured(&mut self, memory: Memory) {
         self.memory = memory.total;
         if !self.fixed_capacity {
-            self.cache.set_capacity(budget_for(memory.total));
+            let capacity = match tune::MEMORY_MB.bytes() {
+                0 => budget_for(memory.total),
+                chosen => chosen,
+            };
+            self.cache.set_capacity(capacity);
         }
         self.cache.check_pressure(memory.available, memory.total);
     }

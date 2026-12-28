@@ -1,7 +1,7 @@
 //! Typed letters that jump to a name.
 
 use egui::{Event, Ui};
-use fm_core::{GridSource, ItemId};
+use fm_core::{GridSource, ItemId, tune};
 
 use super::GridState;
 
@@ -22,7 +22,8 @@ impl GridState {
         source: &dyn GridSource,
         focus: &mut Option<ItemId>,
     ) {
-        if ui.ctx().text_edit_focused() || ui.ctx().any_popup_open() {
+        if !tune::TYPE_TO_FIND.is_on() || ui.ctx().text_edit_focused() || ui.ctx().any_popup_open()
+        {
             return;
         }
         let (typed, now) = ui.input(|input| {

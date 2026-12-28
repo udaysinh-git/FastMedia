@@ -1,3 +1,4 @@
+use fm_core::tune;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -17,23 +18,34 @@ use super::lock;
 /// A disk that is full or broken costs only the cache, so errors end up in the log.
 pub struct Originals {
     folder: PathBuf,
-    limit: u64,
+    /// `None` for that of the settings.
+    limit: Option<u64>,
     /// Bytes in the folder. `None` until the first file is added.
     total: Mutex<Option<u64>>,
     parts: AtomicU64,
 }
 
 impl Originals {
-    pub const USUAL_LIMIT: u64 = 5 << 30;
-
     /// Touches the disk only with the first file.
     pub fn new(folder: impl Into<PathBuf>, limit: u64) -> Self {
         Self {
             folder: folder.into(),
-            limit,
+            limit: Some(limit),
             total: Mutex::default(),
             parts: AtomicU64::new(0),
         }
+    }
+
+    /// With the limit of the settings, also after it has changed. 0 keeps nothing new.
+    pub fn following_settings(folder: impl Into<PathBuf>) -> Self {
+        Self {
+            limit: None,
+            ..Self::new(folder, 0)
+        }
+    }
+
+    fn limit(&self) -> u64 {
+        self.limit.unwrap_or_else(|| tune::ORIGINALS_MB.bytes())
     }
 
     /// The files of one place, in a folder of their own.
@@ -83,7 +95,7 @@ impl Originals {
 
     /// One file takes at most an eighth of the room.
     pub(super) fn put(&self, place: PlaceId, key: &SourceKey, bytes: &[u8]) {
-        if bytes.len() as u64 > self.limit / 8 {
+        if bytes.len() as u64 > self.limit() / 8 {
             return;
         }
         if let Err(error) = self.write(&self.path(place, key), bytes) {
@@ -95,7 +107,11 @@ impl Originals {
             Some(sum) => sum + bytes.len() as u64,
             None => self.files().iter().map(|file| file.1).sum(),
         };
-        *total = Some(if sum > self.limit { self.shrink() } else { sum });
+        *total = Some(if sum > self.limit() {
+            self.shrink()
+        } else {
+            sum
+        });
     }
 
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -131,7 +147,7 @@ impl Originals {
         files.sort_by_key(|file| file.2);
         let mut sum = files.iter().map(|file| file.1).sum();
         for (path, size, _) in files {
-            if sum <= self.limit / 10 * 9 && path.extension() != Some(OsStr::new("part")) {
+            if sum <= self.limit() / 10 * 9 && path.extension() != Some(OsStr::new("part")) {
                 continue;
             }
             // Another thread may still write a part. It then keeps the file only in memory.

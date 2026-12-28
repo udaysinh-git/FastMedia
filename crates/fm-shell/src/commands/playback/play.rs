@@ -1,5 +1,6 @@
 //! Play, seek, frames, speed and loops.
 
+use fm_core::tune;
 use fm_video::Command as Order;
 
 use super::{held, needs, once, order, say, with};
@@ -16,7 +17,8 @@ pub(super) const COMMANDS: &[CommandDef] = &[
     once("playback.play", |cx| order(cx, Order::Pause(false))),
     once("playback.pause", |cx| order(cx, Order::Pause(true))),
     held("playback.seek", |cx| {
-        let done = with(cx, 5.0, |by| Order::Seek { by, exact: false });
+        let usual = tune::SHORT_STEP.get();
+        let done = with(cx, usual, |by| Order::Seek { by, exact: false });
         say(cx, done, Readout::Time)
     }),
     held("playback.seek_exact", |cx| {

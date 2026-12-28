@@ -3,6 +3,7 @@
 mod thumbs;
 mod zip;
 
+use fm_core::tune;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -26,7 +27,10 @@ use crate::runtime::{about, run};
 use crate::tls::Trusted;
 
 /// For one whole request.
-const LIMIT: Duration = Duration::from_secs(120);
+fn limit() -> Duration {
+    6 * tune::ANSWER_SECONDS.seconds()
+}
+
 /// Of a page that says why a request was refused.
 const PAGE: usize = 64 << 10;
 
@@ -376,7 +380,7 @@ impl Remote for Copyparty {
     fn list(&self, folder: &VPath, cancel: &Cancel) -> Result<Vec<Entry>, VfsError> {
         self.learned.look_again();
         self.with(folder, cancel, |session| {
-            run(cancel, LIMIT, self.listing(session, folder))
+            run(cancel, limit(), self.listing(session, folder))
         })
     }
 
@@ -389,7 +393,7 @@ impl Remote for Copyparty {
         };
         self.with(path, cancel, |session| {
             let at = self.on_server(path);
-            run(cancel, LIMIT, async {
+            run(cancel, limit(), async {
                 let reply = match self.send(session, Method::HEAD, &at, None).await {
                     Err(error) if error.kind == VfsErrorKind::IsAFolder => return Ok(folder),
                     reply => reply?,
@@ -418,7 +422,7 @@ impl Remote for Copyparty {
         self.with(path, cancel, |session| {
             let at = self.on_server(path);
             let range = format!("bytes={offset}-{}", offset + u64::from(len) - 1);
-            run(cancel, LIMIT, async {
+            run(cancel, limit(), async {
                 let reply = self.send(session, Method::GET, &at, Some(range)).await?;
                 let headers = reply.headers();
                 let date = modified(headers);

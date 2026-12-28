@@ -3,6 +3,7 @@
 // Only films call all of it, and only scripts ask for the parts.
 #![cfg_attr(not(all(feature = "video", feature = "automation")), allow(dead_code))]
 
+use fm_core::tune;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
@@ -20,8 +21,6 @@ use crate::commands::{self, Command, CommandState, NOT_YET, StateCx, title_id};
 use crate::input::Keymap;
 use crate::screen::{ScreenCx, ScreenOut};
 
-/// It leaves when the pointer has rested for this long, in the same moment as the pointer.
-const HIDE_AFTER: Duration = super::CALM_AFTER;
 const READOUT: Duration = Duration::from_millis(800);
 const TEXT: Duration = Duration::from_secs(2);
 /// The time label while a film plays. No other part of the interface moves by itself.
@@ -183,7 +182,7 @@ impl Controls {
         let recent = !stays
             && self
                 .called
-                .is_some_and(|called| !wake.over(called, HIDE_AFTER, now));
+                .is_some_and(|called| !wake.over(called, tune::HIDE_CONTROLS.seconds(), now));
         let wanted = playing.any && (stays || recent);
         if !playing.any {
             self.called = None;

@@ -116,59 +116,23 @@ impl Decoder {
         input: &Input<'_>,
         packet: *const AVPacket,
     ) -> Result<Option<Frame>, Error> {
-        let functions = &self.library.functions;
-        // SAFETY: the context is open, and the packet lives until the picture is there. Without the
-        // null after it, a decoder keeps the picture until more packets arrive.
-        unsafe {
-            (functions.avcodec_flush_buffers)(self.context);
-            check((functions.avcodec_send_packet)(self.context, packet))?;
-            check((functions.avcodec_send_packet)(self.context, ptr::null()))?;
-        }
-        // SAFETY: the function takes nothing.
-        let frame = unsafe { (functions.av_frame_alloc)() };
-        if frame.is_null() {
-            return Err(Error::MEMORY);
-        }
-        let mut frame = Frame {
-            library: self.library,
-            frame,
-            size: [0; 2],
-            pixel_shape: 1.0,
-            range: 0,
-            transfer: 0,
-            space: 0,
+        // SAFETY: the context is open, and the packet has a whole key frame.
+        let frame = unsafe { Frame::decode(self.library, self.context, packet) }?;
+        let Some(mut frame) = frame else {
+            return Ok(None);
         };
-        // SAFETY: both are valid.
-        let received = unsafe { (functions.avcodec_receive_frame)(self.context, frame.frame) };
-        match received {
-            AVERROR_EOF | AVERROR_EAGAIN => return Ok(None),
-            code => check(code)?,
-        }
-        let layout = &self.library.layout;
-        let int = |at: usize| -> c_int {
-            // SAFETY: the frame is valid, and all places asked for are those of an int.
-            unsafe { field(frame.frame, at) }
-        };
-        let side = |at: usize| u32::try_from(int(at)).unwrap_or(0);
-        let size = [side(FRAME_WIDTH), side(FRAME_HEIGHT)];
-        if size.contains(&0) {
-            return Err(Error::INVALID);
-        }
         // The container knows it when the stream itself says 0 or 2, unspecified.
-        let known = |own: i32, other: i32| if matches!(own, 0 | 2) { other } else { own };
-        let range = match int(layout.frame_range) {
-            0 => self.stream.range,
-            range => range,
-        };
-        let transfer = known(int(layout.frame_transfer), self.stream.transfer);
+        if frame.range == 0 {
+            frame.range = self.stream.range;
+        }
+        if matches!(frame.transfer, 0 | 2) {
+            frame.transfer = self.stream.transfer;
+        }
         // Here 0 is RGB.
-        let space = match int(layout.frame_space) {
-            2 => self.stream.space,
-            space => space,
-        };
-        frame.size = size;
+        if frame.space == 2 {
+            frame.space = self.stream.space;
+        }
         frame.pixel_shape = input.pixel_shape(self.index, frame.frame);
-        (frame.range, frame.transfer, frame.space) = (range, transfer, space);
         Ok(Some(frame))
     }
 }
@@ -181,6 +145,73 @@ impl Drop for Decoder {
 }
 
 impl Frame {
+    /// Decodes one packet by itself.
+    ///
+    /// # Safety
+    /// `context` is an open decoder and `packet` is valid.
+    pub(crate) unsafe fn decode(
+        library: &'static Library,
+        context: *mut AVCodecContext,
+        packet: *const AVPacket,
+    ) -> Result<Option<Self>, Error> {
+        let functions = &library.functions;
+        // SAFETY: the context is open, and the packet lives until the picture is there. Without the
+        // null after it, a decoder keeps the picture until more packets arrive.
+        unsafe {
+            (functions.avcodec_flush_buffers)(context);
+            check((functions.avcodec_send_packet)(context, packet))?;
+            check((functions.avcodec_send_packet)(context, ptr::null()))?;
+        }
+        // SAFETY: the function takes nothing.
+        let frame = unsafe { (functions.av_frame_alloc)() };
+        if frame.is_null() {
+            return Err(Error::MEMORY);
+        }
+        let mut frame = Self {
+            library,
+            frame,
+            size: [0; 2],
+            pixel_shape: 1.0,
+            range: 0,
+            transfer: 0,
+            space: 0,
+        };
+        // SAFETY: both are valid.
+        let received = unsafe { (functions.avcodec_receive_frame)(context, frame.frame) };
+        match received {
+            AVERROR_EOF | AVERROR_EAGAIN => return Ok(None),
+            code => check(code)?,
+        }
+        let layout = &library.layout;
+        let int = |at: usize| -> c_int {
+            // SAFETY: the frame is valid, and all places asked for are those of an int.
+            unsafe { field(frame.frame, at) }
+        };
+        let side = |at: usize| u32::try_from(int(at)).unwrap_or(0);
+        let size = [side(FRAME_WIDTH), side(FRAME_HEIGHT)];
+        if size.contains(&0) {
+            return Err(Error::INVALID);
+        }
+        let (range, transfer) = (int(layout.frame_range), int(layout.frame_transfer));
+        let space = int(layout.frame_space);
+        frame.size = size;
+        (frame.range, frame.transfer, frame.space) = (range, transfer, space);
+        Ok(Some(frame))
+    }
+
+    /// Takes the place of what the stream says about its colours.
+    pub(crate) fn set_colors(&mut self, colors: crate::Colors) {
+        if let Some(is_full) = colors.is_full_range {
+            self.range = if is_full { 2 } else { 1 };
+        }
+        match colors.space {
+            Some(space) if space != 2 => self.space = space,
+            // As in other readers of still pictures.
+            _ if self.space == 2 => self.space = 6,
+            _ => {}
+        }
+    }
+
     /// Of the decoded picture, which can be smaller than the film.
     pub fn size(&self) -> [u32; 2] {
         self.size
@@ -226,7 +257,8 @@ impl Frame {
                 to_width,
                 to_height,
                 format,
-                SWS_AREA,
+                // Without the other two green is a step too dark and colours are coarse.
+                SWS_AREA | SWS_FULL_CHR_H_INT | SWS_ACCURATE_RND,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 ptr::null(),

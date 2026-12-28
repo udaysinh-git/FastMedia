@@ -332,12 +332,12 @@ pub(super) mod tests {
         );
         assert_eq!(
             find(&map, viewer | Contexts::PLAYBACK, "Right"),
-            ["playback.seek 5"]
+            ["playback.seek short"]
         );
         let sphere = viewer | Contexts::PANORAMA | Contexts::PLAYBACK;
         assert_eq!(
             find(&map, sphere, "Right"),
-            ["model.turn right", "playback.seek 5"]
+            ["model.turn right", "playback.seek short"]
         );
         assert_eq!(find(&map, viewer, "Right"), [""; 0]);
         assert_eq!(

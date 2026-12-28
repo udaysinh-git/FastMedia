@@ -41,8 +41,13 @@ fn nothing(
     if is_remote {
         return commands;
     }
-    message.actions.push(t!("empty-new-folder"));
-    commands.push(Command::new("files.new_folder"));
+    // Two buttons are enough.
+    if hidden == 0 {
+        message.actions.push(t!("empty-new-folder"));
+        commands.push(Command::new("files.new_folder"));
+    }
+    message.actions.push(t!("empty-paste"));
+    commands.push(Command::new("files.paste"));
     commands
 }
 
