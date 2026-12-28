@@ -13,7 +13,6 @@ use fm_engine::{Crop, Edit, Engine, SaveOptions};
 use fm_ui::theme::{ControlKind, space};
 use fm_ui::widgets::{Button, Text, plate};
 use fm_ui::{TextId, t, text_id};
-use rfd::AsyncFileDialog;
 
 use crate::commands::media::clip;
 use crate::commands::{Command, Outcome};
@@ -294,7 +293,7 @@ pub(crate) fn save_as(window: &mut WindowState, engine: &Engine) -> Outcome {
     let is_png = has_extension(&old, &PNG);
     let extension = if is_png { "png" } else { "jpg" };
     let stem = old.file_stem().unwrap_or_default().to_string_lossy();
-    let mut dialog = AsyncFileDialog::new()
+    let mut dialog = crate::dialog::file_dialog()
         .set_title(t!("cmd-edit-save-as"))
         .set_file_name(format!("{stem}.{extension}"));
     let is_here = location.place == PlaceId::LOCAL && location.member.is_none();

@@ -68,6 +68,60 @@ pub(crate) fn reset(keys: &mut Keys, map: &Keymap, context: Contexts, command: &
     }
 }
 
+/// A line of `keys.toml` that does nothing, because the program does not know what it names.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Lost {
+    pub context: String,
+    pub key: String,
+    /// `None` when the whole line is lost, and not only one of its commands.
+    pub command: Option<String>,
+}
+
+pub(crate) fn lost(keys: &Keys) -> Vec<Lost> {
+    let mut lost = Vec::new();
+    for KeyBinding {
+        context,
+        key,
+        commands,
+        ..
+    } in &keys.bindings
+    {
+        let mut add = |command| {
+            lost.push(Lost {
+                context: context.clone(),
+                key: key.clone(),
+                command,
+            });
+        };
+        let is_known = CONTEXTS.iter().any(|(name, _)| name == context);
+        if !is_known || key.parse::<Chord>().is_err() {
+            add(None);
+            continue;
+        }
+        for command in commands {
+            if crate::commands::parse(command).is_none() {
+                add(Some(command.clone()));
+            }
+        }
+    }
+    lost
+}
+
+/// Takes it out of the file. The other commands of the line stay.
+pub(crate) fn drop_lost(keys: &mut Keys, lost: &Lost) {
+    keys.bindings.retain_mut(|binding| {
+        if binding.context != lost.context || binding.key != lost.key {
+            return true;
+        }
+        let Some(command) = &lost.command else {
+            return false;
+        };
+        binding.commands.retain(|one| one != command);
+        // Without a command the line would take the key away.
+        !binding.commands.is_empty()
+    });
+}
+
 fn forget(keys: &mut Keys, context: &str, chord: Chord) {
     keys.bindings
         .retain(|binding| binding.context != context || binding.key.parse() != Ok(chord));
@@ -189,6 +243,34 @@ mod tests {
         assert_eq!(runs(&keys, everywhere, "Ctrl+K"), ["app.palette"]);
         assert_eq!(runs(&keys, everywhere, "F9"), [""; 0]);
         assert_eq!(runs(&keys, everywhere, "F8"), ["app.settings"]);
+    }
+
+    #[test]
+    fn lines_that_nobody_knows_can_go() {
+        let text = "[viewer]\nF8 = [\"nav.next\", \"nav.nowhere\"]\nF9 = \"nav.nowhere\"\n\
+                    \"Hyper+Q\" = \"nav.next\"\n[attic]\nF8 = \"nav.next\"\n";
+        let mut keys = Keys::parse("keys.toml", text).0;
+        let all = lost(&keys);
+        let seen: Vec<_> = all
+            .iter()
+            .map(|lost| (&*lost.context, &*lost.key, lost.command.as_deref()))
+            .collect();
+        let nowhere = Some("nav.nowhere");
+        assert_eq!(
+            seen,
+            [
+                ("viewer", "F8", nowhere),
+                ("viewer", "F9", nowhere),
+                ("viewer", "Hyper+Q", None),
+                ("attic", "F8", None),
+            ]
+        );
+        for one in &all {
+            drop_lost(&mut keys, one);
+        }
+        assert_eq!(lost(&keys), []);
+        assert_eq!(keys.bindings.len(), 1);
+        assert_eq!(keys.bindings[0].commands, ["nav.next"]);
     }
 
     #[test]

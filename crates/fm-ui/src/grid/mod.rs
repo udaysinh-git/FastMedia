@@ -50,6 +50,8 @@ pub struct GridState {
     pub hidden: Option<ItemId>,
     band: Option<Band>,
     typed: find::Typed,
+    /// The part of a notch with Ctrl that has not changed the size of the cells yet.
+    turned: f32,
     /// The name of this item is a field.
     pub rename: Option<Rename>,
 }
