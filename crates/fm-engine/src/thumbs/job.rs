@@ -118,6 +118,10 @@ pub(crate) fn run(job: &ThumbJob, bench: &Bench) -> ThumbDone {
             (ThumbOutcome::Failed, None)
         }
     });
+    if matches!(outcome, ThumbOutcome::NoPreview) {
+        // Nothing was made, and the photo itself comes next.
+        span.fail(&"cancelled");
+    }
     ThumbDone {
         job: job.id,
         outcome,

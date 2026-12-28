@@ -44,6 +44,9 @@ const RETRY_AFTER: Duration = Duration::from_millis(100);
 const RETRY_OCCLUDED_AFTER: Duration = Duration::from_secs(1);
 /// Events of the engine wait for the next frame, but not for a window that shows none.
 const ENGINE_WAITS: Duration = Duration::from_millis(50);
+/// A script looks this often whether the interface is there.
+#[cfg(feature = "automation")]
+const LAYERS: Duration = Duration::from_millis(20);
 const RETRY_AT_MOST: Duration = Duration::from_secs(5);
 /// For the threads of the engine at the end.
 const SHUTDOWN: Duration = Duration::from_secs(1);
@@ -1039,6 +1042,11 @@ impl App {
             return;
         };
         let now = Instant::now();
+        if window.compositor.is_none() || window.ui.is_none() {
+            // Nothing can be seen or clicked before that.
+            window.timers.set(Timer::Script, now + LAYERS);
+            return;
+        }
         match script.next(&window.state, &self.shared.engine, now) {
             ScriptStep::Run(command) => {
                 let outcome = window.run(&self.shared.engine, vec![command], now);
