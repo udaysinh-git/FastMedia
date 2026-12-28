@@ -15,6 +15,7 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
+use std::time::Duration;
 
 use fm_cache::ThumbStore;
 use fm_core::{
@@ -61,6 +62,9 @@ pub(crate) struct Thumbs {
     /// The index of the store names them, but they could not be read.
     not_stored: HashSet<Wanted>,
     visible: HashSet<Wanted>,
+    /// Nothing is missing on screen and next to it, since this time.
+    is_calm: bool,
+    calm_since: Option<Duration>,
     /// Ready while no window showed them, so nobody was told.
     quiet: HashSet<Wanted>,
 }
@@ -245,9 +249,7 @@ impl Core {
             self.sharpen(&visible, &gpu);
             self.fetch_ahead(&gpu);
         }
-        if browses && is_calm {
-            self.read_nearby(&gpu);
-        }
+        self.thumbs.is_calm = browses && is_calm;
     }
 
     fn thumb_slots(&self, threads: usize) -> RangeInclusive<usize> {
@@ -303,6 +305,10 @@ impl Core {
         let Some(set) = self.sets.get(&item.set) else {
             return false;
         };
+        // The index of the store may name the very file that would be opened here.
+        if set.is_opening() && set.memory.waits_for_index() {
+            return false;
+        }
         let version = set.snapshot.store.version(item.slot);
         let is_listing = matches!(set.snapshot.state, ListState::Listing { .. });
         !is_listing || version.as_ref().is_some_and(is_exact)
@@ -349,8 +355,8 @@ impl Core {
                 continue;
             };
             let is_photo = |row: Row<'_>| {
-                let is_small = row.size.is_some_and(|size| size < net_lane::SMALL_JPEG);
-                row.kind == MediaKind::Image && !is_small && job::is_jpeg(Some(row.name))
+                let is_large = row.size.is_some_and(|size| size >= net_lane::SMALL_JPEG);
+                row.kind == MediaKind::Image && is_large && job::is_jpeg(Some(row.name))
             };
             if !set.snapshot.row(wanted.0).is_some_and(is_photo)
                 || !matches!(self.maker(&set.snapshot, wanted.0), Some(Maker::Decoder))
