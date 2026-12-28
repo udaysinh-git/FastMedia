@@ -1,5 +1,6 @@
 //! `fastmedia --bench-thumbs <folder>`: makes all thumbnails of a folder with the engine of the
-//! viewer and tells how long each step took. There is no window, and the textures go nowhere.
+//! viewer and tells how long each step took. There is no window, and the textures go nowhere. The
+//! folder can be the address of one on a server, with the login that the viewer has saved for it.
 
 pub mod window;
 
@@ -20,7 +21,8 @@ use fm_core::{
     UploadError, UploadLease, Uploader, VPath, ViewId, VisibleRange,
 };
 use fm_engine::{
-    Command, Engine, EngineConfig, Event, FolderView, Memory, ThumbState, system_memory,
+    Command, Engine, EngineConfig, Event, FolderView, Memory, ThumbState, is_remote_url,
+    system_memory,
 };
 
 pub const FLAG: &str = "--bench-thumbs";
@@ -109,7 +111,11 @@ pub fn command(args: impl IntoIterator<Item = OsString>) -> Option<Result<(), St
 /// Runs the command. `args` follow [`FLAG`].
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
     let options = Options::parse(args)?;
-    let folder = std::path::absolute(&options.folder).map_err(|error| error.to_string())?;
+    let folder = if options.folder.to_str().is_some_and(is_remote_url) {
+        options.folder.clone()
+    } else {
+        std::path::absolute(&options.folder).map_err(|error| error.to_string())?
+    };
     let store = env::temp_dir().join(format!("fastmedia-bench-{}", std::process::id()));
     trace::set_workers(options.threads);
     trace::set_on(true);
@@ -257,13 +263,20 @@ fn make_all(
 }
 
 fn open(folder: &Path, engine: &Engine, bell: &Bell) -> Result<Arc<SetSnapshot>, String> {
-    engine.send(Command::OpenFolder {
-        at: Location {
-            place: PlaceId::LOCAL,
-            path: VPath::local(folder),
-            member: None,
+    let view = FolderView::default();
+    engine.send(match folder.to_str().filter(|url| is_remote_url(url)) {
+        Some(url) => Command::OpenUrl {
+            url: url.into(),
+            view,
         },
-        view: FolderView::default(),
+        None => Command::OpenFolder {
+            at: Location {
+                place: PlaceId::LOCAL,
+                path: VPath::local(folder),
+                member: None,
+            },
+            view,
+        },
     });
     let mut opened: Option<SetId> = None;
     let mut events = Vec::new();

@@ -8,13 +8,14 @@ use std::{fs, path};
 use fm_cache::Tier;
 use fm_config::FolderThumbs;
 use fm_core::{
-    Alpha, DecodeCtx, DecodeError, EntryFlags, Limits, Location, MediaKind, PixelBuf, PixelFormat,
-    PlaceId, Size, Version,
+    Alpha, Cancel, DecodeCtx, DecodeError, EntryFlags, Limits, Location, MediaKind, PixelBuf,
+    PixelFormat, PlaceId, Size, Version,
 };
 use fm_decode::resize;
 use fm_vfs::Peeked;
 
 use super::job::{Maker, Picture, ThumbJob};
+use super::net_lane::{Answers, ServerJob};
 use crate::MediaThumbs;
 use crate::job::Bench;
 
@@ -52,9 +53,15 @@ impl Default for Folders {
 pub(crate) struct FolderJob {
     mode: FolderThumbs,
     media: Option<Arc<dyn MediaThumbs>>,
+    /// The place is a server that makes thumbnails of the files.
+    pub server: Option<Arc<Answers>>,
 }
 
 impl Folders {
+    pub fn are_on(self) -> bool {
+        self.mode != FolderThumbs::Off
+    }
+
     pub fn job(
         self,
         location: &Location,
@@ -65,6 +72,7 @@ impl Folders {
         (is_on && location.member.is_none()).then(|| FolderJob {
             mode: self.mode,
             media: media.cloned(),
+            server: None,
         })
     }
 }
@@ -113,14 +121,14 @@ impl FolderJob {
         }
         if pictures.is_empty() && self.mode == FolderThumbs::Composed {
             // Each one is a download, unless the server makes small ones itself.
-            let most = if is_local || outside.has_server_thumbs(job.location.place) {
+            let most = if is_local || self.server.is_some() {
                 MOST
             } else {
                 1
             };
             let visual = seen().filter(|entry| match entry.stat.kind {
                 MediaKind::Image => true,
-                MediaKind::Video => is_local,
+                MediaKind::Video => is_local || self.server.is_some(),
                 _ => false,
             });
             for entry in visual.take(TRIES) {
@@ -151,6 +159,9 @@ impl FolderJob {
         bench: &Bench,
     ) -> Result<Option<Arc<PixelBuf>>, DecodeError> {
         let maker = match entry.stat.kind {
+            kind if let Some(answers) = &self.server => {
+                Some(Maker::Server(ServerJob::new(kind, Some(answers), None)))
+            }
             MediaKind::Image => Some(Maker::Decoder),
             kind => media_for(self.media.as_ref(), &entry.location, kind),
         };
@@ -195,6 +206,24 @@ struct Place {
     y: u32,
     width: u32,
     height: u32,
+}
+
+/// The picture that a server has made of a folder, in the same frame.
+pub(super) fn framed(
+    picture: &Picture,
+    tier: Tier,
+    cancel: &Cancel,
+) -> Result<Picture, DecodeError> {
+    let limits = Limits::for_thumbnail();
+    let ctx = DecodeCtx::new(cancel, &limits);
+    let one = std::slice::from_ref(&picture.pixels);
+    let pixels = tile(one, tier.edge(), &ctx)?
+        .ok_or_else(|| DecodeError::damaged("a folder without pictures"))?;
+    Ok(Picture {
+        full_size: pixels.size(),
+        pixels: Arc::new(pixels),
+        duration: None,
+    })
 }
 
 /// The pictures side by side in a frame with a tab. `None` without pictures.

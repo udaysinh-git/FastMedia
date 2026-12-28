@@ -79,11 +79,15 @@ for folder in thousand jpg-24mp mixed; do
     echo "no window for $folder"
 done
 
-# Does storage.thumbnails_mb limit the store?
-mkdir -p "$work/data/config" "$work/empty"
-printf '[storage]\nthumbnails_mb = 1\n' >"$work/data/config/settings.toml"
-"$program" --bench-window-pass limited "$work/thousand" "$work/empty" "$work/data" "$out/limited.txt" | cat || true
-echo "With a limit of 1 MB the store has $(du -sk "$work/data/cache/thumbs" | cut -f1) KB"
+# storage.thumbnails_mb limits the store: the same work with the default and with 1 MB.
+mkdir -p "$work/empty"
+for limit in 1024 1; do
+  data=$work/data-$limit
+  mkdir -p "$data/config"
+  printf '[storage]\nthumbnails_mb = %s\n' "$limit" >"$data/config/settings.toml"
+  "$program" --bench-window-pass limited "$work/thousand" "$work/empty" "$data" "$out/limited.txt" | cat || true
+  echo "With a limit of $limit MB the store has $(du -sk "$data/cache/thumbs" | cut -f1) KB"
+done
 rm -rf "$work"
 
 {

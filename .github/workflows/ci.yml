@@ -82,6 +82,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --features fastmedia/full,fastmedia/automation --locked
       - name: Start copyparty servers and an SFTP server
         run: bash .github/servers.sh
+      - name: Start a copyparty with thumbnails
+        shell: bash
+        run: bash .github/thumbs.sh
       - name: Make films for the timing test
         shell: bash
         run: bash .github/films.sh ffmpeg target/films
@@ -130,6 +133,9 @@ jobs:
       - name: Start copyparty servers
         shell: bash
         run: bash .github/copyparty.sh
+      - name: Start a copyparty with thumbnails
+        shell: bash
+        run: PATH="$PWD/target/native/ffmpeg-windows-x64/bin:$PATH" bash .github/thumbs.sh
       - name: Make films for the timing test
         shell: bash
         run: bash .github/films.sh target/native/ffmpeg-windows-x64/bin/ffmpeg.exe target/films
@@ -181,6 +187,9 @@ jobs:
       - name: Start copyparty servers
         shell: bash
         run: bash .github/copyparty.sh
+      - name: Start a copyparty with thumbnails
+        shell: bash
+        run: bash .github/thumbs.sh
       - name: Make films for the timing test
         shell: bash
         run: bash .github/films.sh ffmpeg target/films
