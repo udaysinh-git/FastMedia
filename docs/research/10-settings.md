@@ -351,6 +351,7 @@ A line without a key is the title of a group.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | | Picture | | | | | | | |
 | `playback.hardware` | Use the graphics chip<br>Takes load off the processor. Turn off when a video shows blocks or stops. | Toggle | on |  | no | fixed | `hwdec` `auto-copy` in `fm-video/src/player.rs` 44 | next file |
+| `playback.films_on_gpu` | Keep videos on the graphics chip<br>Plays 4K at full size with little work for the processor. Windows only for now. Turn off when a video looks wrong. | Toggle | on |  | no | fixed | `fm-video/src/player/frames.rs` | next file |
 | `playback.largest_picture` | Largest video picture<br>Larger videos are reduced to this. Higher values need a fast processor. | Select | `1080p` | 1080p `1080p`, 1440p `1440p`, 4K `2160p`, Size of the window `window` | no | fixed | `MOST_PIXELS` in `fm-video/src/port.rs` 18. Hidden once frames stay on the GPU | now |
 | `playback.deinterlace` | Remove lines in old recordings<br>For television and camcorder files. | Segments | `auto` | Automatic `auto`, Off `off` | no | none | mpv `deinterlace` | now |
 | | Starting and ending | | | | | | | |

@@ -35,4 +35,22 @@ make "intro-1080p.mp4" 1920x1080 -c:v libx264 -preset ultrafast -g 12 \
   -vf "drawbox=c=black:t=fill:enable='lt(t,0.45)'"
 "$ffmpeg" -hide_banner -loglevel error -nostdin -y -display_rotation 90 \
   -i "$out/h264-1080p.mp4" -c copy "$out/turned-1080p.mp4"
-ls -l "$out"
+
+# Colour bars for the test of crates/fm-video/tests/gpu.rs that compares two ways to draw them.
+mkdir -p "$out-bars"
+# bars <name> <matrix> <primaries> <curve> <range> <format>
+bars() {
+  "$ffmpeg" -hide_banner -loglevel error -nostdin -y \
+    -f lavfi -i "smptehdbars=size=640x360:rate=24:duration=2" \
+    -vf "scale=out_color_matrix=$2:out_range=$5,format=$6,setparams=colorspace=$2:color_primaries=$3:color_trc=$4:range=$5" \
+    -colorspace "$2" -color_primaries "$3" -color_trc "$4" -color_range "$5" \
+    -c:v libx264 -preset ultrafast -qp 4 "$out-bars/$1.mkv"
+}
+bars bt601-limited smpte170m smpte170m smpte170m tv yuv420p
+bars bt601-full smpte170m smpte170m smpte170m pc yuv420p
+bars bt709-limited bt709 bt709 bt709 tv yuv420p
+bars bt709-full bt709 bt709 bt709 pc yuv420p
+bars bt709-10bit bt709 bt709 bt709 tv yuv420p10le
+bars bt2020-limited bt2020nc bt2020 bt2020-10 tv yuv420p10le
+bars hdr-pq bt2020nc bt2020 smpte2084 tv yuv420p10le
+ls -l "$out" "$out-bars"

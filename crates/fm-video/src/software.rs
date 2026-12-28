@@ -2,13 +2,14 @@
 
 use fm_core::tune;
 use std::sync::Arc;
+use std::time::Instant;
 
 use fm_core::TextureAlpha;
 use fm_gpu::{GpuContext, SRGB_TO_REC2020, wgpu};
 use fm_mpv_sys::RenderContext;
 use fm_scene::{EyeLayout, SourceEncoding, SurfaceFrame};
 
-use crate::port::{FramePort, PortError};
+use crate::port::{Drawn, FramePort, PortError};
 
 /// mpv asks for it, for the start of the pixels and for each row.
 const ALIGNMENT: usize = 64;
@@ -20,7 +21,6 @@ pub(crate) struct SoftwarePort {
     slots: Vec<Slot>,
     /// Size and device of the slots.
     made_for: Option<([u32; 2], u64)>,
-    revision: u64,
 }
 
 struct Slot {
@@ -36,7 +36,7 @@ impl FramePort for SoftwarePort {
         mpv: &mut RenderContext,
         gpu: &GpuContext,
         size: [u32; 2],
-    ) -> Result<SurfaceFrame, PortError> {
+    ) -> Result<Drawn, PortError> {
         let size = capped(size, gpu.caps.max_texture_2d);
         let stride = (size[0] as usize * 4).next_multiple_of(ALIGNMENT);
         let bytes = stride * size[1] as usize;
@@ -46,7 +46,9 @@ impl FramePort for SoftwarePort {
         // Up to the next multiple, which the extra bytes have room for.
         let start = self.pixels.as_ptr().align_offset(ALIGNMENT).min(ALIGNMENT);
         let pixels = &mut self.pixels[start..start + bytes];
+        let begin = Instant::now();
         mpv.draw(size, stride, pixels)?;
+        let picture = begin.elapsed();
 
         let made_for = Some((size, gpu.generation));
         if self.made_for != made_for {
@@ -72,18 +74,21 @@ impl FramePort for SoftwarePort {
             },
             slot.texture.size(),
         );
-        self.revision += 1;
-        Ok(SurfaceFrame {
-            view: slot.view.clone(),
-            size,
-            encoding: SourceEncoding::SrgbHardware,
-            to_working: SRGB_TO_REC2020,
-            alpha: TextureAlpha::Opaque,
-            gain_map: None,
-            eyes: EyeLayout::Mono,
-            revision: self.revision,
-            generation: gpu.generation,
-            lease: Some(slot.lease.clone()),
+        Ok(Drawn {
+            frame: SurfaceFrame {
+                view: slot.view.clone(),
+                size,
+                encoding: SourceEncoding::SrgbHardware,
+                to_working: SRGB_TO_REC2020,
+                alpha: TextureAlpha::Opaque,
+                gain_map: None,
+                eyes: EyeLayout::Mono,
+                revision: 0,
+                generation: gpu.generation,
+                lease: Some(slot.lease.clone()),
+            },
+            picture,
+            hand_over: begin.elapsed() - picture,
         })
     }
 }

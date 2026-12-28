@@ -409,6 +409,8 @@ fn photo_groups(exif: &Exif) -> (Group, Group, Group) {
 
 #[cfg(feature = "video")]
 fn streams(window: &WindowState, basics: &Facts) -> Vec<Group> {
+    use fm_video::FramePath;
+
     let Some(playback) = window.viewer.film.playback() else {
         return Vec::new();
     };
@@ -457,6 +459,24 @@ fn streams(window: &WindowState, basics: &Facts) -> Vec<Group> {
                 stream.channels.map(|count| count.to_string()),
             )
     }));
+    if about.streams.iter().any(|stream| !stream.is_sound) {
+        let decoder = playback.watched.get("hwdec-current").map(|name| {
+            if name == "no" {
+                t!("info-decoder-cpu")
+            } else {
+                t!("info-decoder-gpu", name = name.as_str())
+            }
+        });
+        let frames = match playback.frames {
+            FramePath::Gpu => t!("info-frames-gpu"),
+            FramePath::Memory => t!("info-frames-memory"),
+        };
+        groups.push(
+            Group::default()
+                .row(t!("info-decoder"), decoder)
+                .row(t!("info-frames"), Some(frames)),
+        );
+    }
     groups
 }
 

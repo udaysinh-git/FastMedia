@@ -1,0 +1,443 @@
+//! Films whose frames stay on the GPU. WARP stands in for a real one, so this proves the way of the
+//! frames and their colours, but neither decoding on the GPU nor speed. Systems without such a way
+//! have to play the same films through main memory.
+
+// The setting in clippy.toml covers only the test functions themselves.
+#![allow(clippy::unwrap_used)]
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+use std::{env, fs};
+
+use fm_core::{ByteSource, Cancel, MemorySource, VfsError};
+use fm_gpu::{DisplayTransform, GpuContext, GpuOptions, Rect, SDR_FORMAT, ShaderLibrary};
+use fm_gpu_test::{Image, TEST_ADAPTER};
+use fm_scene::{Compositor, Filter, Media, MediaQuad, Scene, SurfaceFrame};
+use fm_video::{Command, FramePath, Frames, Options, Playback, Player, Stage};
+
+const TIMEOUT: Duration = Duration::from_secs(60);
+const SIZE: [u32; 2] = [320, 180];
+/// Set to `required` where libmpv must exist, so that CI cannot skip by accident.
+const VARIABLE: &str = "FM_VIDEO_TESTS";
+/// What [`Frames::Gpu`] leads to here.
+const EXPECTED: FramePath = if cfg!(windows) {
+    FramePath::Gpu
+} else {
+    FramePath::Memory
+};
+
+struct Bench {
+    gpu: GpuContext,
+    /// Its shaders take longer than many frames.
+    compositor: RefCell<Compositor>,
+    player: Player,
+    woken: Receiver<()>,
+}
+
+impl Bench {
+    /// `None` without a GPU or without libmpv.
+    fn open(file: &Path, frames: Frames, size: [u32; 2]) -> Option<Self> {
+        let gpu = fm_gpu_test::headless()?;
+        let (sender, woken) = channel();
+        let options = Options {
+            mpv: vec![("ao".into(), "null".into())],
+            watch: vec!["hwdec", "vf", "video-params/pixelformat"],
+        };
+        let wake = Arc::new(move || {
+            let _ = sender.send(());
+        });
+        let player = Player::new(options, wake).unwrap();
+        player.set_frames(frames);
+        player.set_output(&gpu, size);
+        player.load(file);
+        let compositor = RefCell::new(compositor(&gpu));
+        let bench = Self {
+            gpu,
+            compositor,
+            player,
+            woken,
+        };
+        let playback = bench.until("the film opens", |now| {
+            !matches!(now.stage, Stage::Idle | Stage::Opening)
+        });
+        if let Stage::Failed(reason) = &playback.stage
+            && reason.contains("was not found")
+        {
+            let required = env::var(VARIABLE).is_ok_and(|value| value == "required");
+            assert!(!required, "{reason}");
+            eprintln!("skipped, {reason}");
+            return None;
+        }
+        Some(bench)
+    }
+
+    fn until(&self, what: &str, done: impl Fn(&Playback) -> bool) -> Playback {
+        let start = Instant::now();
+        loop {
+            let now = self.player.playback();
+            if done(&now) {
+                return now;
+            }
+            assert!(
+                start.elapsed() < TIMEOUT,
+                "waited too long: {what}, {now:?}, {:?}",
+                self.player.report()
+            );
+            let _ = self.woken.recv_timeout(Duration::from_millis(20));
+        }
+    }
+
+    fn frame_after(&self, revision: u64) -> SurfaceFrame {
+        let newer = || self.player.frame().filter(|f| f.revision > revision);
+        self.until("a new frame", |_| newer().is_some());
+        newer().unwrap()
+    }
+
+    /// What the window would show.
+    fn picture(&self, frame: &SurfaceFrame) -> Image {
+        draw(&self.gpu, &mut self.compositor.borrow_mut(), frame)
+    }
+
+    /// The colour at the lower left, where the square never comes.
+    fn color(&self, frame: &SurfaceFrame) -> [u8; 3] {
+        let image = self.picture(frame);
+        let [r, g, b, _] = image.pixels[(image.width * (image.height - 5) + 5) as usize];
+        [r, g, b]
+    }
+
+    fn until_color(&self, what: &str, is_right: impl Fn([u8; 3]) -> bool) {
+        self.until(what, |_| {
+            let frame = self.player.frame();
+            frame.is_some_and(|frame| is_right(self.color(&frame)))
+        });
+    }
+
+    /// A paused film, and the picture at this time.
+    fn still(&self, at: f64) -> Image {
+        self.player.command(Command::Pause(true));
+        self.until("the pause", |now| now.paused);
+        self.player.command(Command::SeekTo {
+            to: at,
+            exact: true,
+        });
+        self.until("the position", |now| {
+            (now.position.as_secs_f64() - at).abs() < 0.1
+        });
+        // The frame of the seek has come when no other one follows.
+        let mut last = self.frame_after(0);
+        let mut since = Instant::now();
+        while since.elapsed() < Duration::from_millis(1500) {
+            std::thread::sleep(Duration::from_millis(50));
+            let now = self.player.frame().unwrap();
+            if now.revision != last.revision {
+                (last, since) = (now, Instant::now());
+            }
+        }
+        self.picture(&last)
+    }
+}
+
+fn compositor(gpu: &GpuContext) -> Compositor {
+    let mut shaders = ShaderLibrary::new();
+    fm_scene::add_shaders(&mut shaders);
+    Compositor::new(gpu, &shaders, SDR_FORMAT).unwrap()
+}
+
+fn draw(gpu: &GpuContext, compositor: &mut Compositor, frame: &SurfaceFrame) -> Image {
+    let [width, height] = frame.size;
+    let dst = Rect::new(0.0, 0.0, width as f32, height as f32);
+    let quad = MediaQuad {
+        filter: Filter::Exact,
+        ..MediaQuad::new(frame.clone(), dst)
+    };
+    let scene = Scene {
+        canvas: [0; 3],
+        browser: false,
+        scrim: 0.0,
+        media: Media::Flight(&quad),
+        chrome: false,
+    };
+    fm_gpu_test::render(gpu, frame.size, SDR_FORMAT, |target| {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let display = DisplayTransform::SRGB;
+        compositor.render(gpu, &mut encoder, target, &display, &scene);
+        gpu.queue.submit([encoder.finish()]);
+    })
+}
+
+fn is_red([r, g, b]: [u8; 3]) -> bool {
+    r > 200 && g < 60 && b < 60
+}
+
+fn is_blue([r, g, b]: [u8; 3]) -> bool {
+    r < 60 && g < 60 && b > 200
+}
+
+fn clip() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clip.mp4")
+}
+
+#[test]
+fn a_film_plays_pauses_and_seeks() {
+    let Some(bench) = Bench::open(&clip(), Frames::Gpu, SIZE) else {
+        return;
+    };
+    let player = &bench.player;
+    let mut frame = bench.frame_after(0);
+    assert_eq!(player.playback().frames, EXPECTED);
+    assert_eq!(player.report().path, EXPECTED);
+    assert_eq!(frame.size, SIZE);
+    assert!(is_red(bench.color(&frame)), "{:?}", bench.color(&frame));
+    // More than there are textures, and each is let go before the next.
+    for _ in 0..12 {
+        frame = bench.frame_after(frame.revision);
+        assert!(is_red(bench.color(&frame)), "{:?}", bench.color(&frame));
+    }
+
+    player.command(Command::Pause(true));
+    bench.until("the pause", |now| now.paused);
+    let seek = |to| player.command(Command::SeekTo { to, exact: true });
+    seek(3.0);
+    bench.until_color("blue after a seek", is_blue);
+    seek(0.5);
+    bench.until_color("red after a seek back", is_red);
+    std::thread::sleep(Duration::from_millis(500));
+    let rest = player.frame().unwrap().revision;
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(player.frame().unwrap().revision, rest);
+
+    // Sizes that no video has, also while paused.
+    let mut last = rest;
+    for size in [[161, 91], [853, 479], [64, 200]] {
+        player.set_output(&bench.gpu, size);
+        let frame = bench.frame_after(last);
+        assert_eq!(frame.size, size);
+        assert!(is_red(bench.color(&frame)), "{:?}", bench.color(&frame));
+        last = frame.revision;
+    }
+
+    seek(3.5);
+    player.command(Command::TogglePause);
+    bench.until("the end", |now| now.ended);
+    assert!(is_blue(bench.color(&player.frame().unwrap())));
+
+    player.stop();
+    assert!(player.frame().is_none());
+    let bytes = fs::read(clip()).unwrap();
+    let open = move |_: &Cancel| -> Result<Arc<dyn ByteSource>, VfsError> {
+        Ok(Arc::new(MemorySource::new(bytes.clone())))
+    };
+    player.load_source(Arc::new(open), "mp4", Duration::from_secs(3));
+    bench.until_color("the same film from a server", is_blue);
+    assert_eq!(player.playback().frames, EXPECTED);
+}
+
+#[test]
+fn an_error_brings_the_film_back_to_main_memory() {
+    let Some(bench) = Bench::open(&clip(), Frames::Gpu, SIZE) else {
+        return;
+    };
+    let player = &bench.player;
+    let frame = bench.frame_after(0);
+    let before = bench.until("time passes", |now| {
+        now.position > Duration::from_millis(500)
+    });
+    player.break_frames();
+    let after = bench.until("the other way", |now| now.frames == FramePath::Memory);
+    assert!(player.frame().is_some(), "the last frame stays");
+    let later = bench.frame_after(frame.revision + 1);
+    bench.until("the film goes on", |now| now.position > before.position);
+    assert_eq!(after.stage, Stage::Ready);
+    assert!(bench.color(&later) != [0; 3]);
+    bench.until("the end", |now| now.ended);
+    bench.until_color("the last picture", is_blue);
+    assert_eq!(player.report().path, FramePath::Memory);
+
+    player.load(&clip());
+    bench.until("the next film", |now| now.stage == Stage::Ready);
+    bench.until_color("red", is_red);
+    assert_eq!(player.playback().frames, FramePath::Memory);
+}
+
+#[test]
+fn a_paused_film_also_falls_back() {
+    let Some(bench) = Bench::open(&clip(), Frames::Gpu, SIZE) else {
+        return;
+    };
+    let player = &bench.player;
+    bench.still(3.0);
+    let rest = player.frame().unwrap().revision;
+    player.break_frames();
+    player.set_output(&bench.gpu, [160, 90]);
+    let small = bench.frame_after(rest);
+    assert_eq!(small.size, [160, 90]);
+    bench.until_color("the same picture", is_blue);
+    let now = bench.until("the way", |now| now.frames == FramePath::Memory);
+    assert!(now.paused);
+    assert!((now.position.as_secs_f64() - 3.0).abs() < 0.1, "{now:?}");
+}
+
+#[test]
+fn another_device_takes_the_film_over() {
+    let Some(bench) = Bench::open(&clip(), Frames::Gpu, SIZE) else {
+        return;
+    };
+    let old = bench.frame_after(0);
+    let options = GpuOptions {
+        software: TEST_ADAPTER,
+        ..Default::default()
+    };
+    let gpu = bench.gpu.reopen(&options).unwrap();
+    bench.player.set_output(&gpu, SIZE);
+    let is_new = |frame: &SurfaceFrame| frame.generation == gpu.generation;
+    bench.until("a frame of the new device", |_| {
+        bench.player.frame().as_ref().is_some_and(is_new)
+    });
+    let frame = bench.player.frame().unwrap();
+    assert!(frame.revision > old.revision);
+    assert_ne!(
+        draw(&gpu, &mut compositor(&gpu), &frame).pixels[0],
+        [0, 0, 0, 255]
+    );
+    assert_eq!(bench.player.playback().frames, EXPECTED);
+}
+
+#[test]
+fn filters_and_turns_work_with_frames_of_the_gpu() {
+    let Some(bench) = Bench::open(&clip(), Frames::Gpu, SIZE) else {
+        return;
+    };
+    let player = &bench.player;
+    bench.frame_after(0);
+    let watched = |now: &Playback, name: &str| now.watched.get(name).cloned();
+    let first = player.playback();
+    if cfg!(windows) {
+        assert_eq!(
+            watched(&first, "hwdec").as_deref(),
+            Some("d3d11va,auto-copy")
+        );
+    }
+    player.command(Command::set("vf", "@turn:lavfi=[negate]"));
+    bench.until("the filter", |now| {
+        watched(now, "hwdec").as_deref() == Some("auto-copy")
+    });
+    // Red becomes cyan, and blue yellow.
+    bench.until_color("other colours", |[r, g, _]| g > 150 || r > 150 && g > 150);
+    assert!(player.playback().refused.is_empty());
+    player.command(Command::set("vf", ""));
+    player.command(Command::SeekTo {
+        to: 0.2,
+        exact: true,
+    });
+    bench.until_color("the usual colours", is_red);
+    player.command(Command::set("hwdec", "no"));
+    bench.until("no decoder of the GPU", |now| {
+        watched(now, "hwdec").as_deref() == Some("no")
+    });
+    assert!(player.playback().refused.is_empty());
+}
+
+#[test]
+fn a_song_before_a_film_changes_nothing() {
+    let song = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/song.mp3");
+    let Some(bench) = Bench::open(&song, Frames::Gpu, SIZE) else {
+        return;
+    };
+    bench.frame_after(0);
+    assert_eq!(bench.player.playback().frames, FramePath::Memory);
+    bench.player.load(&clip());
+    bench.until_color("the film", is_red);
+    assert_eq!(bench.player.playback().frames, EXPECTED);
+    bench.player.load(&song);
+    let now = bench.until("the song", |now| {
+        now.stage == Stage::Ready && now.size == Some([400, 400])
+    });
+    assert_eq!(now.about.title.as_deref(), Some("Night Train"));
+}
+
+/// The settings and a GPU that is only software both lead to main memory.
+#[test]
+fn a_software_gpu_is_not_used_by_itself() {
+    let Some(bench) = Bench::open(&clip(), Frames::Automatic, SIZE) else {
+        return;
+    };
+    bench.frame_after(0);
+    if bench.gpu.caps.software || !cfg!(windows) {
+        assert_eq!(bench.player.playback().frames, FramePath::Memory);
+    }
+}
+
+/// The clips of `.github/films.sh`, each on both ways.
+#[test]
+fn the_colours_are_those_of_main_memory() {
+    let Some(folder) = env::var_os("FM_FILM_CLIPS") else {
+        eprintln!("skipped, FM_FILM_CLIPS is not set");
+        return;
+    };
+    let mut bars = folder;
+    bars.push("-bars");
+    let mut files: Vec<_> = fs::read_dir(bars)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.sort();
+    assert!(files.len() >= 6, "{files:?}");
+    let size = [640, 360];
+    let mut wrong = Vec::new();
+    for file in files {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let shown = [Frames::Memory, Frames::Gpu].map(|frames| {
+            let bench = Bench::open(&file, frames, size)?;
+            let image = bench.still(1.0);
+            let expected = match frames {
+                Frames::Gpu => EXPECTED,
+                _ => FramePath::Memory,
+            };
+            assert_eq!(bench.player.playback().frames, expected, "{name}");
+            Some(image)
+        });
+        let [Some(memory), Some(gpu)] = shown else {
+            return;
+        };
+        let places = (0..12).flat_map(|x| (0..6).map(move |y| [27 + x * 53, 30 + y * 60]));
+        let mut most = 0;
+        let mut worst = None;
+        for [x, y] in places {
+            let [a, b] = [&memory, &gpu].map(|image| around(image, [x, y]));
+            let far = (0..3).map(|at| a[at].abs_diff(b[at])).max().unwrap();
+            if far > most || worst.is_none() {
+                (most, worst) = (far, Some(([x, y], a, b)));
+            }
+        }
+        eprintln!("{name}: at most {most} steps, {worst:?}");
+        let is_hdr = name.starts_with("hdr");
+        // mpv maps the brightness of HDR films only on the GPU.
+        if most > 3 && !is_hdr {
+            wrong.push(format!("{name}: {most} steps, {worst:?}"));
+        }
+        if is_hdr {
+            let bright = |image: &Image| image.pixels.iter().map(|p| u32::from(p[1])).max();
+            assert!(
+                bright(&gpu) > Some(150),
+                "{name} is dark, {:?}",
+                bright(&gpu)
+            );
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The mean of some pixels, since codecs and dithering add noise.
+fn around(image: &Image, [x, y]: [u32; 2]) -> [u8; 3] {
+    let mut sum = [0u32; 3];
+    for (dx, dy) in (0..5).flat_map(|dx| (0..5).map(move |dy| (dx, dy))) {
+        let pixel = image.pixels[((y + dy) * image.width + x + dx) as usize];
+        for at in 0..3 {
+            sum[at] += u32::from(pixel[at]);
+        }
+    }
+    sum.map(|sum| ((sum + 12) / 25) as u8)
+}

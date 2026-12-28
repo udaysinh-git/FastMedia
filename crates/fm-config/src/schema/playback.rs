@@ -6,6 +6,9 @@ pub(super) const ROWS: &[Setting] = &[
     toggle("playback.hardware_decoding", true)
         .group("playback-picture")
         .wired(),
+    toggle("playback.films_on_gpu", true)
+        .applies(Applies::NextFile)
+        .wired(),
     choice(
         "playback.largest_picture",
         "1080p",
