@@ -15,7 +15,7 @@ use crate::local::LocalStorage;
 use crate::natural::{Keys, fold};
 use crate::sort::{Kinds, Order, order};
 use crate::storage::{
-    Caps, Entry, ListOpts, ListPage, Name, Stat, Storage, is_below, is_plain, join,
+    Caps, Entry, ListOpts, ListPage, Name, Stat, Storage, is_below, is_plain, join, split,
 };
 use crate::store::Builder;
 
@@ -245,6 +245,8 @@ const FIRST_BATCH: Duration = Duration::from_millis(10);
 const STATS_EVERY: Duration = Duration::from_secs(1);
 /// So many folders below are read at the same time, since a server takes its time for each.
 const FOLDERS: usize = 4;
+/// Files that came while others went, up to which a listing asks for the size and date of each.
+const RENAMES: usize = 64;
 /// Pages that may wait for the listing.
 const PAGES: usize = 16;
 
@@ -274,6 +276,8 @@ struct Listing<'a> {
     /// Entries whose name differs from a known one only in case. They are the same file, unless
     /// the exact name turns up too.
     respelled: Vec<(u32, u32, Entry)>,
+    /// Slots of files that are gone since the last listing.
+    missing: Vec<u32>,
     found: usize,
     /// The store is not the known one any more.
     changed: bool,
@@ -303,6 +307,7 @@ impl<'a> Listing<'a> {
             known_store: None,
             seen: Vec::new(),
             respelled: Vec::new(),
+            missing: Vec::new(),
             found: 0,
             changed: false,
             rev: 0,
@@ -383,6 +388,7 @@ impl<'a> Listing<'a> {
         };
         self.settle_spelling()?;
         self.remove_missing(&unread)?;
+        self.join_renamed()?;
         self.publish(ListState::Complete, true);
         if storage.caps().stats_in_list || opts.stats {
             return Ok(());
@@ -580,6 +586,63 @@ impl<'a> Listing<'a> {
             }
             self.changed = true;
             self.builder.delete(slot);
+            self.missing.push(slot);
+        }
+        Ok(())
+    }
+
+    /// A file that is gone and a new one with the same date and size are one file with another name.
+    /// It keeps its slot, so it stays chosen and in focus. The watcher can tell of the rename only
+    /// after this listing has seen it.
+    fn join_renamed(&mut self) -> Result<(), VfsError> {
+        let missing = std::mem::take(&mut self.missing);
+        let first = self.seen.len() as u32;
+        let new: Vec<u32> = (first..self.builder.len() as u32).collect();
+        if missing.is_empty() || new.is_empty() || self.storage.place() != PlaceId::LOCAL {
+            return Ok(());
+        }
+        // The slot that is gone and the new one, while there is only one of each.
+        let mut same: HashMap<(i64, u64), [Vec<u32>; 2]> = HashMap::new();
+        for (side, slots) in [missing, new].into_iter().enumerate() {
+            let may_ask = side == 1 && slots.len() <= RENAMES;
+            for slot in slots {
+                self.check()?;
+                let Some(row) = self.builder.store.row(slot) else {
+                    continue;
+                };
+                let mut stat = (row.mtime_ns, row.size);
+                if may_ask
+                    && stat.0.is_none()
+                    && let Some(at) = self.builder.store.location(slot)
+                    && let Ok(found) = self.storage.stat(&at.path, self.cancel)
+                {
+                    stat = (found.mtime_ns, found.size);
+                    self.builder.update(slot, found);
+                }
+                if let (Some(date), Some(size)) = stat {
+                    same.entry((date, size)).or_default()[side].push(slot);
+                }
+            }
+        }
+        for sides in same.into_values() {
+            let [Ok([old]), Ok([new])] = sides.map(<[u32; 1]>::try_from) else {
+                continue;
+            };
+            let Some(at) = self.builder.store.location(new) else {
+                continue;
+            };
+            let Some((folder, name)) = split(&at) else {
+                continue;
+            };
+            let folder = self.builder.folder(&folder);
+            let (mut stat, before) = (self.builder.stat(new), self.builder.stat(old));
+            if stat.kind != before.kind {
+                continue;
+            }
+            stat.flags |= before.flags & EntryFlags::OPENED;
+            self.builder.respell(old, folder, &name)?;
+            self.builder.set(old, stat);
+            self.builder.delete(new);
         }
         Ok(())
     }

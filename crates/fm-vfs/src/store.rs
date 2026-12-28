@@ -205,12 +205,13 @@ impl Builder {
         Ok(slot)
     }
 
-    /// Another spelling of the same name.
+    /// Another name for the same file.
     pub fn respell(&mut self, slot: u32, folder: u32, name: &Name) -> Result<(), VfsError> {
         let store = self.edit();
         let (at, len) = store.push_text(&name.display())?;
         let entry = &mut store.slots[slot as usize];
         (entry.name_at, entry.name_len) = (at, len);
+        entry.folder = folder;
         store.exact.remove(&slot);
         self.keys.set(slot, &name.display());
         self.set_exact(slot, folder, name);
@@ -251,6 +252,14 @@ impl Builder {
         }
         self.edit().slots[slot as usize].set(stat);
         true
+    }
+
+    pub fn stat(&self, slot: u32) -> Stat {
+        self.store.slots[slot as usize].stat()
+    }
+
+    pub fn set(&mut self, slot: u32, stat: Stat) {
+        self.edit().slots[slot as usize].set(stat);
     }
 
     pub fn delete(&mut self, slot: u32) {
