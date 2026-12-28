@@ -3,13 +3,7 @@
 # Said in place of a command that is not built
 app-not-yet = This is not available yet
 
-cmd-image-pause-animation = Pause or play the animation
-cmd-image-previous-frame = Previous frame of the animation
-cmd-image-next-frame = Next frame of the animation
-cmd-image-slower = Slower animation
-cmd-image-faster = Faster animation
 cmd-image-copy-frame = Copy this frame
-cmd-nav-ask = Go to a time, item or page
 cmd-image-paste = Show the picture from the clipboard
 cmd-image-wallpaper = Set as wallpaper
 cmd-view-slideshow = Slideshow
@@ -75,12 +69,6 @@ cmd-window-next-region = Next area of the window
 cmd-window-previous-region = Previous area of the window
 cmd-model-projection = Projection of the panorama
 cmd-model-stereo-layout = Layout of the two eyes
-cmd-playback-load-subtitle = Open a subtitle file
-cmd-playback-subtitle-scale = Change the size of the subtitles
-cmd-playback-subtitle-position = Move the subtitles up or down
-cmd-playback-subtitle-line = Go to the next spoken line
-cmd-playback-subtitle-shift = Fit the subtitles to this moment
-cmd-playback-second-subtitle = Second subtitles
 cmd-playback-sound-panel = Sound
 cmd-playback-night-mode = Night mode
 cmd-playback-save-frame = Save this picture
@@ -106,4 +94,3 @@ cmd-playback-shuffle = Shuffle
 cmd-playback-lyrics = Lyrics
 cmd-playback-sleep-timer = Sleep timer
 cmd-playback-enqueue = Add to the queue
-cmd-view-context-menu = Menu

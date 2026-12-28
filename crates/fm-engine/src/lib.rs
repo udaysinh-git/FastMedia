@@ -34,7 +34,7 @@ pub use ops::{
     Answer, Choice, Conflict, FileOp, FileProgress, FileReport, Transfer, is_valid_name,
 };
 pub use remotes::{AskTrust, Servers, is_remote_file, is_remote_url};
-pub use view::{ItemView, ThumbState};
+pub use view::{ItemView, ThumbHint, ThumbState};
 
 pub use fm_core::{Demand, SetSnapshot, ViewId};
 /// The shell has no decoders of its own.

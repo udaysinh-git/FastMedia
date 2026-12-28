@@ -16,7 +16,7 @@ use fm_ui::theme::{Icon, icon, space};
 use fm_ui::widgets::text_plate;
 
 use super::Wake;
-use crate::commands::{Command, title_id};
+use crate::commands::{self, Command, CommandState, NOT_YET, StateCx, title_id};
 use crate::input::Keymap;
 use crate::screen::{ScreenCx, ScreenOut};
 
@@ -39,7 +39,6 @@ pub(crate) enum Readout {
     Speed,
     Time,
     Audio,
-    Subtitles,
     /// What [`Controls::tell`] was given.
     Text,
 }
@@ -125,8 +124,6 @@ impl Controls {
     }
 
     /// Shows any text in the place of a readout. Set `Dirty::CHROME` too.
-    // For the batches of docs/research/09-viewer-gaps.md.
-    #[allow(dead_code)]
     pub fn tell(&mut self, text: String, now: Instant) {
         self.text = text;
         self.read_out(Readout::Text, now);
@@ -248,6 +245,19 @@ pub(crate) fn button(command: &'static str, icon: Icon) -> ControlButton {
     }
 }
 
+/// Its command does something. The buttons of others come with their commands.
+fn is_built(control: &Control, cx: &ScreenCx<'_>) -> bool {
+    let (Control::Button(button) | Control::Extra(button)) = control else {
+        return true;
+    };
+    let cx = StateCx {
+        engine: cx.engine,
+        window: cx.window,
+    };
+    let state = commands::find(button.command).map(|def| (def.state)(&cx));
+    state != Some(CommandState::Disabled(NOT_YET))
+}
+
 pub fn show(ctx: &Context, cx: &ScreenCx<'_>, region: Rect, out: &mut ScreenOut) {
     let viewer = &cx.window.viewer;
     let controls = &viewer.controls;
@@ -258,6 +268,7 @@ pub fn show(ctx: &Context, cx: &ScreenCx<'_>, region: Rect, out: &mut ScreenOut)
         Some(view) if opacity > 0.0 => view.controller(),
         _ => ControllerModel::default(),
     };
+    model.controls.retain(|control| is_built(control, cx));
     if !model.is_empty() {
         let icon = if cx.window.full_screen {
             icon::CORNERS_IN

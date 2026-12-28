@@ -120,19 +120,28 @@ pub(super) const ROWS: &[Setting] = &[
     choice("subtitles.show", "auto", &["auto", "always", "forced_only"])
         .applies(Applies::NextFile)
         .wired(),
-    choice("subtitles.search", "exact", &["exact", "fuzzy", "off"]).applies(Applies::NextFile),
-    slider("subtitles.scale", 1.0, [0.5, 2.0], 0.05, Unit::Factor),
-    text("subtitles.font", ""),
-    choice("subtitles.color", "", &["", "#ffff00", "#cccccc"]).look(Look::Swatches),
-    toggle("subtitles.box", false),
+    choice("subtitles.search", "exact", &["exact", "fuzzy", "off"])
+        .applies(Applies::NextFile)
+        .wired(),
+    slider("subtitles.scale", 1.0, [0.5, 3.0], 0.05, Unit::Factor).wired(),
+    text("subtitles.font", "").wired(),
+    choice(
+        "subtitles.color",
+        "",
+        &["", "#ffff00", "#c0c0c0", "#00ffff", "#00ff00"],
+    )
+    .look(Look::Swatches)
+    .wired(),
+    toggle("subtitles.box", false).wired(),
     slider(
         "subtitles.position",
         100.0,
         [0.0, 100.0],
         5.0,
         Unit::Percent,
-    ),
-    toggle("subtitles.override_styled", false),
+    )
+    .wired(),
+    toggle("subtitles.override_styled", false).wired(),
     folder("playback.frame_folder").group("playback-frames"),
     choice("playback.frame_format", "png", &["png", "jpg"]).look(Look::Segments),
 ];

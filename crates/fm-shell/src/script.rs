@@ -23,7 +23,7 @@
 //! | `move edge <panel>` | where the pointer calls `filmstrip`, `tools` or `info` |
 //! | `move frame <n>` | the item with this position in the filmstrip, counted from 1 |
 //! | `wheel <notches> [ctrl]` | above zero is up |
-//! | `press`, `release` | the left button |
+//! | `press`, `release` | the left button, or with `right` the right one |
 //! | `move server <name>` | a row in the list of places |
 //! | `move setting <key>` | the control of a setting on screen |
 //! | `fill search <text>` | types into the search of the settings page |
@@ -32,6 +32,8 @@
 //! | `choose <button>` | presses a button of that dialog, for instance `test` or `save` |
 //! | `expect dialog\|tested\|place\|folder "<text>"` | the open dialog, the last test, the state of the place, the address on screen |
 //! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats\|panels\|volume\|canvas\|device "<text>"` | asks again for a while |
+//! | `drop <path>` | a file from another program falls on the window |
+//! | `expect subtitles "<text>"` | the chosen track, or `off` |
 //! | `keep`, `kept` | notes the place in the grid, and checks that it is the same |
 //! | `shot <path>` | writes the frame as a PNG file |
 
@@ -85,12 +87,13 @@ enum Step {
     Move(f64, f64),
     MoveTo(Place),
     Wheel(f32, bool),
-    Button(ElementState),
+    Button(ElementState, MouseButton),
     Fill(String, String),
     Choose(String),
     Expect(What, String),
     /// Key and value of a setting.
     ExpectSetting(String, String),
+    Drop(PathBuf),
     Shot(PathBuf),
     Keep,
     Kept,
@@ -125,8 +128,14 @@ enum What {
     Playback,
     /// The position as the timeline writes it: `0:03`.
     Time,
+    /// Of an animated picture: `2 / 6`.
+    Frame,
+    /// The right click menu of the viewer, `open` or `closed`.
+    Menu,
     /// `shown` or `hidden`.
     Controller,
+    /// The name of the chosen track, or `off`.
+    Subtitles,
     /// What the title strip says about a model.
     Stats,
     /// `form`, `login`, `trust`, `remove` or `none`.
@@ -271,15 +280,18 @@ impl Script {
                 return match step {
                     Step::Run(command) => ScriptStep::Run(command),
                     Step::Open(path) => ScriptStep::Open(path),
+                    Step::Drop(path) => ScriptStep::Input(vec![WindowEvent::DroppedFile(path)]),
                     Step::Shot(path) => ScriptStep::Shot(path),
                     Step::Speed(speed) => ScriptStep::Speed(speed),
                     Step::Move(x, y) => ScriptStep::Input(vec![pointer(x, y)]),
                     Step::Wheel(notches, ctrl) => ScriptStep::Input(wheel(notches, ctrl)),
-                    Step::Button(state) => ScriptStep::Input(vec![WindowEvent::MouseInput {
-                        device_id: DeviceId::dummy(),
-                        state,
-                        button: MouseButton::Left,
-                    }]),
+                    Step::Button(state, button) => {
+                        ScriptStep::Input(vec![WindowEvent::MouseInput {
+                            device_id: DeviceId::dummy(),
+                            state,
+                            button,
+                        }])
+                    }
                     _ => ScriptStep::Wait(Some(now)),
                 };
             }
@@ -354,6 +366,7 @@ fn step(line: &str) -> Option<Step> {
     let mut words = rest.split_whitespace();
     let step = match verb {
         "open" if !rest.is_empty() => Step::Open(rest.into()),
+        "drop" if !rest.is_empty() => Step::Drop(rest.into()),
         "shot" if !rest.is_empty() => Step::Shot(rest.into()),
         "wait" if rest == "idle" => Step::Idle,
         "wait" if let Some(part) = rest.strip_prefix("flight ") => {
@@ -389,15 +402,15 @@ fn step(line: &str) -> Option<Step> {
             Step::Fill(field.into(), text.trim().into())
         }
         "choose" if !rest.is_empty() => Step::Choose(rest.into()),
-        "press" => Step::Button(ElementState::Pressed),
+        "press" => Step::Button(ElementState::Pressed, mouse_button(rest)?),
         "keep" => Step::Keep,
         "kept" => Step::Kept,
-        "release" => Step::Button(ElementState::Released),
         "expect" if let Some(rest) = rest.strip_prefix("setting ") => {
             let text = rest.trim().strip_prefix('"')?.strip_suffix('"')?;
             let (key, value) = text.split_once(" = ")?;
             Step::ExpectSetting(key.into(), value.into())
         }
+        "release" => Step::Button(ElementState::Released, mouse_button(rest)?),
         "expect" => {
             let (what, text) = rest.split_once(' ')?;
             let what = match what {
@@ -411,7 +424,10 @@ fn step(line: &str) -> Option<Step> {
                 "selected" => What::Selected,
                 "playback" => What::Playback,
                 "time" => What::Time,
+                "frame" => What::Frame,
+                "menu" => What::Menu,
                 "controller" => What::Controller,
+                "subtitles" => What::Subtitles,
                 "stats" => What::Stats,
                 "dialog" => What::Dialog,
                 "tested" => What::Tested,
@@ -431,6 +447,14 @@ fn step(line: &str) -> Option<Step> {
         _ => return None,
     };
     Some(step)
+}
+
+fn mouse_button(name: &str) -> Option<MouseButton> {
+    Some(match name {
+        "" => MouseButton::Left,
+        "right" => MouseButton::Right,
+        _ => return None,
+    })
 }
 
 fn place(window: &WindowState) -> (f64, Option<ItemId>, Selection) {
@@ -459,6 +483,12 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
             Mode::Browser => "browser".into(),
             Mode::Viewer { .. } | Mode::Look => "viewer".into(),
         }),
+        What::Frame => window.viewer.frame_text(),
+        What::Menu => Some(if window.viewer.parts.context.is_open() {
+            "open".into()
+        } else {
+            "closed".into()
+        }),
         What::Controller => Some(if window.viewer.controls.is_shown() {
             "shown".into()
         } else {
@@ -477,6 +507,13 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
             let now = window.viewer.film.playback();
             now.map(|now| fm_ui::text::duration(now.position))
         }
+        #[cfg(feature = "video")]
+        What::Subtitles => window.viewer.film.playback().map(|now| {
+            let track = crate::viewer::subtitle_room::chosen(&now);
+            track.map_or_else(|| "off".into(), crate::viewer::subtitle_room::name)
+        }),
+        #[cfg(not(feature = "video"))]
+        What::Subtitles => None,
         #[cfg(feature = "video")]
         What::Volume => {
             let now = window.viewer.film.playback();

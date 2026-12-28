@@ -34,6 +34,11 @@ const RELEASE_AFTER: Duration = Duration::from_secs(5);
 const LINGER: Duration = Duration::from_millis(250);
 /// Copies per frame, so that a large picture does not stop an animation.
 const COPY_BYTES: u64 = 32 << 20;
+/// The same for thumbnails, about 80 of 320 texels.
+const THUMB_BYTES: u64 = 8 << 20;
+const THUMB_TIME: Duration = Duration::from_millis(1);
+/// For a folder that has just opened: a whole screen in one frame.
+const NEW_THUMB_BYTES: u64 = 32 << 20;
 
 /// The part of a frame that needs the image of the swapchain.
 struct Target {
@@ -141,6 +146,26 @@ impl AppWindow {
             self.state.viewer.maximized = maximized;
             self.state.dirty |= Dirty::CHROME;
         }
+        // Before the layout, so that this frame can draw what has come.
+        let mut thumbs_wait = false;
+        if let Some(pool) = &gpu.pool {
+            let _copying = trace::span(Stage::Copy);
+            let is_new = self.state.browser.is_new(now);
+            let (most, time) = if is_new {
+                (NEW_THUMB_BYTES, None)
+            } else {
+                (THUMB_BYTES, Some(THUMB_TIME))
+            };
+            startup.mailbox.records_uploads();
+            thumbs_wait = pool.record_thumbs(&gpu.context, most, time);
+            // A pass is worth it only for a cell that has waited for one of them.
+            let waits = self.state.browser.waits_for_textures();
+            let has_new = self.painted.0 != pool.thumb_revision();
+            self.painted.0 = pool.thumb_revision();
+            if waits && has_new && self.shows_browser() {
+                dirty |= Dirty::BROWSER;
+            }
+        }
         let mut layered = false;
         // A pass that opens or closes an item shows it in this same frame.
         for again in [false, true] {
@@ -172,7 +197,11 @@ impl AppWindow {
                 plate: self.theme.color.panel.to_array(),
             };
             transition::sync(&mut self.state, &cx);
-            self.timers.put(Timer::Viewer, wake);
+            // The viewer does not move the grid behind it.
+            let rest = self.state.browser.rests_at();
+            let rest = rest.filter(|_| self.shows_browser());
+            self.timers
+                .put(Timer::Viewer, wake.into_iter().chain(rest).min());
             self.set_title();
             if self.first && self.state.viewer.view.is_some() {
                 self.first = false;
@@ -217,15 +246,9 @@ impl AppWindow {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         if let Some(pool) = &gpu.pool {
-            let copying = trace::span(Stage::Copy);
-            *uploads = pool.record(&gpu.context, &mut encoder, COPY_BYTES);
-            drop(copying);
+            *uploads = pool.record_pictures(&gpu.context, &mut encoder, COPY_BYTES) || thumbs_wait;
             if *uploads {
                 self.state.dirty |= Dirty::MEDIA;
-            }
-            // The next pass knows the shape of the new ones.
-            if layered && self.shows_browser() && pool.thumb_revision() != self.painted.0 {
-                self.state.dirty |= Dirty::BROWSER;
             }
             let is_old = self.state.viewer.panels.is_old(pool.thumb_revision());
             if layered && !self.shows_browser() && is_old {
@@ -525,11 +548,12 @@ impl AppWindow {
             .as_mut()
             .zip(gpu.pool.as_deref())
             .map(|(painter, pool)| {
-                let revision = pool.thumb_revision();
-                let is_new = in_browser && self.painted.0 != revision;
-                if browser && (is_new || self.painted.1 != self.out.thumbs) {
-                    self.painted = (revision, self.out.thumbs.clone());
+                if browser && self.painted.1 != self.out.thumbs {
+                    self.painted.1.clone_from(&self.out.thumbs);
                     ui.host.repaint_browser();
+                } else if browser {
+                    // They are in use, so others make room for new ones.
+                    pool.thumb_layers(self.out.thumbs.iter().map(|(key, _)| Some(*key)));
                 }
                 move |encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView| {
                     painter.draw(context, encoder, target, pool, Some(backdrop), grid, &quads);

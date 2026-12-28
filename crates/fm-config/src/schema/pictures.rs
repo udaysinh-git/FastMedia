@@ -21,7 +21,9 @@ pub(super) const ROWS: &[Setting] = &[
         &["preview", "develop_at_100", "develop"],
     )
     .applies(Applies::NextFile),
-    toggle("image.play_animations", true).applies(Applies::NextFile),
+    toggle("image.play_animations", true)
+        .applies(Applies::NextFile)
+        .wired(),
     choice("image.animation_loops", "file", &["file", "always"])
         .look(Look::Segments)
         .applies(Applies::NextFile),

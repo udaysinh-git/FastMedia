@@ -43,6 +43,20 @@ pub trait Uploader: Send + Sync {
     /// [`UploadError::OverBudget`] the engine keeps its copy in main memory and asks again later.
     fn begin(&self, desc: &TextureDesc) -> Result<Box<dyn UploadLease>, UploadError>;
 
+    /// Several small pictures at once, each with all of its rows. Those that are there already are
+    /// left out. After an error [`Uploader::resident`] tells which ones have found a place.
+    fn upload_all(&self, pictures: &[(TextureDesc, &[u8])]) -> Result<(), UploadError> {
+        let cancel = Cancel::new();
+        for (desc, rows) in pictures {
+            if !self.resident(&desc.key) {
+                let mut lease = self.begin(desc)?;
+                lease.write(0, rows, &cancel)?;
+                lease.finish()?;
+            }
+        }
+        Ok(())
+    }
+
     /// Whether the texture is complete or on its way, so that a second upload would be wasted.
     fn resident(&self, key: &SurfaceKey) -> bool;
 

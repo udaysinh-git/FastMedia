@@ -144,6 +144,16 @@ cp "$corpus/../crates/fm-video/tests/clip.mp4" player/1.mp4
 cp "$corpus/../crates/fm-video/tests/song.mp3" player/2.mp3
 limited 300 "$program" --script "$(dirname "$script")/player.script" --data-dir data player/1.mp4
 echo "The script used the controller"
+rm -rf subtitles loose
+mkdir -p subtitles loose
+cp "$corpus/../crates/fm-video/tests/clip.mp4" subtitles/1.mp4
+subtitle() { printf '1\n00:00:00,000 --> 00:00:30,000\n%s\n' "$2" >"$1"; }
+subtitle subtitles/1.srt "Beside the film"
+subtitle loose/other.srt "Loaded by a command"
+subtitle loose/dropped.srt "Dropped on the film"
+limited 300 "$program" --script "$(dirname "$script")/subtitles.script" --data-dir data subtitles/1.mp4
+grep -q "scale = 1.5" data/config/settings.toml
+echo "The script saw subtitles"
 rm -rf kept remembered
 mkdir -p kept
 cp "$corpus/../crates/fm-video/tests/long.mp4" kept/1.mp4
@@ -192,3 +202,14 @@ cp "$corpus/documents/pages.pdf" documents/6.pdf
 cp "$corpus/documents/locked.pdf" documents/7.pdf
 limited 300 "$program" --script "$(dirname "$script")/documents.script" --data-dir data documents
 echo "The script read comics and a PDF"
+
+rm -rf menu
+mkdir -p menu
+python=$(command -v python3 || command -v python)
+"$python" "$(dirname "$script")/gif.py" menu/1.gif 24
+cp "$corpus/a.jpg" menu/2.jpg
+cp "$corpus/../crates/fm-video/tests/clip.mp4" menu/3.mp4
+cp "$corpus/../crates/fm-video/tests/song.mp3" menu/4.mp3
+cp "$corpus/models/spheres.glb" menu/5.glb
+limited 300 "$program" --script "$(dirname "$script")/menu.script" --data-dir data menu/1.gif
+echo "The script opened the menu of each kind of file"
