@@ -39,6 +39,11 @@ impl Set {
         self.opening.is_some()
     }
 
+    /// No listing and no sorting goes on.
+    pub fn is_idle(&self) -> bool {
+        matches!(self.work, SetWork::None)
+    }
+
     pub fn is_listing(&self) -> bool {
         matches!(self.work, SetWork::Listing(_))
     }
@@ -100,6 +105,7 @@ impl Core {
                     }
                 }
                 self.refresh_thumbs(set);
+                self.hold_nothing(set);
                 self.list(set);
             }
             Command::AcceptPending { set } => self.accept_pending(set),
@@ -266,6 +272,7 @@ impl Core {
         let looks_below = |view: &FolderView| (view.subfolders, view.subfolders && view.hidden);
         if looks_below(&set.view) != looks_below(&view) {
             set.view = view;
+            self.hold_nothing(id);
             self.list(id);
         } else {
             self.change_view(id, |old| *old = view);
@@ -289,7 +296,7 @@ impl Core {
         }
     }
 
-    fn arrange(&mut self, id: SetId) {
+    pub(super) fn arrange(&mut self, id: SetId) {
         self.runs += 1;
         if let Some(set) = self.sets.get_mut(&id) {
             set.run = self.runs;
@@ -321,6 +328,7 @@ impl Core {
         if !self.is_current(run) {
             return;
         }
+        self.all_shown(run.set, &snapshot);
         self.install(run.set, snapshot);
         let Some(set) = self.sets.get_mut(&run.set) else {
             return;

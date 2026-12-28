@@ -122,7 +122,7 @@ pub(super) const ROWS: &[Setting] = &[
     )
     .wired(),
     choice("playback.previews", "local", &["local", "always", "off"]),
-    toggle("playback.media_keys", true),
+    toggle("playback.media_keys", true).wired(),
     list("playback.audio_languages", 9, false)
         .group("playback-subtitles")
         .applies(Applies::NextFile)

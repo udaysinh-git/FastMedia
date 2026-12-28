@@ -195,9 +195,10 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
     let start = Instant::now();
     let mut index_pool = Pool::new(Arc::clone(shared), "index");
     let weak = Arc::downgrade(shared);
-    let mut watcher = Watcher::new(move |folders| {
+    let mut watcher = Watcher::new(move |changes| {
         if let Some(shared) = weak.upgrade() {
-            shared.send(Input::FoldersChanged(folders));
+            shared.send(Input::Renamed(changes.renamed));
+            shared.send(Input::FoldersChanged(changes.folders));
         }
     });
     loop {

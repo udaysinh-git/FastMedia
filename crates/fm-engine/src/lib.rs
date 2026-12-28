@@ -25,6 +25,8 @@ mod tests;
 mod thumbs;
 mod view;
 
+pub use edit::encode::{encode_jpeg, encode_png};
+pub use edit::pixels::{Original, frame_pixels};
 pub use engine::{Engine, EngineConfig, Wake};
 pub use folder_facts::FolderFacts;
 pub use media_thumbs::{MediaPicture, MediaThumbs};
@@ -40,5 +42,5 @@ pub use view::{ItemView, ThumbHint, ThumbState};
 
 pub use fm_core::{Demand, SetSnapshot, ViewId};
 /// The shell has no decoders of its own.
-pub use fm_decode::{Animation, Opened, Prepared, open, resize};
+pub use fm_decode::{Animation, Opened, Prepared, open, resize, turned};
 pub use fm_vfs::{FolderView, Kinds};

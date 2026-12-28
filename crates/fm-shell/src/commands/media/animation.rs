@@ -3,7 +3,7 @@
 use fm_canvas::FramePlayer;
 use fm_ui::t;
 
-use crate::commands::{CommandCx, CommandDef, CommandState, Contexts, Outcome, Repeat, not_yet};
+use crate::commands::{CommandCx, CommandDef, CommandState, Contexts, Outcome, Repeat};
 use crate::redraw::Dirty;
 use crate::viewer::speed_text;
 
@@ -46,8 +46,6 @@ pub(super) const COMMANDS: &[CommandDef] = &[
         Some(frame) => with(cx, |player| player.show((frame as u32).saturating_sub(1))),
         None => Outcome::Ignored,
     }),
-    // Waits for pictures on the clipboard, see batch 6.
-    not_yet("image.copy_frame", Contexts::IMAGE),
 ];
 
 fn number(cx: &CommandCx<'_>) -> Option<f64> {

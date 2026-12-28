@@ -4,7 +4,7 @@
 use super::CommandDef;
 
 mod animation;
-mod clip;
+pub(crate) mod clip;
 mod compare;
 mod context;
 mod document;

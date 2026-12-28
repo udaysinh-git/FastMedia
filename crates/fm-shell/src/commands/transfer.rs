@@ -9,10 +9,12 @@ use fm_ui::widgets::Notice;
 use fm_ui::{TextId, t, text_id};
 
 use super::files::{NOT_HERE, chosen, command, enabled, has_folder};
+use super::media::clip;
 use super::{Command, CommandCx, CommandDef, CommandState, Contexts, Outcome, StateCx};
 use crate::args::remote_url;
 use crate::files::{self, done, targets};
 use crate::redraw::Dirty;
+use crate::state::Mode;
 
 /// Also for the file in the viewer.
 const BOTH: Contexts = Contexts::BROWSER.union(Contexts::VIEWER);
@@ -21,7 +23,7 @@ const NOTHING_RUNS: TextId = text_id!("transfer-none");
 const SAME_FOLDER: TextId = text_id!("transfer-same-folder");
 
 pub const COMMANDS: &[CommandDef] = &[
-    command("files.copy", BOTH, |cx| put(cx, false), enabled),
+    command("files.copy", BOTH, copy, enabled),
     command("files.cut", Contexts::BROWSER, |cx| put(cx, true), enabled),
     command("files.paste", Contexts::BROWSER, paste, has_folder),
     // Without an argument they ask for the folder. The argument is a path, or the digit of a folder
@@ -66,6 +68,14 @@ fn put(cx: &mut CommandCx<'_>, cut: bool) -> Outcome {
     }
     cx.window.dirty |= Dirty::BROWSER | Dirty::CHROME;
     Outcome::Done
+}
+
+fn copy(cx: &mut CommandCx<'_>) -> Outcome {
+    let done = put(cx, false);
+    if done == Outcome::Done && cx.window.mode != Mode::Browser {
+        clip::join_files(cx);
+    }
+    done
 }
 
 fn paste(cx: &mut CommandCx<'_>) -> Outcome {

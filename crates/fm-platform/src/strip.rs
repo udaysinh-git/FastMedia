@@ -19,6 +19,8 @@ pub enum PlatformEvent {
     StripHover(WindowId, Option<StripButton>),
     /// Such a button was clicked.
     StripClick(WindowId, StripButton),
+    /// A media key, a headset or the media panel of the system, see [`crate::MediaPanel`].
+    MediaKey(crate::MediaKey),
 }
 
 /// The frame of one window. Lives and is used on the thread of the event loop.

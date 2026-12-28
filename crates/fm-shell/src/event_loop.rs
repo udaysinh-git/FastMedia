@@ -282,6 +282,9 @@ impl Shell {
         if let Some(config) = &app.config {
             config.reload.finish(SHUTDOWN);
         }
+        // Before the window that the media panel belongs to.
+        shutdown::stage("media panel");
+        app.system = System::default();
         shutdown::stage("windows");
         app.windows.clear();
         shutdown::stage("GPU device");
@@ -681,6 +684,10 @@ impl App {
                     window.state.dirty |= Dirty::CHROME;
                 }
             }
+            PlatformEvent::MediaKey(key) => {
+                self.system
+                    .press(key, &mut self.windows, &self.shared.engine);
+            }
             _ => {}
         }
     }
@@ -860,7 +867,7 @@ impl App {
                 return Ok(());
             }
         }
-        self.system.follow(&self.windows);
+        self.system.follow(&mut self.windows, &self.shared.sink);
         let now = Instant::now();
         let drawing = self.windows.iter().any(AppWindow::wants_frame);
         let mut next = self.windows.iter().filter_map(|w| w.timers.next()).min();
