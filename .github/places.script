@@ -234,3 +234,22 @@ key Escape
 run files.save_copy
 wait 2000
 shot places-96-saved.png
+# WebDAV, with a folder that is chosen from a list.
+run places.add
+wait 300
+fill type webdav
+fill name cloud
+fill host http://127.0.0.1:3940/
+fill user viewer
+fill password $FM_TEST_DAV_PASSWORD
+wait 300
+shot places-97-webdav.png
+choose browse
+wait 2000
+shot places-98-folders.png
+fill folder corpus
+choose save
+wait 3000
+expect dialog "none"
+expect folder "cloud / corpus"
+shot places-99-cloud.png

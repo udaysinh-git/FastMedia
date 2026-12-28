@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use fm_config::{Connection, Connections, Paths, Protocol};
-use fm_core::{Cancel, Location, PlaceId, SourceKey, VPath, Version, VfsError, VfsErrorKind};
+use fm_core::{
+    Cancel, Location, MediaKind, PlaceId, SourceKey, VPath, Version, VfsError, VfsErrorKind,
+};
 use fm_vfs::{Listings, Originals, Remote, RemoteStorage};
 
 use crate::access::{self, Access, AskTrust, Keeper, Secret};
@@ -157,21 +159,26 @@ impl Net {
             .with_read_only(connection.read_only))
     }
 
-    /// Connects and lists the first folder, without saving anything. Blocks.
+    /// Connects and lists a folder, without saving anything. Returns the names of the folders in
+    /// it. Blocks.
     pub fn test(
         &self,
         connection: &Connection,
         secret: Option<Secret>,
         folder: &VPath,
         cancel: &Cancel,
-    ) -> Result<(), VfsError> {
+    ) -> Result<Vec<String>, VfsError> {
         let secret = secret.or_else(|| {
             let secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
             secrets.get(&connection.key()).cloned()
         });
         // Without the storage around it, which would repeat a request that fails.
         let remote = self.remote(connection, secret, true)?;
-        remote.list(folder, cancel).map(drop)
+        let entries = remote.list(folder, cancel)?.into_iter();
+        let folders = entries.filter(|entry| entry.stat.kind == MediaKind::Folder);
+        Ok(folders
+            .map(|entry| entry.name.display().into_owned())
+            .collect())
     }
 
     fn remote(
@@ -192,6 +199,8 @@ impl Net {
             Protocol::Copyparty | Protocol::Copypartys => {
                 Arc::new(crate::copyparty::Copyparty::new(place, access))
             }
+            #[cfg(feature = "copyparty")]
+            Protocol::Webdav | Protocol::Webdavs => Arc::new(crate::dav::Dav::new(place, access)),
             #[cfg(feature = "sftp")]
             Protocol::Sftp => Arc::new(crate::sftp::Sftp::new(place, access)),
             #[allow(unreachable_patterns)] // Depends on the features.

@@ -1,0 +1,155 @@
+//! What each kind of server needs to know. The dialog draws its fields from these lists, so a new
+//! protocol is one more of them.
+
+use fm_config::Protocol;
+use fm_ui::t;
+
+/// The name of a field in `Connection::options` for those that few protocols have.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Field {
+    Host,
+    Port,
+    Folder,
+    User,
+    Password,
+    KeyFile,
+    /// The first protocol with one of these is SMB.
+    #[allow(dead_code)]
+    Option(&'static str),
+}
+
+pub(super) struct Kind {
+    pub name: fn() -> String,
+    pub protocol: Protocol,
+    /// The same over TLS, which adds a switch.
+    pub secure: Option<Protocol>,
+    pub needs_user: bool,
+    /// Below the type and the name.
+    pub rows: &'static [Row],
+}
+
+impl Kind {
+    pub fn fields(&self) -> impl Iterator<Item = Field> + use<> {
+        let rows = self.rows;
+        rows.iter().flat_map(|row| match row {
+            Row::One(one) => [Some(one.field), None].into_iter().flatten(),
+            Row::Two(_, left, right) => [Some(left.field), Some(right.field)].into_iter().flatten(),
+            Row::Secure | Row::ReadOnly => [None, None].into_iter().flatten(),
+        })
+    }
+
+    /// Whether people know the address of such a server as `http://`.
+    pub fn is_web(&self) -> bool {
+        matches!(self.protocol, Protocol::Copyparty | Protocol::Webdav)
+    }
+}
+
+pub(super) enum Row {
+    One(Input),
+    /// With the share of the first one.
+    Two(f32, Input, Input),
+    /// The switch for TLS, and what it means that it is off.
+    Secure,
+    ReadOnly,
+}
+
+pub(super) struct Input {
+    pub field: Field,
+    pub name: fn() -> String,
+    /// Shown while the field is empty.
+    pub hint: Hint,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Hint {
+    None,
+    Example(&'static str),
+    Text(fn() -> String),
+    /// The port that the protocol usually has.
+    Port,
+}
+
+const HOST: Row = Row::Two(
+    0.75,
+    Input {
+        field: Field::Host,
+        name: || t!("places-host"),
+        hint: Hint::Example("nas.local"),
+    },
+    Input {
+        field: Field::Port,
+        name: || t!("places-port"),
+        hint: Hint::Port,
+    },
+);
+const FOLDER: Row = Row::One(Input {
+    field: Field::Folder,
+    name: || t!("places-folder"),
+    hint: Hint::Example("/"),
+});
+const LOGIN: Row = Row::Two(
+    0.5,
+    Input {
+        field: Field::User,
+        name: || t!("places-user"),
+        hint: Hint::Text(|| t!("places-optional")),
+    },
+    Input {
+        field: Field::Password,
+        name: || t!("places-password"),
+        hint: Hint::None,
+    },
+);
+
+const COPYPARTY: Kind = Kind {
+    name: || t!("places-copyparty"),
+    protocol: Protocol::Copyparty,
+    secure: Some(Protocol::Copypartys),
+    needs_user: false,
+    rows: &[HOST, Row::Secure, Row::ReadOnly, FOLDER, LOGIN],
+};
+const SFTP: Kind = Kind {
+    name: || t!("places-sftp"),
+    protocol: Protocol::Sftp,
+    secure: None,
+    needs_user: true,
+    rows: &[
+        HOST,
+        Row::ReadOnly,
+        FOLDER,
+        Row::Two(
+            0.5,
+            Input {
+                field: Field::User,
+                name: || t!("places-user"),
+                hint: Hint::None,
+            },
+            Input {
+                field: Field::Password,
+                name: || t!("places-passphrase"),
+                hint: Hint::None,
+            },
+        ),
+        Row::One(Input {
+            field: Field::KeyFile,
+            name: || t!("places-key-file"),
+            hint: Hint::Text(|| t!("places-key-usual")),
+        }),
+    ],
+};
+const WEBDAV: Kind = Kind {
+    name: || t!("places-webdav"),
+    protocol: Protocol::Webdav,
+    secure: Some(Protocol::Webdavs),
+    needs_user: false,
+    rows: &[HOST, Row::Secure, Row::ReadOnly, FOLDER, LOGIN],
+};
+
+/// In the order of the list in the dialog.
+pub(super) static ALL: &[Kind] = &[COPYPARTY, SFTP, WEBDAV];
+
+/// The place in [`ALL`].
+pub(super) fn of(protocol: Protocol) -> usize {
+    let is_it = |kind: &Kind| kind.protocol == protocol || kind.secure == Some(protocol);
+    ALL.iter().position(is_it).unwrap_or(0)
+}

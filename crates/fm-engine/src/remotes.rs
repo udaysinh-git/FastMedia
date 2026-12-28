@@ -355,7 +355,7 @@ impl Servers {
         connection: &Connection,
         password: Option<String>,
         cancel: &Cancel,
-    ) -> Result<(), VfsError> {
+    ) -> Result<Vec<String>, VfsError> {
         let folder = first_folder(connection);
         let secret = password.map(Secret::new);
         let net = self.0.net();
@@ -426,7 +426,7 @@ impl Servers {
     pub fn can_share(&self, at: &Location) -> bool {
         let open = self.0.open();
         let protocol = open.get(&at.place).map(|open| open.connection.protocol);
-        protocol.is_some_and(|protocol| protocol != Protocol::Sftp)
+        matches!(protocol, Some(Protocol::Copyparty | Protocol::Copypartys))
     }
 
     /// Whether the user wants nothing changed in this place. Never blocks.
@@ -604,7 +604,12 @@ impl Servers {
 
     pub fn set_password(&self, _: &Connection, _: String) {}
 
-    pub fn test(&self, _: &Connection, _: Option<String>, _: &Cancel) -> Result<(), VfsError> {
+    pub fn test(
+        &self,
+        _: &Connection,
+        _: Option<String>,
+        _: &Cancel,
+    ) -> Result<Vec<String>, VfsError> {
         Err(VfsErrorKind::Unsupported.into())
     }
 

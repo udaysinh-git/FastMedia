@@ -28,7 +28,7 @@ keeper=$!
 trap 'kill $door $keeper 2>/dev/null || true' EXIT
 # No key store runs here, so the passwords stay in the memory of the program.
 HOME=$PWD/places-home XDG_CONFIG_HOME=$PWD/places-home/.config timeout 300 "$program" --script "$here/places.script" --data-dir places-data
-if grep -rlF -e "$FM_TEST_COPYPARTY_PASSWORD" -e "$FM_TEST_SFTP_PASSWORD" places-data; then
+if grep -rlF -e "$FM_TEST_COPYPARTY_PASSWORD" -e "$FM_TEST_SFTP_PASSWORD" -e "$FM_TEST_DAV_PASSWORD" places-data; then
   echo "A password is in a file"
   exit 1
 fi

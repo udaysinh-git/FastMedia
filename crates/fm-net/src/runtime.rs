@@ -3,7 +3,8 @@ use std::io;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use fm_core::{Cancel, PlaceId, VPath, VfsError, VfsErrorKind};
+use fm_core::{Cancel, Location, PlaceId, SourceKey, VPath, Version, VfsError, VfsErrorKind};
+use fm_vfs::Upload;
 use tokio::runtime::{Builder, Runtime};
 
 /// Starts with the first request to a server, so that local files never pay for it.
@@ -43,4 +44,30 @@ pub(crate) fn about(place: PlaceId, path: &VPath, error: VfsError) -> VfsError {
         path: Some(path.clone()),
         ..error
     }
+}
+
+/// The hidden name under which a file goes up. The same for the same file, so that a later try
+/// finds it.
+pub(crate) fn part(place: PlaceId, upload: &Upload<'_>) -> VPath {
+    let to = Location {
+        place,
+        path: upload.to.clone(),
+        member: None,
+    };
+    let version = Version {
+        size: Some(upload.size),
+        mtime_ns: upload.mtime_ns,
+        etag: None,
+    };
+    let key = SourceKey::new(b"upload", &to, &version);
+    let name: String = key.0[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let path = upload.to.as_bytes();
+    let end = path
+        .iter()
+        .rposition(|byte| *byte == b'/')
+        .map_or(0, |at| at + 1);
+    VPath::remote([&path[..end], format!(".fastmedia-{name}.part").as_bytes()].concat())
 }

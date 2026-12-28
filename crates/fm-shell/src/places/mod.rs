@@ -7,6 +7,7 @@
 mod again;
 mod dialog;
 mod form;
+mod kinds;
 mod local;
 mod pick;
 pub(crate) mod pinned;
@@ -21,7 +22,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::Context;
-use fm_config::{Connection, Protocol, RemoteUrl, Sidebar, UserFolder};
+use fm_config::{Connection, RemoteUrl, Sidebar, UserFolder};
 use fm_core::{Cancel, Challenge, Trust, VfsError, VfsErrorKind};
 use fm_engine::{Engine, Servers};
 use fm_ui::t;
@@ -348,7 +349,7 @@ pub(crate) fn status(folder: &Path) -> Option<String> {
     Some(match state(&connection.id()) {
         PlaceState::Idle => return None,
         PlaceState::Connecting(_) => t!("places-status-connecting", name = name),
-        PlaceState::Connected if connection.protocol == Protocol::Copyparty => {
+        PlaceState::Connected if connection.protocol.is_open() => {
             t!("places-status-plain", name = name)
         }
         PlaceState::Connected => t!("places-status-connected", name = name),

@@ -73,7 +73,21 @@ sed -e 's/^Port .*/Port 2223/' -e 's/sshd.pid/gate.pid/' "$work/sshd_config" >"$
 sudo /usr/sbin/sshd -f "$work/gate_config" -E "$work/gate.log"
 wait_for 2223
 
+# A second WebDAV server beside copyparty, which speaks it on its usual ports.
+rclone=1.71.0
+curl -fsSL --retry 3 -o "$work/rclone.zip" "https://downloads.rclone.org/v$rclone/rclone-v$rclone-linux-amd64.zip"
+unzip -q -j "$work/rclone.zip" '*/rclone' -d "$work"
+mkdir -p "$work/cloud/desk"
+cp -r "$work/corpus" "$work/cloud/corpus"
+dav_password=$(secret)
+RCLONE_USER=viewer RCLONE_PASS=$dav_password nohup "$work/rclone" serve webdav "$work/cloud" \
+  --addr 127.0.0.1:3940 >"$work/rclone.log" 2>&1 </dev/null &
+wait_for 3940
+
 {
+  echo "FM_TEST_DAV=webdav://viewer@127.0.0.1:3940/corpus"
+  echo "FM_TEST_DAV_PASSWORD=$dav_password"
+  echo "FM_TEST_DAV_DESK=$work/cloud/desk"
   echo "FM_TEST_SFTP=sftp://viewer@127.0.0.1:2222$work/corpus"
   echo "FM_TEST_SFTP_PASSWORD=$sftp_password"
   echo "FM_TEST_SFTP_FOLDER=$work/photos"

@@ -3,11 +3,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use fm_core::{Cancel, Location, SourceKey, VPath, Version, VfsError, VfsErrorKind};
+use fm_core::{Cancel, VPath, VfsError, VfsErrorKind};
 use fm_vfs::{RemoteWrite, Upload};
 use russh_sftp::client::RawSftpSession;
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use tokio::task::JoinSet;
+
+use crate::runtime::part;
 
 use super::{Open, PAGES, PIECE, Sftp, entries, lost_task, on_server, sftp_error};
 
@@ -26,36 +28,7 @@ async fn taken(raw: &RawSftpSession, path: &VPath, error: VfsError) -> VfsError 
     }
 }
 
-fn next_to(path: &VPath, name: &str) -> VPath {
-    let bytes = path.as_bytes();
-    let end = bytes
-        .iter()
-        .rposition(|byte| *byte == b'/')
-        .map_or(0, |at| at + 1);
-    VPath::remote([&bytes[..end], name.as_bytes()].concat())
-}
-
 impl Sftp {
-    /// The same name for the same file, so that a later upload finds it.
-    fn part(&self, upload: &Upload<'_>) -> VPath {
-        let to = Location {
-            place: self.place,
-            path: upload.to.clone(),
-            member: None,
-        };
-        let version = Version {
-            size: Some(upload.size),
-            mtime_ns: upload.mtime_ns,
-            etag: None,
-        };
-        let key = SourceKey::new(b"upload", &to, &version);
-        let name: String = key.0[..8]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        next_to(upload.to, &format!(".fastmedia-{name}.part"))
-    }
-
     /// Bytes of an earlier try that can stay.
     fn there(&self, part: &VPath, size: u64, cancel: &Cancel) -> Result<u64, VfsError> {
         let result = self.with(part, cancel, async |raw| {
@@ -221,7 +194,7 @@ impl RemoteWrite for Sftp {
         cancel: &Cancel,
         sent: &mut dyn FnMut(u64),
     ) -> Result<VPath, VfsError> {
-        let part = self.part(upload);
+        let part = part(self.place, upload);
         let mut offset = self.there(&part, upload.size, cancel)?;
         sent(offset);
         let mut bytes = vec![0; STEP.min(upload.size) as usize];
@@ -243,7 +216,7 @@ impl RemoteWrite for Sftp {
     fn abandon(&self, upload: &Upload<'_>) {
         // The user waits for the end of the operation, so this may not take long.
         let cancel = Cancel::new();
-        let part = self.part(upload);
+        let part = part(self.place, upload);
         let gone = self.with(&part, &cancel, async |raw| {
             let gone = raw.remove(on_server(&part));
             let gone = tokio::time::timeout(ABANDON, gone).await;

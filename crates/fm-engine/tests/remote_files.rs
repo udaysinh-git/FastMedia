@@ -62,6 +62,27 @@ impl Server {
         })
     }
 
+    /// The same copyparty as a WebDAV server.
+    fn copyparty_as_webdav() -> Option<Self> {
+        let mut server = Self::copyparty(DESK)?;
+        server.connection = Connection::new(Protocol::Webdav, "127.0.0.1");
+        server.connection.port = DESK;
+        server.connection.user = "viewer".into();
+        Some(server)
+    }
+
+    fn rclone() -> Option<Self> {
+        let mut connection = Connection::new(Protocol::Webdav, "127.0.0.1");
+        connection.port = 3940;
+        connection.user = "viewer".into();
+        Some(Self {
+            connection,
+            password: setting("FM_TEST_DAV_PASSWORD")?,
+            base: "/desk".into(),
+            disk: setting("FM_TEST_DAV_DESK")?.into(),
+        })
+    }
+
     fn sftp() -> Option<Self> {
         let disk = setting("FM_TEST_SFTP_DESK")?;
         let mut connection = Connection::new(Protocol::Sftp, "127.0.0.1");
@@ -242,7 +263,9 @@ fn good(report: &FileReport) {
 /// What a user does with the files of a server.
 fn works(server: &Server) {
     let data = tempfile::tempdir().unwrap();
-    let desk = Desk::new(server, "works", data.path());
+    // Two protocols can lead to the same folder.
+    let name = format!("works-{}", server.connection.protocol.scheme());
+    let desk = Desk::new(server, &name, data.path());
     let picture = noise(3_000_000, 5);
     let a = desk.file("album/a b+c&d.jpg", &picture);
     desk.file("album/inside/\u{fc}.txt", b"second");
@@ -335,6 +358,20 @@ fn works(server: &Server) {
 #[test]
 fn files_of_a_copyparty_can_be_changed() {
     if let Some(server) = Server::copyparty(DESK) {
+        works(&server);
+    }
+}
+
+#[test]
+fn files_of_a_copyparty_can_be_changed_over_webdav() {
+    if let Some(server) = Server::copyparty_as_webdav() {
+        works(&server);
+    }
+}
+
+#[test]
+fn files_of_an_rclone_can_be_changed_over_webdav() {
+    if let Some(server) = Server::rclone() {
         works(&server);
     }
 }

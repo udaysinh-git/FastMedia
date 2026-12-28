@@ -17,14 +17,13 @@ use fm_core::{
 };
 use fm_vfs::{Caps, Entry, Name, Remote, RemoteWrite, Stat, Tuning};
 use reqwest::header::{
-    CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, DATE, HeaderMap, HeaderValue, LAST_MODIFIED,
-    RANGE, RETRY_AFTER, SET_COOKIE,
+    CONTENT_LENGTH, CONTENT_TYPE, DATE, HeaderValue, RANGE, RETRY_AFTER, SET_COOKIE,
 };
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
 
 use crate::access::{Access, Secret};
-use crate::http::{Http, body, failed};
+use crate::http::{Http, body, failed, modified, number, ranged};
 use crate::runtime::{about, run};
 use crate::tls::Trusted;
 
@@ -356,40 +355,6 @@ fn entry(item: &Item, folder: bool) -> Option<Entry> {
     })
 }
 
-fn number(value: Option<&HeaderValue>) -> Option<u64> {
-    value?.to_str().ok()?.trim().parse().ok()
-}
-
-/// Seconds since 1970 of `Sun, 06 Nov 1994 08:49:37 GMT`, the form that HTTP servers send.
-fn seconds(date: &str) -> Option<i64> {
-    const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
-    let mut parts = date.split_once(", ")?.1.split([' ', ':']);
-    let mut next = || parts.next();
-    let day: i64 = next()?.parse().ok()?;
-    let month = next().filter(|month| month.len() == 3)?;
-    let month = MONTHS.find(month).filter(|at| at % 3 == 0)? as i64 / 3 + 1;
-    let year: i64 = next()?.parse().ok()?;
-    let (hour, minute, second) = (next()?, next()?, next()?);
-    let clock = |part: &str| part.parse::<i64>().ok();
-    // The days of a year that begins in March, so that the leap day is the last one.
-    let (year, month) = if month > 2 {
-        (year, month - 3)
-    } else {
-        (year - 1, month + 9)
-    };
-    let days = 365 * year + year.div_euclid(4) - year.div_euclid(100)
-        + year.div_euclid(400)
-        + (153 * month + 2) / 5
-        + day
-        - 719_469;
-    Some(((days * 24 + clock(hour)?) * 60 + clock(minute)?) * 60 + clock(second)?)
-}
-
-fn modified(headers: &HeaderMap) -> Option<i64> {
-    let date = headers.get(LAST_MODIFIED)?.to_str().ok()?;
-    seconds(date)?.checked_mul(1_000_000_000)
-}
-
 impl Remote for Copyparty {
     fn place(&self) -> PlaceId {
         self.place
@@ -459,27 +424,11 @@ impl Remote for Copyparty {
             let range = format!("bytes={offset}-{}", offset + u64::from(len) - 1);
             run(cancel, limit(), async {
                 let reply = self.send(session, Method::GET, &at, Some(range)).await?;
-                let headers = reply.headers();
-                let date = modified(headers);
-                let part = reply.status() == StatusCode::PARTIAL_CONTENT;
-                let total = if part {
-                    let range = headers.get(CONTENT_RANGE).and_then(|r| r.to_str().ok());
-                    range.and_then(|range| range.rsplit_once('/')?.1.parse().ok())
-                } else {
-                    number(headers.get(CONTENT_LENGTH))
-                };
-                if date.is_none() && !part {
+                let is_part = reply.status() == StatusCode::PARTIAL_CONTENT;
+                if !is_part && modified(reply.headers()).is_none() {
                     return Err(VfsErrorKind::IsAFolder.into());
                 }
-                let differs = |new, old| matches!((new, old), (Some(new), Some(old)) if new != old);
-                if known.size.zip(total).is_some_and(|(old, new)| old != new)
-                    || differs(date, known.mtime_ns)
-                {
-                    return Err(VfsErrorKind::Changed.into());
-                }
-                // A server that ignores ranges sends the whole file.
-                let skip = if part { 0 } else { offset };
-                body(reply, skip, len as usize).await
+                ranged(reply, known, offset, len as usize).await
             })
         })
     }
@@ -513,6 +462,7 @@ impl Remote for Copyparty {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::seconds;
 
     #[test]
     fn a_refusal_is_read_from_its_page() {

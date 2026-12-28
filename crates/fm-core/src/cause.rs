@@ -28,6 +28,8 @@ pub enum Cause {
     NotHttp,
     #[error("the web server is not a copyparty")]
     NotCopyparty,
+    #[error("no WebDAV server answers at this address")]
+    NotWebdav,
     #[error("no SSH server answers on this port")]
     NotSsh,
     /// To another host, often the login page of a proxy.

@@ -706,6 +706,7 @@ fn protocol(protocol: Protocol) -> &'static str {
     match protocol {
         Protocol::Copyparty | Protocol::Copypartys => "copyparty",
         Protocol::Sftp => "SFTP",
+        Protocol::Webdav | Protocol::Webdavs => "WebDAV",
     }
 }
 

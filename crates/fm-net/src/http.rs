@@ -9,15 +9,19 @@ use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use fm_config::Connection;
-use fm_core::{Cause, VfsError, VfsErrorKind};
-use reqwest::header::LOCATION;
+use fm_core::{Cause, Version, VfsError, VfsErrorKind};
+use reqwest::header::{
+    CONTENT_LENGTH, CONTENT_RANGE, HeaderMap, HeaderValue, LAST_MODIFIED, LOCATION,
+};
 use reqwest::redirect::Policy;
-use reqwest::{Client, Method, RequestBuilder, Response};
+use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 
 use crate::tls::Trusted;
 
 /// For the question whether a port speaks HTTPS or HTTP.
 const PROBE: Duration = Duration::from_secs(5);
+/// Read and thrown away for a server that does not know ranges.
+const MOST_SKIPPED: u64 = 32 << 20;
 
 /// One server.
 pub(crate) struct Http {
@@ -88,7 +92,7 @@ impl Http {
         self.patient.request(method, self.url(path))
     }
 
-    fn url(&self, path: &str) -> String {
+    pub fn url(&self, path: &str) -> String {
         let scheme = if self.trusted.is_some() {
             "https"
         } else {
@@ -278,4 +282,76 @@ pub(crate) async fn body(
         bytes.extend_from_slice(&chunk[..chunk.len().min(most - bytes.len())]);
     }
     Ok(bytes.freeze())
+}
+
+/// The answer to a request for `len` bytes from `offset` on. `Changed` when the file is another one
+/// than `known`.
+pub(crate) async fn ranged(
+    reply: Response,
+    known: &Version,
+    offset: u64,
+    len: usize,
+) -> Result<Bytes, VfsError> {
+    let headers = reply.headers();
+    let date = modified(headers);
+    let is_part = reply.status() == StatusCode::PARTIAL_CONTENT;
+    let total = if is_part {
+        let range = headers.get(CONTENT_RANGE).and_then(|r| r.to_str().ok());
+        range.and_then(|range| range.rsplit_once('/')?.1.parse().ok())
+    } else {
+        number(headers.get(CONTENT_LENGTH))
+    };
+    let differs = |new, old| matches!((new, old), (Some(new), Some(old)) if new != old);
+    if known.size.zip(total).is_some_and(|(old, new)| old != new) || differs(date, known.mtime_ns) {
+        return Err(VfsErrorKind::Changed.into());
+    }
+    // A server that ignores ranges sends the whole file, and would do so for every part of a film.
+    let skip = if is_part { 0 } else { offset };
+    if skip > MOST_SKIPPED {
+        return Err(VfsErrorKind::Unsupported.into());
+    }
+    body(reply, skip, len).await
+}
+
+/// 32 random digits.
+pub(crate) fn random_name() -> Result<String, VfsError> {
+    let mut bytes = [0; 16];
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let filled = provider.secure_random.fill(&mut bytes);
+    filled.map_err(|_| VfsErrorKind::Other)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+pub(crate) fn number(value: Option<&HeaderValue>) -> Option<u64> {
+    value?.to_str().ok()?.trim().parse().ok()
+}
+
+/// Seconds since 1970 of `Sun, 06 Nov 1994 08:49:37 GMT`, the form that HTTP servers send.
+pub(crate) fn seconds(date: &str) -> Option<i64> {
+    const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    let mut parts = date.split_once(", ")?.1.split([' ', ':']);
+    let mut next = || parts.next();
+    let day: i64 = next()?.parse().ok()?;
+    let month = next().filter(|month| month.len() == 3)?;
+    let month = MONTHS.find(month).filter(|at| at % 3 == 0)? as i64 / 3 + 1;
+    let year: i64 = next()?.parse().ok()?;
+    let (hour, minute, second) = (next()?, next()?, next()?);
+    let clock = |part: &str| part.parse::<i64>().ok();
+    // The days of a year that begins in March, so that the leap day is the last one.
+    let (year, month) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let days = 365 * year + year.div_euclid(4) - year.div_euclid(100)
+        + year.div_euclid(400)
+        + (153 * month + 2) / 5
+        + day
+        - 719_469;
+    Some(((days * 24 + clock(hour)?) * 60 + clock(minute)?) * 60 + clock(second)?)
+}
+
+pub(crate) fn modified(headers: &HeaderMap) -> Option<i64> {
+    let date = headers.get(LAST_MODIFIED)?.to_str().ok()?;
+    seconds(date)?.checked_mul(1_000_000_000)
 }
