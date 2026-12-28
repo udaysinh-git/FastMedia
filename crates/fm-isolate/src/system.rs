@@ -17,6 +17,30 @@ pub struct Pipe {
     pub write: Box<dyn Write + Send>,
 }
 
+/// Freed memory stays with the process for the next picture. Otherwise every picture gets its pages
+/// from the system again, which takes longer than a TIFF file needs to be read. The memory goes with
+/// the worker, which ends soon after its last job. Has to run before there is a second thread.
+pub fn keep_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        use std::ffi::c_int;
+        unsafe extern "C" {
+            fn mallopt(name: c_int, value: c_int) -> c_int;
+        }
+        const TRIM_THRESHOLD: c_int = -1;
+        const TOP_PAD: c_int = -2;
+        const MMAP_THRESHOLD: c_int = -3;
+        for (name, value) in [
+            (TRIM_THRESHOLD, 1 << 30),
+            (TOP_PAD, 64 << 20),
+            (MMAP_THRESHOLD, 32 << 20),
+        ] {
+            // SAFETY: it only sets a number of the allocator.
+            unsafe { mallopt(name, value) };
+        }
+    }
+}
+
 fn command(program: &Path) -> Command {
     let mut command = Command::new(program);
     // What the libraries and a panic print helps only while the program is developed.

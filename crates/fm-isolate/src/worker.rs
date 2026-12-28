@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use fm_core::{
-    AllocError, ByteSource, Cancel, DecodeCtx, DecodeError, FrameReader, ImageReader, MemorySource,
-    Version, VfsError, VfsErrorKind,
+    ByteSource, Cancel, DecodeCtx, DecodeError, FrameReader, ImageReader, MemorySource, Version,
+    VfsError, VfsErrorKind,
 };
 
 use crate::Film;
@@ -94,6 +94,7 @@ fn greet(service: &dyn Service) -> io::Result<Arc<Line>> {
     if is_thumb {
         system::step_back();
     }
+    system::keep_memory();
     let limits = system::restrict(&libmpv);
     service.prepare(&libmpv);
     let version = version();
@@ -272,13 +273,9 @@ impl Job<'_> {
         let version = file.version();
         let whole = match (file.is_whole, file.len) {
             (true, Some(len)) => {
-                let error = AllocError { bytes: len };
-                let size = usize::try_from(len).map_err(|_| error)?;
-                let mut bytes = Vec::new();
-                bytes.try_reserve_exact(size).map_err(|_| error)?;
-                bytes.resize(size, 0);
-                let copied = self.line.section.read(Area::Input, 0, &mut bytes);
-                copied.ok_or_else(|| DecodeError::damaged("the file is not there"))?;
+                let bytes = usize::try_from(len).ok();
+                let bytes = bytes.and_then(|len| self.line.section.input(len));
+                let bytes = bytes.ok_or_else(|| DecodeError::damaged("the file is not there"))?;
                 Some(MemorySource::new(bytes))
             }
             _ => None,

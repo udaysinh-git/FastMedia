@@ -3,7 +3,10 @@
 use std::ffi::c_void;
 use std::io;
 use std::ptr::{self, NonNull};
+use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
+
+use bytes::Bytes;
 
 const HEAD: usize = 64 << 10;
 /// Larger files are read in parts.
@@ -57,6 +60,17 @@ impl Section {
         Some(())
     }
 
+    /// The first bytes of the input without a copy, for the worker. The host writes there only when
+    /// it begins with another file, and the decoder of this one is not asked again after that.
+    pub fn input(self: &Arc<Self>, len: usize) -> Option<Bytes> {
+        let start = self.place(Area::Input, 0, len)?;
+        Some(Bytes::from_owner(Input {
+            _section: Arc::clone(self),
+            start,
+            len,
+        }))
+    }
+
     /// Checks the bounds and makes sure that there is memory.
     fn place(&self, area: Area, at: u64, len: usize) -> Option<NonNull<u8>> {
         let (start, most) = match area {
@@ -70,6 +84,22 @@ impl Section {
         // SAFETY: the sum is inside of the section.
         let place = unsafe { self.base.add(start + at) };
         commit(place, len).then_some(place)
+    }
+}
+
+struct Input {
+    _section: Arc<Section>,
+    start: NonNull<u8>,
+    len: usize,
+}
+
+// SAFETY: the bytes stay mapped as long as the section, which this holds, and are only read.
+unsafe impl Send for Input {}
+
+impl AsRef<[u8]> for Input {
+    fn as_ref(&self) -> &[u8] {
+        // SAFETY: `input` has checked the bounds, and nobody writes while a decoder reads.
+        unsafe { std::slice::from_raw_parts(self.start.as_ptr(), self.len) }
     }
 }
 
@@ -243,6 +273,10 @@ mod tests {
         assert_eq!(back, [0; 3]);
         assert!(section.read(Area::Output, end + 1, &mut back).is_none());
         assert!(section.write(Area::Input, u64::MAX, b"a").is_none());
+        let section = Arc::new(section);
+        let input = section.input(8).unwrap();
+        assert_eq!(&input[5..], b"abc");
+        assert!(section.input(INPUT + 1).is_none());
         section.cancelled().store(7, Ordering::Relaxed);
         section.read(Area::Input, 5, &mut back).unwrap();
         assert_eq!(&back, b"abc");
