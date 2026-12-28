@@ -92,8 +92,8 @@ fn command(key: MediaKey) -> Command {
         MediaKey::Play => Command::new("playback.play"),
         MediaKey::Pause | MediaKey::Stop => Command::new("playback.pause"),
         MediaKey::Toggle => Command::new("playback.toggle"),
-        MediaKey::Next => Command::new("nav.next"),
-        MediaKey::Previous => Command::new("nav.previous"),
+        MediaKey::Next => Command::new("playback.next"),
+        MediaKey::Previous => Command::new("playback.previous"),
         MediaKey::SeekBy(seconds) => with("playback.seek", seconds),
         MediaKey::SeekTo(to) => with("playback.seek_to", to.as_secs_f64()),
     }
