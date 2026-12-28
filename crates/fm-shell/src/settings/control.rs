@@ -391,7 +391,7 @@ fn number(setting: &Setting, value: f64) -> String {
 }
 
 /// The value as the user reads it.
-pub(super) fn value_text(setting: &Setting, value: &SettingValue) -> String {
+pub(crate) fn value_text(setting: &Setting, value: &SettingValue) -> String {
     match (setting.kind, value) {
         (_, SettingValue::On(true)) => t!("settings-on"),
         (_, SettingValue::On(false)) => t!("settings-off"),

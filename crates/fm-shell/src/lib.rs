@@ -17,6 +17,7 @@ mod media_thumbs;
 mod menu;
 pub mod offer;
 pub mod open;
+pub mod palette;
 mod places;
 mod present;
 mod redraw;

@@ -7,6 +7,7 @@ mod connections;
 mod file;
 mod folder_views;
 mod keys;
+mod last_commands;
 mod paths;
 mod pins;
 mod progress;
@@ -20,6 +21,7 @@ pub use connections::{
     Connection, Connections, PasteError, Pasted, Protocol, RemoteUrl, UrlError, percent_decode,
 };
 pub use keys::{KeyBinding, Keys};
+pub use last_commands::LastCommands;
 pub use paths::{Paths, UserFolder, user_folders};
 pub use pins::Pins;
 pub use progress::{FilePlace, FolderTracks, Progress, TrackChoice};
