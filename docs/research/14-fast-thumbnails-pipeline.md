@@ -467,30 +467,32 @@ Read on 2026-12-28.
 
 ### After T1, T4, T5 and T6
 
-[Run 52217658655](https://github.com/udaysinh-git/FastMedia/actions/runs/52217658655) of `bench.yml`, 28 December 2026, on the same runners and with the same window. Medians of three passes. Before stands for the range of the four runs below. The generated files of 24 MP have the 160 x 120 preview that cameras write, those of 2 MP have none.
+Two runs of `bench.yml` on 28 December 2026, [52217658655](https://github.com/udaysinh-git/FastMedia/actions/runs/52217658655) and [52221414038](https://github.com/udaysinh-git/FastMedia/actions/runs/52221414038), on the same runners and with the same window. Each run gives the median of three passes, and the table has both, in milliseconds. Before stands for the range of the four runs below. The generated files of 24 MP have the 160 x 120 preview that cameras write, those of 2 MP have none.
 
 | Case | Target | Linux, before | Linux | Windows, before | Windows | macOS, before | macOS |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Warm, every cell shows something, 1,000 JPEGs of 2 MP | 33 ms | 182 to 273 | 236 | 106 to 309 | 59 | 52 to 62 | 22 |
-| Warm, every cell sharp, same folder | 50 ms | 182 to 273 | 236 | 106 to 309 | 59 | 52 to 62 | 37 |
-| Warm, every cell sharp, 60 JPEGs of 24 MP | 50 ms | 185 to 315 | 240 | 300 | 58 | 53 to 81 | 27 |
-| Back to the folder before, 2 MP, something | 17 ms | 143 to 226 | 16 | 55 to 118 | 36 | 31 to 38 | 9 |
-| Back to the folder before, 2 MP, sharp | 17 ms | 143 to 226 | 16 | 55 to 118 | 36 | 31 to 38 | 36 |
-| Never seen, plates, 2 MP | 17 to 33 ms | 20 to 24 | 36 | 41 to 61 | 69 | 19 to 31 | 51 |
-| Never seen, every cell shows something, 24 MP | 150 ms | 2,200 to 3,400 | 514 | 1,700 | 75 | 1,100 to 1,300 | 77 |
-| Never seen, every cell sharp, 24 MP | 600 ms | 2,200 to 3,400 | 514 | 1,700 | 75 | 1,100 to 1,300 | 77 |
-| Never seen, every cell sharp, 2 MP | | 1,000 to 1,500 | 1,271 | 600 to 900 | 582 | 400 to 500 | 365 |
+| Warm, every cell shows something, 1,000 JPEGs of 2 MP | 33 | 182 to 273 | 196, 236 | 106 to 309 | 36, 59 | 52 to 62 | 22, 29 |
+| Warm, every cell sharp, same folder | 50 | 182 to 273 | 196, 236 | 106 to 309 | 36, 59 | 52 to 62 | 37, 40 |
+| Warm, every cell sharp, 60 JPEGs of 24 MP | 50 | 185 to 315 | 196, 240 | 300 | 41, 58 | 53 to 81 | 27, 33 |
+| Back to the folder before, 2 MP, something | 17 | 143 to 226 | 13, 16 | 55 to 118 | 31, 36 | 31 to 38 | 8, 9 |
+| Back to the folder before, 2 MP, sharp | 17 | 143 to 226 | 13, 16 | 55 to 118 | 31, 36 | 31 to 38 | 31, 36 |
+| Never seen, plates, 2 MP | 17 to 33 | 20 to 24 | 29, 36 | 41 to 61 | 39, 69 | 19 to 31 | 15, 51 |
+| Never seen, every cell shows something, 24 MP | 150 | 2,200 to 3,400 | 446, 514 | 1,700 | 75, 137 | 1,100 to 1,300 | 77, 80 |
+| Never seen, every cell sharp, 24 MP | 600 | 2,200 to 3,400 | 446, 514 | 1,700 | 75, 137 | 1,100 to 1,300 | 77, 80 |
+| Never seen, every cell sharp, 2 MP | | 1,000 to 1,500 | 1,060, 1,271 | 600 to 900 | 365, 582 | 400 to 500 | 358, 365 |
 
-Times are in milliseconds. What is met:
+What is met:
 
-- macOS: something and sharp in a folder that was open before, and both numbers for a folder of 24 MP that was never seen. Going back shows something in time, and all is sharp after 36 ms where 17 were wanted.
-- Windows: both numbers for a folder that was never seen. A warm open takes 59 ms and going back 36 ms, which are two frames and one on a runner that shows about 30 a second. Both miss their targets.
+- macOS: something and sharp in a folder that was open before, and both numbers for a folder of 24 MP that was never seen. Going back shows something in time, and all is sharp after 31 to 36 ms where 17 were wanted.
+- Windows: both numbers for a folder that was never seen. Sharp in a warm folder was met in one run of two. Something in a warm folder missed its 33 ms by 3 ms in the better run, and going back takes one frame on a runner that shows about 30 a second.
 - Linux: going back, and sharp in a folder that was never seen. The warm open and the 150 ms are missed by far.
-- The plates of a new folder came later than 33 ms on all three in this run.
+- Plates of a new folder were later than 33 ms in both runs on Windows and in one of two on Linux and macOS.
 
-On Linux a warm open is two frames. The program spends 7 ms on the second one, from the copies to the submit, and then the present waits about 180 ms for the software adapter ([run 52221414038](https://github.com/udaysinh-git/FastMedia/actions/runs/52221414038), whose bench writes down the steps of its slowest frame). It happens once or twice in each pass and not again for the same pictures. The cause inside of the adapter is not known. A test that draws one thumbnail with the same adapter does not show it. Whether a Linux computer with a GPU reaches the targets has to be measured on one.
+On Linux a warm open is two frames. The program spends 7 ms on the second one, from the copies to the submit, and then the present waits about 180 ms for the software adapter. The bench now writes down the steps of its slowest frame, which shows this. It happens once or twice in each pass and not again for the same pictures. The cause inside of the adapter is not known. A test that drew one thumbnail with the same adapter did not show it. Whether a Linux computer with a GPU reaches the targets has to be measured on one.
 
-In cells of 160 texels, which is what the window of the bench has, the preview of a camera has all the texels that the cell asks for, so something and sharp are the same moment at 24 MP. Larger cells first show the preview and then the photo. That case has a test and no time here.
+In cells of 160 texels, which is what the window of the bench has, the preview of a camera has all the texels that the cell asks for, so something and sharp are the same moment at 24 MP. Larger cells first show the preview and then the photo. That case was not timed.
+
+The next table is from the first of the two runs.
 
 | A warm open of the 2 MP folder | Goal in CI | Linux | Windows | macOS |
 | --- | --- | --- | --- | --- |
@@ -502,7 +504,7 @@ In cells of 160 texels, which is what the window of the bench has, the preview o
 | Frames | | 2 | 2 | 3 |
 | Wakes of the interface | at most 1 for each frame | 3 | 5 | 6 |
 
-The media files were opened for their previews before the index of the store had answered (bug 332). The first jobs wait for the index since then. Wakes are still above their goal: the command itself, the timers and the events of the window count too.
+The media files were opened for their previews before the index of the store had answered (bug 332). After these runs the first jobs were made to wait for the index, so the two runs do not show that. Wakes are still above their goal: the command itself, the timers and the events of the window count too.
 
 What was built:
 
