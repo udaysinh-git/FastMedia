@@ -55,4 +55,4 @@ playback-speed-now = Speed { $value }x
 playback-time-now = { $position } / { $length }
 playback-audio-now = Audio: { $track }
 playback-subtitles-now = Subtitles: { $track }
-playback-resumed = Resumed at { $time }. Press Home to start over.
+playback-resumed = Resumed at { $time }

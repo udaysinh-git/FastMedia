@@ -27,6 +27,8 @@ mod subtitles;
 use films::{held, needs, once, order, say, with};
 #[cfg(feature = "video")]
 pub(crate) use films::{properties, watched};
+#[cfg(feature = "video")]
+pub(crate) use sound::{Device, devices};
 
 #[cfg(feature = "video")]
 mod films {

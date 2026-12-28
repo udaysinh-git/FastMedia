@@ -3,6 +3,7 @@ use std::io;
 use toml_edit::{Item, Table, Value};
 
 use crate::pins::Pins;
+use crate::progress::Progress;
 use crate::recent::Recent;
 use crate::targets::Targets;
 use crate::{Paths, file};
@@ -23,6 +24,35 @@ pub struct State {
     pub pins: Pins,
     pub recent: Recent,
     pub targets: Targets,
+    /// How loud the last film or song was.
+    pub sound: Option<Sound>,
+    pub look: Option<ViewerLook>,
+    /// In a file of its own, `progress.toml`.
+    pub progress: Progress,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sound {
+    /// In percent.
+    pub volume: f32,
+    pub muted: bool,
+    /// Used when the settings say that the speed is always kept.
+    pub speed: f32,
+}
+
+/// What the user has chosen in the viewer by key. The shell knows the words.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ViewerLook {
+    pub canvas: String,
+    /// What the settings said about the canvas then. A later change of them wins.
+    pub usual_canvas: String,
+    /// Behind transparent pixels.
+    pub behind: String,
+    pub status: String,
+    pub strip: bool,
+    pub zoom_lock: bool,
+    /// The pinned panels.
+    pub pins: Vec<String>,
 }
 
 /// Cell size, order and hidden files of the browser.
@@ -51,7 +81,10 @@ impl State {
         let text = file::read(&paths.config.join(FILE)).ok().flatten();
         let text = text.unwrap_or_default();
         let Ok(document) = file::parse(FILE, &text) else {
-            return Self::default();
+            return Self {
+                progress: Progress::load(paths),
+                ..Self::default()
+            };
         };
         let backend = file::get(&document, "gpu", "backend").and_then(Item::as_str);
         Self {
@@ -63,6 +96,9 @@ impl State {
             pins: Pins::read(&document),
             recent: Recent::read(&document),
             targets: Targets::read(&document),
+            sound: Sound::read(&document),
+            look: ViewerLook::read(&document),
+            progress: Progress::load(paths),
         }
     }
 
@@ -89,8 +125,15 @@ impl State {
             self.pins.write(root);
             self.recent.write(root);
             self.targets.write(root);
+            if let Some(sound) = self.sound {
+                sound.write(root);
+            }
+            if let Some(look) = &self.look {
+                look.write(root);
+            }
         };
-        match file::edit(&path, change) {
+        let progress = self.progress.save(paths);
+        let state = match file::edit(&path, change) {
             // Nobody writes this file by hand, so there is nothing to save in it.
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                 let mut document = file::fresh();
@@ -98,7 +141,56 @@ impl State {
                 file::write(&path, &document.to_string())
             }
             result => result,
-        }
+        };
+        state.and(progress)
+    }
+}
+
+impl Sound {
+    fn read(root: &Table) -> Option<Self> {
+        let number = |key| {
+            let value = file::get(root, "sound", key)?.as_float()? as f32;
+            Some(value).filter(|value| value.is_finite() && *value >= 0.0)
+        };
+        Some(Self {
+            volume: number("volume")?,
+            muted: file::get(root, "sound", "muted")?.as_bool()?,
+            speed: number("speed").filter(|speed| *speed > 0.0)?,
+        })
+    }
+
+    fn write(self, root: &mut Table) {
+        file::set(root, "sound", "volume", f64::from(self.volume).into());
+        file::set(root, "sound", "muted", self.muted.into());
+        file::set(root, "sound", "speed", f64::from(self.speed).into());
+    }
+}
+
+impl ViewerLook {
+    fn read(root: &Table) -> Option<Self> {
+        let get = |key| file::get(root, "look", key);
+        let word = |key| get(key).and_then(Item::as_str).map(str::to_owned);
+        let is = |key| get(key).and_then(Item::as_bool);
+        Some(Self {
+            canvas: word("canvas")?,
+            usual_canvas: word("usual_canvas")?,
+            behind: word("behind")?,
+            status: word("status")?,
+            strip: is("strip")?,
+            zoom_lock: is("zoom_lock")?,
+            pins: file::texts(root, "look", "pins")?,
+        })
+    }
+
+    fn write(&self, root: &mut Table) {
+        let mut set = |key, value: Value| file::set(root, "look", key, value);
+        set("canvas", self.canvas.as_str().into());
+        set("usual_canvas", self.usual_canvas.as_str().into());
+        set("behind", self.behind.as_str().into());
+        set("status", self.status.as_str().into());
+        set("strip", self.strip.into());
+        set("zoom_lock", self.zoom_lock.into());
+        file::set_texts(root, "look", "pins", &self.pins);
     }
 }
 
@@ -224,6 +316,21 @@ mod tests {
             pins: Pins(Some(vec!["C:\\a".into(), "sftp://nas/b/".into()])),
             recent: Recent(Some(vec!["/c".into()])),
             targets: Targets(Some(Vec::new())),
+            sound: Some(Sound {
+                volume: 42.5,
+                muted: true,
+                speed: 1.25,
+            }),
+            look: Some(ViewerLook {
+                canvas: "dark".into(),
+                usual_canvas: "theme".into(),
+                behind: "black".into(),
+                status: "name".into(),
+                strip: false,
+                zoom_lock: true,
+                pins: vec!["info".into()],
+            }),
+            progress: Progress::default(),
         };
         state.save(&paths).unwrap();
         assert_eq!(State::load(&paths), state);

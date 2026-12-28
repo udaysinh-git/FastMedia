@@ -1,18 +1,104 @@
 //! Volume, sound tracks and devices.
 
-use fm_config::Settings;
+use std::sync::Arc;
+
+use fm_config::{Settings, ShowSubtitles};
 use fm_video::Command as Order;
 
 use super::{held, needs, once, order, say, with};
-use crate::commands::{CommandDef, Contexts, not_yet};
+use crate::commands::{CommandCx, CommandDef, Contexts, Outcome, not_yet};
+use crate::keep;
+use crate::redraw::Dirty;
 use crate::viewer::controls::Readout;
 
 /// Properties of mpv whose value `Playback::watched` has.
-pub(super) const WATCHED: &[&str] = &[];
+pub(super) const WATCHED: &[&str] = &["audio-device-list", "audio-device"];
 
-/// Properties of mpv that follow the settings.
-pub(super) fn properties(_settings: &Settings) -> Vec<(&'static str, String)> {
-    Vec::new()
+/// Properties of mpv that follow the settings. The volume of the last time is no setting, see
+/// `viewer/remember.rs`.
+pub(super) fn properties(settings: &Settings) -> Vec<(&'static str, String)> {
+    const MATCHING: &str = "subs-with-matching-audio";
+    let (playback, subtitles) = (&settings.playback, &settings.subtitles);
+    let mut all = vec![
+        ("volume-max", "130".to_owned()),
+        ("audio-device", playback.device.clone()),
+        ("alang", playback.audio_languages.join(",")),
+        ("slang", subtitles.languages.join(",")),
+    ];
+    let (matching, fallback, forced): (&[_], _, _) = match subtitles.show {
+        // Without a language there is nothing to compare, and mpv takes what the film says.
+        ShowSubtitles::Auto if subtitles.languages.is_empty() => (&["yes"], "default", "yes"),
+        // Older versions do not know the second value and stay with the first.
+        ShowSubtitles::Auto => (&["no", "forced"], "default", "yes"),
+        ShowSubtitles::Always => (&["yes"], "yes", "yes"),
+        ShowSubtitles::ForcedOnly => (&["yes"], "default", "always"),
+    };
+    all.extend(matching.iter().map(|value| (MATCHING, (*value).to_owned())));
+    all.push(("subs-fallback", fallback.to_owned()));
+    all.push(("subs-fallback-forced", forced.to_owned()));
+    all
+}
+
+/// Something that plays sound.
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(crate) struct Device {
+    /// Of mpv, also in the settings.
+    pub name: String,
+    /// For the user.
+    pub title: String,
+}
+
+/// Reads the value of `audio-device-list`: a list in JSON whose entries have texts only.
+pub(crate) fn devices(list: &str) -> Vec<Device> {
+    let mut texts = Vec::new();
+    let mut letters = list.chars();
+    while letters.by_ref().any(|letter| letter == '"') {
+        let mut text = String::new();
+        while let Some(letter) = letters.next().filter(|letter| *letter != '"') {
+            if letter != '\\' {
+                text.push(letter);
+                continue;
+            }
+            match letters.next() {
+                Some('u') => {
+                    let digits: String = letters.by_ref().take(4).collect();
+                    let code = u32::from_str_radix(&digits, 16).ok();
+                    text.extend(code.and_then(char::from_u32));
+                }
+                Some('n' | 'r' | 't' | 'b' | 'f') => text.push(' '),
+                Some(other) => text.push(other),
+                None => {}
+            }
+        }
+        texts.push(text);
+    }
+    let mut devices: Vec<Device> = Vec::new();
+    let mut texts = texts.into_iter();
+    while let (Some(key), Some(value)) = (texts.next(), texts.next()) {
+        match (key.as_str(), devices.last_mut()) {
+            ("name", _) => devices.push(Device {
+                name: value,
+                title: String::new(),
+            }),
+            ("description", Some(device)) => device.title = value,
+            _ => {}
+        }
+    }
+    devices
+}
+
+fn set_device(cx: &mut CommandCx<'_>) -> Outcome {
+    let Some(name) = cx.arg.map(str::trim).filter(|name| !name.is_empty()) else {
+        return Outcome::Ignored;
+    };
+    let window = &mut *cx.window;
+    name.clone_into(&mut Arc::make_mut(&mut window.settings).playback.device);
+    window.viewer.film.configure(&window.settings);
+    window.dirty |= Dirty::CHROME;
+    // Other windows read the file when they get the focus.
+    let name = name.to_owned();
+    keep::set(move |settings| settings.playback.device = name);
+    Outcome::Done
 }
 
 pub(super) const COMMANDS: &[CommandDef] = &[
@@ -39,7 +125,21 @@ pub(super) const COMMANDS: &[CommandDef] = &[
     not_yet("playback.sound_panel", Contexts::PLAYBACK),
     not_yet("playback.night_mode", Contexts::PLAYBACK),
     // The argument is the name that mpv gives the device.
-    not_yet("playback.set_device", Contexts::PLAYBACK),
+    once("playback.set_device", set_device),
     // The argument is a number of minutes, or `item` for the end of this one.
     not_yet("playback.sleep_timer", Contexts::PLAYBACK),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_devices_of_mpv_are_read() {
+        let list = r#"[{"name":"auto","description":"Autoselect device"},{"name":"wasapi/{1-2}","description":"Box \"A\", caf\u00e9"}]"#;
+        let devices = devices(list);
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[1].name, "wasapi/{1-2}");
+        assert_eq!(devices[1].title, "Box \"A\", caf\u{e9}");
+    }
+}
