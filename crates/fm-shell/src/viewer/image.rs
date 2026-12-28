@@ -11,7 +11,7 @@ use fm_scene::{DrawCx, FrameCx, MediaSurface, Next, SurfaceFrame};
 use fm_ui::ControllerModel;
 use winit::event::MouseButton;
 
-use super::{Side, Stage};
+use super::{Side, Stage, anim_bar};
 use crate::commands::{Command, Contexts};
 use crate::media::{Handled, MediaView, PointerEvent, PointerKind, ViewCx};
 use crate::redraw::Dirty;
@@ -134,7 +134,15 @@ impl MediaView for ImageView {
     }
 
     fn controller(&self) -> ControllerModel {
-        ControllerModel::default()
+        let stage = self.stage.borrow();
+        if stage.picture.is_none() {
+            // The place of a message.
+            return ControllerModel::default();
+        }
+        ControllerModel {
+            timeline: None,
+            controls: anim_bar::controls(&stage),
+        }
     }
 }
 
