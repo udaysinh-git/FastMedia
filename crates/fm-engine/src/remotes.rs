@@ -17,7 +17,7 @@ use fm_core::{VPath, VfsErrorKind};
 #[cfg(feature = "net")]
 use fm_net::{Net, SaveError, Secret};
 #[cfg(feature = "net")]
-use fm_vfs::RemoteStorage;
+use fm_vfs::{ListOpts, RemoteStorage};
 use fm_vfs::{Places, Storage};
 
 /// Shows the fingerprint of a server to the user and waits for the answer. Called on a worker
@@ -304,6 +304,24 @@ impl Servers {
         self.0.storage_of(location)?.fetching(&location.path)
     }
 
+    /// The names of the files and folders in a folder of the same place. Blocks.
+    pub fn names(
+        &self,
+        location: &Location,
+        folder: &VPath,
+        cancel: &Cancel,
+    ) -> Result<Vec<String>, VfsError> {
+        let storage = self.0.storage_of(location);
+        let storage = storage.ok_or(VfsErrorKind::Offline)?;
+        let mut names = Vec::new();
+        storage.list(folder, ListOpts::default(), cancel, &mut |page| {
+            let page = page.entries.iter();
+            names.extend(page.map(|entry| entry.name.display().into_owned()));
+            Ok(())
+        })?;
+        Ok(names)
+    }
+
     /// For readers that jump, like a video player. Blocks.
     pub fn read(
         &self,
@@ -368,6 +386,10 @@ impl Servers {
 
     pub fn fetching(&self, _: &Location) -> Option<(u64, u64)> {
         None
+    }
+
+    pub fn names(&self, _: &Location, _: &VPath, _: &Cancel) -> Result<Vec<String>, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
     }
 
     pub fn read(&self, _: &Location, _: &Cancel) -> Result<Arc<dyn ByteSource>, VfsError> {

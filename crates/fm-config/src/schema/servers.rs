@@ -93,5 +93,5 @@ pub(super) const ROWS: &[Setting] = &[
         &[0.0, 2.0, 10.0],
         Unit::Minutes,
     )
-    .applies(Applies::NextFile),
+    .wired(),
 ];

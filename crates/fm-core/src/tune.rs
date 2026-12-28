@@ -151,6 +151,9 @@ tunes! {
     THUMBS_WITHOUT_SERVER = "remote.thumbs_without_server", 1.0;
     THUMB_MB = "remote.thumb_mb", 8.0;
 
+    /// In minutes. How long a film waits for a server that has gone.
+    VIDEO_RETRY = "video.network_retry_minutes", 2.0;
+
     /// Z, Y.
     UP_STL = "model.up_stl", 0.0;
     /// Y, Z.

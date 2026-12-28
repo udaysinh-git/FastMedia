@@ -62,7 +62,7 @@ pub(super) fn model(cx: &MenuCx<'_>) -> ControllerModel {
         model: TimelineModel {
             position: now.position,
             length: now.duration.unwrap_or_default(),
-            cached: Vec::new(),
+            cached: now.cached.clone(),
             chapters: chapters
                 .iter()
                 .map(|chapter| (chapter.at, chapter.title.clone()))

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use fm_config::Settings;
 use fm_core::{
     Cancel, DecodeError, FormatId, GridSource as _, ItemId, Location, MediaKind, Orientation,
-    SetSnapshot, Size,
+    SetSnapshot, Size, VfsError, VfsErrorKind,
 };
 use fm_engine::{Engine, ItemView};
 use fm_gpu::{Rect, wgpu};
@@ -24,7 +24,7 @@ use fm_ui::theme::radius;
 use fm_ui::widgets::Notice;
 use fm_ui::{ControllerModel, t, text};
 use fm_video::{
-    Command as Order, Options, Playback, Player, Stage as Phase, Track, TrackKind, Wake,
+    Command as Order, OpenSource, Options, Playback, Player, Stage as Phase, Track, TrackKind, Wake,
 };
 use winit::event::MouseButton;
 
@@ -43,6 +43,8 @@ use crate::state::{Mode, WindowState};
 const RESIZE_AFTER: Duration = Duration::from_millis(100);
 /// A wheel that has moved on to a video goes further while its notches follow this closely.
 const WHEEL_CARRIES: Duration = Duration::from_millis(400);
+/// A seek on a server takes a moment, which is not worth a text.
+const WAIT_SAYS: Duration = Duration::from_millis(1500);
 
 /// The player of a window and what it plays. The player starts with the first video or sound and
 /// then stays for the next ones.
@@ -75,6 +77,8 @@ pub(crate) struct Film {
     parked: Option<Box<dyn MediaView>>,
     /// What the interface knows.
     seen: Playback,
+    /// Since when nothing comes from the server.
+    waits: Option<Instant>,
 }
 
 /// Something to play.
@@ -122,6 +126,30 @@ impl Film {
     /// What plays. A file of a server has its address here.
     pub fn file(&self) -> Option<&Path> {
         self.item.as_ref().map(|(_, file)| file.as_path())
+    }
+
+    /// Where the file is that plays.
+    pub(super) fn location(&self) -> Option<&Location> {
+        self.at.as_ref().filter(|_| self.item.is_some())
+    }
+
+    /// See [`Player::lend`].
+    pub(super) fn lend(&self, name: &str, open: OpenSource) -> Option<Vec<u8>> {
+        Some(self.player.as_ref()?.lend(name, open))
+    }
+
+    /// Opens a file again that has failed. Returns false for one that plays.
+    pub(crate) fn try_again(&mut self) -> bool {
+        let is_broken =
+            self.item.is_some() && (self.seen.lost || matches!(self.seen.stage, Phase::Failed(_)));
+        if is_broken {
+            self.places.try_again();
+        }
+        is_broken
+    }
+
+    pub(super) fn wants_no_subtitles(&self) -> bool {
+        self.places.wants_no_subtitles()
     }
 
     /// What plays, in the viewer or aside.
@@ -197,7 +225,7 @@ impl Film {
 
     /// For the controller, which has nothing to do before a file opens and after a failure.
     pub fn playing(&self) -> Playing {
-        let open = |now: &Playback| matches!(now.stage, Phase::Opening | Phase::Ready);
+        let open = |now: &Playback| matches!(now.stage, Phase::Opening | Phase::Ready) && !now.lost;
         let Some(now) = self.playback().filter(open) else {
             return Playing::default();
         };
@@ -311,6 +339,10 @@ impl Film {
                     reason.to_string(),
                 )))
             }
+            Phase::Ready if self.seen.lost => Some(Arc::new(DecodeError::Source(VfsError {
+                source: Some(t!("places-error-lost").into()),
+                ..VfsErrorKind::ConnectionLost.into()
+            }))),
             _ => None,
         };
     }
@@ -532,6 +564,24 @@ fn load(player: &Player, engine: &Engine, at: &Location, path: &Path, start: Opt
     player.load_source(Arc::new(open), &extension, start);
 }
 
+/// Says that the server is the reason when nothing moves. Once per frame.
+pub(super) fn follow_wait(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut super::Wake) {
+    let viewer = &mut window.viewer;
+    let film = &mut viewer.film;
+    let waits = film.seen.waits && !film.seen.lost && !film.seen.paused && film.item.is_some();
+    if !waits {
+        film.waits = None;
+        return;
+    }
+    let since = *film.waits.get_or_insert(cx.now);
+    if wake.over(since, WAIT_SAYS, cx.now) {
+        viewer.controls.tell(t!("playback-waiting"), cx.now);
+        // The text goes by itself, so it is said again while it lasts.
+        wake.at(Some(cx.now + WAIT_SAYS));
+        window.dirty |= Dirty::CHROME;
+    }
+}
+
 /// An option from the settings, such as `deband=yes`. mpv reports a wrong one and goes on.
 fn follow(player: &Player, option: &str) {
     let (name, value) = option.split_once('=').unwrap_or((option, "yes"));
@@ -697,6 +747,7 @@ impl MediaView for VideoView {
     fn controller(&self) -> ControllerModel {
         let now = self.shape.read(&self.player);
         match now.stage {
+            _ if now.lost => ControllerModel::default(),
             Phase::Opening | Phase::Ready => film_menus::model(&MenuCx {
                 turns: self.turns.get(),
                 now: &now,
@@ -713,7 +764,7 @@ impl MediaSurface for VideoView {
         self.moved_on = false;
         let playback = self.shape.read(&self.player);
         self.quad = None;
-        if playback.size.is_none() {
+        if playback.size.is_none() || playback.lost {
             return Next::Idle;
         }
         let dst = self.place();

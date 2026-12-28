@@ -51,6 +51,9 @@ cmd-playback-unqueue = Take a file out of the queue
 cmd-playback-move-queued = Move a file in the queue
 cmd-playback-open-queued = Open the next file of the queue
 
+# Of a file on a server
+playback-waiting = Waiting for the server
+
 # The controller
 playback-position = Position
 playback-length = Length

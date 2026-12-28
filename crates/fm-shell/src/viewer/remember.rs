@@ -370,6 +370,23 @@ mod films {
             self.again
         }
 
+        /// Opens the file again and goes on where it was left.
+        pub fn try_again(&mut self) {
+            self.again = true;
+        }
+
+        /// The user has turned the subtitles off for the films of this folder.
+        pub fn wants_no_subtitles(&self) -> bool {
+            let keys = self.open.as_ref().and_then(|open| open.keys.as_ref());
+            keys.is_some_and(|keys| {
+                keep::read(|state| {
+                    let kept = state.progress.folder(&keys.folder)?;
+                    Some(kept.subtitles.as_ref()?.number == 0)
+                })
+                .unwrap_or(false)
+            })
+        }
+
         /// The next file is not one that the user pages to.
         pub fn goes_on(&mut self) {
             self.going_on = true;

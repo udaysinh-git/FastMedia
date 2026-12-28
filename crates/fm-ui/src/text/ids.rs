@@ -901,6 +901,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("playback-track-language", &["language", "title"]),
     ("playback-volume", &[]),
     ("playback-volume-now", &["value"]),
+    ("playback-waiting", &[]),
     ("queue-added", &["count"]),
     ("queue-close", &[]),
     ("queue-nothing", &[]),
