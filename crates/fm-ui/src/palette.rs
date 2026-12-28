@@ -7,8 +7,8 @@ use std::time::Duration;
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::text_edit::TextEditState;
 use egui::{
-    Align2, Area, Context, CornerRadius, EventFilter, Frame, Id, Key, Modifiers, Order, Pos2, Rect,
-    Role, Sense, Stroke, TextEdit, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    Align, Align2, Area, Context, CornerRadius, EventFilter, Frame, Id, Key, Layout, Modifiers,
+    Order, Pos2, Rect, Role, Sense, Stroke, TextEdit, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 
 use crate::theme::{TextStyle, Theme, icon, radius, size, space};
@@ -349,16 +349,18 @@ impl Palette {
             left += galley.size().x + space::S12;
             ui.painter().galley(at, galley, color.text_secondary);
         }
-        let height = TextStyle::Body.line_height();
         let place = Rect::from_min_max(
-            pos2(left, middle - height / 2.0),
-            pos2(whole.right() - space::S12, middle + height / 2.0),
+            pos2(left, whole.top()),
+            pos2(whole.right() - space::S12, whole.top() + FIELD),
         );
         let id = Self::field();
         let hint = egui::RichText::new(texts.hint)
             .font(TextStyle::Body.font())
             .color(color.text_muted);
-        let builder = UiBuilder::new().max_rect(place).id_salt("palette field");
+        let builder = UiBuilder::new()
+            .max_rect(place)
+            .id_salt("palette field")
+            .layout(Layout::left_to_right(Align::Center));
         let mut child = ui.new_child(builder);
         let edit = TextEdit::singleline(&mut self.text)
             .id(id)
@@ -373,7 +375,9 @@ impl Palette {
                 escape: true,
             })
             .frame(Frame::NONE)
-            .desired_width(place.width());
+            .desired_width(place.width())
+            // egui makes a field as high as a button, with the text at its bottom.
+            .min_size(place.size());
         let response = child.add(edit).accessible_name(texts.name);
         if is_new {
             // The text that a command has brought stays when the user goes on typing.
