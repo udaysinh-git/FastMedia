@@ -93,7 +93,8 @@ impl<'a> KeyCapture<'a> {
         if self.start {
             response.request_focus();
             listens = true;
-        } else if listens && !response.has_focus() {
+        } else if listens && !ui.memory(|memory| memory.has_focus(response.id)) {
+            // Not that of the window: it still listens when the user comes back to it.
             listens = false;
         } else if listens {
             value = self.listen(ui, &response);
