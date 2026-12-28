@@ -236,7 +236,16 @@ fn check(event_loop: &ActiveEventLoop) {
     let hover = PlatformEvent::StripHover(id, Some(StripButton::Maximize));
     assert_eq!(take(), [hover]);
     mouse(WM_NCMOUSEMOVE, HTCAPTION);
-    assert_eq!(take(), [PlatformEvent::StripHover(id, None)]);
+    let there = Some(close.map(|side| side as f32));
+    assert_eq!(
+        take(),
+        [
+            PlatformEvent::StripHover(id, None),
+            PlatformEvent::StripPointer(id, there),
+        ]
+    );
+    mouse(WM_NCMOUSEMOVE, HTCAPTION);
+    assert!(take().is_empty(), "the pointer has not moved");
 
     // Sizes that the program asks for are inner sizes, down to the smallest.
     let ask = |size: PhysicalSize<u32>| {
