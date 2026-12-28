@@ -8,9 +8,6 @@ The open rows of [bugs.md](../bugs.md), in batches that one developer can fix in
 
 Files: `fm-shell`: `shutdown.rs`, `open.rs`, `event_loop.rs`, `startup.rs`, `commands/media/clip.rs`, `viewer/tools/save.rs`; `apps/fastmedia/src/main.rs`; `fm-platform`.
 
-- 415: A picture that is still being saved is lost when the program ends.
-- 162: Opening another file from outside replaces a film or a picture with changes.
-- 41: An error at the start of a Windows release build shows nothing, and no log is written.
 
 ### 1.2 Decoders inside the program
 
@@ -19,15 +16,12 @@ Files: `fm-decode`, `fm-isolate`, `fm-engine/src/runtime.rs`, `fm-engine/src/thu
 - 417: Every decoder runs inside the program.
 - 120: `image-webp` 0.2.5 decodes a lossy picture in one call that never asks for more input, so a cancelled or late WebP decode runs to its end.
 - 297: The PDF library cannot be stopped.
-- 185: A decoder that ignores its deadline keeps its thumbnail thread for ever.
 - 271: TIFF, OpenEXR and SVG files cannot be cancelled in the middle of the decode, only before and after.
-- 26: `Cancel::on_cancel` in `crates/fm-core/src/cancel.rs` has no way to take a callback back.
 
 ### 1.3 What saving a picture leaves out
 
 Files: `fm-engine/src/edit`, `fm-shell/src/viewer/tools/crop.rs`.
 
-- 405: A crop or a small turn of a JPEG compresses it again and turns its colours into sRGB, so a picture with a wide range of colours loses some.
 - 409: The pointer does not change its shape over the handles of the crop frame, and `Ctrl+C` copies the whole picture while a crop is not saved.
 
 ### 1.4 Copies, trash and the watched folder
@@ -44,7 +38,6 @@ Files: `fm-engine/src/ops`, `fm-engine/src/core/watch.rs`, `fm-shell/src/files`,
 
 Files: `fm-video/src/player`. Pull request 46 fixes it.
 
-- 410: mpv can end the program with an assertion while a large film plays in a smaller window.
 
 ## 2. Wrong results in everyday use
 
@@ -59,7 +52,6 @@ Files: `fm-shell`: `window.rs`, `input/`, `media.rs`, `present.rs`, `viewer/mod.
 - 144: `PointerKind::Scroll` and `Pinch` in `crates/fm-shell/src/media.rs` do not tell when the fingers touch and leave.
 - 200: Dragging a video that fits the window does not move the window, as it does with a picture.
 - 142: The arrows move to the next picture while a button has the focus.
-- 288: In full screen and with a hidden title strip, the menu with the ways out is only in the strip that the upper edge calls.
 - 389: A click beside the path opens the field only in the first 160 points after it.
 - 254: Where the system takes the pointer in the title strip, a filmstrip that was opened by the pointer leaves after 300 ms, although the strip is within 24 px of it.
 - 161: `Openings` in `crates/fm-shell/src/open.rs` looks every 10 ms whether the first picture has been presented, for at most 2 s, because the loop tells nobody.
@@ -99,7 +91,6 @@ Files: `fm-shell/src/transition`, `fm-shell/src/viewer/morph.rs`.
 
 - 211: A transparent picture flies without its checkerboard, which appears when it lands.
 - 212: A picture that the user has turned opens as a cut and fades out on closing, because its thumbnail does not show the turn.
-- 209: Songs and some films have no picture for the flight, so they open as a cut.
 - 213: The title strip and the header of the browser change places in the first frame of a flight.
 - 214: The browser behind an opening flight is laid out once.
 - 215: The file is decoded when the item is opened.
@@ -139,11 +130,8 @@ Files: `fm-decode`: one file for each format. Rows 31 and 116 also touch `fm-cor
 
 Files: `fm-vfs`, `fm-core`.
 
-- 136: A file opened by its short Windows name (`LONGNA~1.JPG`), or on macOS by another Unicode form of its name, is in the set twice: once as it was opened and once as the folder lists it.
 - 30: `crates/fm-core/src/format.rs` line 88 maps the extension `ts` to `MpegTs`, so a folder of TypeScript files is listed as videos wherever the kind comes from the name alone.
 - 32: `SourceKey::new` in `crates/fm-core/src/id.rs` hashes `location.path` as it is, with the drive letter or mount point. 01 section 6.1 wants the path relative to the volume, so that thumbnails of a USB disk stay valid when its letter changes.
-- 134: `EntryFlags` has no flag for a file that was opened by name.
-- 135: A listing with `subfolders` reads one folder after the other. 01 section 9.1 wants four in flight, which matters on network drives.
 - 137: On Linux and macOS sizes and dates come in a second pass in display order. 01 section 9.1 wants the visible rows first, but `ListRequest` does not say which rows are visible.
 - 362: The Stop button beside "Including subfolders" turns subfolders off.
 
@@ -265,7 +253,6 @@ Files: `fm-canvas/src/anim.rs`, `fm-decode/src/anim`.
 
 Files: `fm-gpu/src/context.rs`, `fm-shell/src/startup.rs`, `fm-core/src/timeline.rs`. Row 36 is fixed except for storing the backend.
 
-- 36: The backend that worked is not stored, so each start looks at all of them.
 - 109: The first start on a computer is slow, most of it before `device_ready`.
 - 98: After `device_ready` the first present takes another 380 to 510 ms on the first macOS start (50 to 230 ms later), 52 to 59 ms on the first Windows start and 66 to 106 ms on the first Linux start.
 - 77: The timing file has no mark for the present of the sharp picture.
@@ -389,9 +376,6 @@ Files: `tests` of `fm-shell`, `fm-engine`, `apps/fastmedia`, `.github/*.script`.
 - 352: `a_folder_is_measured_cold_and_warm` in `bench.rs` failed again after the fix of row 324, on macOS in run 52219530063: the warm run counted 3 thumbnails and not 2.
 - 360: `later_screens_come_many_at_a_time_before_anybody_looks` asked for 128 pictures one by one and not 120, once on Windows in run 52219931429.
 - 370: A start test ended with a segmentation fault once on Linux.
-- 396: `menu.script` failed on Windows in runs 52219279436 and 52249909055 (main): "line 67: Menu is Some("closed") and not "open"". The two runs after the first one passed.
-- 412: The Windows smoke job stopped once while films were drawn without a GPU.
-- 416: `film-picture.script` failed once on Windows in run 52258839271: line 10, the bars were not cut within 20 s.
 
 ### 6.2 CI and gaps in the tests
 
