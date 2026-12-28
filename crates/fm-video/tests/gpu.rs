@@ -432,7 +432,10 @@ fn the_colours_are_those_of_main_memory() {
         eprintln!("{name}: at most {most} steps, {worst:?}");
         let is_hdr = name.starts_with("hdr");
         // mpv maps the brightness of HDR films only on the GPU.
-        if most > 3 && !is_hdr {
+        // The red of the full cyan of BT.601 is 79 in BT.709. The GPU gives 80, and main memory 87,
+        // since zimg only comes near the curve.
+        let limit = if name.starts_with("bt601") { 8 } else { 3 };
+        if most > limit && !is_hdr {
             wrong.push(format!("{name}: {most} steps, {worst:?}"));
         }
         if is_hdr {
