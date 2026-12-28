@@ -140,6 +140,8 @@ pub struct ControllerOutput {
     pub busy: bool,
     pub timeline: Option<Rect>,
     pub play: Option<Rect>,
+    /// The buttons of the menus, by the titles of these.
+    pub menus: Vec<(String, Rect)>,
 }
 
 impl ControllerModel {
@@ -349,6 +351,7 @@ fn show_control(ui: &mut Ui, control: &Control, width: f32, out: &mut Controller
                 }
             };
             watch(&response, out);
+            out.menus.push((menu.title.clone(), response.rect));
             let chosen = Menu::button(&response).name(&menu.title);
             out.actions.extend(chosen.show(&menu.entries).cloned());
         }

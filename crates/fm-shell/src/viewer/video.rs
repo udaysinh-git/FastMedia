@@ -30,7 +30,7 @@ use winit::event::MouseButton;
 
 use super::controls::{Playing, Readout};
 use super::film_menus::{self, MenuCx, Turns, speed_text, track_name};
-use super::film_picture::Shape;
+use super::film_picture::{Placed, Shape};
 use super::image::{SWIPE, Swipe};
 use super::remember::Places;
 use super::{Side, Stage, SyncCx, ViewerState, audio, film_click};
@@ -182,6 +182,9 @@ impl Film {
         let start = self
             .places
             .start(engine, settings, (file.item, file.kind, &file.path));
+        if let Some(order) = self.shape.open(self.places.turn(), settings) {
+            player.command(order);
+        }
         load(player, engine, &file.at, &file.path, start);
         self.places.opened(player, settings);
         self.at = Some(file.at.clone());
@@ -263,6 +266,20 @@ impl Film {
 
     pub(super) fn places(&mut self) -> &mut Places {
         &mut self.places
+    }
+
+    pub(crate) fn shape(&self) -> &Shape {
+        &self.shape
+    }
+
+    /// Turns or mirrors the film, also for the next time.
+    pub(crate) fn turn(&mut self, turn: Orientation) -> Outcome {
+        if self.kind() != Some(MediaKind::Video) {
+            return Outcome::Ignored;
+        }
+        let turn = self.shape.add_turn(turn);
+        self.places.set_turn(turn);
+        Outcome::Done
     }
 
     /// Space turns the sound on when it is off only because of the way to this film.
@@ -491,6 +508,8 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
             wheel: is_new.then_some(cx.now),
             moved_on: false,
             swipe: Swipe::default(),
+            placed: None,
+            before: None,
         };
         let old = viewer.view.replace(Box::new(view));
         if let Some(old) = old.filter(|old| !is_film(old.kind())) {
@@ -499,6 +518,7 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
         window.dirty |= Dirty::CHROME;
     }
 
+    film.shape.update(&player);
     let mut playback = film.shape.read(&player);
     let mut stage = viewer.stage.borrow_mut();
     stage.camera.set_viewport(match kind {
@@ -578,6 +598,10 @@ struct VideoView {
     /// The next item was asked for, and this view is still there.
     moved_on: bool,
     swipe: Swipe,
+    /// The place of the last frame, with the number of its cut.
+    placed: Option<(u64, Placed)>,
+    /// The place before the last cut.
+    before: Option<Placed>,
 }
 
 impl VideoView {
@@ -607,9 +631,10 @@ fn cut(rect: Rect, other: Rect) -> Rect {
 
 /// The sides of the stored picture for those of the upright one, and the other way round.
 fn turned([width, height]: [u32; 2], orientation: Orientation) -> [u32; 2] {
-    match orientation {
-        Orientation::Rotate90 | Orientation::Rotate270 => [height, width],
-        _ => [width, height],
+    if orientation.swaps_axes() {
+        [height, width]
+    } else {
+        [width, height]
     }
 }
 
@@ -701,6 +726,7 @@ impl MediaView for VideoView {
                 turns: self.turns.get(),
                 now: &now,
                 kind: self.kind,
+                shape: &self.shape,
             }),
             Phase::Idle | Phase::Failed(_) => ControllerModel::default(),
         }
@@ -716,9 +742,19 @@ impl MediaSurface for VideoView {
         if playback.size.is_none() {
             return Next::Idle;
         }
-        let dst = self.place();
-        let upright = [dst.width as u32, dst.height as u32];
-        let size = turned(upright, playback.orientation);
+        let goal = Placed::new(self.place(), self.shape.source());
+        let whole = goal.size();
+        let size = turned([whole.width, whole.height], playback.orientation);
+        let (change, covered) = self.shape.change();
+        if let Some((last, placed)) = self.placed
+            && last != change
+        {
+            self.before = Some(placed);
+        }
+        let before = self.before.filter(|_| covered < 1.0);
+        let placed = before.map_or(goal, |before| goal.from(before, covered));
+        self.placed = Some((change, placed));
+        let dst = placed.shown;
         let since = match self.wanted {
             Some((known, since)) if known == size => since,
             // The first size is needed at once.
@@ -747,8 +783,9 @@ impl MediaSurface for VideoView {
         self.quad = frame
             .filter(|frame| frame.generation == cx.gpu.generation)
             .map(|frame| {
-                let is_exact = frame.size == size;
+                let is_exact = frame.size == size && placed == goal;
                 MediaQuad {
+                    src: placed.source(),
                     orient: playback.orientation,
                     clip,
                     filter: if is_exact {

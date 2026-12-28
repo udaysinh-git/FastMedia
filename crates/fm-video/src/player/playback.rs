@@ -121,9 +121,10 @@ impl Playback {
     /// The size on screen at 100%, after the turn.
     pub fn upright_size(&self) -> Option<[u32; 2]> {
         let [width, height] = self.size?;
-        Some(match self.orientation {
-            Orientation::Rotate90 | Orientation::Rotate270 => [height, width],
-            _ => [width, height],
+        Some(if self.orientation.swaps_axes() {
+            [height, width]
+        } else {
+            [width, height]
         })
     }
 }
