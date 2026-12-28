@@ -1,7 +1,10 @@
 //! SVG through `resvg`. It is drawn at the size that is asked for.
 
+use std::io::Read;
 use std::sync::{Arc, LazyLock};
 
+use bytes::Bytes;
+use flate2::read::GzDecoder;
 use fm_core::{
     Alpha, ByteSource, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, Decoder, DecoderCaps,
     DecoderId, FormatId, ImageInfo, ImageReader, PixelFormat, Quality, Size, Target,
@@ -45,8 +48,12 @@ impl Decoder for Svg {
             limits: &limits,
             ..*ctx
         };
-        let bytes = input::read_whole(&*src, &limited)?;
+        let mut bytes = input::read_whole(&*src, &limited)?;
         ctx.check()?;
+        if bytes.starts_with(b"\x1f\x8b") {
+            bytes = unpack(&bytes)?;
+            ctx.check()?;
+        }
         if is_deep(&bytes) {
             return Err(DecodeError::unsupported(
                 FORMAT,
@@ -73,6 +80,21 @@ impl Decoder for Svg {
         };
         Ok(Box::new(SvgReader { tree, info }))
     }
+}
+
+/// The text of an `svgz` file. The crate can do this too, but then nothing looks at the text before
+/// it, and a small file could fill the memory.
+fn unpack(file: &[u8]) -> Result<Bytes, DecodeError> {
+    let mut text = Vec::new();
+    let mut packed = GzDecoder::new(file).take(MAX_FILE + 1);
+    packed.read_to_end(&mut text)?;
+    if text.len() as u64 > MAX_FILE {
+        return Err(DecodeError::TooLarge {
+            needed: text.len() as u64,
+            allowed: MAX_FILE,
+        });
+    }
+    Ok(text.into())
 }
 
 /// The crate calls itself for each level, and a full stack ends the program.
@@ -187,7 +209,31 @@ impl ImageReader for SvgReader {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
+    use fm_core::{Cancel, Limits, MemorySource};
+
     use super::*;
+
+    fn packed(drawing: &[u8]) -> Result<Size, DecodeError> {
+        let mut file = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        file.write_all(drawing).unwrap();
+        let source: Arc<dyn ByteSource> = Arc::new(MemorySource::new(file.finish().unwrap()));
+        let (cancel, limits) = (Cancel::new(), Limits::for_open());
+        let ctx = DecodeCtx::new(&cancel, &limits);
+        let opened = crate::open(&source, Some("a.svgz"), &ctx)?;
+        Ok(opened.reader.info().size)
+    }
+
+    #[test]
+    fn a_packed_drawing_is_unpacked_and_checked() {
+        let drawing = br#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"/>"#;
+        assert_eq!(packed(drawing).unwrap(), Size::new(30, 20));
+        let deep = packed("<g>".repeat(1000).as_bytes());
+        assert!(matches!(deep, Err(DecodeError::Unsupported { .. })));
+        let long = packed(&vec![b' '; MAX_FILE as usize + 1]);
+        assert!(matches!(long, Err(DecodeError::TooLarge { .. })));
+    }
 
     #[test]
     fn a_file_that_would_fill_the_stack_is_refused() {

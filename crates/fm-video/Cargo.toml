@@ -17,6 +17,19 @@ fm-mpv-sys.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+# The version of wgpu-hal, whose types go in and out.
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 fm-gpu-test.workspace = true
 

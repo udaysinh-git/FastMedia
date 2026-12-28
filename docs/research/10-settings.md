@@ -335,7 +335,7 @@ A line without a key is the title of a group.
 | `image.pixel_grid` | Pixel grid<br>Draws lines between pixels from 800%. | Toggle | on |  | yes | read | `viewer/mod.rs` 262 | now |
 | `image.pixel_values` | Pixel values<br>Writes the colour in each pixel from 4800%. | Toggle | on |  | no | fixed | `HEX_FROM` in `viewer/mod.rs` 65 | now |
 | `image.transparency` | Behind transparent parts | Select | `checkerboard` | Checkerboard `checkerboard`, Black `black`, White `white`, Background colour `canvas` | no | fixed | `Behind` in `viewer/mod.rs`, forgotten at the end | now |
-| `image.use_profiles` | Use the colours a file asks for<br>Applies the colour profile inside a picture. Turn off to see the plain values. | Toggle | on |  | no | fixed | `fm-decode/src/profile.rs` | next file |
+| `image.use_profiles` | Use the colours a file asks for<br>Applies the colour profile inside a picture. Turn off to see the plain values. | Toggle | on |  | no | fixed | `fm-decode/src/profile.rs` | now |
 | `image.display_profile` | Colours of the display<br>Where the profile of your display comes from. | Select, file button | `system` | From the system `system`, sRGB `srgb`, A file: its path | no | none | Task C2 (bug 129) | now |
 | `image.hdr` | HDR<br>Uses the full brightness of an HDR display. | Toggle | on |  | no | none | `SurfaceOptions::hdr` is always false in `shell/present.rs` 43 | start |
 | `image.raw` | RAW photos<br>The preview is what the camera made. Developing is slower and has every pixel. | Segments | `preview` | Preview `preview`, Develop `develop` | no | fixed | `fm-decode/src/raw.rs` reads the preview only | next file |
@@ -351,6 +351,8 @@ A line without a key is the title of a group.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | | Picture | | | | | | | |
 | `playback.hardware` | Use the graphics chip<br>Takes load off the processor. Turn off when a video shows blocks or stops. | Toggle | on |  | no | fixed | `hwdec` `auto-copy` in `fm-video/src/player.rs` 44 | next file |
+| `playback.films_on_gpu` | Keep videos on the graphics chip<br>Plays 4K at full size with little work for the processor. Windows only for now. Turn off when a video looks wrong. | Toggle | on |  | no | fixed | `fm-video/src/player/frames.rs` | next file |
+| `playback.hdr_on_gpu` | Also for HDR videos<br>Turn off when an HDR video looks wrong. | Toggle | on |  | no | fixed | `fm-video/src/player/frames.rs`, only with `playback.films_on_gpu` | next file |
 | `playback.largest_picture` | Largest video picture<br>Larger videos are reduced to this. Higher values need a fast processor. | Select | `1080p` | 1080p `1080p`, 1440p `1440p`, 4K `2160p`, Size of the window `window` | no | fixed | `MOST_PIXELS` in `fm-video/src/port.rs` 18. Hidden once frames stay on the GPU | now |
 | `playback.deinterlace` | Remove lines in old recordings<br>For television and camcorder files. | Segments | `auto` | Automatic `auto`, Off `off` | no | none | mpv `deinterlace` | now |
 | | Starting and ending | | | | | | | |

@@ -65,7 +65,7 @@ formats! {
         Avif: "avif" | "avifs",
         Heic: "heic" | "heif" | "hif",
         Jxl: "jxl",
-        Svg: "svg",
+        Svg: "svg" | "svgz",
         Exr: "exr",
         Psd: "psd" | "psb",
         Dds: "dds",

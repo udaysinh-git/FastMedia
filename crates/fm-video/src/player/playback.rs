@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use fm_core::Orientation;
 
+use crate::port::FramePath;
+
 #[cfg(doc)]
 use super::{Command, Options};
 
@@ -41,6 +43,7 @@ pub struct Playback {
     /// A chosen subtitle track can be hidden all the same.
     pub subtitles_shown: bool,
     pub about: Arc<About>,
+    pub frames: FramePath,
     /// Properties of mpv by name, as text: those of [`Options::watch`], and what the last
     /// [`Command::Read`] has found. Lists are in JSON. One that has no value now is missing.
     pub watched: Arc<BTreeMap<String, String>>,
