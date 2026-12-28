@@ -327,3 +327,4 @@ Problems found during development. They get fixed after the first working build.
 | 321 | Thumbnails | Low. The thumbnails of deleted, renamed and moved files stay in the store until their folder makes room for others. | M5 | Open |
 | 322 | Thumbnails | Low. Two programs at the same time: only the first one writes thumbnails. The second reads them, and makes what is missing anew without keeping it, until the first one ends. | M5 | Open |
 | 323 | Thumbnails | Low. A page of thumbnails has room for 256, 64 or 16 pictures and takes 6.5 MB, also for a single one. No adapter in CI lacks BC textures, so the way without them is only tested with the feature switched off in the test. | M5 | Open |
+| 324 | Tests | Low. `a_folder_is_measured_cold_and_warm` in `bench.rs` fails now and then. It expects `[["broken.jpg"` twice, but stored thumbnails load so fast that the broken file can also be the first of the slowest ones. | M5 | Open |
