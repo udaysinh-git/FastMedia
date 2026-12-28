@@ -14,7 +14,6 @@ use fm_video::{Command as Order, Playback, Stage, Track, TrackKind, file_name};
 use super::film_menus::track_name;
 use super::{SyncCx, ViewerState, Wake};
 use crate::args::remote_url;
-use crate::keep;
 use crate::redraw::Dirty;
 use crate::startup::spawn;
 use crate::state::WindowState;
@@ -27,8 +26,6 @@ use beside::Beside;
 const TELL_FOR: Duration = Duration::from_secs(2);
 /// Second subtitles hang down from their place, in percent of the picture.
 const LINES: f64 = 12.0;
-/// A held key changes the look many times.
-const SAVE_AFTER: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -41,8 +38,6 @@ pub(crate) struct State {
     /// `sub-pos` and `secondary-sub-pos`, as they were sent last.
     places: Option<[f64; 2]>,
     telling: Option<Telling>,
-    /// The look has changed and is not in the settings file yet.
-    unsaved: Option<Instant>,
 }
 
 /// What a command has changed.
@@ -76,15 +71,9 @@ impl State {
         });
     }
 
-    /// The settings of the window have another look, which the next start should have too.
-    pub fn changed(&mut self, now: Instant) {
-        self.unsaved = Some(now);
-    }
-
     fn open(&mut self, file: &Path, settings: &Settings, wake: Option<fm_engine::Wake>) {
         *self = Self {
             file: Some(file.to_owned()),
-            unsaved: self.unsaved,
             ..Self::default()
         };
         let search = settings.subtitles.search;
@@ -242,38 +231,16 @@ fn places(wanted: f64, visible: Option<[f64; 2]>) -> [f64; 2] {
     [first, second]
 }
 
-/// Other windows read the file when they get the focus.
-fn save(settings: &Settings) {
-    let look = settings.subtitles.clone();
-    keep::set(move |settings| {
-        let kept = &mut settings.subtitles;
-        kept.scale = look.scale;
-        kept.position = look.position;
-        kept.font = look.font;
-        kept.color = look.color;
-        kept.boxed = look.boxed;
-        kept.override_styled = look.override_styled;
-    });
-}
-
 /// Once per frame, after the controller has got its place: `controls.height()` and the camera of
 /// the stage say what is covered.
 pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
     let viewer = &mut window.viewer;
-    let unsaved = &mut viewer.parts.subtitles.unsaved;
-    if unsaved.is_some_and(|since| wake.over(since, SAVE_AFTER, cx.now)) {
-        *unsaved = None;
-        save(&window.settings);
-    }
     let is_film = viewer.film.kind() == Some(MediaKind::Video);
     let (Some(file), Some(now)) = (
         viewer.film.file().filter(|_| is_film),
         viewer.film.playback(),
     ) else {
-        viewer.parts.subtitles = State {
-            unsaved: viewer.parts.subtitles.unsaved,
-            ..State::default()
-        };
+        viewer.parts.subtitles = State::default();
         return;
     };
     let visible = visible(viewer, &now, cx);

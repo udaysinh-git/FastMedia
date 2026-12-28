@@ -5,7 +5,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
-use fm_config::OpenRule;
+use fm_config::schema::Store;
+use fm_config::{OpenRule, Settings};
 use fm_core::{Location, Mark, PlaceId, Timeline, VPath, ViewId};
 use fm_engine::{Command as EngineCommand, Engine, Event};
 use fm_gpu::{Software, SurfaceError};
@@ -29,6 +30,7 @@ use crate::present::{Presented, Screen};
 use crate::redraw::{Dirty, Timer};
 #[cfg(feature = "automation")]
 use crate::script::{Script, ScriptStep};
+use crate::settings::{self, Change};
 use crate::startup::{Config, FatalError, Gpu, Message, Startup, build_layers, leave, spawn};
 use crate::state::{Mode, Origin};
 use crate::system::System;
@@ -273,6 +275,9 @@ impl Shell {
         app.threads.drain(..).for_each(leave);
         app.shared.engine.shutdown(SHUTDOWN);
         keep::finish(SHUTDOWN);
+        if let Some(config) = &app.config {
+            config.reload.finish(SHUTDOWN);
+        }
         ran?;
         app.result
     }
@@ -445,18 +450,13 @@ impl App {
                     self.dirty_first(Dirty::MEDIA);
                 }
                 Message::Config(config) => {
-                    let watch = EngineCommand::Watch(config.settings.browser.watch);
-                    self.shared.engine.send(watch);
                     let limit = match config.settings.storage.thumbnails_mb {
                         0 => u64::MAX,
                         megabytes => u64::from(megabytes) << 20,
                     };
                     let engine = &self.shared.engine;
                     engine.set_thumb_folder(&config.thumbs, limit);
-                    let folders = &config.settings.browser;
-                    let (mode, remote) =
-                        (folders.folder_thumbnails, folders.folder_thumbnails_remote);
-                    self.shared.engine.set_folder_thumbs(mode, remote);
+                    follow(engine, &config.settings);
                     for window in &mut self.windows {
                         window.configure(&config);
                     }
@@ -467,17 +467,12 @@ impl App {
                     }
                     self.config = Some(config);
                 }
-                Message::Settings(settings, problems) => {
-                    for window in &mut self.windows {
-                        window.settings_changed(&settings);
-                    }
+                Message::Settings(problems) => {
+                    self.settings_changed();
                     if let Some(window) = self.windows.first_mut() {
                         for problem in problems {
                             window.state.viewer.say(Notice::new(problem));
                         }
-                    }
-                    if let Some(config) = &mut self.config {
-                        config.settings = *settings;
                     }
                 }
                 Message::Repaint(id) => {
@@ -534,6 +529,44 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// Everything that runs takes over the newest settings.
+    fn settings_changed(&mut self) {
+        let Some(config) = &mut self.config else {
+            return;
+        };
+        let new = config.reload.settings();
+        if new.browser != config.settings.browser {
+            follow(&self.shared.engine, &new);
+        }
+        for window in &mut self.windows {
+            window.settings_changed(&new);
+        }
+        config.settings = new;
+    }
+
+    /// From the settings page.
+    fn change_settings(&mut self, changes: &[Change]) {
+        let Some(config) = &self.config else {
+            return;
+        };
+        let is_usual = |change: &&Change| change.setting.store == Store::State;
+        let (usual, others): (Vec<_>, Vec<_>) = changes.iter().partition(is_usual);
+        if !usual.is_empty() {
+            for change in usual {
+                settings::usual::keep(change);
+            }
+            for window in &mut self.windows {
+                browser::take_usual_again(&mut window.state);
+            }
+        }
+        let others = others.into_iter();
+        let others: Vec<_> = others
+            .map(|change| (change.setting, change.value.clone()))
+            .collect();
+        config.reload.change(&others, &self.startup.mailbox);
+        self.settings_changed();
     }
 
     fn is_current(&self, generation: u64) -> bool {
@@ -689,6 +722,7 @@ impl App {
         }
         let scale = self.windows[index].scale();
         let state = &mut self.windows[index].state;
+        state.page.close();
         state.viewer.selection = files.len() > 1;
         state.mode = if is_folder {
             Mode::Browser
@@ -725,6 +759,7 @@ impl App {
         let engine = &self.shared.engine;
         let scale = self.windows[index].scale();
         let state = &mut self.windows[index].state;
+        state.page.close();
         state.viewer.selection = false;
         state.dirty = Dirty::all();
         if fm_engine::is_remote_file(url) {
@@ -766,6 +801,12 @@ impl App {
                     Request::Open(request) => self.ask_to_open(request),
                     Request::OpenHere(files) => self.send_open(index, &files, false),
                     Request::CopyText(text) => self.windows[index].copy_text(text),
+                    Request::Change(changes) => self.change_settings(&changes),
+                    Request::ShowSettingsFile => {
+                        if let Some(config) = &self.config {
+                            settings::show_file(config.reload.paths(), &self.startup.mailbox);
+                        }
+                    }
                     Request::OpenFolder(folder) => self.send_open(index, &[folder], true),
                 }
             }
@@ -1166,6 +1207,13 @@ impl ApplicationHandler<Wake> for App {
             self.check(event_loop, result);
         }
     }
+}
+
+/// The settings that the engine follows while it runs.
+fn follow(engine: &Engine, settings: &Settings) {
+    let browser = &settings.browser;
+    engine.send(EngineCommand::Watch(browser.watch));
+    engine.set_folder_thumbs(browser.folder_thumbnails, browser.folder_thumbnails_remote);
 }
 
 /// Decides what follows the loss of a device: 02 section 2.

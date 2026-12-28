@@ -2,6 +2,7 @@
 cmd-app-new-window = New window
 cmd-app-open = Open files
 cmd-app-open-folder = Open folder
+cmd-app-settings = Settings
 cmd-app-quit = Quit
 
 # Menus

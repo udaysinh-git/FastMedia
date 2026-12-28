@@ -370,3 +370,21 @@ fn a_slot_draws_between_the_shapes_of_a_panel() {
     assert_eq!(pixel(&image, 55, 45), [255, 0, 255]);
     assert_eq!(pixel(&image, 35, 15), rgb(TOOLTIP));
 }
+
+/// While the settings page lies over it, its texture can have been painted at another scale.
+#[test]
+fn a_covered_browser_is_painted_again_after_the_scale_was_another_one() {
+    let mut host = host();
+    settle(&mut host, page);
+    host.browser.stale = false;
+    settle(&mut host, page);
+    assert!(!host.browser.stale);
+    host.keep_browser = true;
+    for zoom in [2.0, 1.0] {
+        host.ctx().set_zoom_factor(zoom);
+        settle(&mut host, |_| {});
+    }
+    host.keep_browser = false;
+    settle(&mut host, page);
+    assert!(host.browser.stale);
+}
