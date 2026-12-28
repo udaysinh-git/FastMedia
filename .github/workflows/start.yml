@@ -1,5 +1,5 @@
 # Measures how long the program takes to show a picture and a folder. A pull request that changes
-# start.sh or this file also measures the program of its base on the same computer.
+# start.sh, the limits or this file also measures the program of its base on the same computer.
 name: start
 on:
   push:
@@ -17,6 +17,7 @@ on:
     paths:
       - .github/workflows/start.yml
       - .github/start*
+      - .github/bench-limits.json
   workflow_dispatch:
 permissions:
   contents: read
