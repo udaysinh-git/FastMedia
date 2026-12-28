@@ -10,7 +10,8 @@ use fm_core::Timeline;
 use fm_instance::{Channel, Claim, Request};
 use fm_shell::open::{OpenRequest, Openings};
 use fm_shell::{
-    Args, Options, Shell, ShellError, Startup, bench, read_first, remote_url, shutdown,
+    Args, Options, Shell, ShellError, Startup, bench, log, read_first, remote_url, show_error,
+    shutdown,
 };
 
 fn main() -> ExitCode {
@@ -31,10 +32,20 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let is_private = args.is_private();
+    // A measurement writes only where it was told to.
+    if args.data_dir.is_some() || !is_private {
+        log::start(&Paths::resolve(args.data_dir.clone()));
+    }
     let code = match run(args) {
         Ok(()) => 0,
         Err(error) => {
+            tracing::error!(%error, "the program ends");
             eprintln!("fastmedia: {error}");
+            if !is_private {
+                shutdown::over();
+                show_error("FastMedia", &error.to_string());
+            }
             1
         }
     };

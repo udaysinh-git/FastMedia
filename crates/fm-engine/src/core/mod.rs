@@ -199,7 +199,7 @@ impl Core {
             self.take(now, input);
         }
         self.schedule(now);
-        self.schedule_thumbs();
+        self.schedule_thumbs(now);
         self.read_nearby(now);
         self.show_opened(now);
         self.fill_tiny();

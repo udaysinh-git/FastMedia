@@ -1616,6 +1616,7 @@ dependencies = [
  "fm-shell",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]

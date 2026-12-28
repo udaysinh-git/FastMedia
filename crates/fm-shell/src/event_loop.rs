@@ -26,6 +26,7 @@ use crate::browser::{self, Way};
 use crate::commands::{self, Request, StateCx};
 use crate::input::Keymap;
 use crate::keep;
+use crate::log;
 use crate::menu;
 use crate::open::{OpenRequest, Placement, WindowSummary, place_open};
 use crate::present::{Presented, Screen};
@@ -371,6 +372,7 @@ impl App {
         for window in &mut self.windows {
             window.keep_place();
             viewer::remember::closing(&mut window.state.viewer);
+            viewer::tools::save::closing(&mut window.state, &self.shared.engine);
         }
         let problem = self.result.as_ref().err().map(ToString::to_string);
         shutdown::begin(self.options.watchdog, problem);
@@ -387,6 +389,7 @@ impl App {
             eprint!("{}", window.log);
         }
         let engine = &self.shared.engine;
+        viewer::tools::save::closing(&mut window.state, engine);
         engine.close_view(window.state.view);
         if let Some(set) = window.state.set
             && self.windows.iter().all(|w| w.state.set != Some(set))
@@ -603,7 +606,11 @@ impl App {
         let new = config.reload.settings();
         settings::tune(&new);
         if new != config.settings {
-            follow(&self.shared.engine, &new);
+            let engine = &self.shared.engine;
+            follow(engine, &new);
+            if new.storage.thumbnails_mb != config.settings.storage.thumbnails_mb {
+                engine.set_thumb_limit(ahead::limit(&new, &config.thumbs));
+            }
         }
         for window in &mut self.windows {
             window.settings_changed(&new);
@@ -771,7 +778,7 @@ impl App {
             .map(|window| WindowSummary {
                 view: window.state.view,
                 mode: window.state.mode,
-                busy: false,
+                busy: viewer::is_busy(&window.state),
                 last_used: window.last_used,
             })
             .collect();
@@ -1343,6 +1350,7 @@ impl ApplicationHandler<Wake> for App {
 
 /// The settings that the engine follows while it runs.
 fn follow(engine: &Engine, settings: &Settings) {
+    log::follow(settings);
     let browser = &settings.browser;
     engine.send(EngineCommand::Watch(browser.watch));
     engine.set_folder_thumbs(browser.folder_thumbnails, browser.folder_thumbnails_remote);

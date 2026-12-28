@@ -42,6 +42,9 @@ pub(crate) fn place(
     let known = known.or_else(|| details.and_then(|details| details.dimensions));
     let guess = viewer.guess.filter(|(guessed, _)| *guessed == item);
     let size = known.or(guess.map(|(_, size)| size))?;
+    let size = own_turn(viewer, engine, item)
+        .unwrap_or_default()
+        .apply(size);
     Some(rested(&fit_view(stage.camera.fit(), size, viewport), size))
 }
 
@@ -102,6 +105,19 @@ pub(crate) fn guess_size(viewer: &mut ViewerState, item: ItemId, size: [u32; 2],
 pub(crate) fn is_turned(viewer: &ViewerState, engine: &Engine, item: ItemId) -> bool {
     let turn = viewer.turns.get(&item);
     turn.is_some_and(|turn| *turn != engine.view(item).orientation)
+}
+
+/// What the user has turned beyond what the file says. `None` while the engine does not know the
+/// file.
+pub(crate) fn own_turn(viewer: &ViewerState, engine: &Engine, item: ItemId) -> Option<Orientation> {
+    let Some(turn) = viewer.turns.get(&item) else {
+        return Some(Orientation::Normal);
+    };
+    let view = engine.view(item);
+    // A thumbnail is upright and says nothing about its file.
+    let surface = view.surface;
+    let picture = surface.filter(|key| !matches!(key.stage, SurfaceStage::Thumb(_)));
+    picture.map(|_| after(view.orientation, *turn))
 }
 
 /// The best picture of the item that is on the GPU.

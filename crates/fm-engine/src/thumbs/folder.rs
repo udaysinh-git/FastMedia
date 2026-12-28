@@ -21,8 +21,9 @@ use crate::job::Bench;
 
 /// Names of a picture that stands for its folder, without the extension. The first one wins.
 const COVERS: [&str; 4] = ["cover", "folder", "poster", "front"];
-/// Entries that are looked at. A larger folder is not read to its end.
-const LOOK_AT: usize = 512;
+/// Entries that are looked at. A larger folder is not read to its end. Windows reads 20,000 in
+/// about 20 ms, and the cover can be anywhere among them.
+const LOOK_AT: usize = 20_000;
 const LOOK_AT_REMOTE: usize = 256;
 /// Pictures in one tile.
 const MOST: usize = 4;
@@ -152,15 +153,27 @@ impl FolderJob {
                 }
             }
         }
+        if pictures.is_empty() && !entries.iter().any(|entry| self.may_show(entry)) {
+            return Err(DecodeError::NoPicture);
+        }
         let limits = Limits::for_thumbnail();
         let ctx = DecodeCtx::new(&job.cancel, &limits);
         let pixels = tile(&pictures, tier.edge(), &ctx)?
-            .ok_or_else(|| DecodeError::damaged("a folder without pictures"))?;
+            .ok_or_else(|| DecodeError::damaged("a folder with damaged pictures"))?;
         Ok(Picture {
             full_size: pixels.size(),
             pixels: Arc::new(pixels),
             duration: None,
         })
+    }
+
+    /// Also those that cannot be read now. A file that comes from the cloud does not change the
+    /// date of its folder.
+    fn may_show(&self, entry: &Peeked) -> bool {
+        match self.mode {
+            FolderThumbs::Cover => COVERS.iter().any(|name| is_cover(entry, name)),
+            _ => matches!(entry.stat.kind, MediaKind::Image | MediaKind::Video),
+        }
     }
 
     /// The thumbnail of a file in the folder, which is stored for later too. `None` when it has
