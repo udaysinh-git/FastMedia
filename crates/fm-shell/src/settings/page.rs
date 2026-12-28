@@ -704,8 +704,13 @@ fn show_row(
             )
         });
         let least = place.top() + theme.size(44.0);
+        let under = if row.is_narrow {
+            space::S12
+        } else {
+            space::S4 + line
+        };
         let bottom = (text.bottom() + space::S12)
-            .max(used.bottom() + space::S4 + line)
+            .max(used.bottom() + under)
             .max(least)
             .round();
         let whole = Rect::from_min_max(place.min, pos2(place.right(), bottom));
