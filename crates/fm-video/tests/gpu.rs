@@ -418,8 +418,8 @@ fn hdr_films_follow_their_setting() {
 }
 
 /// The clips of `.github/films.sh`. All hold the same numbers for red, green and blue. The GPU has to
-/// give exact colours for each. Main memory knows nothing of the primaries of BT.601 and BT.2020, and
-/// the fast options of swscale round, so it only has to come near for BT.709.
+/// give exact colours for each. Main memory leaves BT.601 as it is, and the fast options of swscale
+/// round, so it only has to come near for BT.709.
 #[test]
 fn the_colours_are_right() {
     /// From the light of BT.601 (525 lines) and of BT.2020 to that of BT.709.
@@ -436,37 +436,37 @@ fn the_colours_are_right() {
 
     /// What the bars hold, calculated from their codes, for the places below.
     const BARS: [[u8; 3]; 31] = [
-        [101, 101, 101],
-        [190, 190, 190],
-        [189, 204, 6],
-        [15, 211, 188],
-        [13, 223, 4],
-        [175, 0, 186],
-        [174, 0, 1],
-        [0, 0, 183],
-        [101, 101, 101],
-        [19, 255, 252],
-        [0, 61, 103],
-        [190, 190, 190],
-        [190, 190, 190],
-        [190, 190, 190],
-        [190, 190, 190],
-        [190, 190, 190],
-        [190, 190, 190],
-        [1, 0, 244],
-        [252, 255, 9],
-        [61, 0, 118],
-        [5, 5, 5],
-        [55, 55, 55],
-        [104, 104, 104],
-        [155, 155, 155],
-        [204, 204, 204],
-        [254, 254, 254],
-        [232, 0, 1],
-        [37, 37, 37],
+        [102, 102, 102],
+        [191, 191, 191],
+        [191, 191, 0],
+        [0, 191, 190],
+        [0, 191, 0],
+        [191, 0, 192],
+        [191, 0, 1],
+        [0, 0, 191],
+        [102, 102, 102],
+        [0, 254, 255],
+        [0, 58, 107],
+        [191, 191, 191],
+        [191, 191, 191],
+        [191, 191, 191],
+        [191, 191, 191],
+        [191, 191, 191],
+        [191, 191, 191],
+        [1, 0, 255],
+        [254, 255, 0],
+        [67, 13, 123],
+        [7, 7, 7],
+        [57, 57, 57],
+        [106, 106, 106],
+        [156, 156, 156],
+        [205, 205, 205],
+        [255, 255, 255],
+        [255, 1, 0],
+        [38, 38, 38],
         [0, 0, 0],
-        [254, 254, 254],
-        [37, 37, 37],
+        [255, 255, 255],
+        [38, 38, 38],
     ];
 
     let Some(folder) = env::var_os("FM_FILM_CLIPS") else {

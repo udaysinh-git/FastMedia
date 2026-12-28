@@ -78,7 +78,7 @@ tunes! {
 
     /// Films are drawn by the GPU and never come back to main memory, where the system can do that.
     FILMS_ON_GPU = "playback.films_on_gpu", 1.0;
-    /// The same for HDR films. In main memory nothing maps their brightness.
+    /// The same for HDR films.
     HDR_ON_GPU = "playback.hdr_on_gpu", 1.0;
     /// 1080p, 1440p, 2160p, and no limit. Only for frames through main memory.
     LARGEST_PICTURE = "playback.largest_picture", 0.0;

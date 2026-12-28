@@ -303,7 +303,7 @@ impl Control {
                 let updated = Arc::clone(exchange);
                 let context = RenderContext::software(&handle, move || updated.updated())
                     .map_err(|error| format!("mpv does not start: {error}"))?;
-                (context, Box::new(SoftwarePort::default()))
+                (context, Box::new(SoftwarePort::new(Arc::clone(exchange))))
             }
         };
         let path = session.way.path();

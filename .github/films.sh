@@ -38,11 +38,12 @@ make "intro-1080p.mp4" 1920x1080 -c:v libx264 -preset ultrafast -g 12 \
 
 # Colour bars for the test of crates/fm-video/tests/gpu.rs that compares two ways to draw them.
 mkdir -p "$out-bars"
+# Versions of FFmpeg differ in what they take the source for, so its matrix is named.
 # bars <name> <matrix> <primaries> <curve> <range> <format>
 bars() {
   "$ffmpeg" -hide_banner -loglevel error -nostdin -y \
     -f lavfi -i "smptehdbars=size=640x360:rate=24:duration=2" \
-    -vf "scale=out_color_matrix=$2:out_range=$5,format=$6,setparams=colorspace=$2:color_primaries=$3:color_trc=$4:range=$5" \
+    -vf "scale=in_color_matrix=bt709:in_range=tv:out_color_matrix=$2:out_range=$5:flags=accurate_rnd+full_chroma_int,format=$6,setparams=colorspace=$2:color_primaries=$3:color_trc=$4:range=$5" \
     -colorspace "$2" -color_primaries "$3" -color_trc "$4" -color_range "$5" \
     -c:v libx264 -preset ultrafast -qp 4 "$out-bars/$1.mkv"
 }

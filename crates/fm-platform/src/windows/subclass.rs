@@ -11,7 +11,7 @@ use std::ptr::null_mut;
 use std::rc::Rc;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+use windows_sys::Win32::Graphics::Gdi::{HDC, ScreenToClient};
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi,
@@ -27,16 +27,16 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOREPOSITION, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetMenuDefaultItem,
     SetWindowPos, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WINDOWPOS, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
-    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
-    WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
-    WS_THICKFRAME,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY,
+    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
+    WM_NCMOUSEMOVE, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOMMAND,
+    WM_WINDOWPOSCHANGING, WS_THICKFRAME,
 };
 use winit::window::WindowId;
 
 use super::hit::{self, Client, Shape};
 use super::taskbar::{self, Edges};
-use crate::{EventSink, FrameError, PlatformEvent, StripButton, StripLayout};
+use crate::{EventSink, FrameError, PlatformEvent, StripButton, StripLayout, canvas};
 
 /// Tells this subclass from others with the same procedure. There is one per window.
 const ID: usize = 1;
@@ -246,6 +246,7 @@ unsafe extern "system" fn procedure(
             state.set_hover(hwnd, None);
             next()
         }
+        WM_ERASEBKGND if canvas::erase(hwnd, wparam as HDC) => 1,
         WM_WINDOWPOSCHANGING => {
             // SAFETY: `lparam` points to the WINDOWPOS that the receiver may change.
             let position = unsafe { &mut *(lparam as *mut WINDOWPOS) };

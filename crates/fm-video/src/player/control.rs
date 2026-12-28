@@ -296,13 +296,13 @@ impl Control {
             }
             // An unchanged value is not reported again for the next file.
             Event::VideoReconfig => {
-                self.check_format(session, false);
                 self.refresh(session);
+                self.check_format(session, false);
             }
             Event::PlaybackRestart => {
-                self.check_format(session, true);
                 self.shared.lock().seeking = None;
                 self.refresh(session);
+                self.check_format(session, true);
                 // The end of a seek. While the file is paused, nobody asks for the new position.
                 (self.shared.wake)();
             }
