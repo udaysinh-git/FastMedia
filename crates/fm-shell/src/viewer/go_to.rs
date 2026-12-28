@@ -207,9 +207,11 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
             shown.inner
         })
         .inner;
+    // `Response::has_focus` is false in a window that is not active, which should not close it.
+    let has_focus = ctx.memory(|memory| memory.has_focus(field.id));
     if state.is_new.get() {
         // The first pass only measures, and nothing keeps the focus in it.
-        state.is_new.set(!field.has_focus());
+        state.is_new.set(!has_focus);
         field.request_focus();
         ctx.request_repaint();
         return;
@@ -217,7 +219,7 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     if *text != before {
         state.error.replace(None);
     }
-    if field.has_focus() {
+    if has_focus {
         return;
     }
     if !ui.input(|input| input.key_pressed(Key::Enter)) {

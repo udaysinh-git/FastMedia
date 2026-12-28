@@ -601,7 +601,8 @@ mod tests {
             );
         harness.key_press(egui::Key::Tab);
         harness.run();
-        harness.get_by_label("Zoom").type_text("150");
+        let field = harness.get_by_role_and_label(egui::Role::TextInput, "Zoom");
+        field.type_text("150");
         harness.run();
         harness.key_press(egui::Key::Enter);
         harness.run();
