@@ -130,6 +130,10 @@ cp "$corpus/b.jpg" desk/to/a.jpg
 dd if=/dev/zero of=desk/large.bin bs=1 count=0 seek=3221225472 2>/dev/null
 limited 300 "$program" --script "$(dirname "$script")/transfer.script" --data-dir data desk
 rm desk/large.bin
+if [ "$(uname -s)" = Darwin ]; then
+  # A copy on the same drive shares the contents and is there before it can be stopped.
+  rm -f desk/to/large.bin
+fi
 cmp "$corpus/a.jpg" desk/a.jpg
 cmp "$corpus/b.jpg" desk/to/a.jpg
 cmp "$corpus/c.png" desk/to/b.png
