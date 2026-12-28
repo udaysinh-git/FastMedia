@@ -31,7 +31,7 @@ pub use canvas::paint_canvas;
 pub use libraries::missing_library;
 pub use media_keys::{Cover, MediaKey, MediaPanel, NowPlaying};
 pub use memory::{MemoryStatus, memory_status};
-pub use process::end_process;
+pub use process::{end_process, step_back};
 pub use scale::expected_scale;
 pub use strip::{
     EventSink, FrameError, MenuItem, PlatformEvent, StripButton, StripLayout, StripRect,

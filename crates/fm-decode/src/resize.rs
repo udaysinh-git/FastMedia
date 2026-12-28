@@ -1,14 +1,17 @@
+// The loops over one index of several arrays become vector code.
+#![allow(clippy::needless_range_loop)]
+
 use fast_image_resize::images::{TypedImage, TypedImageRef};
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use fm_core::{AllocError, DecodeCtx, DecodeError, FormatId, PixelBuf, Size};
 
 use crate::linear::{BoxFilter, ByteFilter, Linear, Pixel, zeroed};
 
-/// Rows of the result that are computed at once. Each band reads some rows of its neighbours again
-/// and starts with new weights, so more are faster, but they need more memory.
+/// Rows of a wide result that are computed at once. Each band reads some rows of its neighbours
+/// again.
 const BAND: u32 = 32;
-const NARROW_BAND: u32 = 128;
-/// Pixels across of the widest result that takes the larger bands.
+/// Pixels across of the widest result that is made row by row. The memory for that stays in the
+/// cache of the processor. Wide ones gain more from the longer vectors of the other way.
 const NARROW: u32 = 1024;
 
 /// The filter reaches over this many pixels of the result on each side.
@@ -41,6 +44,10 @@ pub fn resize(pixels: &PixelBuf, size: Size, ctx: &DecodeCtx) -> Result<PixelBuf
     }
 
     let mut rows = LinearRows::new(pixels, size, linear)?;
+    if size.width <= NARROW {
+        narrow(&mut rows, &mut out, ctx)?;
+        return Ok(out);
+    }
     let (from_size, exact) = (rows.size, rows.exact);
     let scale = exact.1 / f64::from(size.height);
     let reach = REACH * scale.max(1.0);
@@ -49,15 +56,10 @@ pub fn resize(pixels: &PixelBuf, size: Size, ctx: &DecodeCtx) -> Result<PixelBuf
         // The pixels are premultiplied already.
         .use_alpha(false);
     let mut resizer = Resizer::new();
-    let most = if size.width <= NARROW {
-        NARROW_BAND
-    } else {
-        BAND
-    };
-    let mut band = zeroed::<Pixel>(size.width as usize * most.min(size.height) as usize)?;
-    for first in (0..size.height).step_by(most as usize) {
+    let mut band = zeroed::<Pixel>(size.width as usize * BAND.min(size.height) as usize)?;
+    for first in (0..size.height).step_by(BAND as usize) {
         ctx.check()?;
-        let count = most.min(size.height - first);
+        let count = BAND.min(size.height - first);
         let (top, bottom) = (f64::from(first) * scale, f64::from(first + count) * scale);
         // One row more on each side, so that rounding never cuts off the filter.
         let start = (top - reach - 1.0).max(0.0) as u32;
@@ -83,6 +85,131 @@ pub fn resize(pixels: &PixelBuf, size: Size, ctx: &DecodeCtx) -> Result<PixelBuf
         }
     }
     Ok(out)
+}
+
+/// The filter along one side: the pixels that each pixel of the result takes, and how much of them.
+struct Weights {
+    first: Vec<usize>,
+    /// `taps` for each pixel of the result, with zeros at the end.
+    parts: Vec<f32>,
+    /// A multiple of four.
+    taps: usize,
+}
+
+impl Weights {
+    /// `exact` is the length of the `from` pixels, whose last one can be incomplete.
+    fn new(from: u32, exact: f64, to: u32) -> Result<Self, AllocError> {
+        let scale = exact / f64::from(to);
+        let stretch = scale.max(1.0);
+        let reach = REACH * stretch;
+        let taps = ((2.0 * reach).ceil() as usize + 2).next_multiple_of(4);
+        let mut parts = zeroed::<f32>(taps * to as usize)?;
+        let mut first = zeroed::<usize>(to as usize)?;
+        for (i, (first, parts)) in first
+            .iter_mut()
+            .zip(parts.chunks_exact_mut(taps))
+            .enumerate()
+        {
+            let middle = (i as f64 + 0.5) * scale;
+            *first = (middle - reach).max(0.0) as usize;
+            let there = (from as usize).saturating_sub(*first).min(taps);
+            let mut sum = 0.0;
+            for (at, part) in (*first..).zip(&mut parts[..there]) {
+                *part = lanczos((at as f64 + 0.5 - middle) / stretch) as f32;
+                sum += *part;
+            }
+            parts.iter_mut().for_each(|part| *part /= sum);
+        }
+        Ok(Self { first, parts, taps })
+    }
+
+    fn of(&self, i: usize) -> (usize, &[f32]) {
+        (self.first[i], &self.parts[i * self.taps..][..self.taps])
+    }
+}
+
+fn lanczos(x: f64) -> f64 {
+    if x.abs() >= REACH {
+        return 0.0;
+    }
+    let angle = std::f64::consts::PI * x;
+    if angle.abs() < 1e-6 {
+        return 1.0;
+    }
+    let third = (angle / REACH).sin();
+    // The sine of three times the angle.
+    let whole = (3.0 - 4.0 * third * third) * third;
+    REACH * whole * third / (angle * angle)
+}
+
+/// Filters each row as soon as it is read, and keeps no more of the filtered rows than one row of
+/// the result needs.
+fn narrow(rows: &mut LinearRows, out: &mut PixelBuf, ctx: &DecodeCtx) -> Result<(), DecodeError> {
+    let (from, to) = (rows.size, out.size());
+    let across = Weights::new(from.width, rows.exact.0, to.width)?;
+    let down = Weights::new(from.height, rows.exact.1, to.height)?;
+    let width = to.width as usize;
+    // The filter may look at pixels behind the end, whose weight is zero.
+    let mut row = zeroed::<Pixel>(from.width as usize + across.taps)?;
+    let mut kept = zeroed::<[f32; 4]>(width * down.taps)?;
+    let mut line = zeroed::<[f32; 4]>(width)?;
+    let mut done = zeroed::<Pixel>(width)?;
+    let mut read = 0;
+    let stride = out.stride as usize;
+    for (y, out) in out.bytes_mut().chunks_exact_mut(stride).enumerate() {
+        if y % BAND as usize == 0 {
+            ctx.check()?;
+        }
+        let (first, parts) = down.of(y);
+        let end = (first + down.taps).min(from.height as usize);
+        while read < end {
+            rows.next(read as u32, &mut row[..from.width as usize]);
+            let kept = &mut kept[read % down.taps * width..][..width];
+            filter_row(&row, &across, kept);
+            read += 1;
+        }
+        line.fill([0.0; 4]);
+        for (n, parts) in parts.as_chunks::<4>().0.iter().enumerate() {
+            let four = std::array::from_fn(|k| {
+                let at = (first + n * 4 + k) % down.taps;
+                &kept[at * width..][..width]
+            });
+            add_rows(&mut line, four, *parts);
+        }
+        for (done, line) in done.iter_mut().zip(&line) {
+            done.0 = *line;
+        }
+        rows.linear.encode(&done, out);
+    }
+    Ok(())
+}
+
+fn filter_row(row: &[Pixel], weights: &Weights, out: &mut [[f32; 4]]) {
+    for (i, out) in out.iter_mut().enumerate() {
+        let (first, parts) = weights.of(i);
+        // Four sums at the same time, since each addition waits for the one before it.
+        let mut sums = [[0.0_f32; 4]; 4];
+        let pixels = row[first..][..parts.len()].as_chunks::<4>().0;
+        for (pixels, parts) in pixels.iter().zip(parts.as_chunks::<4>().0) {
+            for k in 0..4 {
+                for c in 0..4 {
+                    sums[k][c] += pixels[k].0[c] * parts[k];
+                }
+            }
+        }
+        let [a, b, c, d] = sums;
+        *out = std::array::from_fn(|i| (a[i] + b[i]) + (c[i] + d[i]));
+    }
+}
+
+/// Plain numbers, since the compiler makes vectors only of those.
+fn add_rows(line: &mut [[f32; 4]], rows: [&[[f32; 4]]; 4], parts: [f32; 4]) {
+    let line = line.as_flattened_mut();
+    let rows = rows.map(|row| &row.as_flattened()[..line.len()]);
+    for i in 0..line.len() {
+        line[i] += (rows[0][i] * parts[0] + rows[1][i] * parts[1])
+            + (rows[2][i] * parts[2] + rows[3][i] * parts[3]);
+    }
 }
 
 /// The source in linear light. Pictures that are much too large are first averaged in blocks,
@@ -140,30 +267,34 @@ impl<'a> LinearRows<'a> {
         self.window.try_reserve(missing).map_err(|_| AllocError {
             bytes: (missing * size_of::<Pixel>()) as u64,
         })?;
-        if self.factor == [1, 1] {
-            for y in have.max(start)..end {
-                let at = self.window.len();
-                self.window.resize(at + width, Pixel::default());
-                self.linear
-                    .decode(self.pixels.row(y), &mut self.window[at..]);
-            }
-            return Ok(&self.window);
-        }
+        let mut window = std::mem::take(&mut self.window);
         for y in have.max(start)..end {
-            let first = y * self.factor[1];
-            for y in first..(first + self.factor[1]).min(self.pixels.height) {
-                let row = if let Some(filter) = &mut self.bytes {
-                    filter.add(y, self.pixels.row(y))
-                } else {
-                    self.linear.decode(self.pixels.row(y), &mut self.row);
-                    self.filter.add(y, &self.row)
-                };
-                if let Some(row) = row {
-                    self.window.extend_from_slice(row);
-                }
+            let at = window.len();
+            window.resize(at + width, Pixel::default());
+            self.next(y, &mut window[at..]);
+        }
+        self.window = window;
+        Ok(&self.window)
+    }
+
+    /// Row `y` after the averaging. Each call has to ask for a later one.
+    fn next(&mut self, y: u32, out: &mut [Pixel]) {
+        if self.factor == [1, 1] {
+            self.linear.decode(self.pixels.row(y), out);
+            return;
+        }
+        let first = y * self.factor[1];
+        for y in first..(first + self.factor[1]).min(self.pixels.height) {
+            let row = if let Some(filter) = &mut self.bytes {
+                filter.add(y, self.pixels.row(y))
+            } else {
+                self.linear.decode(self.pixels.row(y), &mut self.row);
+                self.filter.add(y, &self.row)
+            };
+            if let Some(row) = row {
+                out.copy_from_slice(row);
             }
         }
-        Ok(&self.window)
     }
 }
 
@@ -221,6 +352,50 @@ mod tests {
                     (found - expected).abs() <= 1.5,
                     "row {y} of {height}: {found}"
                 );
+            }
+        }
+    }
+
+    /// Both ways have to give the same picture, also where the last block is incomplete.
+    #[test]
+    fn narrow_results_are_those_of_the_wide_way() {
+        let noise = |x: u32, y: u32| {
+            let mixed = (x * 7919 + y * 104_729).wrapping_mul(2_654_435_761);
+            let [a, b, c, _] = mixed.to_le_bytes();
+            [a, b, c, 255 - a / 4]
+        };
+        let sizes = [
+            (Size::new(750, 500), Size::new(320, 213)),
+            (Size::new(1500, 701), Size::new(320, 150)),
+            (Size::new(90, 40), Size::new(200, 100)),
+            (Size::new(5, 7), Size::new(2, 3)),
+        ];
+        for (stored, size) in sizes {
+            for alpha in [Alpha::Opaque, Alpha::Straight] {
+                let pixels = picture(stored, alpha, noise);
+                let found = shrink(&pixels, size);
+
+                let linear = Linear::new(pixels.format, alpha, &pixels.color).unwrap();
+                let mut rows = LinearRows::new(&pixels, size, linear).unwrap();
+                let exact = rows.exact;
+                let (width, height) = (rows.size.width, rows.size.height);
+                let from = TypedImageRef::new(width, height, rows.window(0, height).unwrap());
+                let mut band = vec![Pixel::default(); size.pixels() as usize];
+                let mut to =
+                    TypedImage::from_pixels_slice(size.width, size.height, &mut band).unwrap();
+                let options = ResizeOptions::new()
+                    .resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3))
+                    .use_alpha(false)
+                    .crop(0.0, 0.0, exact.0, exact.1);
+                Resizer::new()
+                    .resize_typed(&from.unwrap(), &mut to, &options)
+                    .unwrap();
+                let mut expected = vec![0; size.pixels() as usize * 4];
+                rows.linear.encode(&band, &mut expected);
+                let far = found.bytes().iter().zip(&expected);
+                let far = far.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                // Dark and clear pixels multiply the smallest difference.
+                assert!(far <= 2, "{stored:?} to {size:?}: {far}");
             }
         }
     }

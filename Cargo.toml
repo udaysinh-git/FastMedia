@@ -200,6 +200,44 @@ inherits = "release"
 lto = "off"
 codegen-units = 16
 
+# In parts, the loops over pixels lose the small functions they call: blocks took four times as long.
+[profile.dist.package]
+bcdec_rs = { codegen-units = 1 }
+exr = { codegen-units = 1 }
+fast_image_resize = { codegen-units = 1 }
+fdeflate = { codegen-units = 1 }
+fm-cache = { codegen-units = 1 }
+fm-color = { codegen-units = 1 }
+fm-core = { codegen-units = 1 }
+fm-decode = { codegen-units = 1 }
+gif = { codegen-units = 1 }
+half = { codegen-units = 1 }
+hayro = { codegen-units = 1 }
+hayro-interpret = { codegen-units = 1 }
+hayro-syntax = { codegen-units = 1 }
+heifer = { codegen-units = 1 }
+heifer-av1-dec = { codegen-units = 1 }
+heifer-core = { codegen-units = 1 }
+heifer-deflate = { codegen-units = 1 }
+heifer-hevc-dec = { codegen-units = 1 }
+image-webp = { codegen-units = 1 }
+jxl = { codegen-units = 1 }
+jxl_simd = { codegen-units = 1 }
+jxl_transforms = { codegen-units = 1 }
+miniz_oxide = { codegen-units = 1 }
+moxcms = { codegen-units = 1 }
+png = { codegen-units = 1 }
+resvg = { codegen-units = 1 }
+tiff = { codegen-units = 1 }
+tiny-skia = { codegen-units = 1 }
+vello_common = { codegen-units = 1 }
+vello_cpu = { codegen-units = 1 }
+weezl = { codegen-units = 1 }
+zlib-rs = { codegen-units = 1 }
+zune-core = { codegen-units = 1 }
+zune-inflate = { codegen-units = 1 }
+zune-jpeg = { codegen-units = 1 }
+
 [profile.dev]
 debug = "line-tables-only"
 

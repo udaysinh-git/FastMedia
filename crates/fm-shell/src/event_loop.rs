@@ -40,6 +40,8 @@ use crate::system::System;
 use crate::viewer;
 use crate::window::AppWindow;
 
+/// For the last frames, when the program ends.
+const GPU_REST: Duration = Duration::from_millis(300);
 /// The window appears after this time even if no picture is ready.
 const SHOW_AFTER: Duration = Duration::from_millis(100);
 /// A busy swapchain is asked again after this time, then after twice as long each time.
@@ -262,6 +264,7 @@ impl Shell {
             },
             startup,
             windows: Vec::new(),
+            closed: Vec::new(),
             views: 0,
             uses: 0,
             pending: self.waker.pending,
@@ -287,6 +290,8 @@ impl Shell {
         shutdown::stage("media panel");
         app.system = System::default();
         shutdown::stage("windows");
+        app.windows.append(&mut app.closed);
+        app.leave_a_busy_gpu();
         app.windows.clear();
         shutdown::stage("GPU device");
         app.shared.gpu = None;
@@ -307,6 +312,8 @@ struct App {
     shared: Shared,
     startup: Startup,
     windows: Vec<AppWindow>,
+    /// The last window, once the user has closed it. It goes when the event loop has ended.
+    closed: Vec<AppWindow>,
     /// Views given out so far.
     views: u32,
     /// Counts how often a window got the focus.
@@ -386,8 +393,26 @@ impl App {
         let count = &self.shared.counters.0.windows;
         count.fetch_sub(1, Ordering::Relaxed);
         if self.windows.is_empty() {
+            self.closed.push(window);
             self.quit(event_loop);
         }
+    }
+
+    /// To drop a swapchain or a device means to wait until the GPU has drawn all it was given. That
+    /// takes seconds without a real GPU, after a film that fills the window. So what still has work
+    /// stays, and goes with the process.
+    fn leave_a_busy_gpu(&mut self) {
+        let Some(gpu) = &self.shared.gpu else { return };
+        if gpu.context.rests_within(GPU_REST) {
+            return;
+        }
+        tracing::info!("the GPU still draws, the program ends without it");
+        for window in &mut self.windows {
+            window.window.set_visible(false);
+            std::mem::forget(window.screen.take());
+        }
+        std::mem::forget(gpu.context.clone());
+        shutdown::leave_gpu();
     }
 
     /// Makes the swapchain of a window once there is a device.
