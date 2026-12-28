@@ -195,6 +195,7 @@ fn pass(
     };
     let rings = Arc::clone(&bell);
     let engine = Engine::start(config, Arc::new(move || rings.ring()));
+    engine.set_thumb_priority(fm_platform::step_back);
     engine.set_memory_probe(Arc::new(|| match fm_platform::memory_status() {
         Some(status) => Some(Memory {
             total: status.total,
