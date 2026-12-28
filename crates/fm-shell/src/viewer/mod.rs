@@ -47,9 +47,10 @@ mod parts;
 pub(crate) mod queue;
 mod region;
 pub(crate) mod remember;
+mod shuffle;
 mod silence;
 mod sleep;
-mod slideshow;
+pub(crate) mod slideshow;
 mod stats;
 #[cfg(feature = "video")]
 mod subtitle_room;
@@ -937,16 +938,20 @@ pub fn demand(window: &WindowState, canvas: Size) -> Option<Demand> {
     } else {
         FocusNeed::Fit
     };
+    let upcoming = slideshow::upcoming(window).map(|item| FocusItem {
+        item,
+        page: 0,
+        need: FocusNeed::Fit,
+    });
+    let shown = FocusItem {
+        item,
+        page: viewer.pages.page_of(item),
+        need,
+    };
     Some(Demand {
         rev: 0,
         mode: DemandMode::Viewer,
-        focus: [FocusItem {
-            item,
-            page: viewer.pages.page_of(item),
-            need,
-        }]
-        .into_iter()
-        .collect(),
+        focus: std::iter::once(shown).chain(upcoming).collect(),
         canvas,
         nav: viewer.moves.nav(held),
         visible: viewer.panels.visible().into_iter().collect(),

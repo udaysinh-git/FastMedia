@@ -28,7 +28,7 @@
 //! | `fill <field> <text>` | types into the open dialog about a server, `$NAME` is taken from the environment |
 //! | `choose <button>` | presses a button of that dialog, for instance `test` or `save` |
 //! | `expect dialog\|tested\|place\|folder "<text>"` | the open dialog, the last test, the state of the place, the address on screen |
-//! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats\|panels\|volume\|canvas\|device "<text>"` | asks again for a while |
+//! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats\|panels\|volume\|canvas\|device\|slideshow "<text>"` | asks again for a while |
 //! | `keep`, `kept` | notes the place in the grid, and checks that it is the same |
 //! | `shot <path>` | writes the frame as a PNG file |
 
@@ -48,7 +48,7 @@ use winit::keyboard::ModifiersState;
 use crate::commands::{self, Command, Outcome};
 use crate::places::{self, PlaceState};
 use crate::state::{Mode, WindowState};
-use crate::viewer::{Facts, edges, remember};
+use crate::viewer::{Facts, edges, remember, slideshow};
 
 /// No step takes longer, so a script always ends.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -138,6 +138,8 @@ enum What {
     Canvas,
     /// The chosen sound device, as mpv names it.
     Device,
+    /// `on`, `paused` or `off`.
+    Slideshow,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -393,6 +395,7 @@ fn step(line: &str) -> Option<Step> {
                 "volume" => What::Volume,
                 "canvas" => What::Canvas,
                 "device" => What::Device,
+                "slideshow" => What::Slideshow,
                 _ => return None,
             };
             let text = text.trim().strip_prefix('"')?.strip_suffix('"')?;
@@ -423,6 +426,7 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         What::Panels => Some(window.viewer.panels.names()),
         What::Canvas => Some(remember::canvas(&window.viewer).into()),
         What::Device => Some(window.settings.playback.device.clone()),
+        What::Slideshow => Some(slideshow::word(window).into()),
         What::Mode => Some(match window.mode {
             Mode::Browser => "browser".into(),
             Mode::Viewer { .. } | Mode::Look => "viewer".into(),

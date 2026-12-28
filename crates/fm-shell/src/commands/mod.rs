@@ -253,7 +253,7 @@ pub mod tests {
             assert!(!def.contexts.is_empty(), "{name} has no context");
         }
         assert_eq!(
-            bench.run(&Command::new("view.slideshow")),
+            bench.run(&Command::new("edit.draw")),
             Outcome::Refused(NOT_YET)
         );
     }

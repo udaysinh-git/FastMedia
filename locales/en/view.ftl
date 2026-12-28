@@ -21,6 +21,10 @@ cmd-view-info = Info panel
 cmd-view-filmstrip = Filmstrip
 cmd-view-tools = Tools panel
 cmd-view-pin-panel = Pin a panel
+cmd-view-slideshow = Slideshow
+cmd-view-slideshow-next = Next item of the slideshow
+cmd-view-slideshow-pause = Pause the slideshow
+cmd-view-slideshow-seconds = Seconds for each picture of the slideshow
 
 view-tools = Tools
 

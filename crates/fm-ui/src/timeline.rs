@@ -230,7 +230,7 @@ pub(crate) fn exact(time: Duration) -> String {
 }
 
 /// Notches of the wheel in this pass, positive away from the user.
-pub(crate) fn wheel(ui: &Ui) -> f32 {
+pub fn wheel(ui: &Ui) -> f32 {
     ui.input(|input| {
         let turns = input.events.iter().filter_map(|event| match event {
             Event::MouseWheel { unit, delta, .. } => Some(match unit {
