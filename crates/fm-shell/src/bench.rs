@@ -742,7 +742,11 @@ mod tests {
         run(args.map(OsString::from)).unwrap();
         let json = fs::read_to_string(json).unwrap();
         assert_eq!(json.matches("\"thumbnails\": 2").count(), 2, "{json}");
-        assert_eq!(json.matches("[[\"broken.jpg\"").count(), 2, "{json}");
+        assert_eq!(
+            json.matches("\"failures\": [[\"broken.jpg\"").count(),
+            2,
+            "{json}"
+        );
         let (cold, warm) = json.split_at(json.find("\"warm\"").unwrap());
         assert!(cold.contains("\"decode\"") && cold.contains("\"store_write\""));
         assert!(warm.contains("\"store_read\"") && !warm.contains("\"color\""));
