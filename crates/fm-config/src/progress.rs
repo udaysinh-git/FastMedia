@@ -18,6 +18,16 @@ const MOST_FOLDERS: usize = 200;
 pub struct Progress {
     files: Vec<FilePlace>,
     folders: Vec<FolderTracks>,
+    units: Vec<FolderUnit>,
+}
+
+/// What the numbers in the models of a folder count.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+struct FolderUnit {
+    key: String,
+    /// The word that `model.unit` has for it.
+    unit: String,
 }
 
 /// Where one file was left.
@@ -111,6 +121,21 @@ impl Progress {
         self.folders.insert(0, tracks);
         self.folders.truncate(MOST_FOLDERS);
     }
+
+    pub fn unit(&self, folder: &str) -> Option<&str> {
+        let found = self.units.iter().find(|one| one.key == folder);
+        found.map(|one| one.unit.as_str())
+    }
+
+    pub fn choose_unit(&mut self, folder: &str, unit: &str) {
+        self.units.retain(|one| one.key != folder);
+        let one = FolderUnit {
+            key: folder.to_owned(),
+            unit: unit.to_owned(),
+        };
+        self.units.insert(0, one);
+        self.units.truncate(MOST_FOLDERS);
+    }
 }
 
 #[cfg(test)]
@@ -141,6 +166,9 @@ mod tests {
             }),
             subtitles: Some(TrackChoice::default()),
         });
+        progress.choose_unit("a", "mm");
+        progress.choose_unit("a", "inch");
+        assert_eq!(progress.unit("a"), Some("inch"));
         progress.save(&paths).unwrap();
         let mut read = Progress::load(&paths);
         assert_eq!(read, progress);

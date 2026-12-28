@@ -40,7 +40,9 @@ mod mini;
 #[cfg(feature = "model3d")]
 mod model_clips;
 mod model_parts;
-mod model_shot;
+#[cfg(feature = "model3d")]
+pub(crate) mod model_shot;
+#[cfg(feature = "model3d")]
 mod model_tools;
 mod parts;
 #[cfg(feature = "video")]

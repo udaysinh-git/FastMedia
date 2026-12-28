@@ -475,6 +475,7 @@ fn model(window: &WindowState) -> Group {
         .row(t!("info-vertices"), Some(vertices))
         .row(t!("info-meshes"), Some(meshes))
         .row(t!("info-textures"), Some(textures))
+        .row(t!("info-dimensions"), window.viewer.model.size())
 }
 
 #[cfg(not(feature = "model3d"))]

@@ -8,6 +8,11 @@ use std::time::Duration;
 
 use fm_gpu::{GpuContext, wgpu};
 
+/// A shot comes after all frames that wait for the GPU. A runner has none, and there a frame of a film
+/// that fills the window takes up to a second, so more than ten seconds of work can wait (row 404 of
+/// bugs.md).
+const BEHIND: Duration = Duration::from_secs(60);
+
 /// Texels of eight bits, rows without padding.
 pub(crate) struct Shot {
     pub size: [u32; 2],
@@ -78,7 +83,7 @@ pub(crate) fn read(gpu: &GpuContext, texture: &wgpu::Texture) -> Result<Shot, St
         });
     let waited = gpu.device.poll(wgpu::PollType::Wait {
         submission_index: None,
-        timeout: Some(Duration::from_secs(10)),
+        timeout: Some(BEHIND),
     });
     waited.map_err(|error| error.to_string())?;
     let mapped = receiver.recv_timeout(Duration::from_secs(1));

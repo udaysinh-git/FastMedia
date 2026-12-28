@@ -237,9 +237,33 @@ pub(crate) fn canvas(viewer: &ViewerState) -> &'static str {
     word(CANVASES, &viewer.options.canvas)
 }
 
+/// The file has only this in place of a path or an address.
+#[cfg(any(feature = "video", feature = "model3d"))]
+fn digest(name: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    use fm_core::{Location, PlaceId, SourceKey, VPath, Version};
+
+    let location = Location {
+        place: PlaceId::LOCAL,
+        path: VPath::remote(name),
+        member: None,
+    };
+    let key = SourceKey::new(b"progress", &location, &Version::default());
+    key.0.iter().fold(String::new(), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
+
+/// The key of the folder of a file.
+#[cfg(feature = "model3d")]
+pub(super) fn folder_key(file: &std::path::Path) -> Option<String> {
+    Some(digest(file.parent()?.as_os_str().as_encoded_bytes()))
+}
+
 #[cfg(feature = "video")]
 mod films {
-    use std::fmt::Write as _;
     use std::path::Path;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -247,16 +271,14 @@ mod films {
     use fm_config::{
         FilePlace, FolderTracks, RememberSpeed, Settings, Sound, TrackChoice, WhenPaging,
     };
-    use fm_core::{
-        GridSource as _, ItemId, Location, MediaKind, Orientation, PlaceId, SetId, SourceKey,
-        VPath, Version, tune,
-    };
+    use fm_core::{GridSource as _, ItemId, MediaKind, Orientation, SetId, tune};
     use fm_engine::Engine;
     use fm_ui::t;
     use fm_ui::widgets::Notice;
     use fm_video::{Command as Order, Playback, Player, Stage, TrackKind};
 
     use super::super::SyncCx;
+    use super::digest;
     use crate::commands::{Command, playback};
     use crate::keep;
     use crate::redraw::Dirty;
@@ -334,20 +356,6 @@ mod films {
         New,
         Asked(Tracks, Instant),
         Is(Tracks),
-    }
-
-    /// The file has only this in place of a path or an address.
-    fn digest(name: &[u8]) -> String {
-        let location = Location {
-            place: PlaceId::LOCAL,
-            path: VPath::remote(name),
-            member: None,
-        };
-        let key = SourceKey::new(b"progress", &location, &Version::default());
-        key.0.iter().fold(String::new(), |mut text, byte| {
-            let _ = write!(text, "{byte:02x}");
-            text
-        })
     }
 
     fn version(engine: &Engine, item: ItemId) -> Option<(u64, Option<i64>)> {

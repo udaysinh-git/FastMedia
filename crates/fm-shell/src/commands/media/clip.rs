@@ -19,8 +19,8 @@ use crate::startup::spawn;
 use crate::system::Reply;
 
 pub(super) const NO_PICTURE: TextId = text_id!("clip-no-picture");
-#[cfg(feature = "video")]
-const NO_FOLDER: TextId = text_id!("clip-no-folder");
+#[cfg(any(feature = "video", feature = "model3d"))]
+pub(crate) const NO_FOLDER: TextId = text_id!("clip-no-folder");
 
 pub(super) const COMMANDS: &[CommandDef] = &[
     CommandDef {
@@ -102,7 +102,7 @@ pub(super) fn shown(cx: &CommandCx<'_>) -> Option<Shown> {
 
 /// Reads and encodes on another thread, and says when the picture is there. With `beside` it joins
 /// the files that were put on the clipboard just before.
-fn copy(
+pub(crate) fn copy(
     reply: &Reply,
     read: impl FnOnce() -> io::Result<PixelBuf> + Send + 'static,
     beside: Option<Mark>,
@@ -229,16 +229,11 @@ pub(crate) fn copy_film_frame(cx: &mut CommandCx<'_>) -> Outcome {
 /// Into the folder of the settings. With `plain` without subtitles.
 #[cfg(feature = "video")]
 pub(crate) fn save_film_frame(cx: &mut CommandCx<'_>) -> Outcome {
-    use fm_config::{FrameFormat, UserFolder, user_folders};
+    use fm_config::FrameFormat;
     use fm_engine::encode_jpeg;
 
     let settings = &cx.window.settings.playback;
-    let folder = settings.frame_folder.clone().or_else(|| {
-        let mut all = user_folders().into_iter();
-        let pictures = all.find(|(folder, _)| *folder == UserFolder::Pictures)?;
-        Some(pictures.1.join("FastMedia"))
-    });
-    let Some(folder) = folder else {
+    let Some(folder) = saved_folder(cx.window) else {
         return Outcome::Refused(NO_FOLDER);
     };
     let is_jpeg = settings.frame_format == FrameFormat::Jpg;
@@ -272,6 +267,18 @@ pub(crate) fn save_film_frame(cx: &mut CommandCx<'_>) -> Outcome {
     )
 }
 
+/// Where frames of films and pictures of models go.
+#[cfg(any(feature = "video", feature = "model3d"))]
+pub(crate) fn saved_folder(window: &crate::state::WindowState) -> Option<PathBuf> {
+    use fm_config::{UserFolder, user_folders};
+
+    window.settings.playback.frame_folder.clone().or_else(|| {
+        let mut all = user_folders().into_iter();
+        let pictures = all.find(|(folder, _)| *folder == UserFolder::Pictures)?;
+        Some(pictures.1.join("FastMedia"))
+    })
+}
+
 /// `1-02-03.450`
 #[cfg(feature = "video")]
 fn moment(position: std::time::Duration) -> String {
@@ -281,6 +288,7 @@ fn moment(position: std::time::Duration) -> String {
 }
 
 /// Writes a new picture on another thread, and offers to show it in its folder.
+#[cfg(any(feature = "video", feature = "model3d"))]
 pub(crate) fn save(
     reply: &Reply,
     folder: PathBuf,
@@ -321,6 +329,7 @@ pub(crate) fn save(
 }
 
 /// Never over another file.
+#[cfg(any(feature = "video", feature = "model3d"))]
 fn write_new(folder: &Path, name: &str, extension: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     use std::io::Write as _;
 
