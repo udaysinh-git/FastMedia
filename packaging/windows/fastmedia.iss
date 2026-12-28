@@ -18,6 +18,8 @@ DefaultDirName={autopf}\FastMedia
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\fastmedia.exe
 WizardStyle=modern dynamic
+Compression=lzma2/ultra64
+SolidCompression=yes
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputName}
 
