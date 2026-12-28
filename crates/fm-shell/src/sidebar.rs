@@ -202,7 +202,7 @@ enum Kind {
         is_missing: bool,
     },
     Local(Icon),
-    Server(Connection, PlaceState),
+    Server(Box<Connection>, PlaceState),
 }
 
 enum Item {
@@ -236,7 +236,10 @@ fn all_places() -> Vec<Place> {
         place("local", known.path.clone(), &known.name(), kind)
     }));
     all.extend(places::saved().iter().map(|connection| {
-        let kind = Kind::Server(connection.clone(), places::state(&connection.id()));
+        let kind = Kind::Server(
+            Box::new(connection.clone()),
+            places::state(&connection.id()),
+        );
         let folder = places::first_folder(connection);
         place("server", folder, &connection.to_string(), kind)
     }));
@@ -413,11 +416,11 @@ impl List<'_> {
     /// to the folder above.
     fn keys(&self, ui: &Ui, cx: &ScreenCx<'_>) {
         let focused = ui.memory(|memory| memory.focused());
-        let rows = (0..self.items.len()).filter(|index| {
+        let mut rows = (0..self.items.len()).filter(|index| {
             let is_row = !matches!(self.items.get(*index), Some(Item::Title(_)));
             is_row && Some(self.id(*index)) == focused
         });
-        let Some((focused, at)) = focused.zip(rows.last()) else {
+        let Some((focused, at)) = focused.zip(rows.next_back()) else {
             return;
         };
         ui.data_mut(|data| data.insert_temp(focus_note(), focused));

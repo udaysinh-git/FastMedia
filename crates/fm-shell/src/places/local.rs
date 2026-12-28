@@ -214,9 +214,9 @@ mod tests {
         // The user's folders first, then only what is different.
         let counts: Vec<usize> = told.iter().map(Vec::len).collect();
         assert_eq!(counts, [0, 1, 2, 1]);
-        let card = PathBuf::from("/media/card");
-        assert_eq!(gone(&told[2], &[], &told[3]), [card.clone()]);
-        assert_eq!(gone(&told[3], &[card.clone()], &told[3]), [card.clone()]);
-        assert!(gone(&told[3], &[card], &told[2]).is_empty());
+        let card = [PathBuf::from("/media/card")];
+        assert_eq!(gone(&told[2], &[], &told[3]), card);
+        assert_eq!(gone(&told[3], &card, &told[3]), card);
+        assert!(gone(&told[3], &card, &told[2]).is_empty());
     }
 }

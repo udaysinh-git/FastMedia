@@ -78,10 +78,12 @@ fn harness() -> Harness<'static, Shown> {
 }
 
 fn save(name: &str, harness: &mut Harness<'static, Shown>) {
-    let image = harness.render().unwrap();
+    let image = harness.render().expect("a picture");
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/gallery");
-    std::fs::create_dir_all(&folder).unwrap();
-    image.save(folder.join(format!("{name}.png"))).unwrap();
+    std::fs::create_dir_all(&folder).expect("a folder");
+    image
+        .save(folder.join(format!("{name}.png")))
+        .expect("a file");
 }
 
 fn go(shown: &mut Shown, folder: &Path) {
