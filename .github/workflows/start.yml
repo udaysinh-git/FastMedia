@@ -1,5 +1,5 @@
 # Measures how long the program takes to show a picture and a folder. A pull request that changes
-# start.sh or this file also measures the program of its base on the same computer.
+# start.sh, the limits or this file also measures the program of its base on the same computer.
 name: start
 on:
   push:
@@ -18,6 +18,7 @@ on:
     paths:
       - .github/workflows/start.yml
       - .github/start*
+      - .github/bench-limits.json
   workflow_dispatch:
 permissions:
   contents: read
@@ -47,7 +48,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          # As text, since the number 0 counts as false.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       - if: matrix.name == 'linux'
         run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev libmpv2 xvfb mesa-vulkan-drivers
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -90,4 +92,5 @@ jobs:
           path: |
             target/start/*.json
             target/start/marks/*.json
+            target/start/marks/*.slow
           retention-days: 30

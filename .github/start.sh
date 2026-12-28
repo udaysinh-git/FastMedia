@@ -39,7 +39,13 @@ forget() {
 one() {
   local file=$out/marks/$1.$3.$5.$4.json picture=()
   [ "$5" = folder ] || picture=("$(mixed "$out/pictures/1-a.jpg")")
-  [ "$3" = warm ] || forget
+  if [ "$3" = cold ]; then
+    forget
+  else
+    # The last cold start, perhaps of the other program, has left only its own files in memory.
+    "$2" --measure-start "$(mixed "$file.first")" -- ${picture[@]+"${picture[@]}"} | cat
+    rm -f "$file.first"
+  fi
   "$2" --measure-start "$(mixed "$file")" -- ${picture[@]+"${picture[@]}"} | cat
   [ -s "$file" ] || {
     echo "$1, $3, $5: the start has left no marks"
@@ -95,6 +101,15 @@ for heat in cold warm; do
         jq -r 'to_entries | map(select(.value != null)) | sort_by(.value)[] | "| \(.key) | \(.value) |"' "$out/now.$heat.$what.json"
       fi
     } | tr -d '\r' | tee -a "$summary"
+  done
+done
+
+echo
+echo "Slow steps of the interface thread in the last warm starts: when, what, how long, in ms"
+for what in picture folder; do
+  for name in "${names[@]}"; do
+    file=$out/marks/$name.warm.$what.$rounds.slow
+    [ ! -s "$file" ] || { echo "$name, $what" && cat "$file"; }
   done
 done
 

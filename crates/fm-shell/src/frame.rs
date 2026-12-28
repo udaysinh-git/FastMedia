@@ -155,6 +155,7 @@ impl AppWindow {
         // to look again.
         if let Some(pool) = &gpu.pool {
             let _copying = trace::span(Stage::Copy);
+            let _step = bench::start::step("copy");
             let is_new = self.state.browser.is_new(now);
             let (most, time) = if is_new {
                 (NEW_THUMB_BYTES, None)
@@ -194,6 +195,7 @@ impl AppWindow {
                 step,
                 now,
             };
+            let syncing = bench::start::step("sync");
             let wake = viewer::sync(&mut self.state, &cx);
             browser::sync(&mut self.state, engine, sides, scale);
             let cx = transition::SyncCx {
@@ -207,6 +209,7 @@ impl AppWindow {
                 plate: self.theme.color.panel.to_array(),
             };
             transition::sync(&mut self.state, &cx);
+            drop(syncing);
             // The viewer does not move the grid behind it.
             let rest = self.state.browser.rests_at();
             let rest = rest.filter(|_| self.shows_browser());
@@ -239,6 +242,7 @@ impl AppWindow {
                     if is_behind && (self.state.flights.take_back() || lost) {
                         self.lay_out_behind(engine, textures, now);
                     }
+                    let _step = bench::start::step("lay_out");
                     self.lay_out(engine, textures, step.dt, now);
                 }
             }
@@ -264,6 +268,7 @@ impl AppWindow {
                 // Without what has come to its end in this frame, so that the picture settles.
                 moving: self.state.dirty.contains(Dirty::FLIGHT),
             };
+            let _step = bench::start::step("compose");
             self.compose(engine, gpu, startup, encoder, &view, size, time)
         } else {
             // A picture that is on its way into the pool keeps the first pipeline in use.
@@ -297,6 +302,7 @@ impl AppWindow {
 
         let submitted = work.elapsed();
         if let Some(screen) = &self.screen {
+            let _step = bench::start::step("present");
             self.window.pre_present_notify();
             screen.surface.present(&gpu.context, texture);
         }
@@ -447,6 +453,7 @@ impl AppWindow {
         out.commands.clear();
         out.notices.clear();
         out.resize = None;
+        let passing = bench::start::step("pass");
         let pass = ui.host.run(input, |ui| {
             kept.append(&mut out.commands);
             *out = ScreenOut {
@@ -465,6 +472,7 @@ impl AppWindow {
             let above = cx.window.viewer.controls.height();
             pressed = pressed.or(notices.show(ui.ctx(), above));
         });
+        drop(passing);
         kept.retain(|command| !out.commands.contains(command));
         out.commands.splice(0..0, kept);
         ui.host.keep_browser = false;
@@ -485,7 +493,9 @@ impl AppWindow {
         }
         self.state.page = page;
         self.state.palette = palette;
+        let output = bench::start::step("platform output");
         ui.input.handle_platform_output(&self.window, pass.platform);
+        drop(output);
         match pass.again {
             Some(Duration::ZERO) => {
                 self.timers.clear(Timer::Ui);
@@ -507,6 +517,7 @@ impl AppWindow {
         }
         let mut commands = std::mem::take(&mut self.out.commands);
         commands.extend(pressed.and_then(|event| self.state.offers.pressed(event)));
+        let _step = bench::start::step("commands");
         self.run(engine, commands, now);
         self.serve_palette(engine, now);
     }

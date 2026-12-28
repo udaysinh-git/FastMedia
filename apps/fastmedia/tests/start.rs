@@ -134,6 +134,9 @@ fn a_start_is_measured_up_to_the_interface_and_the_thumbnails() {
     for name in ["listed", "grid_present", "thumbs_present"] {
         assert!(names.contains(&name), "{name}: {text}");
     }
+    // An empty frame would hold up the one with the interface.
+    let place = |wanted| names.iter().position(|name| *name == wanted);
+    assert!(place("layers_ready") < place("first_present"), "{text}");
 }
 
 #[test]
