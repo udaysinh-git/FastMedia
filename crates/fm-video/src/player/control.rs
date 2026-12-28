@@ -33,6 +33,9 @@ const OPTIONS: &[(&str, &str)] = &[
     ("keep-open", "yes"),
     // The view asks for frames of the right shape, and rounding must not add black lines.
     ("keepaspect", "no"),
+    // The software renderer of mpv cuts a film with a quarter turn as if it had turned it, which
+    // reaches past the frame and ends the program. mpv must not know of the turn.
+    ("video-rotate", "no"),
     // Frames arrive when they are due and not a little earlier.
     ("video-timing-offset", "0"),
     // Without a sound device films play silently, and music runs on.

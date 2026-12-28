@@ -20,7 +20,7 @@ pub(super) const WATCHED: [(&str, Format); 13] = [
     ("eof-reached", Format::Flag),
     ("video-params/dw", Format::Int),
     ("video-params/dh", Format::Int),
-    ("video-params/rotate", Format::Int),
+    ("current-tracks/video/demux-rotation", Format::Int),
     ("volume", Format::Float),
     ("mute", Format::Flag),
     ("speed", Format::Float),
@@ -157,11 +157,12 @@ impl Control {
                         playback.size = Some(sides);
                     }
                 }
-                (6, Value::Int(degrees)) => {
+                // There is no number without a turn.
+                (6, degrees) => {
                     playback.orientation = match degrees {
-                        90 => Orientation::Rotate90,
-                        180 => Orientation::Rotate180,
-                        270 => Orientation::Rotate270,
+                        Value::Int(90) => Orientation::Rotate90,
+                        Value::Int(180) => Orientation::Rotate180,
+                        Value::Int(270) => Orientation::Rotate270,
                         _ => Orientation::Normal,
                     };
                 }

@@ -63,6 +63,9 @@ const OPTIONS: &[(&str, &str)] = &[
     ("pause", "yes"),
     ("keep-open", "yes"),
     ("keepaspect", "no"),
+    // The software renderer of mpv cuts a film with a quarter turn as if it had turned it, which
+    // reaches past the frame and ends the program. mpv must not know of the turn.
+    ("video-rotate", "no"),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -423,7 +426,7 @@ impl Tool {
             side.filter(|side| *side > 0).ok_or(ExtractError::NoPicture)
         };
         let full = Size::new(side("video-params/dw")?, side("video-params/dh")?);
-        let orientation = match int(handle, "video-params/rotate") {
+        let orientation = match int(handle, "current-tracks/video/demux-rotation") {
             Some(90) => Orientation::Rotate90,
             Some(180) => Orientation::Rotate180,
             Some(270) => Orientation::Rotate270,

@@ -188,6 +188,8 @@ fn ffmpeg_is_faster_than_mpv() {
                 for (stage, time) in stages.iter_mut().zip(parts) {
                     stage.push(time);
                 }
+                // mpv can end the whole process, and then this is the last line.
+                eprintln!("mpv makes a still of {name}");
                 let start = Instant::now();
                 let other = mpv.still(clip, EDGE, &cancel);
                 others.push(start.elapsed());

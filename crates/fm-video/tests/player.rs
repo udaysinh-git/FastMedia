@@ -100,6 +100,46 @@ fn is_blue([r, g, b]: [u8; 3]) -> bool {
     r < 60 && g < 60 && b > 200
 }
 
+/// mpv 0.37 and 0.42 end the program with such a film when they know of its turn.
+#[test]
+fn a_film_from_an_upright_phone_plays() {
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clip.mp4");
+    let mut bytes = fs::read(clip).unwrap();
+    let matrix = |values: [i32; 9]| values.map(i32::to_be_bytes).concat();
+    let one = 1 << 16;
+    let none = matrix([one, 0, 0, 0, one, 0, 0, 0, 1 << 30]);
+    let quarter = matrix([0, one, 0, -one, 0, 0, 0, 0, 1 << 30]);
+    // In the header of the first track.
+    let header = bytes.windows(4).position(|name| name == b"tkhd").unwrap();
+    let at = bytes[header..].windows(none.len()).position(|m| m == none);
+    let at = header + at.unwrap();
+    bytes[at..at + quarter.len()].copy_from_slice(&quarter);
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("upright");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("upright.mp4");
+    fs::write(&file, bytes).unwrap();
+
+    let Some(bench) = Bench::open(&file) else {
+        return;
+    };
+    let playback = bench.until("the size and the turn", |now| {
+        now.upright_size() == Some([SIZE[1], SIZE[0]])
+    });
+    assert_eq!(playback.size, Some(SIZE));
+    let mut frame = bench.frame_after(0);
+    for _ in 0..3 {
+        frame = bench.frame_after(frame.revision);
+    }
+    assert!(is_red(bench.color(&frame)), "{:?}", bench.color(&frame));
+
+    // The next file has no turn.
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clip.mp4");
+    bench.player.load(&clip);
+    bench.until("the clip without a turn", |now| {
+        now.stage == Stage::Ready && now.upright_size() == Some(SIZE)
+    });
+}
+
 #[test]
 fn a_clip_plays_pauses_and_seeks() {
     let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clip.mp4");
