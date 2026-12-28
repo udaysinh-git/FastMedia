@@ -449,6 +449,9 @@ pub(super) fn draw(
     #[cfg(feature = "automation")]
     page.keys.script.buttons.clear();
     let mut y = line.bottom() + space::S8;
+    // A short list keeps the place of a long one, so that the search stays where it is while the
+    // user types.
+    let least = top + ui.clip_rect().height() - space::S32;
     let found = page.keys.found();
     if found.is_empty() {
         let text = if page.keys.filter == CONFLICTS && page.keys.typed.is_empty() {
@@ -460,7 +463,7 @@ pub(super) fn draw(
         let galley = ui.painter().layout_job(job);
         let at = pos2(left, y + space::S8);
         ui.painter().galley(at, galley, color.text_muted);
-        return y + theme.size(ROW) + space::S8;
+        return least.max(y + theme.size(ROW));
     }
     let seen = ui.clip_rect().y_range().expand(MORE);
     // The rows leave the page while it changes by what they say.
@@ -475,7 +478,7 @@ pub(super) fn draw(
         }
     }
     page.keys.rows = rows;
-    y
+    least.max(y)
 }
 
 fn child(ui: &mut Ui, place: Rect, id: &str, layout: Layout) -> Ui {
