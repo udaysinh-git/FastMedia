@@ -5,8 +5,8 @@ use egui::Ui;
 
 use super::{SyncCx, Wake};
 use super::{
-    compare, document_outline, document_text, episodes, go_to, inspect, lyrics, model_parts,
-    model_tools, slideshow, stats, tools,
+    compare, context, document_outline, document_text, episodes, go_to, inspect, lyrics,
+    model_parts, model_tools, slideshow, stats, tools,
 };
 use crate::commands::Contexts;
 use crate::screen::{ScreenCx, ScreenOut};
@@ -17,6 +17,7 @@ use crate::state::{Mode, WindowState};
 #[derive(Default)]
 pub(crate) struct Parts {
     pub go_to: go_to::State,
+    pub context: context::State,
     pub slideshow: slideshow::State,
     pub compare: compare::State,
     pub inspect: inspect::State,
@@ -44,6 +45,7 @@ const SHOWN: &[fn(&mut Ui, &ScreenCx<'_>, &mut ScreenOut)] = &[
     slideshow::show,
     tools::show,
     go_to::show,
+    context::show,
 ];
 
 pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
