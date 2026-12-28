@@ -56,6 +56,9 @@ const OPTIONS: &[(&str, &str)] = &[
     ("vd-lavc-fast", "yes"),
     ("vd-lavc-skiploopfilter", "nonkey"),
     ("sws-scaler", "bilinear"),
+    // zimg cuts a large film into columns that fit the cache of the processor. A column may begin
+    // or end at an odd pixel, for which mpv ends the whole program with an assertion in `repack.c`.
+    ("sws-allow-zimg", "no"),
     ("hr-seek", "no"),
     ("cache", "no"),
     ("demuxer-readahead-secs", "0"),
