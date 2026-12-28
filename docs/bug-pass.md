@@ -46,9 +46,7 @@ Files: `fm-shell`: `window.rs`, `input/`, `media.rs`, `present.rs`, `viewer/mod.
 
 - 178: `state.full_screen` in `fm-shell` follows our own command only.
 - 164: Full screen is not kept over a restart.
-- 40: When no picture is ready, `turn` in `crates/fm-shell/src/event_loop.rs` calls `set_visible(true)` before `paint_canvas`, so the system background can flash for a moment. 01 section 2.2 rule 5 wants the window to appear painted in the canvas colour.
 - 145: A touch does not move the pointer, so `Interface` in `crates/fm-shell/src/window.rs` does not know that a finger is over a panel.
-- 144: `PointerKind::Scroll` and `Pinch` in `crates/fm-shell/src/media.rs` do not tell when the fingers touch and leave.
 - 200: Dragging a video that fits the window does not move the window, as it does with a picture.
 - 142: The arrows move to the next picture while a button has the focus.
 - 389: A click beside the path opens the field only in the first 160 points after it.
