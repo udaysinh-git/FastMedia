@@ -65,7 +65,7 @@ impl Mapper {
         for (from, to) in from.iter().zip(to) {
             let channel = |at: usize| {
                 let value = u16::from_le_bytes([from[at], from[at + 1]]);
-                self.light[usize::from(value) * STEPS >> 16]
+                self.light[(usize::from(value) * STEPS) >> 16]
             };
             let [r, g, b] = [channel(0), channel(2), channel(4)];
             // All three by the same factor, which keeps the hue.
