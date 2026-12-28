@@ -138,6 +138,7 @@ if [ "$(ls -A desk/to | wc -l)" -ne 2 ] || [ -e desk/b.png ]; then
   exit 1
 fi
 echo "The script copied and moved files"
+limited 300 bash "$(dirname "$script")/clipboard.sh" "$program" "$(dirname "$script")"
 
 mkdir -p films
 cp "$corpus/a.jpg" films/1.jpg
