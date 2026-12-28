@@ -22,7 +22,6 @@ Files: `fm-decode`, `fm-isolate`, `fm-engine/src/runtime.rs`, `fm-engine/src/thu
 
 Files: `fm-engine/src/edit`, `fm-shell/src/viewer/tools/crop.rs`.
 
-- 409: The pointer does not change its shape over the handles of the crop frame, and `Ctrl+C` copies the whole picture while a crop is not saved.
 
 ### 1.4 Copies, trash and the watched folder
 
