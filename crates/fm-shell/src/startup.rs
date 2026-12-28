@@ -884,11 +884,16 @@ pub(crate) fn build_layers(
     })
 }
 
+/// As for the threads of the engine, since the first picture is decoded here. A decoder that needs
+/// more ends the whole program.
+const STACK: usize = 8 << 20;
+
 pub(crate) fn spawn(
     name: &str,
     run: impl FnOnce() + Send + 'static,
 ) -> Result<JoinHandle<()>, ShellError> {
-    let thread = thread::Builder::new().name(name.into()).spawn(run);
+    let thread = thread::Builder::new().name(name.into()).stack_size(STACK);
+    let thread = thread.spawn(run);
     thread.map_err(ShellError::Thread)
 }
 

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_core::{
-    ByteSource, Cancel, DecodeCtx, DecodeError, DecodeReq, Limits, Location, Orientation, PixelBuf,
-    PlaceId, ReadyFrame, Target,
+    ByteSource, Cancel, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Limits, Location,
+    Orientation, PixelBuf, PixelFormat, PlaceId, ReadyFrame, Target,
 };
 use fm_decode::{frame_to_srgb, open, to_srgb, turned};
 
@@ -57,6 +57,25 @@ impl Original {
         turn: Option<Orientation>,
         cancel: &Cancel,
     ) -> Result<PixelBuf, DecodeError> {
+        self.pixels(turn, false, cancel)
+    }
+
+    /// The same, but a picture with a colour profile keeps its colours and the profile. Sometimes
+    /// that is not possible, and then the pixels are in sRGB too.
+    pub(super) fn read_with_profile(
+        &self,
+        turn: Orientation,
+        cancel: &Cancel,
+    ) -> Result<PixelBuf, DecodeError> {
+        self.pixels(Some(turn), true, cancel)
+    }
+
+    fn pixels(
+        &self,
+        turn: Option<Orientation>,
+        with_profile: bool,
+        cancel: &Cancel,
+    ) -> Result<PixelBuf, DecodeError> {
         let limits = Limits {
             deadline: Instant::now() + PATIENCE,
             ..Limits::for_open()
@@ -78,11 +97,33 @@ impl Original {
             }) => *partial,
             result => result?,
         };
-        turned(
-            to_srgb(&picture.base, &ctx)?,
-            turn.unwrap_or(picture.orientation),
-        )
+        let turn = turn.unwrap_or(picture.orientation);
+        let base = if with_profile && has_profile(&picture.base) {
+            match Arc::try_unwrap(picture.base) {
+                Ok(own) => {
+                    let color = own.color.clone();
+                    let mut pixels = turned(own, turn)?;
+                    pixels.color = color;
+                    return Ok(pixels);
+                }
+                Err(shared) => shared,
+            }
+        } else {
+            picture.base
+        };
+        turned(to_srgb(&base, &ctx)?, turn)
     }
+}
+
+/// Whether these are bytes that a JPEG file can take together with their profile.
+fn has_profile(pixels: &PixelBuf) -> bool {
+    let is_rgb = match &pixels.color {
+        // The colour space of the data, in the header.
+        ColorInfo::Icc { profile, .. } => profile.get(16..20) == Some(b"RGB "),
+        _ => false,
+    };
+    let row = u64::from(pixels.stride);
+    is_rgb && pixels.format == PixelFormat::Rgba8 && row == pixels.format.row_bytes(pixels.width)
 }
 
 /// The same for the picture of an animation that is on screen.
