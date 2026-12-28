@@ -110,6 +110,7 @@ pub(super) fn cut(pixels: &PixelBuf, crop: &Crop) -> Result<PixelBuf, DecodeErro
     let ([left, top], size) = crop.pixels(picture);
     let size = if is_turned { crop.size() } else { size };
     let mut out = PixelBuf::new(pixels.format, size, pixels.alpha)?;
+    out.color = pixels.color.clone();
     out.color_assumed = pixels.color_assumed;
     let (from, _) = pixels.bytes().as_chunks::<4>();
     let across = picture.width as usize;

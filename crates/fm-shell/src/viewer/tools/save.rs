@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align2, Id, Order, Rect, Ui, vec2};
 use fm_core::{ItemId, Location, Orientation, PlaceId, SourceKey, VPath};
-use fm_engine::{Edit, Engine, SaveOptions};
+use fm_engine::{Crop, Edit, Engine, SaveOptions};
 use fm_ui::theme::{ControlKind, space};
 use fm_ui::widgets::{Button, Text, plate};
 use fm_ui::{TextId, t, text_id};
@@ -55,9 +55,10 @@ struct Job {
     done: Option<Instant>,
 }
 
-#[derive(Clone, Copy)]
 struct Turned {
     item: ItemId,
+    /// Known when it was turned, since the window can show another folder by the time it is saved.
+    file_at: Option<Location>,
     /// In the file.
     file: Orientation,
     old: SourceKey,
@@ -86,6 +87,7 @@ impl State {
     pub fn turned(&mut self, item: ItemId, file: Orientation, old: SourceKey) {
         self.turned = Some(Turned {
             item,
+            file_at: None,
             file,
             old,
             at: Instant::now(),
@@ -151,9 +153,29 @@ fn change(viewer: &ViewerState) -> Option<String> {
     })
 }
 
-fn location(window: &WindowState, engine: &Engine, item: ItemId) -> Option<Location> {
-    let set = engine.snapshot(window.set?)?;
-    set.store.location(item.slot)
+/// In the set of the item. The window may have gone on to another one, where the same slot is
+/// another file.
+fn location(engine: &Engine, item: ItemId) -> Option<Location> {
+    engine.snapshot(item.set)?.store.location(item.slot)
+}
+
+/// After a turn, so that it finds its file later.
+pub(crate) fn turned(window: &mut WindowState, engine: &Engine) {
+    if let Some(turned) = &mut window.viewer.parts.tools.save.turned {
+        turned.file_at = location(engine, turned.item);
+    }
+}
+
+/// Whether something would be lost with the picture on screen or with one before it.
+pub(crate) fn is_unsaved(window: &WindowState) -> bool {
+    let tools = &window.viewer.parts.tools;
+    let is_kept = |(item, crop): (&ItemId, &Crop)| {
+        let kept = tools.save.kept.get(item);
+        kept.is_some_and(|edit| edit.crop == Some(*crop))
+    };
+    tools.crop.is_some()
+        || !tools.crops.iter().all(is_kept)
+        || !window.settings.image.auto_save_rotation && change(&window.viewer).is_some()
 }
 
 fn options(window: &WindowState) -> SaveOptions {
@@ -173,7 +195,7 @@ pub(crate) fn save(window: &mut WindowState, engine: &Engine) -> Outcome {
     if window.viewer.parts.tools.save.is_busy(item) {
         return Outcome::Done;
     }
-    let Some(location) = location(window, engine, item) else {
+    let Some(location) = location(engine, item) else {
         return Outcome::Refused(NO_PICTURE);
     };
     let is_plain = location.place == PlaceId::LOCAL && location.member.is_none();
@@ -264,7 +286,7 @@ pub(crate) fn save_as(window: &mut WindowState, engine: &Engine) -> Outcome {
     let Some((item, edit, ..)) = present(&window.viewer) else {
         return Outcome::Refused(NO_PICTURE);
     };
-    let Some(location) = location(window, engine, item) else {
+    let Some(location) = location(engine, item) else {
         return Outcome::Refused(NO_PICTURE);
     };
     let old = PathBuf::from(location.path.to_string_lossy().into_owned());
@@ -357,13 +379,13 @@ fn write<T: 'static>(
 static WRITING: Mutex<u32> = Mutex::new(0);
 static WRITTEN: Condvar = Condvar::new();
 
-/// A file is being written as long as this lives.
-struct Busy;
+/// A picture is being written as long as this lives, and the end of the program waits for it.
+pub(crate) struct Busy(());
 
 impl Busy {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         *WRITING.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        Self
+        Self(())
     }
 }
 
@@ -372,6 +394,10 @@ impl Drop for Busy {
         *WRITING.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
         WRITTEN.notify_all();
     }
+}
+
+pub(crate) fn is_writing() -> bool {
+    *WRITING.lock().unwrap_or_else(PoisonError::into_inner) > 0
 }
 
 /// At the end of the program. A file that takes longer keeps its old contents.
@@ -398,7 +424,7 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
         job.done
             .is_none_or(|done| !wake.over(done, LISTED_AFTER, cx.now))
     });
-    let Some(turned) = save.turned else { return };
+    let Some(turned) = &save.turned else { return };
     if !window.settings.image.auto_save_rotation {
         return;
     }
@@ -406,15 +432,28 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
     if is_here && !wake.over(turned.at, AUTO_AFTER, cx.now) || save.is_busy(turned.item) {
         return;
     }
-    save.turned = None;
-    let viewer = &window.viewer;
+    write_turn(window, cx.engine);
+}
+
+/// The window closes and does not wait for another turn.
+pub(crate) fn closing(window: &mut WindowState, engine: &Engine) {
+    if window.settings.image.auto_save_rotation {
+        write_turn(window, engine);
+    }
+}
+
+fn write_turn(window: &mut WindowState, engine: &Engine) {
+    let viewer = &mut window.viewer;
+    let Some(turned) = viewer.parts.tools.save.turned.take() else {
+        return;
+    };
     let orient = viewer.turns.get(&turned.item).copied();
     let has_crop =
         viewer.parts.tools.crops.contains_key(&turned.item) || viewer.parts.tools.crop.is_some();
     let Some(orient) = orient.filter(|orient| *orient != turned.file && !has_crop) else {
         return;
     };
-    let Some(location) = location(window, cx.engine, turned.item) else {
+    let Some(location) = turned.file_at else {
         return;
     };
     let is_plain = location.place == PlaceId::LOCAL && location.member.is_none();
@@ -425,7 +464,7 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
     {
         let edit = Edit { orient, crop: None };
         let change = (turned.item, edit, turned.old);
-        write_own(window, cx.engine, change, location, file, true);
+        write_own(window, engine, change, location, file, true);
     }
 }
 
@@ -478,5 +517,46 @@ mod tests {
                 assert_eq!(turn_between(file, view.orient), turn);
             }
         }
+    }
+
+    #[test]
+    fn a_turn_reaches_its_own_file_after_the_folder_has_changed() {
+        let folder = tempfile::tempdir().unwrap();
+        let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/a.jpg");
+        let file = folder.path().join("a.jpg");
+        std::fs::copy(corpus, &file).unwrap();
+        let config = fm_engine::EngineConfig {
+            canvas: fm_core::Size::new(9, 9),
+            cache_bytes: Some(1 << 20),
+        };
+        let engine = Engine::start(config, std::sync::Arc::new(|| ()));
+        let mut window = WindowState::new(fm_core::ViewId(0), crate::state::Mode::Browser);
+        let mut settings = fm_config::Settings::default();
+        settings.image.auto_save_rotation = true;
+        window.settings = settings.into();
+        // The set of the item is closed, and the window shows another one.
+        let item = ItemId {
+            set: fm_core::SetId(1),
+            slot: 0,
+        };
+        window.set = Some(fm_core::SetId(2));
+        let at = Location {
+            place: PlaceId::LOCAL,
+            path: VPath::local(&file),
+            member: None,
+        };
+        let old = SourceKey::new(b"", &at, &fm_core::Version::default());
+        let save = &mut window.viewer.parts.tools.save;
+        save.turned(item, Orientation::Normal, old);
+        save.turned.as_mut().unwrap().file_at = Some(at);
+        window.viewer.turns.insert(item, Orientation::Rotate90);
+        closing(&mut window, &engine);
+        assert!(is_writing());
+        finish(Duration::from_secs(60));
+        assert!(!is_writing());
+        assert_ne!(
+            std::fs::read(&file).unwrap(),
+            std::fs::read(corpus).unwrap()
+        );
     }
 }

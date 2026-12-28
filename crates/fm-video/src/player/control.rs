@@ -155,7 +155,12 @@ impl Control {
             RenderContext::software(handle, move || exchange.updated()).map_err(failed)?
         };
         let wake = Arc::clone(&self.shared.wake);
-        let frames = port::start(context, SoftwarePort::default(), exchange, wake);
+        let frames = port::start(
+            context,
+            SoftwarePort::new(Arc::clone(&exchange)),
+            exchange,
+            wake,
+        );
         let frames = frames.map_err(|error| error.to_string())?;
         Ok((mpv, frames))
     }

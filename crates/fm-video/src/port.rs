@@ -13,6 +13,7 @@ use fm_mpv_sys::RenderContext;
 use fm_scene::SurfaceFrame;
 
 use crate::player::Wake;
+use crate::software::Colors;
 
 /// Draws the current frame of mpv into a texture of the device.
 pub trait FramePort {
@@ -48,6 +49,9 @@ struct State {
     /// Frames of the last file do not count.
     open: bool,
     latest: Option<SurfaceFrame>,
+    colors: Colors,
+    /// The last frame was drawn with other ones.
+    recolored: bool,
     quit: bool,
 }
 
@@ -103,6 +107,22 @@ impl Exchange {
         self.changed.notify_all();
     }
 
+    pub fn colors(&self) -> Colors {
+        self.lock().colors
+    }
+
+    /// Of the film that mpv shows now. The frame on screen is drawn again when they are other ones.
+    pub fn set_colors(&self, colors: Colors) {
+        let mut state = self.lock();
+        if state.colors == colors {
+            return;
+        }
+        state.colors = colors;
+        state.recolored = true;
+        drop(state);
+        self.changed.notify_all();
+    }
+
     pub fn latest(&self) -> Option<SurfaceFrame> {
         self.lock().latest.clone()
     }
@@ -132,7 +152,7 @@ fn run(mut mpv: RenderContext, mut port: impl FramePort, exchange: &Exchange, wa
     let mut waiting = false;
     let mut failed = false;
     loop {
-        let (updated, target) = {
+        let (updated, recolored, target) = {
             let mut state = exchange.lock();
             loop {
                 if state.quit {
@@ -144,8 +164,10 @@ fn run(mut mpv: RenderContext, mut port: impl FramePort, exchange: &Exchange, wa
                     !drawn.as_ref().is_some_and(|old| old.is(&new.gpu, new.size))
                 });
                 let is_due = target.is_some() && waiting;
-                if state.updated || is_due || is_new && drawn.is_some() {
-                    break (std::mem::take(&mut state.updated), target);
+                let is_other = is_new || state.recolored;
+                if state.updated || is_due || is_other && drawn.is_some() {
+                    let updated = std::mem::take(&mut state.updated);
+                    break (updated, std::mem::take(&mut state.recolored), target);
                 }
                 let waited = exchange.changed.wait(state);
                 state = waited.unwrap_or_else(PoisonError::into_inner);
@@ -162,7 +184,7 @@ fn run(mut mpv: RenderContext, mut port: impl FramePort, exchange: &Exchange, wa
         };
         let is_other = drawn
             .as_ref()
-            .is_some_and(|old| !old.is(&target.gpu, target.size));
+            .is_some_and(|old| recolored || !old.is(&target.gpu, target.size));
         if !waiting && !is_other {
             continue;
         }

@@ -22,7 +22,7 @@ pub mod tune;
 mod upload;
 
 pub use anim::{FrameStream, NextFrame, ReadyFrame};
-pub use cancel::Cancel;
+pub use cancel::{Cancel, OnCancel};
 pub use cause::Cause;
 pub use decode::{
     AnimInfo, Checkpoint, DecodeCtx, DecodeReq, Decoder, DecoderCaps, DecoderId, Frame,

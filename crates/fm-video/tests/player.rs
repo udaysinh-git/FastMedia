@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs};
 
 use fm_core::{ByteSource, Cancel, MemorySource, VfsError, VfsErrorKind};
-use fm_gpu::GpuContext;
+use fm_gpu::{GpuContext, Mat3, REC2020_TO_SRGB};
 use fm_scene::SurfaceFrame;
 use fm_video::{Command, Options, Playback, Player, Stage, TrackKind};
 
@@ -138,6 +138,70 @@ fn a_film_from_an_upright_phone_plays() {
     bench.until("the clip without a turn", |now| {
         now.stage == Stage::Ready && now.upright_size() == Some(SIZE)
     });
+}
+
+/// The colours of a frame in sRGB, as the compositor shows them.
+fn on_screen(frame: &SurfaceFrame, stored: [u8; 3]) -> [u8; 3] {
+    let times = |matrix: &Mat3, v: [f32; 3]| {
+        [0, 1, 2].map(|row| {
+            (0..3)
+                .map(|column| matrix[column][row] * v[column])
+                .sum::<f32>()
+        })
+    };
+    let light = stored.map(|value| match f32::from(value) / 255.0 {
+        value if value <= 0.04045 => value / 12.92,
+        value => ((value + 0.055) / 1.055).powf(2.4),
+    });
+    let light = times(&REC2020_TO_SRGB, times(&frame.to_working, light));
+    light.map(|light| {
+        let light = light.clamp(0.0, 1.0);
+        let value = if light <= 0.003_130_8 {
+            light * 12.92
+        } else {
+            1.055 * light.powf(1.0 / 2.4) - 0.055
+        };
+        (value * 255.0).round() as u8
+    })
+}
+
+/// Four upright stripes in BT.2020: grays and colours, once with the curve of HDR and once with that
+/// of SDR. The numbers come from the formulas of BT.2100 and BT.2020 and not from the program.
+#[test]
+fn wide_and_hdr_films_have_their_colours() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let pq = [[111; 3], [231; 3], [255, 0, 52], [251; 3]];
+    let wide = [[127; 3], [230; 3], [250, 20, 71], [0, 187, 90]];
+    let Some(bench) = Bench::open(&folder.join("pq.mp4")) else {
+        return;
+    };
+    // The second film follows in the same player, which has to forget the first one.
+    for (name, stripes) in [("pq.mp4", pq), ("wide.mp4", wide)] {
+        bench.player.load(&folder.join(name));
+        let mut seen = Vec::new();
+        let start = Instant::now();
+        loop {
+            if let Some(frame) = bench.player.frame() {
+                let image = fm_gpu_test::read_back(&bench.gpu, frame.view.texture());
+                let row = image.width * (image.height / 2);
+                let stripe = |at: u32| {
+                    let at = row + image.width * (2 * at + 1) / 8;
+                    let [r, g, b, _] = image.pixels[at as usize];
+                    on_screen(&frame, [r, g, b])
+                };
+                seen = (0..4).map(stripe).collect();
+                let pairs = seen.iter().flatten().zip(stripes.iter().flatten());
+                if pairs.into_iter().all(|(a, b)| a.abs_diff(*b) <= 8) {
+                    break;
+                }
+            }
+            assert!(
+                start.elapsed() < TIMEOUT,
+                "{name} shows {seen:?} and not {stripes:?}"
+            );
+            let _ = bench.woken.recv_timeout(Duration::from_millis(20));
+        }
+    }
 }
 
 #[test]
