@@ -21,6 +21,22 @@ impl Keys {
         &self.bytes[start..self.ends[slot]]
     }
 
+    /// Another name for a slot that is there. Mostly the key stays the same, and otherwise all
+    /// that follow it move.
+    pub fn set(&mut self, slot: u32, name: &str) {
+        let mut new = Self::default();
+        new.push(name);
+        let old = self.get(slot).len();
+        if self.get(slot) == new.bytes {
+            return;
+        }
+        let end = self.ends[slot as usize];
+        for end in &mut self.ends[slot as usize..] {
+            *end = *end - old + new.bytes.len();
+        }
+        self.bytes.splice(end - old..end, new.bytes);
+    }
+
     pub fn push(&mut self, name: &str) {
         let out = &mut self.bytes;
         let mut rest = name.as_bytes();
@@ -148,6 +164,22 @@ mod tests {
         let ones = |len: usize| "1".repeat(len);
         for len in [253, 254, 255, 256, 257, 511] {
             assert_eq!(compare(&ones(len), &ones(len + 1)), Ordering::Less, "{len}");
+        }
+    }
+
+    #[test]
+    fn a_key_can_be_replaced() {
+        let names = ["b10.jpg", "", "Ä 7", "z"];
+        for slot in 0..names.len() {
+            for name in ["", "long name 12.jpg", names[slot]] {
+                let (mut keys, mut expected) = (Keys::default(), Keys::default());
+                names.iter().for_each(|name| keys.push(name));
+                keys.set(slot as u32, name);
+                for (at, old) in names.iter().enumerate() {
+                    expected.push(if at == slot { name } else { old });
+                }
+                assert_eq!((keys.bytes, keys.ends), (expected.bytes, expected.ends));
+            }
         }
     }
 

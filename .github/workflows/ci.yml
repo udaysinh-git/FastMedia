@@ -104,7 +104,7 @@ jobs:
           FM_FILM_CLIPS: ${{ github.workspace }}/target/films
       - if: always()
         shell: bash
-        run: cat target/gallery/film-times.md | tee -a "$GITHUB_STEP_SUMMARY"
+        run: cat target/gallery/film-*.md | tee -a "$GITHUB_STEP_SUMMARY"
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -155,7 +155,7 @@ jobs:
           FM_FILM_CLIPS: ${{ github.workspace }}/target/films
       - if: always()
         shell: bash
-        run: cat target/gallery/film-times.md | tee -a "$GITHUB_STEP_SUMMARY"
+        run: cat target/gallery/film-*.md | tee -a "$GITHUB_STEP_SUMMARY"
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -208,7 +208,7 @@ jobs:
           FM_FILM_CLIPS: ${{ github.workspace }}/target/films
       - if: always()
         shell: bash
-        run: cat target/gallery/film-times.md | tee -a "$GITHUB_STEP_SUMMARY"
+        run: cat target/gallery/film-*.md | tee -a "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -243,7 +243,7 @@ jobs:
         with:
           shared-key: ${{ matrix.name }}
           save-if: false
-      - run: cargo build --package fastmedia --features full,automation --locked
+      - run: cargo build --package fastmedia --package fm-worker --features fastmedia/full,fastmedia/automation --locked
       - if: matrix.name == 'windows'
         run: cargo xtask fetch-native libmpv-windows-x64 && cargo xtask fetch-native ffmpeg-windows-x64
       - if: matrix.name == 'macos'

@@ -1,4 +1,5 @@
-//! The part of `mpv/client.h`, `mpv/render.h` and `mpv/stream_cb.h` that is used here.
+//! The part of `mpv/client.h`, `mpv/render.h`, `mpv/render_d3d11.h` and `mpv/stream_cb.h` that is
+//! used here.
 
 #![allow(non_camel_case_types)]
 
@@ -87,6 +88,8 @@ pub const MPV_RENDER_PARAM_SW_SIZE: c_int = 17;
 pub const MPV_RENDER_PARAM_SW_FORMAT: c_int = 18;
 pub const MPV_RENDER_PARAM_SW_STRIDE: c_int = 19;
 pub const MPV_RENDER_PARAM_SW_POINTER: c_int = 20;
+pub const MPV_RENDER_PARAM_D3D11_INIT_PARAMS: c_int = 21;
+pub const MPV_RENDER_PARAM_D3D11_FBO: c_int = 22;
 
 pub const MPV_RENDER_UPDATE_FRAME: u64 = 1;
 
@@ -94,6 +97,18 @@ pub const MPV_RENDER_UPDATE_FRAME: u64 = 1;
 pub struct mpv_render_param {
     pub kind: c_int,
     pub data: *mut c_void,
+}
+
+#[repr(C)]
+pub struct mpv_d3d11_init_params {
+    /// `ID3D11Device`
+    pub device: *mut c_void,
+}
+
+#[repr(C)]
+pub struct mpv_d3d11_fbo {
+    /// `ID3D11Texture2D`
+    pub tex: *mut c_void,
 }
 
 pub type mpv_render_update_fn = Option<unsafe extern "C" fn(cb_ctx: *mut c_void)>;

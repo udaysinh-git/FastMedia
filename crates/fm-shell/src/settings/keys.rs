@@ -12,7 +12,7 @@ use fm_config::Keys;
 use fm_ui::theme::{ControlKind, TextStyle, icon, size, space};
 use fm_ui::widgets::{
     Button, Captured, Dialog, DialogButton, IconButton, KeyCap, KeyCapAction, KeyCapture, Menu,
-    MenuEntry, Notice, SearchField, Select, check, key_name,
+    MenuEntry, Notice, SearchField, Select, Text, check, key_name,
 };
 use fm_ui::{t, text};
 
@@ -56,6 +56,8 @@ pub(super) struct KeyList {
     heard: Option<Heard>,
     capture: Option<Capture>,
     rows: Vec<Row>,
+    /// Lines of the file that do nothing.
+    lost: Vec<edit::Lost>,
     /// What the rows were made from.
     known: Option<Arc<Keymap>>,
     /// A command has asked for the list.
@@ -178,6 +180,7 @@ impl KeyList {
         let is_known = |known: &Arc<Keymap>| Arc::ptr_eq(known, &map);
         if !self.known.as_ref().is_some_and(is_known) {
             self.rows = rows(&map);
+            self.lost = edit::lost(map.keys());
             self.known = Some(Arc::clone(&map));
         }
         map
@@ -450,7 +453,12 @@ pub(super) fn draw(
 
     #[cfg(feature = "automation")]
     page.keys.script.buttons.clear();
-    let mut y = line.bottom() + space::S8;
+    let mut y = show_lost(
+        ui,
+        page,
+        &map,
+        line.translate(vec2(0.0, height + space::S8)),
+    );
     // A short list keeps the place of a long one, so that the search stays where it is while the
     // user types.
     let least = top + ui.clip_rect().height();
@@ -481,6 +489,34 @@ pub(super) fn draw(
     }
     page.keys.rows = rows;
     least.max(y)
+}
+
+/// The lines of the file that do nothing, each with a button that removes it. Returns where they
+/// end. `place` is that of the first one.
+fn show_lost(ui: &mut Ui, page: &mut SettingsPage, map: &Keymap, mut place: Rect) -> f32 {
+    let mut gone = None;
+    for (at, lost) in page.keys.lost.iter().enumerate() {
+        let (key, context) = (key_name(&lost.key), lost.context.as_str());
+        let text = match &lost.command {
+            Some(command) => t!("keys-lost-command", key = key, command = command.as_str()),
+            None => t!("keys-lost-line", key = key, context = context),
+        };
+        let right = Layout::right_to_left(Align::Center);
+        let mut row = child(ui, place, &format!("lost {at}"), right);
+        if row.add(Button::new(&t!("keys-lost-remove"))).clicked() {
+            gone = Some(lost.clone());
+        }
+        row.add_space(space::S8);
+        let rest = Layout::left_to_right(Align::Center);
+        row.with_layout(rest, |ui| ui.add(Text::new(text)));
+        place = place.translate(vec2(0.0, place.height() + space::S8));
+    }
+    if let Some(lost) = gone {
+        let mut keys = map.keys().clone();
+        edit::drop_lost(&mut keys, &lost);
+        apply(page, map, keys);
+    }
+    place.top()
 }
 
 fn child(ui: &mut Ui, place: Rect, id: &str, layout: Layout) -> Ui {

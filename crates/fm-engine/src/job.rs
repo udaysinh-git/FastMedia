@@ -249,10 +249,7 @@ pub(crate) trait Outside: Send + Sync {
 fn upload_error(error: DecodeError) -> UploadError {
     let source = match error {
         DecodeError::Cancelled => return UploadError::Cancelled,
-        DecodeError::Source(VfsError {
-            source: Some(source),
-            ..
-        }) => source,
+        DecodeError::Gpu(source) => source,
         error => error.into(),
     };
     match source.downcast::<UploadError>() {
@@ -383,6 +380,8 @@ pub(crate) struct Bench {
     pub probe: Mutex<MemoryProbe>,
     /// Runs once on each thread that makes thumbnails.
     pub step_back: OnceLock<fn()>,
+    /// Whether a folder lies on a disk that must not be held.
+    pub unplugs: OnceLock<fn(&std::path::Path) -> bool>,
     pub rates: Rates,
 }
 
@@ -432,6 +431,7 @@ pub(crate) fn run(mut job: Job, bench: &Bench, progress: &dyn Fn(Progress)) -> D
     };
     let outcome = outcome.unwrap_or_else(|error| match error {
         DecodeError::TooLarge { .. }
+        | DecodeError::TooWide { .. }
         | DecodeError::Source(VfsError {
             kind: VfsErrorKind::TooLarge,
             ..
@@ -648,6 +648,9 @@ fn finish(
     }
 }
 
+/// A preview up to this side is hardly ever drawn below its size.
+const SMALL_PREVIEW: u32 = 1024;
+
 fn upload(job: &Job, bench: &Bench, key: SurfaceKey, picture: &Decoded) -> Upload {
     let Some(gpu) = &job.gpu else {
         return Upload::NoGpu;
@@ -660,8 +663,8 @@ fn upload(job: &Job, bench: &Bench, key: SurfaceKey, picture: &Decoded) -> Uploa
     let texture = Texture {
         key,
         pixels: &picture.base,
-        // A preview is drawn larger than it is.
-        mips: key.stage != SurfaceStage::Preview,
+        // Most previews are drawn larger than they are, but some cameras store large ones.
+        mips: key.stage != SurfaceStage::Preview || picture.base.size().long_edge() > SMALL_PREVIEW,
         class: job.class,
     };
     match bench.outside.upload(to, texture, &job.cancel) {
@@ -705,12 +708,7 @@ mod tests {
 
     #[test]
     fn errors_of_a_lease_keep_their_meaning() {
-        let hidden = |error: UploadError| {
-            upload_error(DecodeError::Source(VfsError {
-                source: Some(error.into()),
-                ..VfsErrorKind::Other.into()
-            }))
-        };
+        let hidden = |error: UploadError| upload_error(DecodeError::Gpu(error.into()));
         assert_eq!(hidden(UploadError::NotReady), UploadError::NotReady);
         assert_eq!(upload_error(DecodeError::Cancelled), UploadError::Cancelled);
         let other = upload_error(DecodeError::Crashed);

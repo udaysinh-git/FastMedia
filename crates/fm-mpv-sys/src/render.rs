@@ -6,7 +6,7 @@ use crate::sys::*;
 
 type Callback = Box<dyn Fn() + Send + Sync>;
 
-/// Draws the frames of a player into main memory.
+/// Draws the frames of a player into main memory, or into textures of Direct3D 11.
 ///
 /// `render.h` forbids other calls into libmpv on the thread that uses this, and nothing may wait
 /// for that thread while mpv works on a command.
@@ -29,13 +29,45 @@ impl RenderContext {
         handle: &Handle,
         on_update: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, Error> {
-        let functions = handle.functions();
-        let mut ctx = ptr::null_mut();
         let mut params = [
             param(MPV_RENDER_PARAM_API_TYPE, c"sw".as_ptr()),
             param(MPV_RENDER_PARAM_INVALID, ptr::null::<c_void>()),
         ];
         // SAFETY: the parameters have the types of the header and end with the invalid one.
+        unsafe { Self::create(handle, &mut params, on_update) }
+    }
+
+    /// The same for [`RenderContext::draw_into`]. Hardware decoding with `d3d11va` uses the device
+    /// too, on a thread of mpv. libmpv before 0.42 returns an error.
+    ///
+    /// # Safety
+    /// `device` is a live `ID3D11Device` that is not single threaded. mpv keeps a reference. While a
+    /// function of this context runs, no other thread uses the immediate context.
+    pub unsafe fn direct3d11(
+        handle: &Handle,
+        device: *mut c_void,
+        on_update: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, Error> {
+        let init = mpv_d3d11_init_params { device };
+        let mut params = [
+            param(MPV_RENDER_PARAM_API_TYPE, c"d3d11".as_ptr()),
+            param(MPV_RENDER_PARAM_D3D11_INIT_PARAMS, &raw const init),
+            param(MPV_RENDER_PARAM_INVALID, ptr::null::<c_void>()),
+        ];
+        // SAFETY: as above, and the caller vouches for the device.
+        unsafe { Self::create(handle, &mut params, on_update) }
+    }
+
+    /// # Safety
+    /// The parameters are complete, have the types of `render.h` and end with the invalid one.
+    unsafe fn create(
+        handle: &Handle,
+        params: &mut [mpv_render_param],
+        on_update: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, Error> {
+        let functions = handle.functions();
+        let mut ctx = ptr::null_mut();
+        // SAFETY: up to the caller.
         check(unsafe {
             (functions.mpv_render_context_create)(&raw mut ctx, handle.ctx(), params.as_mut_ptr())
         })?;
@@ -100,6 +132,24 @@ impl RenderContext {
                 param(MPV_RENDER_PARAM_SW_FORMAT, c"rgb0".as_ptr()),
                 param(MPV_RENDER_PARAM_SW_STRIDE, &raw const stride),
                 param(MPV_RENDER_PARAM_SW_POINTER, pixels.as_mut_ptr()),
+                param(MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &raw const block),
+                param(MPV_RENDER_PARAM_INVALID, ptr::null::<c_void>()),
+            ])
+        }
+    }
+
+    /// Draws the newest frame, scaled to the whole texture, and submits the work to the immediate
+    /// context. It does not wait until the GPU is done.
+    ///
+    /// # Safety
+    /// `texture` is a live `ID3D11Texture2D` of the device of this context, which was made with
+    /// [`RenderContext::direct3d11`]. It can be drawn into and has one level, layer and sample.
+    pub unsafe fn draw_into(&mut self, texture: *mut c_void) -> Result<(), Error> {
+        let (target, block): (mpv_d3d11_fbo, c_int) = (mpv_d3d11_fbo { tex: texture }, 0);
+        // SAFETY: the types are those of the header, and the values outlive the call.
+        unsafe {
+            self.render(&mut [
+                param(MPV_RENDER_PARAM_D3D11_FBO, &raw const target),
                 param(MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &raw const block),
                 param(MPV_RENDER_PARAM_INVALID, ptr::null::<c_void>()),
             ])

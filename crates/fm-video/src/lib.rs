@@ -8,6 +8,7 @@ mod crop;
 mod extract;
 mod extract_ffmpeg;
 mod films;
+mod interop;
 mod peaks;
 mod player;
 mod port;
@@ -25,4 +26,4 @@ pub use player::{
     About, Chapter, Command, OpenSource, Options, Playback, Player, Stage, StreamFacts, Track,
     TrackKind, Wake, file_name,
 };
-pub use port::FramePort;
+pub use port::{Drawn, FramePath, FramePort, FrameReport, Frames, PortError};

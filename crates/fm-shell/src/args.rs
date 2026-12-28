@@ -1,6 +1,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::bench::start::MEASURE;
+
 /// The command line of the viewer. `fastmedia-cli` has the scripting options.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Args {
@@ -11,6 +13,8 @@ pub struct Args {
     pub data_dir: Option<PathBuf>,
     pub exit_after_first_frame: bool,
     pub timing_json: Option<PathBuf>,
+    /// From `--bench-start`: receives the marks of a whole start, and then the program ends.
+    pub measure: Option<PathBuf>,
     /// From `--script`, which exists only with the `automation` feature.
     pub script: Option<PathBuf>,
 }
@@ -41,6 +45,9 @@ impl Args {
                     .next()
                     .ok_or(ArgsError::MissingValue("--timing-json"))?;
                 parsed.timing_json = Some(file.into());
+            } else if arg == MEASURE {
+                let file = args.next().ok_or(ArgsError::MissingValue(MEASURE))?;
+                parsed.measure = Some(file.into());
             } else if cfg!(feature = "automation") && arg == "--script" {
                 let file = args.next().ok_or(ArgsError::MissingValue("--script"))?;
                 parsed.script = Some(file.into());
@@ -61,6 +68,7 @@ impl Args {
     pub fn is_private(&self) -> bool {
         self.exit_after_first_frame
             || self.timing_json.is_some()
+            || self.measure.is_some()
             || self.script.is_some()
             || self.files.iter().any(|file| remote_url(file).is_some())
     }
@@ -97,6 +105,7 @@ mod tests {
             data_dir: Some("data".into()),
             exit_after_first_frame: true,
             timing_json: Some("t.json".into()),
+            measure: None,
             script: None,
         };
         assert_eq!(args, Ok(expected));
@@ -107,6 +116,7 @@ mod tests {
         assert!(!parse(&["a.jpg", "--new-window"]).unwrap().is_private());
         assert!(parse(&["--exit-after-first-frame"]).unwrap().is_private());
         assert!(parse(&["--timing-json", "t"]).unwrap().is_private());
+        assert!(parse(&[MEASURE, "t"]).unwrap().is_private());
         assert!(parse(&["sftp://host/a.jpg"]).unwrap().is_private());
     }
 

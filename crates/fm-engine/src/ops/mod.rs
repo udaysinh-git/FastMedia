@@ -293,14 +293,19 @@ impl Ops {
         let known = state.known.iter().find(|(id, ..)| *id == op);
         known.map(|(_, cancel, _)| cancel.cancel()).is_some()
     }
+
+    /// Those that wait end without a change.
+    pub fn stop(&self) {
+        for (_, cancel, _) in &self.0.state().known {
+            cancel.cancel();
+        }
+    }
 }
 
 impl Drop for Ops {
     /// The engine is gone, so nobody can answer.
     fn drop(&mut self) {
-        for (_, cancel, _) in &self.0.state().known {
-            cancel.cancel();
-        }
+        self.stop();
     }
 }
 

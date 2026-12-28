@@ -1,7 +1,8 @@
 //! Thumbnails on disk, 14 section 3: one directory for each folder of the user.
 //!
 //! ```text
-//! used                     total size, locked by the process that writes
+//! used                     total size, locked by a process while it writes
+//! cleaning                 empty, locked by a process while it makes room or cleans up
 //! 3f/3f09..c1/index        one record for each file, with its shape and where its pictures are
 //! 3f/3f09..c1/tiny         BC1, 32 x 32, 512 bytes each
 //! 3f/3f09..c1/160          BC7 with this long edge, one after the other
@@ -10,25 +11,26 @@
 //! ```
 //!
 //! Files only grow. A picture is written before the record that names it, and both have a
-//! checksum, so a crash costs the last picture and a wrong place is never shown. One process
-//! writes. Others read, and see what the writer has added when they miss something.
+//! checksum, so a crash costs the last picture and a wrong place is never shown. Several processes
+//! may write, one at a time. Each sees what the others have added when it misses something, and
+//! before it writes.
 
 mod folder;
 mod index;
 mod sum;
 
-use std::collections::{HashMap, VecDeque};
-use std::fs::{self, File, OpenOptions};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use fm_core::trace::{self, Stage};
-use fm_core::{Location, PixelFormat, Size, SourceKey, ThumbBucket, VPath, Version};
+use fm_core::{Location, PixelFormat, Size, SourceKey, ThumbBucket, VPath, Version, Volume};
 
 use folder::{Folder, INDEX, TINY_BYTES};
 use index::{Level, Record, Stamp};
@@ -40,6 +42,10 @@ const OPEN: usize = 64;
 const WINDOW: u64 = 1 << 20;
 /// Windows that stay in memory, of all folders together.
 const WINDOWS: usize = 12;
+/// Another process holds the lock for one picture, or for the end of a clean-up.
+const PATIENCE: Duration = Duration::from_millis(100);
+/// One that keeps it for longer is left alone for this time, and nothing is stored.
+const NOT_AGAIN: Duration = Duration::from_secs(10);
 
 /// Long edge of a stored thumbnail.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
@@ -135,6 +141,17 @@ pub trait ThumbStore: Send + Sync {
     /// Adds to what is stored for this version, and replaces that of another one.
     fn put(&self, file: &Location, version: &Version, thumb: &NewThumb<'_>);
 
+    /// Keeps that there is nothing to show for this version: a song without a cover, a folder
+    /// without pictures.
+    fn put_nothing(&self, _file: &Location, _version: &Version) {}
+
+    fn has_nothing(&self, _file: &Location, _version: &Version) -> bool {
+        false
+    }
+
+    /// Forgets the files of a folder that are gone. Lists the folder, so it is for a quiet moment.
+    fn tidy(&self, _folder: &Location) {}
+
     /// All that is known about the files of a folder, from one read of the index and one of the
     /// tiny pictures. `None` for a folder that was never seen.
     fn known(&self, folder: &Location) -> Option<KnownFolder>;
@@ -169,6 +186,8 @@ pub struct KnownThumb<'a> {
     pub tiny: Option<&'a [u8]>,
     /// Names the pixels of `tiny`, in every run. Known also when the tiny picture is damaged.
     pub tiny_key: Option<SourceKey>,
+    /// There is no picture of it.
+    pub is_nothing: bool,
     levels: [Option<Size>; 3],
 }
 
@@ -228,6 +247,7 @@ impl KnownFolder {
         });
         KnownThumb {
             tiny_key,
+            is_nothing: record.is_nothing,
             levels: record.levels.map(|level| Some(level?.size)),
             stamp: record.stamp,
             full_size: record.full_size,
@@ -268,22 +288,56 @@ pub struct PackThumbs {
 
 struct Shared {
     root: PathBuf,
-    limit: u64,
+    limit: AtomicU64,
     counts: Counts,
-    state: Mutex<State>,
+    /// The one that was used last is at the end.
+    packs: Mutex<Vec<Arc<Pack>>>,
+    /// `None` where nothing can be written.
+    disk: OnceLock<Option<Mutex<Disk>>>,
+    /// As this process has seen it last.
+    total: AtomicU64,
     windows: Mutex<VecDeque<Window>>,
     /// A thread cleans up.
     is_busy: AtomicBool,
 }
 
-#[derive(Default)]
-struct State {
-    /// The one that was used last is at the end.
-    packs: Vec<Arc<Pack>>,
-    asked: bool,
-    /// Locked for as long as this process may write.
-    used: Option<File>,
-    total: u64,
+struct Disk {
+    used: File,
+    /// Another process did not let go of the lock.
+    waits: Option<Instant>,
+}
+
+/// The right to write, for as long as it lives. Taken after the lock of a folder.
+struct Writing<'a> {
+    disk: MutexGuard<'a, Disk>,
+    total: &'a AtomicU64,
+}
+
+impl Writing<'_> {
+    fn total(&self) -> u64 {
+        self.total.load(Ordering::Relaxed)
+    }
+
+    fn stored(&mut self, bytes: std::io::Result<u64>) {
+        match bytes {
+            Ok(bytes) => self.set_total(self.total() + bytes),
+            Err(error) => tracing::debug!(%error, "cannot store a thumbnail"),
+        }
+    }
+
+    fn set_total(&mut self, total: u64) {
+        self.total.store(total, Ordering::Relaxed);
+        // A wrong number is corrected by the next walk through the store.
+        let used = &mut self.disk.used;
+        let written = used.seek(SeekFrom::Start(0));
+        let _ = written.and_then(|_| used.write_all(&total.to_le_bytes()));
+    }
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        let _ = self.disk.used.unlock();
+    }
 }
 
 struct Pack {
@@ -354,12 +408,23 @@ impl PackThumbs {
         Self {
             shared: Arc::new(Shared {
                 root: root.into(),
-                limit,
+                limit: AtomicU64::new(limit),
                 counts: Counts::default(),
-                state: Mutex::default(),
+                packs: Mutex::default(),
+                disk: OnceLock::new(),
+                total: AtomicU64::new(0),
                 windows: Mutex::default(),
                 is_busy: AtomicBool::new(false),
             }),
+        }
+    }
+
+    /// Another limit. What is above it goes now.
+    pub fn set_limit(&self, limit: u64) {
+        let shared = &self.shared;
+        shared.limit.store(limit, Ordering::Relaxed);
+        if shared.disk.get().is_some() && shared.is_full() {
+            Shared::later(shared, Shared::make_room);
         }
     }
 
@@ -376,7 +441,7 @@ impl PackThumbs {
 impl ThumbStore for PackThumbs {
     fn get(&self, file: &Location, version: &Version, tier: Tier) -> Option<StoredThumb> {
         let shared = &self.shared;
-        let writes = shared.may_write(false);
+        let writes = shared.disk().is_some();
         let (at, name) = split(file);
         let pack = shared.pack(&at);
         let mut folder = lock(&pack.folder);
@@ -389,7 +454,7 @@ impl ThumbStore for PackThumbs {
             Some((record.clone(), level))
         };
         let mut found = find(&folder);
-        if found.is_none() && !writes && folder.is_old(&pack.dir) {
+        if found.is_none() && folder.is_old(&pack.dir) {
             folder.forget();
             folder.load(&pack.dir, writes, &shared.counts);
             found = find(&folder);
@@ -422,13 +487,12 @@ impl ThumbStore for PackThumbs {
             tracing::warn!("a thumbnail with the wrong size");
             return;
         }
-        if !shared.may_write(true) {
-            return;
-        }
         let (at, name) = split(file);
         let pack = shared.pack(&at);
         let mut folder = lock(&pack.folder);
-        folder.load(&pack.dir, true, &shared.counts);
+        let Some(mut writing) = shared.write(&pack, &mut folder) else {
+            return;
+        };
         let stamp = Stamp::of(version);
         let old = folder.records.get(&*name).filter(|old| old.stamp == stamp);
         let record = Record {
@@ -437,6 +501,7 @@ impl ThumbStore for PackThumbs {
             full_size: thumb.full_size,
             duration: thumb.duration,
             average: thumb.average,
+            is_nothing: false,
             tiny: old.and_then(|old| old.tiny),
             levels: old.map_or([None; 3], |old| old.levels),
         };
@@ -449,13 +514,53 @@ impl ThumbStore for PackThumbs {
             return;
         }
         let stored = folder.store(&pack.dir, &pack.note, &name, record, thumb, &shared.counts);
+        writing.stored(stored);
+        drop(writing);
         drop(folder);
-        match stored {
-            Ok(bytes) => shared.account(bytes),
-            Err(error) => tracing::debug!(%error, "cannot store a thumbnail"),
-        }
         if shared.is_full() {
             Shared::later(shared, Shared::make_room);
+        }
+    }
+
+    fn put_nothing(&self, file: &Location, version: &Version) {
+        let shared = &self.shared;
+        let (at, name) = split(file);
+        let pack = shared.pack(&at);
+        let mut folder = lock(&pack.folder);
+        let Some(mut writing) = shared.write(&pack, &mut folder) else {
+            return;
+        };
+        let record = Record {
+            stamp: Stamp::of(version),
+            is_nothing: true,
+            ..Record::default()
+        };
+        if folder.records.get(&*name) == Some(&record) {
+            return;
+        }
+        let stored = folder.store_record(&pack.dir, &pack.note, &name, record, &shared.counts);
+        writing.stored(stored);
+    }
+
+    fn has_nothing(&self, file: &Location, version: &Version) -> bool {
+        let shared = &self.shared;
+        let writes = shared.disk().is_some();
+        let (at, name) = split(file);
+        let pack = shared.pack(&at);
+        let mut folder = lock(&pack.folder);
+        folder.load(&pack.dir, writes, &shared.counts);
+        let record = folder.records.get(&*name);
+        record.is_some_and(|record| record.is_nothing && record.stamp == Stamp::of(version))
+    }
+
+    fn tidy(&self, folder: &Location) {
+        let at = tidy(folder);
+        // A server says nothing about one file without a request.
+        if let Some(path) = at.path.as_local()
+            && folder.member.is_none()
+            && self.shared.disk().is_some()
+        {
+            Shared::tidy(&self.shared, &at, path);
         }
     }
 
@@ -465,14 +570,14 @@ impl ThumbStore for PackThumbs {
 
     fn known(&self, folder: &Location) -> Option<KnownFolder> {
         let shared = &self.shared;
-        let writes = shared.may_write(false);
+        let writes = shared.disk().is_some();
         let folder = match &folder.member {
             Some(_) => return None,
             None => tidy(folder),
         };
         let pack = shared.pack(&folder);
         let mut folder = lock(&pack.folder);
-        if !writes && folder.is_old(&pack.dir) {
+        if folder.is_old(&pack.dir) {
             folder.forget();
         }
         folder.load(&pack.dir, writes, &shared.counts);
@@ -496,68 +601,105 @@ impl ThumbStore for PackThumbs {
 
 impl Shared {
     fn has_room(self: &Arc<Self>) -> bool {
-        self.may_write(true) && lock(&self.state).total < self.limit / 5 * 4
+        let limit = self.limit.load(Ordering::Relaxed);
+        self.disk().is_some() && self.total.load(Ordering::Relaxed) < limit / 5 * 4
     }
 
-    /// Whether this process is the one that writes. The first call asks, and later ones only when
-    /// something is to be written, as the other process may have ended.
-    fn may_write(self: &Arc<Self>, is_needed: bool) -> bool {
-        let mut state = lock(&self.state);
-        if state.used.is_some() {
-            return true;
-        }
-        if state.asked && !is_needed {
-            return false;
-        }
-        state.asked = true;
-        if fs::create_dir_all(&self.root).is_err() {
-            return false;
-        }
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.root.join("used"));
-        let Ok(mut file) = file else { return false };
-        self.counts.opens.fetch_add(1, Ordering::Relaxed);
-        if file.try_lock().is_err() {
-            return false;
-        }
-        let mut total = [0; 8];
-        let is_known = file.read_exact(&mut total).is_ok();
-        state.total = u64::from_le_bytes(total);
-        state.used = Some(file);
-        // They were read without the right to write.
-        state.packs.clear();
-        drop(state);
-        if !is_known {
+    /// The first call opens the store.
+    fn disk(self: &Arc<Self>) -> Option<&Mutex<Disk>> {
+        let (mut is_first, mut is_new) = (false, false);
+        let disk = self.disk.get_or_init(|| {
+            fs::create_dir_all(&self.root).ok()?;
+            let used = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(self.root.join("used"))
+                .ok()?;
+            self.counts.opens.fetch_add(1, Ordering::Relaxed);
+            is_first = true;
+            is_new = used.metadata().is_ok_and(|about| about.len() < 8);
+            Some(Mutex::new(Disk { used, waits: None }))
+        });
+        let disk = disk.as_ref()?;
+        if is_new {
             Self::later(self, Self::begin);
+        } else if is_first {
+            // Reads the size.
+            drop(self.turn(disk));
         }
-        true
+        Some(disk)
+    }
+
+    /// Waits for other processes, but not for one that hangs.
+    fn turn<'a>(&'a self, disk: &'a Mutex<Disk>) -> Option<Writing<'a>> {
+        let mut disk = lock(disk);
+        if disk.waits.is_some_and(|since| since.elapsed() < NOT_AGAIN) {
+            return None;
+        }
+        let start = Instant::now();
+        while let Err(error) = disk.used.try_lock() {
+            if !matches!(error, TryLockError::WouldBlock) || start.elapsed() > PATIENCE {
+                disk.waits = Some(Instant::now());
+                return None;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        disk.waits = None;
+        let mut total = [0; 8];
+        let read = disk.used.seek(SeekFrom::Start(0));
+        if read.and_then(|_| disk.used.read_exact(&mut total)).is_ok() {
+            let total = u64::from_le_bytes(total);
+            self.total.store(total, Ordering::Relaxed);
+        }
+        Some(Writing {
+            disk,
+            total: &self.total,
+        })
+    }
+
+    /// The right to write into a folder, which then is as the last process has left it.
+    fn write<'a>(self: &'a Arc<Self>, pack: &Pack, folder: &mut Folder) -> Option<Writing<'a>> {
+        let writing = self.turn(self.disk()?)?;
+        if folder.is_old(&pack.dir) {
+            folder.forget();
+        }
+        folder.load(&pack.dir, true, &self.counts);
+        Some(writing)
+    }
+
+    /// Its number and its directory.
+    fn place(&self, folder: &Location) -> ([u8; 16], PathBuf) {
+        let place = folder.place.0.to_le_bytes();
+        // A disk that comes back with another letter still has its thumbnails.
+        let lasting = folder.path.as_local().map(|path| Location {
+            path: Volume::of(path).lasting(path),
+            ..folder.clone()
+        });
+        let folder = lasting.as_ref().unwrap_or(folder);
+        let key = SourceKey::new(&place, folder, &Version::default()).0;
+        let name: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+        (key, self.root.join(&name[..2]).join(name))
     }
 
     fn pack(&self, folder: &Location) -> Arc<Pack> {
-        let place = folder.place.0.to_le_bytes();
-        let key = SourceKey::new(&place, folder, &Version::default()).0;
-        let mut state = lock(&self.state);
-        let known = state.packs.iter().position(|pack| pack.key == key);
+        let (key, dir) = self.place(folder);
+        let mut packs = lock(&self.packs);
+        let known = packs.iter().position(|pack| pack.key == key);
         let pack = match known {
-            Some(at) => state.packs.remove(at),
-            None => {
-                let name: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
-                Arc::new(Pack {
-                    key,
-                    dir: self.root.join(&name[..2]).join(name),
-                    note: folder.path.to_string_lossy().as_bytes().to_vec(),
-                    folder: Mutex::default(),
-                })
-            }
+            Some(at) => packs.remove(at),
+            None => Arc::new(Pack {
+                key,
+                dir,
+                note: folder.path.to_string_lossy().as_bytes().to_vec(),
+                folder: Mutex::default(),
+            }),
         };
-        if state.packs.len() == OPEN {
-            state.packs.remove(0);
+        if packs.len() == OPEN {
+            packs.remove(0);
         }
-        state.packs.push(Arc::clone(&pack));
+        packs.push(Arc::clone(&pack));
         pack
     }
 
@@ -620,23 +762,8 @@ impl Shared {
         blob(&whole)
     }
 
-    fn account(&self, bytes: u64) {
-        let mut state = lock(&self.state);
-        let total = state.total + bytes;
-        self.set_total(&mut state, total);
-    }
-
-    fn set_total(&self, state: &mut State, total: u64) {
-        state.total = total;
-        if let Some(file) = &mut state.used {
-            // A wrong number is corrected by the next walk through the store.
-            let written = file.seek(SeekFrom::Start(0));
-            let _ = written.and_then(|_| file.write_all(&total.to_le_bytes()));
-        }
-    }
-
     fn is_full(&self) -> bool {
-        lock(&self.state).total > self.limit
+        self.total.load(Ordering::Relaxed) > self.limit.load(Ordering::Relaxed)
     }
 
     /// Runs on a thread of its own, one piece of work at a time. What comes in between is noticed
@@ -648,7 +775,15 @@ impl Shared {
         let own = Arc::clone(shared);
         let thread = thread::Builder::new().name("thumb store".into());
         let started = thread.spawn(move || {
-            work(&own);
+            let cleaning = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(own.root.join("cleaning"));
+            // Two processes would write the same new files.
+            if cleaning.is_ok_and(|file| file.try_lock().map(|()| work(&own)).is_ok()) {
+                tracing::trace!("the store was cleaned up");
+            }
             own.is_busy.store(false, Ordering::Release);
         });
         if started.is_err() {
@@ -666,10 +801,12 @@ impl Shared {
                 let _ = fs::remove_file(path);
             }
         }
-        let mut state = lock(&self.state);
-        // Some of it may have been counted already, which the next walk corrects.
-        let total = total.max(state.total);
-        self.set_total(&mut state, total);
+        let disk = self.disk.get().and_then(Option::as_ref);
+        if let Some(mut writing) = disk.and_then(|disk| self.turn(disk)) {
+            // Some of it may have been counted already, which the next walk corrects.
+            let total = total.max(writing.total());
+            writing.set_total(total);
+        }
     }
 
     /// Deletes files until a tenth of the space is free.
@@ -687,68 +824,155 @@ impl Shared {
         packs.sort_unstable();
         let size = |path: &Path| children(path).map(|(_, about)| about.len()).sum::<u64>();
         let mut total: u64 = packs.iter().map(|(_, path)| size(path)).sum();
-        let goal = self.limit / 10 * 9;
+        let goal = self.limit.load(Ordering::Relaxed) / 10 * 9;
+        let Some(disk) = self.disk.get().and_then(Option::as_ref) else {
+            return;
+        };
         for (_, dir) in &packs {
             for tier in Tier::ALL.into_iter().rev() {
                 if total <= goal {
                     break;
                 }
                 let open = self.open_pack(dir);
+                let mut unknown = Folder::default();
                 let mut folder = open.as_ref().map(|pack| lock(&pack.folder));
-                if let Some(folder) = &mut folder {
-                    folder.drop_level(tier);
-                }
-                for (path, about) in children(dir) {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    if folder::is_level(&name, tier) && fs::remove_file(&path).is_ok() {
-                        total = total.saturating_sub(about.len());
-                    }
-                }
+                let Some(_writing) = self.turn(disk) else {
+                    return;
+                };
+                let folder = folder.as_deref_mut().unwrap_or(&mut unknown);
+                total = total.saturating_sub(folder.drop_level(dir, tier));
             }
         }
         for (_, dir) in &packs {
             if total <= goal {
                 break;
             }
-            let bytes = size(dir);
-            let open = self.open_pack(dir);
-            let mut folder = open.as_ref().map(|pack| lock(&pack.folder));
-            if let Some(folder) = &mut folder {
-                folder.forget();
-            }
-            if fs::remove_dir_all(dir).is_ok() {
-                total = total.saturating_sub(bytes);
-            }
+            total = total.saturating_sub(self.remove(disk, dir));
         }
-        self.set_total(&mut lock(&self.state), total);
+        if let Some(mut writing) = self.turn(disk) {
+            writing.set_total(total);
+        }
+    }
+
+    /// Deletes all about one folder. Returns the bytes that are free now.
+    fn remove(&self, disk: &Mutex<Disk>, dir: &Path) -> u64 {
+        let open = self.open_pack(dir);
+        let mut folder = open.as_ref().map(|pack| lock(&pack.folder));
+        let Some(_writing) = self.turn(disk) else {
+            return 0;
+        };
+        let bytes = children(dir).map(|(_, about)| about.len()).sum();
+        if let Some(folder) = &mut folder {
+            folder.forget();
+        }
+        if fs::remove_dir_all(dir).is_ok() {
+            bytes
+        } else {
+            0
+        }
+    }
+
+    /// Compares what is stored about a folder with the files that are there.
+    fn tidy(shared: &Arc<Self>, at: &Location, path: &Path) {
+        let pack = shared.pack(at);
+        let known: Vec<Arc<[u8]>> = {
+            let mut folder = lock(&pack.folder);
+            folder.load(&pack.dir, true, &shared.counts);
+            folder.records.keys().cloned().collect()
+        };
+        // A folder that cannot be read may be back tomorrow.
+        let Some(there) = names(path).filter(|_| !known.is_empty()) else {
+            return;
+        };
+        let gone: HashSet<Arc<[u8]>> = known
+            .into_iter()
+            .filter(|name| !there.contains(&**name) && is_gone(path, name))
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        let folders = there.is_empty().then(|| at.clone()).into_iter();
+        let inside = gone.iter().filter_map(|name| {
+            // A folder or an archive with thumbnails of its own.
+            let name = std::str::from_utf8(name).ok()?;
+            let path = VPath::local(path.join(name));
+            Some(Location { path, ..at.clone() })
+        });
+        let dirs: Vec<PathBuf> = folders
+            .chain(inside)
+            .map(|folder| shared.place(&folder).1)
+            .filter(|dir| dir.is_dir())
+            .collect();
+        let mut folder = lock(&pack.folder);
+        folder.forget_files(|name| gone.contains(name));
+        drop(folder);
+        Self::later(shared, move |shared| {
+            let Some(disk) = shared.disk.get().and_then(Option::as_ref) else {
+                return;
+            };
+            let freed: u64 = dirs.iter().map(|dir| shared.remove(disk, dir)).sum();
+            if let Some(mut writing) = shared.turn(disk) {
+                let total = writing.total().saturating_sub(freed);
+                writing.set_total(total);
+            }
+            shared.clean_up(&pack);
+        });
     }
 
     fn open_pack(&self, dir: &Path) -> Option<Arc<Pack>> {
-        let state = lock(&self.state);
-        state.packs.iter().find(|pack| pack.dir == dir).cloned()
+        let packs = lock(&self.packs);
+        packs.iter().find(|pack| pack.dir == dir).cloned()
     }
 
     /// Writes a folder anew without what has been replaced.
     fn clean_up(&self, pack: &Pack) {
-        let Some(copy) = lock(&pack.folder).worth_a_copy() else {
+        let mut folder = lock(&pack.folder);
+        if folder.is_old(&pack.dir) {
+            folder.forget();
+            folder.load(&pack.dir, true, &self.counts);
+        }
+        let Some(copy) = folder.worth_a_copy() else {
             return;
         };
+        drop(folder);
         let size = || {
             children(&pack.dir)
                 .map(|(_, about)| about.len())
                 .sum::<u64>()
         };
         let before = size();
-        let result = copy
-            .write(&pack.dir, &pack.note, &self.counts)
-            .and_then(|()| lock(&pack.folder).take_over(&pack.dir, &copy, &self.counts));
+        let result = copy.write(&pack.dir, &pack.note, &self.counts);
+        let mut folder = lock(&pack.folder);
+        let disk = self.disk.get().and_then(Option::as_ref);
+        let Some(mut writing) = disk.and_then(|disk| self.turn(disk)) else {
+            return;
+        };
+        let result = result.and_then(|()| folder.take_over(&pack.dir, &copy, &self.counts));
         if let Err(error) = result {
             tracing::debug!(%error, "thumbnails were not cleaned up");
         }
-        let mut state = lock(&self.state);
-        let total = (state.total + size()).saturating_sub(before);
-        self.set_total(&mut state, total);
+        let total = (writing.total() + size()).saturating_sub(before);
+        writing.set_total(total);
     }
+}
+
+/// Windows finds a file by another spelling of its name too.
+fn is_gone(folder: &Path, name: &[u8]) -> bool {
+    let Ok(name) = std::str::from_utf8(name) else {
+        return false;
+    };
+    let about = fs::symlink_metadata(folder.join(name));
+    about.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Of all entries, as they are in the index. `None` for a folder that cannot be read to its end.
+fn names(folder: &Path) -> Option<HashSet<Box<[u8]>>> {
+    let entries = fs::read_dir(folder).ok()?;
+    let name = |entry: std::io::Result<fs::DirEntry>| {
+        let name = entry.ok()?.file_name();
+        Some(name.as_encoded_bytes().into())
+    };
+    entries.map(name).collect()
 }
 
 /// Asks for each file by its path. What Windows says in the listing itself is out of date for files

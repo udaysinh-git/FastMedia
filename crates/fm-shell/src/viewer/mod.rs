@@ -88,7 +88,7 @@ use fm_ui::t;
 use fm_ui::theme::Canvas;
 use fm_ui::widgets::{Notice, Notices};
 
-use crate::commands::CommandId;
+use crate::commands::{Command, CommandId};
 use crate::info::{Info, InfoCx};
 use crate::media::MediaView;
 use crate::places;
@@ -485,6 +485,16 @@ impl ViewerState {
     }
 }
 
+/// Whether other files must not take the place of what the window shows.
+pub(crate) fn is_busy(window: &WindowState) -> bool {
+    // A song goes on in no other window, so the next one may replace it.
+    #[cfg(feature = "video")]
+    if window.viewer.film.kind() == Some(MediaKind::Video) && window.viewer.film.is_playing() {
+        return true;
+    }
+    tools::save::is_unsaved(window)
+}
+
 pub(crate) fn is_light([r, g, b]: [u8; 3]) -> bool {
     u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 1280
 }
@@ -534,7 +544,7 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     ctx.set_cursor_icon(if look.no_pointer {
         egui::CursorIcon::None
     } else {
-        egui::CursorIcon::Default
+        cx.window.viewer.parts.tools.cursor()
     });
 }
 
@@ -714,7 +724,12 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
         window.dirty |= Dirty::CHROME;
     }
     if let Some(notice) = viewer.about_item.take() {
-        viewer.about_shown = Some(viewer.notices.push(notice, now));
+        let has_button = notice.action.is_some();
+        let number = viewer.notices.push(notice, now);
+        if has_button {
+            window.offers.offer(number, Command::new("view.reload"));
+        }
+        viewer.about_shown = Some(number);
         window.dirty |= Dirty::CHROME;
     }
     let was_empty = viewer.notices.is_empty();
@@ -779,7 +794,7 @@ fn sync_controls(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
     }
 }
 
-/// Reads more about the item while the info panel shows.
+/// Reads more about the item while the info panel or the whole status line shows.
 fn sync_info(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
     wake.at(window.viewer.panels.wake);
     let viewer = &mut window.viewer;
@@ -787,14 +802,19 @@ fn sync_info(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
         window.dirty |= Dirty::CHROME;
     }
     let is_open = viewer.panels.edges.is_open(fm_ui::edge::Side::Right);
+    let has_status = window.full_screen && viewer.options.status == Status::Full;
     if let Some(focused) = viewer.focused
-        && is_open
+        && (is_open || has_status)
         && matches!(window.mode, Mode::Viewer { .. })
     {
         let set = window.set.and_then(|set| cx.engine.snapshot(set));
         let engine = cx.engine;
-        let set = set.as_deref();
-        wake.at(viewer.info.follow(InfoCx { engine, set }, focused, cx.now));
+        let info = InfoCx {
+            engine,
+            set: set.as_deref(),
+            counts: is_open,
+        };
+        wake.at(viewer.info.follow(info, focused, cx.now));
     }
 }
 
@@ -926,7 +946,7 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
             DecodeError::Damaged { .. } => t!("view-damaged-part"),
             _ => t!("view-no-detail"),
         };
-        viewer.about_item = Some(Notice::new(text));
+        viewer.about_item = Some(Notice::new(text).action(t!("view-try-again")));
     }
 }
 

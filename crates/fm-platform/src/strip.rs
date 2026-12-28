@@ -17,6 +17,9 @@ pub enum PlatformEvent {
     Menu(String),
     /// The pointer is over a button of the strip that the system handles, or has left it.
     StripHover(WindowId, Option<StripButton>),
+    /// The pointer is at this place in the strip, in physical pixels of the client area, or has
+    /// left the window from there. Only Windows, where winit does not hear of it.
+    StripPointer(WindowId, Option<[f32; 2]>),
     /// Such a button was clicked.
     StripClick(WindowId, StripButton),
     /// A media key, a headset or the media panel of the system, see [`crate::MediaPanel`].

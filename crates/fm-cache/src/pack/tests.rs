@@ -166,7 +166,7 @@ fn a_screen_is_three_opens_and_no_work() {
     let mut report = String::new();
     for tier in [Tier::Px160, Tier::Px320] {
         let store = PackThumbs::new(root.path(), u64::MAX);
-        assert!(store.shared.may_write(false));
+        assert!(store.shared.disk().is_some());
         let before = store.disk_work().opens;
         let start = Instant::now();
         let known = store.known(&folder("/pictures")).unwrap();
@@ -266,23 +266,121 @@ fn a_damaged_picture_is_never_shown() {
 }
 
 #[test]
-fn only_one_process_writes_and_the_other_sees_it() {
+fn two_processes_write_and_see_each_other() {
     let root = tempfile::tempdir().unwrap();
     let at = |n: u64| file("/pictures", &format!("{n}.jpg"));
     let first = PackThumbs::new(root.path(), u64::MAX);
     put(&first, &at(1), 1);
+    wait(&first);
     // The lock belongs to the open file, so a second store behaves like a second process.
     let second = PackThumbs::new(root.path(), u64::MAX);
     assert!(is_there(&second, &at(1), 1, Tier::Px160));
-    put(&second, &at(2), 2);
-    assert!(!is_there(&second, &at(2), 2, Tier::Px160));
-    put(&first, &at(3), 3);
-    assert!(is_there(&second, &at(3), 3, Tier::Px160));
-    assert_eq!(second.known(&folder("/pictures")).unwrap().len(), 2);
+    for n in 2..20 {
+        put(if n % 2 == 0 { &second } else { &first }, &at(n), n);
+    }
+    for store in [&first, &second] {
+        for n in 1..20 {
+            assert!(is_there(store, &at(n), n, Tier::Px160), "{n}");
+            assert!(is_there(store, &at(n), n, Tier::Px320), "{n}");
+        }
+        assert_eq!(store.known(&folder("/pictures")).unwrap().len(), 19);
+    }
+    // Room made by one is seen by the other, which writes into the new file.
+    let shared = &first.shared;
+    let dir = shared.pack(&folder("/pictures")).dir.clone();
+    lock(&shared.pack(&folder("/pictures")).folder).drop_level(&dir, Tier::Px320);
+    put(&second, &at(30), 30);
+    for store in [&first, &second] {
+        assert!(is_there(store, &at(30), 30, Tier::Px320));
+    }
     close(first);
-    put(&second, &at(2), 2);
-    assert!(is_there(&second, &at(2), 2, Tier::Px160));
-    assert!(is_there(&second, &at(1), 1, Tier::Px320));
+    close(second);
+    let store = PackThumbs::new(root.path(), u64::MAX);
+    assert!(is_there(&store, &at(30), 30, Tier::Px320));
+}
+
+#[test]
+fn a_process_that_hangs_does_not_stop_the_other() {
+    let root = tempfile::tempdir().unwrap();
+    let a = file("/pictures", "a.jpg");
+    let store = PackThumbs::new(root.path(), u64::MAX);
+    put(&store, &a, 1);
+    let used = OpenOptions::new()
+        .write(true)
+        .open(root.path().join("used"))
+        .unwrap();
+    used.lock().unwrap();
+    let start = Instant::now();
+    for n in 2..200 {
+        put(&store, &a, n);
+    }
+    assert!(start.elapsed() < Duration::from_secs(10));
+    assert!(is_there(&store, &a, 1, Tier::Px160), "it still reads");
+}
+
+#[test]
+fn files_that_are_gone_lose_their_thumbnails() {
+    let (root, pictures) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let path = pictures.path();
+    let at = |name: &str| Location {
+        place: PlaceId::LOCAL,
+        path: VPath::local(path.join(name)),
+        member: None,
+    };
+    fs::write(path.join("stays.jpg"), "").unwrap();
+    let store = PackThumbs::new(root.path(), u64::MAX);
+    // A folder with thumbnails of its own.
+    for (n, name) in (0..).zip(["stays.jpg", "gone.jpg", "sub", "sub/a.jpg"]) {
+        put(&store, &at(name), n);
+    }
+    wait(&store);
+    let sub = store.shared.place(&tidy(&at("sub"))).1;
+    assert!(sub.is_dir());
+    let folder = Location {
+        path: VPath::local(path),
+        ..at("")
+    };
+    store.tidy(&folder);
+    wait(&store);
+    let known = store.known(&folder).unwrap();
+    assert_eq!(known.len(), 1);
+    assert!(known.get(b"stays.jpg").is_some());
+    assert!(!sub.exists());
+    // A disk that was pulled out keeps its thumbnails.
+    let away = file("/not/there", "a.jpg");
+    put(&store, &away, 5);
+    store.tidy(&split(&away).0);
+    assert!(is_there(&store, &away, 5, Tier::Px160));
+}
+
+#[test]
+fn nothing_is_kept_too() {
+    let root = tempfile::tempdir().unwrap();
+    let song = file("/songs", "a.mp3");
+    let store = PackThumbs::new(root.path(), u64::MAX);
+    assert!(!store.has_nothing(&song, &version(1)));
+    store.put_nothing(&song, &version(1));
+    close(store);
+    let store = PackThumbs::new(root.path(), u64::MAX);
+    assert!(store.has_nothing(&song, &version(1)));
+    assert!(!store.has_nothing(&song, &version(2)), "it has changed");
+    put(&store, &song, 2);
+    assert!(!store.has_nothing(&song, &version(2)));
+    assert!(is_there(&store, &song, 2, Tier::Px160));
+}
+
+#[test]
+fn a_smaller_limit_counts_at_once() {
+    let root = tempfile::tempdir().unwrap();
+    let each = PixelFormat::Bc7.bytes(SMALL) + PixelFormat::Bc7.bytes(LARGE);
+    let store = PackThumbs::new(root.path(), u64::MAX);
+    for n in 0..9 {
+        put(&store, &file("/a", &format!("{n}.jpg")), n);
+    }
+    wait(&store);
+    store.set_limit(3 * each);
+    wait(&store);
+    assert!(store.shared.total.load(Ordering::Relaxed) <= 3 * each);
 }
 
 #[test]
@@ -312,13 +410,13 @@ fn the_oldest_folders_give_way_and_the_largest_tier_first() {
     assert!(!there("/a", 0, Tier::Px320), "the oldest");
     assert!(there("/a", 0, Tier::Px160));
     assert!(there("/b", 1, Tier::Px320) && there("/c", 2, Tier::Px320));
-    assert!(lock(&store.shared.state).total <= limit);
+    assert!(store.shared.total.load(Ordering::Relaxed) <= limit);
     let files: u64 = dirs
         .iter()
         .flat_map(|dir| children(dir))
         .map(|(_, about)| about.len())
         .sum();
-    assert_eq!(files, lock(&store.shared.state).total);
+    assert_eq!(files, store.shared.total.load(Ordering::Relaxed));
 }
 
 #[test]
@@ -348,7 +446,7 @@ fn the_limit_counts_files_that_are_open() {
     let sizes = files.map(|file| fs::metadata(file.unwrap().path()).unwrap().len());
     let size: u64 = sizes.sum();
     assert!(size <= limit, "{size} bytes with a limit of {limit}");
-    assert_eq!(size, lock(&store.shared.state).total);
+    assert_eq!(size, store.shared.total.load(Ordering::Relaxed));
 }
 
 #[test]
@@ -431,4 +529,27 @@ fn a_large_folder_opens_quickly() {
     fs::create_dir_all(&gallery).unwrap();
     let text = format!("index and tiny pictures of 10,000 files: {fastest:?}\n");
     fs::write(gallery.join("thumb-index.txt"), text).unwrap();
+}
+
+#[test]
+fn a_disk_with_another_letter_keeps_its_thumbnails() {
+    // The test names its disks, and all others stay fixed ones.
+    fm_core::set_volumes(|path| {
+        let root = path.ancestors().find(|folder| {
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("stick-")
+        });
+        root.map_or(Volume::Fixed, |root| Volume::Removable {
+            id: "1a2b".into(),
+            root: root.to_owned(),
+        })
+    });
+    let root = tempfile::tempdir().unwrap();
+    let store = PackThumbs::new(root.path(), u64::MAX);
+    put(&store, &file("/stick-e/2024", "a.jpg"), 4);
+    let moved = file("/stick-f/2024", "a.jpg");
+    assert!(is_there(&store, &moved, 4, Tier::Px160));
+    assert!(store.known(&folder("/stick-f/2024")).is_some());
+    let other = file("/disk/2024", "a.jpg");
+    assert!(!is_there(&store, &other, 4, Tier::Px160));
 }

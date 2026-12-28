@@ -1616,6 +1616,7 @@ dependencies = [
  "fm-shell",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -1906,6 +1907,7 @@ dependencies = [
  "bcdec_rs",
  "blake3",
  "bytes",
+ "bzip2",
  "exr",
  "fast_image_resize",
  "flate2",
@@ -2012,7 +2014,13 @@ dependencies = [
 name = "fm-isolate"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "fm-core",
+ "postcard",
+ "rustix 1.1.7",
+ "serde",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2202,6 +2210,7 @@ dependencies = [
  "fm-scene",
  "thiserror 2.0.24",
  "tracing",
+ "windows",
 ]
 
 [[package]]
@@ -2211,6 +2220,10 @@ dependencies = [
  "fm-core",
  "fm-decode",
  "fm-isolate",
+ "fm-testkit",
+ "fm-video",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

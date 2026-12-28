@@ -96,10 +96,8 @@ impl Folder {
         if self.is_loaded {
             return;
         }
-        *self = Self {
-            is_loaded: true,
-            ..Self::default()
-        };
+        self.forget();
+        self.is_loaded = true;
         let Ok(mut file) = open(&dir.join(INDEX), writes, counts) else {
             return;
         };
@@ -110,12 +108,12 @@ impl Folder {
                 return;
             }
         };
+        self.index_bytes = bytes.len() as u64;
         let Some((generation, records)) = index::read(&bytes) else {
             // Of another version. The first write starts anew.
             return;
         };
         self.generation = generation;
-        self.index_bytes = bytes.len() as u64;
         self.records = records.into_iter().collect();
         if writes {
             let used = file.metadata().and_then(|about| about.modified()).ok();
@@ -130,6 +128,9 @@ impl Folder {
 
     /// Another process has written since this one has read the index.
     pub fn is_old(&self, dir: &Path) -> bool {
+        if !self.is_loaded {
+            return false;
+        }
         let now = fs::metadata(dir.join(INDEX)).map_or(0, |about| about.len());
         now != self.index_bytes
     }
@@ -139,7 +140,20 @@ impl Folder {
     }
 
     pub fn forget(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            // What a clean-up has seen before is out of date.
+            revision: self.revision + 1,
+            ..Self::default()
+        };
+    }
+
+    /// Leaves out the names of files that are gone. Their pictures go with the next clean-up.
+    pub fn forget_files(&mut self, is_gone: impl Fn(&[u8]) -> bool) {
+        let before = self.records.len();
+        self.records.retain(|name, _| !is_gone(name));
+        if self.records.len() != before {
+            self.revision += 1;
+        }
     }
 
     /// Reads `bytes` from `offset` on, or up to the end of the file.
@@ -176,6 +190,52 @@ impl Folder {
         read_all(file, counts)
     }
 
+    /// Makes the index, when there is none that can be read. Returns the bytes that this took.
+    fn begin(&mut self, dir: &Path, note: &[u8], counts: &Counts) -> io::Result<u64> {
+        if self.index.is_some() {
+            return Ok(0);
+        }
+        fs::create_dir_all(dir)?;
+        let mut file = create(&dir.join(INDEX), counts)?;
+        // It is not there, or nobody can read it.
+        file.set_len(0)?;
+        self.generation = 0;
+        for (_, path) in others(dir) {
+            fs::remove_file(path)?;
+        }
+        let head = index::head(self.generation, note);
+        file.write_all(&head)?;
+        self.index_bytes = head.len() as u64;
+        self.index = Some(file);
+        Ok(self.index_bytes)
+    }
+
+    /// Adds a record to the index. Returns its bytes on disk.
+    fn add_record(&mut self, name: &[u8], record: Record) -> io::Result<u64> {
+        let bytes = record
+            .encode(name)
+            .ok_or_else(|| io::Error::other("the name is too long"))?;
+        if let Some(file) = &mut self.index {
+            let at = append(file, ALIGN as u64, &bytes)?;
+            self.index_bytes = at + bytes.len() as u64;
+        }
+        self.records.insert(name.into(), record);
+        self.revision += 1;
+        Ok(bytes.len() as u64)
+    }
+
+    /// Stores a record without pictures.
+    pub fn store_record(
+        &mut self,
+        dir: &Path,
+        note: &[u8],
+        name: &[u8],
+        record: Record,
+        counts: &Counts,
+    ) -> io::Result<u64> {
+        Ok(self.begin(dir, note, counts)? + self.add_record(name, record)?)
+    }
+
     /// Stores what the record does not have yet: first the pictures, then the record that names
     /// them. Returns the bytes on disk that this took.
     pub fn store(
@@ -187,22 +247,7 @@ impl Folder {
         thumb: &NewThumb<'_>,
         counts: &Counts,
     ) -> io::Result<u64> {
-        let mut written = 0;
-        if self.index.is_none() {
-            fs::create_dir_all(dir)?;
-            let mut file = create(&dir.join(INDEX), counts)?;
-            // It is not there, or nobody can read it.
-            file.set_len(0)?;
-            self.generation = 0;
-            for (_, path) in others(dir) {
-                fs::remove_file(path)?;
-            }
-            let head = index::head(self.generation, note);
-            file.write_all(&head)?;
-            written += head.len() as u64;
-            self.index_bytes = written;
-            self.index = Some(file);
-        }
+        let mut written = self.begin(dir, note, counts)?;
         if record.tiny.is_none() {
             let tiny = thumb.tiny;
             let path = dir.join(file_name("tiny", self.generation));
@@ -234,26 +279,42 @@ impl Folder {
             });
             written += blocks.len() as u64;
         }
-        let bytes = record
-            .encode(name)
-            .ok_or_else(|| io::Error::other("the name is too long"))?;
-        if let Some(file) = &mut self.index {
-            let at = append(file, ALIGN as u64, &bytes)?;
-            self.index_bytes = at + bytes.len() as u64;
-            written += bytes.len() as u64;
-        }
-        self.records.insert(name.into(), record);
-        self.revision += 1;
+        written += self.add_record(name, record)?;
         Ok(written)
     }
 
-    /// Closes the file of a tier, which is about to be deleted.
-    pub fn drop_level(&mut self, tier: Tier) {
+    /// Deletes the file of a tier. Returns its size.
+    pub fn drop_level(&mut self, dir: &Path, tier: Tier) -> u64 {
         self.levels[tier.index()] = None;
         for record in self.records.values_mut() {
             record.levels[tier.index()] = None;
         }
         self.revision += 1;
+        let mut freed = 0;
+        for (name, path) in others(dir) {
+            let bytes = fs::metadata(&path).map_or(0, |about| about.len());
+            if is_level(&name, tier) && fs::remove_file(&path).is_ok() {
+                freed += bytes;
+            }
+        }
+        if freed > 0 {
+            // Another process that has the old file open reads the index again, since that has
+            // another length now. Its date is the day of the last use and stays.
+            let marked = OpenOptions::new()
+                .write(true)
+                .open(dir.join(INDEX))
+                .and_then(|mut file| {
+                    let used = file.metadata()?.modified()?;
+                    append(&mut file, ALIGN as u64, &[0; ALIGN])?;
+                    file.set_modified(used)?;
+                    Ok(file.metadata()?.len())
+                });
+            if let Ok(length) = marked {
+                self.index_bytes = length;
+                freed = freed.saturating_sub(ALIGN as u64);
+            }
+        }
+        freed
     }
 
     /// What a clean-up has to copy, when more than 30% of a file is not used any more.
@@ -285,7 +346,7 @@ impl Folder {
 
     /// Takes the files that [`Copy::write`] has made, unless something was stored in between.
     pub fn take_over(&mut self, dir: &Path, copy: &Copy, counts: &Counts) -> io::Result<()> {
-        if self.revision != copy.revision || self.generation != copy.generation {
+        if self.revision != copy.revision || self.is_old(dir) {
             return Err(io::Error::other("the folder has changed"));
         }
         self.forget();
