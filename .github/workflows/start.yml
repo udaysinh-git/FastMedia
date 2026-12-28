@@ -11,6 +11,7 @@ on:
       - "apps/fastmedia/src/**"
       - "crates/fm-config/src/**"
       - "crates/fm-gpu/src/**"
+      - "crates/fm-isolate/src/**"
       - "crates/fm-shell/src/**"
       - "crates/fm-ui/src/theme/**"
   pull_request:
@@ -62,11 +63,11 @@ jobs:
           mkdir -p target/before
           if git grep -q 'measure-start' "$BASE" -- crates/fm-shell/src/bench; then
             git checkout -q "$BASE"
-            cargo build --package fastmedia --features full --profile dist --locked
-            cp "target/dist/fastmedia${{ matrix.end }}" target/before/
+            cargo build --package fastmedia --package fm-worker --features fastmedia/full --profile dist --locked
+            cp "target/dist/fastmedia${{ matrix.end }}" "target/dist/fm-worker${{ matrix.end }}" target/before/
             git checkout -q "$GITHUB_SHA"
           fi
-      - run: cargo build --package fastmedia --features full --profile dist --locked
+      - run: cargo build --package fastmedia --package fm-worker --features fastmedia/full --profile dist --locked
       - if: matrix.name == 'windows'
         # As in the package, although no start needs them.
         run: |
