@@ -4,9 +4,11 @@
 //! straight to the size of the thumbnail. Nothing is kept between two files, so any number of
 //! threads can do this at the same time.
 
+use std::cell::Cell;
 use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use fm_core::{
@@ -148,14 +150,11 @@ impl<'a> Job<'a> {
     /// Without `seeks`, the first key frame has to do.
     fn make(&mut self, seeks: bool) -> Result<FilmStill, FilmError> {
         let start = Instant::now();
-        let until = if seeks {
-            self.until.min(start + SEEK)
-        } else {
-            self.until
-        };
+        let until = self.until;
+        let reads_until = Rc::new(Cell::new(until));
         let mut limit = PROBE;
         let (mut input, streams) = loop {
-            let (input, streams) = self.open(limit, until)?;
+            let (input, streams) = self.open(limit, &reads_until)?;
             let is_vague = film(&streams).is_some_and(|film| film.size.contains(&0));
             if !is_vague || limit == LONG_PROBE {
                 break (input, streams);
@@ -199,9 +198,12 @@ impl<'a> Job<'a> {
         for place in places {
             let start = Instant::now();
             let until = self.until.min(start + SEEK);
-            if let Some(length) = duration.filter(|_| seeks)
-                && let Err(error) = input.seek(film.index, length * place)
-            {
+            reads_until.set(until);
+            let sought = duration
+                .filter(|_| seeks)
+                .map_or(Ok(()), |length| input.seek(film.index, length * place));
+            reads_until.set(self.until);
+            if let Err(error) = sought {
                 match self.failed(error, until) {
                     // It cannot be searched. Reading goes on where it is.
                     FilmError::Failed(_) => {}
@@ -233,25 +235,30 @@ impl<'a> Job<'a> {
         Ok(self.still(pixels, &frame, film.rotation, &facts))
     }
 
-    fn open(&self, limit: u32, until: Instant) -> Result<(Input<'a>, Vec<Stream>), FilmError> {
+    fn open(
+        &self,
+        limit: u32,
+        until: &Rc<Cell<Instant>>,
+    ) -> Result<(Input<'a>, Vec<Stream>), FilmError> {
         self.check()?;
         let reader = Reader {
             source: self.source,
             cancel: self.cancel,
-            until: self.until,
+            until: Rc::clone(until),
         };
         let opened = Input::open(self.library, Box::new(reader), &self.name, limit);
-        let mut input = opened.map_err(|error| self.failed(error, until))?;
+        let mut input = opened.map_err(|error| self.failed(error, self.until))?;
         self.check()?;
         let mut streams = input.streams();
         let picture = streams.iter().any(|stream| stream.is_picture);
         let film = film(&streams);
         let is_clear = match film {
             Some(film) => film.codec_id != 0 && !film.size.contains(&0),
-            None => picture,
+            None => picture || self.kind == MediaKind::Audio,
         };
         // It reads and decodes some of every stream, so only where the head does not say enough.
-        if !is_clear || input.duration().is_none() {
+        // A song without a cover gives nothing in any case.
+        if !is_clear || (film.is_some() || picture) && input.duration().is_none() {
             if let Err(error) = input.probe() {
                 tracing::debug!(%error, "FFmpeg knows little about a file");
             }
@@ -450,7 +457,7 @@ fn busy_pixels(pixels: &PixelBuf) -> usize {
 struct Reader<'a> {
     source: &'a dyn ByteSource,
     cancel: &'a Cancel,
-    until: Instant,
+    until: Rc<Cell<Instant>>,
 }
 
 impl Source for Reader<'_> {
@@ -459,7 +466,7 @@ impl Source for Reader<'_> {
     }
 
     fn read(&mut self, offset: u64, buf: &mut [u8]) -> Option<usize> {
-        if self.cancel.is_cancelled() || Instant::now() > self.until {
+        if self.cancel.is_cancelled() || Instant::now() > self.until.get() {
             return None;
         }
         match self.source.read_at(offset, buf, self.cancel) {

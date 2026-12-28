@@ -44,7 +44,7 @@ fn is_flat(still: &Still) -> bool {
 
 fn check_clip(made: &FilmStill) {
     let still = &made.still;
-    assert_eq!(made.codec, "h264");
+    assert_eq!(made.codec, "hevc");
     assert_eq!(still.full_size, Size::new(320, 180));
     assert_eq!(still.pixels.size(), Size::new(160, 90));
     assert!(!is_flat(still));
