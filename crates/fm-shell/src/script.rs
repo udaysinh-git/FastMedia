@@ -309,6 +309,16 @@ impl Script {
         ScriptStep::Wait(Some(now + LOOK_AGAIN))
     }
 
+    /// When to look again, if a shot comes next and the first frame may still come. The graphics
+    /// can take longer to start than the folder to be listed.
+    pub fn waits_to_shoot(&mut self, now: Instant) -> Option<Instant> {
+        let (_, Step::Shot(_)) = self.steps.get(self.next)? else {
+            return None;
+        };
+        let since = *self.since.get_or_insert(now);
+        (now < since + PATIENCE).then_some(now + LOOK_AGAIN)
+    }
+
     fn advance(&mut self) {
         self.next += 1;
         self.since = None;

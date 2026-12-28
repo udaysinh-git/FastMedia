@@ -1039,6 +1039,12 @@ impl App {
             return;
         };
         let now = Instant::now();
+        if !window.can_shoot()
+            && let Some(again) = script.waits_to_shoot(now)
+        {
+            window.timers.set(Timer::Script, again);
+            return;
+        }
         match script.next(&window.state, &self.shared.engine, now) {
             ScriptStep::Run(command) => {
                 let outcome = window.run(&self.shared.engine, vec![command], now);

@@ -604,6 +604,11 @@ impl AppWindow {
         next
     }
 
+    #[cfg(feature = "automation")]
+    pub fn can_shoot(&self) -> bool {
+        self.compositor.is_some() && self.ui.is_some() && self.screen.is_some()
+    }
+
     /// The last frame once more, into a file.
     #[cfg(feature = "automation")]
     pub fn shoot(&mut self, shared: &Shared, file: &std::path::Path) -> Result<(), String> {
