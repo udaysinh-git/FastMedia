@@ -21,6 +21,7 @@ mod strip;
 #[cfg_attr(not(any(windows, target_os = "macos")), path = "linux/mod.rs")]
 mod system;
 mod time;
+mod unplug;
 mod usual;
 pub mod wallpaper;
 
@@ -40,6 +41,7 @@ pub use strip::{
     WindowFrame,
 };
 pub use time::{date_text, local_time};
+pub use unplug::can_be_unplugged;
 pub use usual::{double_click_time, high_contrast, reduces_motion};
 
 /// Hooks into the program: files that the system opens, and the menu bar on macOS.
