@@ -2,6 +2,16 @@ tool       Enter              edit.apply
 slideshow  Space              view.slideshow_next
 slideshow  P                  view.slideshow_pause
 slideshow  Esc                view.slideshow
+look       Space              browse.look
+look       Enter              browse.open
+look       Right              browse.move right
+look       Left               browse.move left
+look       Down               browse.move down
+look       Up                 browse.move up
+look       PageDown           browse.move page_down
+look       PageUp             browse.move page_up
+look       Home               browse.move first
+look       End                browse.move last
 compare    Tab                view.compare_switch
 compare    Right              view.compare_replace next
 compare    Left               view.compare_replace previous

@@ -17,7 +17,7 @@ use fm_ui::filmstrip::{Filmstrip, FrameLook};
 use fm_ui::t;
 use fm_ui::theme::{Surface, Theme, space};
 
-use super::{Facts, strip};
+use super::{Facts, few, strip};
 use crate::browser::{bucket, thumb};
 use crate::commands::{self, Command, CommandState, Contexts, StateCx};
 use crate::host::media_slot::media_slot;
@@ -195,7 +195,7 @@ pub(crate) fn step(window: &mut WindowState, size: [f32; 2], scale: f32, step: S
         step,
         place,
         pointer: pointer.map(|[x, y]| pos2(x, y) / scale),
-        active: matches!(window.mode, Mode::Viewer { .. }),
+        active: window.mode != Mode::Browser,
         free: !panels.pressed,
         busy: panels.busy.get(),
     });
@@ -307,8 +307,7 @@ fn filmstrip(
                 height: title.height() * cx.scale,
             }];
         }
-        let set = cx.window.set.and_then(|set| cx.engine.snapshot(set));
-        if let Some(set) = set {
+        if let Some(set) = few::set(cx.window, cx.engine) {
             frames(ui, cx, area, shown.opacity, &set, out);
         }
         let pin = pos2(
@@ -376,10 +375,11 @@ fn frames(
             }
         }))
     });
-    *panels.visible.borrow_mut() = Some(VisibleRange {
+    // The engine counts all files of the folder.
+    *panels.visible.borrow_mut() = cx.engine.snapshot(set.id).map(|folder| VisibleRange {
         set: set.id,
-        set_rev: set.rev,
-        items: done.visible,
+        set_rev: folder.rev,
+        items: few::in_folder(set, &folder, done.visible, cx.window.focus),
         bucket: bucket(edge),
     });
     *panels.frames.borrow_mut() = done.frames;

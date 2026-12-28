@@ -406,9 +406,9 @@ impl AppWindow {
         }
     }
 
-    /// The browser fills the window, or lies behind the short viewer.
+    /// The browser fills the window.
     pub fn shows_browser(&self) -> bool {
-        matches!(self.state.mode, Mode::Browser | Mode::Look)
+        self.state.mode == Mode::Browser
     }
 
     /// The same, or a picture flies between it and the viewer.
@@ -443,7 +443,8 @@ impl AppWindow {
         }
         let mode = match self.state.mode {
             Mode::Browser => Contexts::BROWSER,
-            Mode::Viewer { .. } | Mode::Look => Contexts::VIEWER,
+            Mode::Viewer { .. } => Contexts::VIEWER,
+            Mode::Look => Contexts::LOOK | Contexts::VIEWER,
         };
         let view = self.state.viewer.view.as_ref();
         // Until the first item is there, the keys behave as they do for a picture.

@@ -157,7 +157,6 @@ pub(crate) struct Parts {
     pub filter: filter::State,
     pub go_to: go_to::State,
     pub list: list::State,
-    pub look: look::State,
     pub menu: menu::State,
     pub path: path::State,
     pub preview: preview::State,
@@ -403,8 +402,7 @@ impl BrowserState {
     /// Esc: closes what lies over the grid, then clears the filter, then the selection. Returns
     /// whether there was something to do.
     pub(crate) fn dismiss(&mut self) -> bool {
-        if look::dismiss(self)
-            || path::dismiss(self)
+        if path::dismiss(self)
             || go_to::dismiss(self)
             || search::dismiss(self)
             || filter::dismiss(self)
@@ -522,6 +520,7 @@ pub fn open_item(window: &mut WindowState, item: ItemId, from: Option<Rect>) {
     };
     window.focus = Some(item);
     window.browser.moved();
+    window.viewer.few.take();
     window.viewer.opened();
     window.viewer.forget_picture();
     window.dirty = Dirty::all();
@@ -532,6 +531,7 @@ pub fn open_item(window: &mut WindowState, item: ItemId, from: Option<Rect>) {
 pub fn return_to_grid(window: &mut WindowState, engine: &Engine, scale: f32) -> Option<Rect> {
     window.mode = Mode::Browser;
     window.dirty = Dirty::all();
+    let few = window.viewer.few.take();
     let set = current(window, engine)?;
     let item = window.focus?;
     let index = set.index_of(item)?;
@@ -541,6 +541,10 @@ pub fn return_to_grid(window: &mut WindowState, engine: &Engine, scale: f32) -> 
         window.flights.finish();
     }
     let grid = &mut window.browser.grid;
+    // One of them may have been in the trash for a while.
+    for item in few.into_iter().filter(|item| set.index_of(*item).is_some()) {
+        grid.selection.add(item);
+    }
     if !grid.selection.contains(item) {
         grid.selection.only(item);
     }
@@ -1002,7 +1006,6 @@ pub(crate) fn draw(
     additions::show(ui, cx, browser, area, out);
     status::show(ui, cx, browser, set.as_deref(), *focus, bar, out);
     go_to::show(ui, cx, browser, out);
-    look::show(ui, cx, browser, set.as_deref(), *focus, out);
     // Behind a flight the viewer shows it.
     if cx.window.mode == Mode::Browser {
         files::show(ui, cx, out);

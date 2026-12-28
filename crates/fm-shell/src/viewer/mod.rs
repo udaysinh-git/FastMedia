@@ -7,6 +7,7 @@ pub(crate) mod controls;
 mod document;
 pub(crate) mod edges;
 mod fetch;
+pub(crate) mod few;
 mod image;
 #[cfg(feature = "model3d")]
 pub(crate) mod model;
@@ -143,6 +144,8 @@ pub struct ViewerState {
     about_shown: Option<u64>,
     /// Several files were opened together.
     pub(crate) selection: bool,
+    /// The files that were chosen in the grid, while the viewer goes through them.
+    pub(crate) few: few::Few,
     /// The button of the strip under the pointer, where the system watches it.
     pub(crate) hover: Option<StripButton>,
     /// Where the pointer was when it asked for the command that runs now. `None` for a key.
@@ -565,7 +568,7 @@ pub(crate) struct Facts {
 
 impl Facts {
     pub(crate) fn new(window: &WindowState, engine: &Engine, item: &ItemView) -> Self {
-        let set = window.set.and_then(|set| engine.snapshot(set));
+        let set = few::set(window, engine);
         let (Some(set), Some(focus)) = (set, window.focus) else {
             return Self {
                 name: window.viewer.title.clone(),
@@ -586,7 +589,7 @@ impl Facts {
         });
         let complete = !matches!(set.state, ListState::Listing { .. });
         let counter = set.index_of(focus).map(|index| {
-            if window.viewer.selection {
+            if window.viewer.selection || window.viewer.few.is_on(set.id) {
                 t!(
                     "view-selection",
                     position = (index + 1).to_string(),
@@ -802,7 +805,7 @@ fn sync_info(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
     let has_status = window.full_screen && viewer.options.status == Status::Full;
     if let Some(focused) = viewer.focused
         && (is_open || has_status)
-        && matches!(window.mode, Mode::Viewer { .. })
+        && window.mode != Mode::Browser
     {
         let set = window.set.and_then(|set| cx.engine.snapshot(set));
         let engine = cx.engine;
@@ -1032,7 +1035,10 @@ pub fn demand(window: &WindowState, canvas: Size) -> Option<Demand> {
     } else {
         FocusNeed::Fit
     };
-    let upcoming = slideshow::upcoming(window).map(|item| FocusItem {
+    let nav = viewer.moves.nav(held);
+    let upcoming = slideshow::upcoming(window);
+    let upcoming = upcoming.or_else(|| viewer.few.after(item, nav.direction));
+    let upcoming = upcoming.map(|item| FocusItem {
         item,
         page: 0,
         need: FocusNeed::Fit,
@@ -1047,7 +1053,7 @@ pub fn demand(window: &WindowState, canvas: Size) -> Option<Demand> {
         mode: DemandMode::Viewer,
         focus: std::iter::once(shown).chain(upcoming).collect(),
         canvas,
-        nav: viewer.moves.nav(held),
+        nav,
         visible: viewer.panels.visible().into_iter().collect(),
         media_playing,
     })

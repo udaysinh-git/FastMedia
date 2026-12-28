@@ -109,7 +109,7 @@ pub enum Mode {
     Viewer {
         from: Origin,
     },
-    /// The short viewer over the grid on Space.
+    /// The short viewer on Space. Its arrows go through the grid.
     Look,
 }
 

@@ -32,6 +32,10 @@ wait 8000
 shot 21-selected.png
 
 # To the viewer and back to the same place.
+run browse.move left
+run browse.move right
+wait idle
+expect selected "1"
 keep
 run browse.open
 wait idle

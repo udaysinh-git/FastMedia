@@ -11,9 +11,10 @@ use crate::commands::{self, Command, Contexts, Repeat};
 const DEFAULT: &str = include_str!("default_keys.toml");
 
 /// The sections of a key file.
-pub(crate) const CONTEXTS: [(&str, Contexts); 11] = [
+pub(crate) const CONTEXTS: [(&str, Contexts); 12] = [
     ("tool", Contexts::TOOL),
     ("slideshow", Contexts::SLIDESHOW),
+    ("look", Contexts::LOOK),
     ("compare", Contexts::COMPARE),
     ("model", Contexts::MODEL),
     ("panorama", Contexts::PANORAMA),

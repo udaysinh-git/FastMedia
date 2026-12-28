@@ -132,10 +132,8 @@ pub(crate) fn pointer(
     let left = MouseButton::Left;
     match event.kind {
         PointerKind::DragStart(button) if button == left => {
-            let from_grid = window.mode
-                == Mode::Viewer {
-                    from: Origin::Browser,
-                };
+            let from = Origin::Browser;
+            let from_grid = window.mode == Mode::Viewer { from } || window.mode == Mode::Look;
             let viewer = &window.viewer;
             let is_free = viewer.stage.borrow().camera.overflows() == [false; 2];
             let item = window.focus.filter(|_| {

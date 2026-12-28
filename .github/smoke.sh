@@ -120,6 +120,15 @@ done
 limited 300 "$program" --script "$(dirname "$script")/browser.script" --data-dir data many
 echo "The script went through the browser"
 
+rm -rf looks
+mkdir -p looks/album
+for number in 1 2 4 6 7 8; do cp "$corpus/a.jpg" "looks/$number.jpg"; done
+cp "$corpus/../crates/fm-video/tests/long.mp4" looks/3.mp4
+cp "$corpus/c.png" looks/5.png
+limited 300 "$program" --script "$(dirname "$script")/look.script" --data-dir data looks
+[ "$(ls looks | wc -l)" -eq 9 ]
+echo "The script looked at files from the grid and opened five together"
+
 rm -rf mixed
 mkdir -p mixed
 cp "$corpus/a.jpg" mixed/picture.jpg

@@ -13,7 +13,7 @@ use fm_ui::text::duration;
 use fm_ui::theme::space;
 use fm_ui::widgets::TextField;
 
-use super::canvas_region;
+use super::{canvas_region, few};
 use crate::commands::{Command, CommandCx, Outcome};
 use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
@@ -69,7 +69,7 @@ impl Range {
         if pages > 1 {
             return Some(Self::Pages(pages));
         }
-        let set = window.set.and_then(|set| engine.snapshot(set))?;
+        let set = few::set(window, engine)?;
         Some(Self::Items(set.len()))
     }
 

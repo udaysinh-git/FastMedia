@@ -11,7 +11,7 @@ use fm_ui::t;
 use fm_video::{Command as FilmOrder, Stage as Phase};
 
 use super::shuffle::Shuffle;
-use super::{SyncCx, Wake, canvas_region};
+use super::{SyncCx, Wake, canvas_region, few};
 use crate::commands::{Command, Contexts, Outcome};
 use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
@@ -364,7 +364,7 @@ impl Run {
         cx: &SyncCx<'_>,
         item: ItemId,
     ) -> Result<Option<ItemId>, ()> {
-        let set = window.set.and_then(|set| cx.engine.snapshot(set));
+        let set = few::set(window, cx.engine);
         let set = set.ok_or(())?;
         let settings = &window.settings.slideshow;
         if settings.order == SlideshowOrder::Random {
