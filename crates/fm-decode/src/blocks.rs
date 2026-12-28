@@ -18,8 +18,8 @@ use crate::{Prepared, resize};
 pub const TINY_SIDE: u32 = 32;
 
 /// Mode 1 is tried when mode 6 is further off than this, as the sum of the squares over the 48
-/// values of a block. It stands for 45 dB.
-const GOOD_ENOUGH: i32 = 96;
+/// values of a block. It stands for 40 dB, which nobody sees in a thumbnail.
+const GOOD_ENOUGH: i32 = 300;
 
 const WEIGHTS_16: [i16; 16] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
 const WEIGHTS_8: [i16; 16] = [0, 9, 18, 27, 37, 46, 55, 64, 0, 0, 0, 0, 0, 0, 0, 0];
