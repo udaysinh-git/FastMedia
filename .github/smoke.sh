@@ -226,6 +226,24 @@ cp "$corpus/models/spheres.glb" menu/5.glb
 limited 300 "$program" --script "$(dirname "$script")/menu.script" --data-dir data menu/1.gif
 echo "The script opened the menu of each kind of file"
 
+# With a quote in front of a path that has a space, `~` and an address. Nothing listens on port 1.
+rm -rf going
+mkdir -p "going/Vol 1" "going/vol 2" "going/Vol 10"
+cp "$corpus/a.jpg" "going/Vol 1/one.jpg"
+cp "$corpus/a.jpg" "going/vol 2/two.jpg"
+cp "$corpus/a.jpg" "going/Vol 10/ten.jpg"
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  going=$(cygpath -w "$PWD/going")
+  home=$(cygpath -w "$USERPROFILE" | sed 's|\\| / |g; s|: / |:\\ / |')
+else
+  going=$PWD/going
+  home="/${HOME//\// / }"
+fi
+sed "s|@going@|${going//\\/\\\\}|; s|@home@|${home//\\/\\\\}|" "$(dirname "$script")/going.script" >going.script
+limited 300 "$program" --script going.script --data-dir data "going/Vol 1"
+grep -q 'Vol 10' data/config/state.toml
+echo "The script went to folders by path"
+
 # Last, since the windows of other programs stay in front.
 rm -rf outside bin opened.txt
 mkdir -p outside/sub bin
