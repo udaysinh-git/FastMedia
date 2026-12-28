@@ -21,7 +21,7 @@ use crate::policy::THUMB_INPUT;
 use crate::thumbs::folder::FolderJob;
 use crate::thumbs::net_lane::{self, ServerJob};
 use crate::thumbs::stored::{self, StoredDone, StoredFile};
-use crate::{MediaThumbs, media_thumbs};
+use crate::{FileTrouble, MediaThumbs, ThumbFacts, media_thumbs};
 
 #[derive(Clone)]
 pub(crate) struct ThumbJob {
@@ -57,6 +57,7 @@ pub(crate) struct ThumbDone {
     pub outcome: ThumbOutcome,
     /// Of a film.
     pub duration: Option<Duration>,
+    pub facts: ThumbFacts,
     /// For [`Maker::Stored`].
     pub more: Vec<StoredDone>,
 }
@@ -108,7 +109,8 @@ pub(crate) fn run(job: &ThumbJob, bench: &Bench) -> ThumbDone {
         return stored::run(job, files);
     }
     let mut span = trace::span(Step::Thumb);
-    let (outcome, duration) = make(job, bench).unwrap_or_else(|error| match error {
+    let mut facts = ThumbFacts::default();
+    let (outcome, duration) = make(job, bench, &mut facts).unwrap_or_else(|error| match error {
         DecodeError::Cancelled => {
             span.fail(&"cancelled");
             (ThumbOutcome::Cancelled, None)
@@ -116,6 +118,7 @@ pub(crate) fn run(job: &ThumbJob, bench: &Bench) -> ThumbDone {
         error => {
             span.fail(&error);
             tracing::debug!(%error, location = ?job.location, "no thumbnail");
+            facts.trouble = job.trouble(&error);
             (ThumbOutcome::Failed, None)
         }
     });
@@ -127,11 +130,16 @@ pub(crate) fn run(job: &ThumbJob, bench: &Bench) -> ThumbDone {
         job: job.id,
         outcome,
         duration,
+        facts,
         more: Vec::new(),
     }
 }
 
-fn make(job: &ThumbJob, bench: &Bench) -> Result<(ThumbOutcome, Option<Duration>), DecodeError> {
+fn make(
+    job: &ThumbJob,
+    bench: &Bench,
+    facts: &mut ThumbFacts,
+) -> Result<(ThumbOutcome, Option<Duration>), DecodeError> {
     if let Maker::Ahead(files) = &job.maker {
         net_lane::run_ahead(job, files, bench)?;
         // Nothing for the screen yet.
@@ -160,6 +168,10 @@ fn make(job: &ThumbJob, bench: &Bench) -> Result<(ThumbOutcome, Option<Duration>
         key.stage = SurfaceStage::Thumb(ThumbBucket::Px160);
         shown = Tier::Px160;
     }
+    facts.full_size = Some(match &found {
+        Found::Stored(stored) => as_shown(stored.full_size, stored.size),
+        Found::Made(picture) => as_shown(picture.full_size, picture.pixels.size()),
+    });
     let is_there = job.gpu.uploader.resident(&key);
     match found {
         Found::Stored(stored) => {
@@ -182,6 +194,17 @@ fn make(job: &ThumbJob, bench: &Bench) -> Result<(ThumbOutcome, Option<Duration>
             job.store(&version, &picture, Some(level));
             Ok((outcome, picture.duration))
         }
+    }
+}
+
+/// Some decoders tell the size before the turn. The thumbnail is turned already.
+pub(super) fn as_shown(full: Size, thumb: Size) -> Size {
+    let is_other = full.width > full.height && thumb.width < thumb.height
+        || full.width < full.height && thumb.width > thumb.height;
+    if is_other {
+        Size::new(full.height, full.width)
+    } else {
+        full
     }
 }
 
@@ -222,6 +245,22 @@ pub(super) fn is_jpeg(name: Option<&str>) -> bool {
 }
 
 impl ThumbJob {
+    /// Whether the file is to blame. A folder without pictures and a song without a cover are not
+    /// damaged.
+    fn trouble(&self, error: &DecodeError) -> Option<FileTrouble> {
+        if !matches!(
+            self.maker,
+            Maker::Decoder | Maker::Media(_, MediaKind::Video)
+        ) {
+            return None;
+        }
+        match error {
+            DecodeError::Damaged { .. } | DecodeError::Crashed => Some(FileTrouble::Damaged),
+            DecodeError::Unsupported { .. } => Some(FileTrouble::Unsupported),
+            _ => None,
+        }
+    }
+
     fn key(&self, version: &Version) -> SurfaceKey {
         thumb_key(&self.location, version, self.bucket)
     }
