@@ -289,9 +289,9 @@ mod tests {
             let usual = opened.reader.decode(&fm_core::DecodeReq::FULL, &whole);
             let size = Size::new(32, 32);
             let usual = crate::resize(&usual.unwrap().base, size, &ctx).unwrap();
-            // The scaler averages the numbers of the file and not the light, which shows in tiny
-            // pictures with much contrast.
-            for (part, allowed) in [(1, 2.0), (2, 8.0)] {
+            // The usual decoder places the colour samples of HEIC half a pixel to the left, which
+            // moves the coloured grain of this small picture. Brightness and tint have to agree.
+            for part in [1, 2] {
                 let edge = info.size.long_edge() / part;
                 let found = if name.ends_with("webp") {
                     webp(&bytes, &info, edge, &ctx)
@@ -303,11 +303,20 @@ mod tests {
                 assert_eq!(found.color, info.color);
                 let found = crate::resize(&found, size, &ctx).unwrap();
                 assert_eq!(usual.format, found.format, "{name}");
-                let sum: u32 = { usual.bytes().iter().zip(found.bytes()) }
-                    .map(|(a, b)| u32::from(a.abs_diff(*b)))
-                    .sum();
-                let mean = f64::from(sum) / found.bytes().len() as f64;
-                assert!(mean < allowed, "{name} with 1/{part}: {mean}");
+                let (mut light, mut tint) = (0.0, [0.0; 3]);
+                let (usual, _) = usual.bytes().as_chunks::<4>();
+                let (found, _) = found.bytes().as_chunks::<4>();
+                for (a, b) in usual.iter().zip(found) {
+                    let off = [0, 1, 2].map(|i| f64::from(a[i]) - f64::from(b[i]));
+                    light += (0.2126 * off[0] + 0.7152 * off[1] + 0.0722 * off[2]).abs();
+                    for (sum, off) in tint.iter_mut().zip(off) {
+                        *sum += off;
+                    }
+                }
+                let count = found.len() as f64;
+                let (light, tint) = (light / count, tint.map(|sum| (sum / count).abs()));
+                let is_close = light < 2.5 && tint.iter().all(|off| *off < 2.5);
+                assert!(is_close, "{name} with 1/{part}: {light}, {tint:?}");
             }
         }
     }
