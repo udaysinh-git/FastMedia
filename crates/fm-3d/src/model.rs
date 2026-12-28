@@ -19,6 +19,8 @@ pub struct GpuModel {
     pub(crate) meshes: Vec<GpuMesh>,
     pub(crate) materials: Vec<wgpu::BindGroup>,
     pub(crate) places: wgpu::BindGroup,
+    /// From one place to the next in their buffer.
+    pub(crate) stride: u32,
     /// Opaque ones first, in the order of their pipelines.
     pub(crate) draws: Vec<Draw>,
     pub(crate) wire: Option<wgpu::RenderPipeline>,
@@ -36,6 +38,7 @@ pub(crate) struct GpuMesh {
 
 pub(crate) struct Draw {
     pub pipeline: wgpu::RenderPipeline,
+    pub node: usize,
     pub mesh: usize,
     pub material: usize,
     /// Offset into the buffer of the places.
@@ -87,7 +90,11 @@ impl GpuModel {
             check()?;
             materials.push(textures.group(renderer, material));
         }
-        let (places, stride) = places(gpu, renderer, scene)?;
+        let align = gpu.device.limits().min_uniform_buffer_offset_alignment;
+        let stride = (PLACE_BYTES as u32).next_multiple_of(align.max(1));
+        let places = place_bytes(scene.nodes.iter().map(|node| &node.world), stride);
+        let places = buffer(gpu, "model places", &places, wgpu::BufferUsages::UNIFORM)?;
+        let places = place_group(gpu, renderer, &places);
         let mut draws = Vec::new();
         for (number, node) in scene.nodes.iter().enumerate() {
             let mirrored = node.world.determinant() < 0.0;
@@ -113,6 +120,7 @@ impl GpuModel {
                 let middle = node.world.transform_point3(mesh.bounds.middle());
                 draws.push(Draw {
                     pipeline: renderer.pipeline(gpu, kind),
+                    node: number,
                     mesh: *index,
                     material,
                     place: number as u32 * stride,
@@ -128,6 +136,7 @@ impl GpuModel {
             meshes,
             materials,
             places,
+            stride,
             draws,
             wire: wire.then(|| renderer.pipeline(gpu, Kind::Wire)),
             grid: renderer.pipeline(gpu, Kind::Grid),
@@ -143,7 +152,7 @@ impl GpuModel {
     }
 }
 
-fn buffer(
+pub(crate) fn buffer(
     gpu: &GpuContext,
     label: &str,
     contents: &[u8],
@@ -161,21 +170,43 @@ fn buffer(
     Ok(gpu.device.create_buffer_init(&descriptor))
 }
 
-fn upload(gpu: &GpuContext, mesh: &Mesh) -> Result<GpuMesh, RenderError> {
+fn normal_words(normal: [f32; 3]) -> [i16; 4] {
+    let normal = Vec3::from_array(normal).normalize_or_zero().to_array();
+    let [x, y, z] = normal.map(|value| (value * 32767.0).round() as i16);
+    [x, y, z, 0]
+}
+
+/// Puts other places and normals into the bytes of a mesh.
+pub(crate) fn set_vertices(bytes: &mut [u8], positions: &[[f32; 3]], normals: &[[f32; 3]]) {
+    let vertices = bytes
+        .as_chunks_mut::<VERTEX_BYTES>()
+        .0
+        .iter_mut()
+        .zip(positions);
+    for (at, (vertex, position)) in vertices.enumerate() {
+        vertex[..12].copy_from_slice(bytemuck::cast_slice(position));
+        if let Some(normal) = normals.get(at) {
+            vertex[12..20].copy_from_slice(bytemuck::cast_slice(&normal_words(*normal)));
+        }
+    }
+}
+
+pub(crate) fn vertex_bytes(mesh: &Mesh) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(mesh.positions.len() * VERTEX_BYTES);
     for (at, position) in mesh.positions.iter().enumerate() {
         let normal = mesh.normals.get(at).copied().unwrap_or_default();
-        let normal = Vec3::from_array(normal).normalize_or_zero();
-        let [x, y, z] = normal
-            .to_array()
-            .map(|value| (value * 32767.0).round() as i16);
         let uvs = [0, 1].map(|set| mesh.uvs[set].get(at).copied().unwrap_or_default());
         let color = mesh.colors.get(at).copied().unwrap_or([u16::MAX; 4]);
         bytes.extend_from_slice(bytemuck::cast_slice(position));
-        bytes.extend_from_slice(bytemuck::cast_slice(&[x, y, z, 0]));
+        bytes.extend_from_slice(bytemuck::cast_slice(&normal_words(normal)));
         bytes.extend_from_slice(bytemuck::cast_slice(uvs.as_flattened()));
         bytes.extend_from_slice(bytemuck::cast_slice(&color));
     }
+    bytes
+}
+
+fn upload(gpu: &GpuContext, mesh: &Mesh) -> Result<GpuMesh, RenderError> {
+    let bytes = vertex_bytes(mesh);
     let vertices = buffer(gpu, "model vertices", &bytes, wgpu::BufferUsages::VERTEX)?;
     if mesh.topology == Topology::Points {
         return Ok(GpuMesh {
@@ -193,38 +224,38 @@ fn upload(gpu: &GpuContext, mesh: &Mesh) -> Result<GpuMesh, RenderError> {
     })
 }
 
-/// One block for each node, and the distance between two of them.
-fn places(
-    gpu: &GpuContext,
-    renderer: &Renderer,
-    scene: &Scene,
-) -> Result<(wgpu::BindGroup, u32), RenderError> {
-    let align = gpu.device.limits().min_uniform_buffer_offset_alignment;
-    let stride = (PLACE_BYTES as u32).next_multiple_of(align.max(1));
-    let mut bytes = Vec::with_capacity(scene.nodes.len() * stride as usize);
-    for node in &scene.nodes {
-        let normal = normal_matrix(&node.world);
+/// One block for each node, `stride` bytes apart.
+pub(crate) fn place_bytes<'a>(worlds: impl Iterator<Item = &'a Mat4>, stride: u32) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(worlds.size_hint().0 * stride as usize);
+    for world in worlds {
+        let normal = normal_matrix(world);
         let words = UniformWords::<{ PLACE_BYTES as usize / 4 }>::new()
-            .floats(&node.world.to_cols_array())
+            .floats(&world.to_cols_array())
             .matrix(&normal.to_cols_array_2d())
             .finish();
         bytes.extend_from_slice(bytemuck::cast_slice(&words));
         bytes.resize(bytes.len().next_multiple_of(stride as usize), 0);
     }
-    let buffer = buffer(gpu, "model places", &bytes, wgpu::BufferUsages::UNIFORM)?;
-    let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+    bytes
+}
+
+pub(crate) fn place_group(
+    gpu: &GpuContext,
+    renderer: &Renderer,
+    places: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("model places"),
         layout: &renderer.place_layout,
         entries: &[wgpu::BindGroupEntry {
             binding: 0,
             resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer: &buffer,
+                buffer: places,
                 offset: 0,
                 size: std::num::NonZero::new(PLACE_BYTES),
             }),
         }],
-    });
-    Ok((group, stride))
+    })
 }
 
 /// The cofactors, which are the inverse transpose without its division, so a flat scale works too.

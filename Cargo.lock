@@ -1838,6 +1838,7 @@ dependencies = [
  "bytemuck",
  "fm-core",
  "fm-gpu",
+ "fm-gpu-test",
  "fm-model",
  "fm-scene",
  "thiserror 2.0.24",

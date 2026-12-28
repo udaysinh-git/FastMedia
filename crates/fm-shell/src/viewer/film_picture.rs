@@ -29,8 +29,10 @@ const LOOK_EVERY: Duration = Duration::from_millis(150);
 const FOLLOW_EVERY: Duration = Duration::from_millis(500);
 /// So many answers in a row decide.
 const ANSWERS: usize = 4;
-/// Without an answer the scene is black.
+/// When the filter runs and finds nothing in this time, the scene is black.
 const LOOK_FOR: Duration = Duration::from_secs(4);
+/// A slow computer needs a while until the filter runs.
+const START_FOR: Duration = Duration::from_secs(12);
 const VF: &str = "vf";
 
 /// Width by height, with the word for commands.
@@ -83,6 +85,8 @@ pub(crate) enum Bars {
 struct Look {
     finder: BarFinder,
     since: Instant,
+    /// The first word of the filter, whatever it says.
+    answered: Option<Instant>,
     asked: Instant,
 }
 
@@ -279,6 +283,7 @@ pub(crate) fn next_bars(window: &mut WindowState, now: Instant) {
                 state.looks = Some(Look {
                     finder: BarFinder::default(),
                     since: now,
+                    answered: None,
                     asked: now,
                 });
             }
@@ -343,6 +348,7 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
         state.looks = Some(Look {
             finder: BarFinder::default(),
             since: cx.now,
+            answered: None,
             asked: cx.now,
         });
     } else if mode == CropBars::Off {
@@ -364,6 +370,9 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
             look.asked = cx.now;
             let size = stored_size(&now);
             let answer = now.watched.get(BARS_FOUND);
+            if answer.is_some_and(|answer| answer.contains("cropdetect")) {
+                look.answered.get_or_insert(cx.now);
+            }
             found = answer
                 .zip(size)
                 .and_then(|(answer, size)| look.finder.look(answer, size, ANSWERS));
@@ -374,8 +383,15 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
         }
         if !is_automatic {
             let is_refused = now.refused.contains(VF);
-            let is_late = cx.now >= look.since + LOOK_FOR;
+            let end = look
+                .answered
+                .map_or(look.since + START_FOR, |first| first + LOOK_FOR);
+            let is_late = cx.now >= end;
             if is_refused || is_late || found == Some(Kept::ALL) {
+                if found.is_none() {
+                    let has_answered = look.answered.is_some();
+                    tracing::warn!(is_refused, has_answered, "no answer about the black bars");
+                }
                 said = Some(match found {
                     Some(_) => t!("film-no-bars"),
                     None => t!("film-bars-unknown"),

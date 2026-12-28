@@ -50,7 +50,7 @@ run view.info
 run model.wireframe
 run model.perspective
 run model.save_view
-# A large picture takes a while without a graphics chip.
+# A picture in 4K takes seconds in a debug build, and the end of the program would cut it off.
 wait 8000
 shot 86-model-saved.png
 run model.turntable

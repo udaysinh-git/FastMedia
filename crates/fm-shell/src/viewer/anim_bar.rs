@@ -44,6 +44,10 @@ impl ViewerState {
 
 /// For the controller, which writes the number of the frame.
 pub(super) fn playing(viewer: &ViewerState) -> Playing {
+    #[cfg(feature = "model3d")]
+    if let Some(playing) = viewer.model.playing() {
+        return playing;
+    }
     let stage = viewer.stage.borrow();
     let Some(player) = animation(&stage) else {
         return Playing::default();

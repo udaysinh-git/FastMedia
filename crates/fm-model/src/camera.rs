@@ -1,6 +1,6 @@
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
-use crate::{Scene, Topology};
+use crate::{Pose, Scene, Topology};
 use fm_core::tune;
 
 /// A camera that turns around a point. +Y is up, and at yaw and pitch 0 it looks along -Z.
@@ -208,30 +208,38 @@ pub struct Touch {
 
 impl Scene {
     /// The first point of a triangle on the ray, which is in the axes of the file. Looks at every
-    /// triangle, so it is for a click and not for each movement.
-    pub fn hit(&self, ray: &Ray) -> Option<Touch> {
+    /// triangle, so it is for a click and not for each movement. With a `pose` it finds the model
+    /// as it is then.
+    pub fn hit(&self, ray: &Ray, pose: Option<&Pose>) -> Option<Touch> {
         let mut nearest = f32::INFINITY;
         let mut touched = [Vec3::ZERO; 3];
-        for node in &self.nodes {
-            let back = node.world.inverse();
+        for (number, node) in self.nodes.iter().enumerate() {
+            let world = pose.and_then(|pose| pose.places.get(number));
+            let world = world.copied().unwrap_or(node.world);
+            let back = world.inverse();
             if !back.is_finite() {
                 continue;
             }
             // Not normalized, so distances along it are those of the scene.
             let origin = back.transform_point3(ray.origin);
             let direction = back.transform_vector3(ray.direction);
-            for mesh in node.meshes.iter().filter_map(|mesh| self.meshes.get(*mesh)) {
+            for index in &node.meshes {
+                let Some(mesh) = self.meshes.get(*index) else {
+                    continue;
+                };
                 if mesh.topology != Topology::Triangles {
                     continue;
                 }
-                let at = |index: u32| Vec3::from_array(mesh.positions[index as usize]);
+                let bent = pose.and_then(|pose| pose.bent(number, *index));
+                let positions = bent.map_or(&mesh.positions, |bent| &bent.positions);
+                let at = |index: u32| Vec3::from_array(positions[index as usize]);
                 for corners in mesh.indices.as_chunks::<3>().0 {
                     let (a, b, c) = (at(corners[0]), at(corners[1]), at(corners[2]));
                     if let Some(far) = triangle(origin, direction, a, b - a, c - a)
                         && far < nearest
                     {
                         nearest = far;
-                        touched = [a, b, c].map(|corner| node.world.transform_point3(corner));
+                        touched = [a, b, c].map(|corner| world.transform_point3(corner));
                     }
                 }
             }

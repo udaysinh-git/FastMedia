@@ -8,6 +8,7 @@ use fm_core::{Alpha, PixelBuf, PixelFormat, Size};
 use fm_gpu::{GpuContext, wgpu};
 use fm_model::{Orbit, Scene};
 
+use crate::anim::Posed;
 use crate::model::{GpuModel, extent};
 use crate::renderer::RenderError;
 use crate::surface::{Look, ModelSurface};
@@ -34,22 +35,22 @@ pub fn still(
         bounds: scene.bounds.moved(&root),
         ..Look::default()
     };
-    shot(gpu, model, look, [edge; 2], None)
+    shot(gpu, model, (look, None), [edge; 2], None)
 }
 
-/// Draws a model as `look` says. Without a `background`, which is in sRGB, it is transparent.
+/// Draws a model as `look` says, at a moment of a clip if there is one. Without a `background`, which is in sRGB, it is transparent.
 /// `None` when nothing of the model can be seen. Waits for the GPU, so not for the interface
 /// thread.
 pub fn shot(
     gpu: &GpuContext,
     model: &Arc<GpuModel>,
-    look: Look,
+    look: (Look, Option<Posed>),
     size: [u32; 2],
     background: Option<[u8; 3]>,
 ) -> Result<Option<PixelBuf>, RenderError> {
     let [width, height] = size.map(|side| side.clamp(1, gpu.caps.max_texture_2d));
     let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-    let (buffer, submitted) = gpu.checked(|| {
+    let drawn = gpu.checked(|| {
         let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("model still"),
             size: u64::from(row) * u64::from(height),
@@ -57,7 +58,7 @@ pub fn shot(
             mapped_at_creation: false,
         });
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        let picture = ModelSurface::once(gpu, model, look, [width, height], &mut encoder);
+        let picture = ModelSurface::once(gpu, model, look, [width, height], &mut encoder)?;
         encoder.copy_texture_to_buffer(
             picture.texture().as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -71,8 +72,9 @@ pub fn shot(
             extent([width, height]),
         );
         let submitted = gpu.queue.submit([encoder.finish()]);
-        (buffer, submitted)
+        Ok::<_, RenderError>((buffer, submitted))
     })?;
+    let (buffer, submitted) = drawn?;
     let (sender, mapped) = channel();
     buffer.map_async(wgpu::MapMode::Read, .., move |result| {
         // Nobody waits any more when this fails.
