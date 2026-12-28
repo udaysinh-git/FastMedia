@@ -4,7 +4,7 @@
 //! no sound, no subtitles, decoding on the CPU and only at key frames. It starts with the first film
 //! and ends when nobody has asked for a while.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use fm_core::trace::{self, Stage};
 use fm_core::tune;
-use fm_core::{Alpha, Cancel, MediaKind, Orientation, PixelBuf, PixelFormat, Size};
-use fm_mpv_sys::{Error, Event, Format, Handle, Library, Mpv, RenderContext, Value};
+use fm_core::{Alpha, ByteSource, Cancel, MediaKind, Orientation, PixelBuf, PixelFormat, Size};
+use fm_mpv_sys::{Error, Event, Format, Handle, Library, Mpv, RenderContext, Stream, Value};
 
 use crate::player::file_name;
 use crate::software::Colors;
@@ -34,6 +34,9 @@ const LEAVE: Duration = Duration::from_secs(2);
 const SECOND_PLACE: &[u8] = b"25";
 /// Of the brightest channel of a black pixel, out of 255.
 const BLACK: u8 = 20;
+
+/// For files that somebody else reads.
+const PROTOCOL: &str = "fastmedia";
 
 /// Set before the start of mpv. Builds differ in the parts they contain, so any may fail.
 const OPTIONS: &[(&str, &str)] = &[
@@ -114,11 +117,21 @@ struct Worker {
 }
 
 struct Request {
-    file: PathBuf,
+    file: Asked,
     edge: u32,
     cancel: Cancel,
     answer: Sender<Result<Still, ExtractError>>,
     subject: Option<Arc<str>>,
+}
+
+/// The file of a request.
+#[derive(Clone)]
+struct Asked {
+    /// For mpv.
+    name: Vec<u8>,
+    is_song: bool,
+    /// What [`PROTOCOL`] reads.
+    source: Option<Arc<dyn ByteSource>>,
 }
 
 impl Extractor {
@@ -130,6 +143,35 @@ impl Extractor {
     /// Waits for a picture with a long edge of `edge`, or smaller for a small film. Returns within a
     /// few milliseconds after `cancel`, unless mpv is still being loaded.
     pub fn still(&self, file: &Path, edge: u32, cancel: &Cancel) -> Result<Still, ExtractError> {
+        let is_song = MediaKind::from_name(&file.to_string_lossy()) == MediaKind::Audio;
+        let file = Asked {
+            name: file_name(file),
+            is_song,
+            source: None,
+        };
+        self.ask(&file, edge, cancel)
+    }
+
+    /// The same for a file that has no path. `extension` helps mpv to know the format.
+    pub fn still_from(
+        &self,
+        source: Arc<dyn ByteSource>,
+        extension: &str,
+        is_song: bool,
+        edge: u32,
+        cancel: &Cancel,
+    ) -> Result<Still, ExtractError> {
+        let is_plain = extension.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        let extension = if is_plain { extension } else { "" };
+        let file = Asked {
+            name: format!("{PROTOCOL}://file.{extension}").into_bytes(),
+            is_song,
+            source: Some(source),
+        };
+        self.ask(&file, edge, cancel)
+    }
+
+    fn ask(&self, file: &Asked, edge: u32, cancel: &Cancel) -> Result<Still, ExtractError> {
         let lost = || ExtractError::Failed("a worker for thumbnails has ended".into());
         loop {
             if cancel.is_cancelled() {
@@ -143,7 +185,7 @@ impl Extractor {
             };
             let (answer, answers) = channel();
             let request = Request {
-                file: file.to_owned(),
+                file: file.clone(),
                 edge,
                 cancel: cancel.clone(),
                 answer,
@@ -220,7 +262,8 @@ fn work(inbox: &Receiver<Request>) {
         let is_stuck = matches!(result, Err(ExtractError::TimedOut(_)));
         if result.is_ok() {
             let took = start.elapsed().as_millis() as u64;
-            tracing::debug!(took, file = %request.file.display(), "a still");
+            let file = String::from_utf8_lossy(&request.file.name);
+            tracing::debug!(took, %file, "a still");
         }
         // Nobody waits any more when the program ends.
         let _ = request.answer.send(result);
@@ -237,6 +280,27 @@ struct Tool {
     frames: RenderContext,
     mpv: Mpv,
     pixels: Vec<u8>,
+    source: Arc<Mutex<Option<Arc<dyn ByteSource>>>>,
+}
+
+/// A file of [`PROTOCOL`] while mpv reads it.
+struct Lent {
+    source: Arc<dyn ByteSource>,
+    cancel: Cancel,
+}
+
+impl Stream for Lent {
+    fn size(&self) -> Option<u64> {
+        self.source.len()
+    }
+
+    fn read(&self, offset: u64, buf: &mut [u8]) -> Option<usize> {
+        self.source.read_at(offset, buf, &self.cancel).ok()
+    }
+
+    fn cancel(&self) {
+        self.cancel.cancel();
+    }
 }
 
 /// What stops a look at one file.
@@ -270,12 +334,24 @@ impl Tool {
             }
         }
         handle.initialize()?;
+        let source = Arc::new(Mutex::new(None));
+        let lent: Arc<Mutex<Option<Arc<dyn ByteSource>>>> = Arc::clone(&source);
+        let open = move |_: &str| -> Option<Box<dyn Stream>> {
+            let source = lent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()?;
+            let cancel = Cancel::new();
+            Some(Box::new(Lent { source, cancel }))
+        };
+        handle.add_streams(PROTOCOL, Box::new(open))?;
         // Asked every few milliseconds while a film is open, so nobody has to be woken.
         let frames = RenderContext::software(handle, || ())?;
         Ok(Self {
             frames,
             mpv,
             pixels: Vec::new(),
+            source,
         })
     }
 
@@ -284,9 +360,13 @@ impl Tool {
             cancel: &request.cancel,
             until: Instant::now() + MOST,
         };
-        let name = file_name(&request.file);
+        let Asked {
+            name,
+            is_song,
+            source,
+        } = request.file.clone();
+        *self.source.lock().unwrap_or_else(PoisonError::into_inner) = source;
         // There is nothing to search for in a song.
-        let is_song = MediaKind::from_name(&request.file.to_string_lossy()) == MediaKind::Audio;
         let place = format!("{}%", tune::VIDEO_FRAME_AT.get());
         let start = if is_song { "none" } else { &place };
         self.load(&name, start, "auto", &limit)?;
