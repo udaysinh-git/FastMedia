@@ -474,7 +474,7 @@ impl AppWindow {
             _ => {}
         }
         let is_key = matches!(event, WindowEvent::KeyboardInput { .. });
-        let asks = is_key && self.state.places.asks();
+        let asks = is_key && (self.state.places.asks() || self.state.files.asks());
         let (on_page, held) = (self.state.page.is_open(), self.router.modifiers());
         let wants_keys = asks
             || self

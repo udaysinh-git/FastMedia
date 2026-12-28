@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) const ROWS: &[Setting] = &[
-    toggle("files.confirm_trash", false),
+    toggle("files.confirm_trash", false).wired(),
     toggle("files.confirm_remote_delete", true),
     choice("files.after_delete", "next", &["next", "previous", "grid"]),
     choice("files.drop", "system", &["system", "copy", "move", "ask"]),
