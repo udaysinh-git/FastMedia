@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn bytes_are_averaged_like_floats() {
-        let row: Vec<u8> = (0..700_u32 * 4).map(|i| (i * 7919 >> 5) as u8).collect();
+        let row: Vec<u8> = (0..700_u32 * 4).map(|i| ((i * 7919) >> 5) as u8).collect();
         for (format, alpha, across) in [
             (PixelFormat::Rgba8, Alpha::Opaque, 5),
             (PixelFormat::Rgba8, Alpha::Straight, 3),
