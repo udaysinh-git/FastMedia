@@ -25,14 +25,14 @@ fn in_time<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
 }
 
 /// `None` without libmpv, unless it has to be there.
-fn present(result: Result<Still, ExtractError>) -> Option<Still> {
+fn present(what: &str, result: Result<Still, ExtractError>) -> Option<Still> {
     match result {
         Err(ExtractError::Failed(reason)) if reason.contains("was not found") => {
             let required = env::var("FM_VIDEO_TESTS").is_ok_and(|value| value == "required");
             assert!(!required, "{reason}");
             None
         }
-        result => Some(result.expect("a still")),
+        result => Some(result.unwrap_or_else(|error| panic!("{what}: {error}"))),
     }
 }
 
@@ -51,7 +51,10 @@ fn a_film_and_a_song_give_stills() {
             .enumerate()
         {
             let start = Instant::now();
-            let Some(still) = present(extractor.still(&file(name), 160, &cancel)) else {
+            let Some(still) = present(
+                &format!("{round} {name}"),
+                extractor.still(&file(name), 160, &cancel),
+            ) else {
                 return;
             };
             times.push(format!("still {round} of {name}: {:?}\n", start.elapsed()));

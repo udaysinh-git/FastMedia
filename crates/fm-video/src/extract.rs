@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use fm_core::{Alpha, Cancel, Orientation, PixelBuf, PixelFormat, Size};
+use fm_core::{Alpha, Cancel, MediaKind, Orientation, PixelBuf, PixelFormat, Size};
 use fm_mpv_sys::{Error, Event, Format, Handle, Library, Mpv, RenderContext, Value};
 
 use crate::player::file_name;
@@ -70,8 +70,9 @@ pub enum ExtractError {
     Cancelled,
     #[error("the file has no picture")]
     NoPicture,
-    #[error("no picture came in time")]
-    TimedOut,
+    /// With the last events of mpv.
+    #[error("no picture came in time, after {0}")]
+    TimedOut(String),
     #[error("{0}")]
     Failed(String),
 }
@@ -204,7 +205,7 @@ fn work(inbox: &Receiver<Request>) {
                 Err(error) => Err(error),
             },
         };
-        let is_stuck = matches!(result, Err(ExtractError::TimedOut));
+        let is_stuck = matches!(result, Err(ExtractError::TimedOut(_)));
         if result.is_ok() {
             let took = start.elapsed().as_millis() as u64;
             tracing::debug!(took, file = %request.file.display(), "a still");
@@ -237,7 +238,7 @@ impl Limit<'_> {
         if self.cancel.is_cancelled() {
             Err(ExtractError::Cancelled)
         } else if Instant::now() > self.until {
-            Err(ExtractError::TimedOut)
+            Err(ExtractError::TimedOut(String::new()))
         } else {
             Ok(())
         }
@@ -271,9 +272,15 @@ impl Tool {
             until: Instant::now() + MOST,
         };
         let name = file_name(&request.file);
-        self.load(&name, PLACE, "auto", &limit)?;
+        // A search in a song leaves some versions of mpv without its cover.
+        let is_song = MediaKind::from_name(&request.file.to_string_lossy()) == MediaKind::Audio;
+        let start = if is_song { "none" } else { PLACE };
+        self.load(&name, start, "auto", &limit)?;
         let (cover, is_chosen) = self.cover();
-        if let Some(cover) = cover.filter(|_| !is_chosen) {
+        if is_song && cover.is_none() {
+            return Err(ExtractError::NoPicture);
+        }
+        if let Some(cover) = cover.filter(|_| !is_chosen || !is_song) {
             self.close();
             self.load(&name, "none", &cover, &limit)?;
         }
@@ -374,14 +381,20 @@ impl Tool {
     }
 
     fn wait_for_frame(&mut self, limit: &Limit<'_>) -> Result<(), ExtractError> {
+        let mut seen = String::new();
         loop {
-            limit.check()?;
+            limit.check().map_err(|error| match error {
+                ExtractError::TimedOut(_) => ExtractError::TimedOut(seen.clone()),
+                error => error,
+            })?;
             if self.frames.update() {
                 return self.take_frame();
             }
             match self.mpv.wait_event_for(TICK) {
                 Event::EndFile(Some(error)) => return Err(error.into()),
                 Event::EndFile(None) | Event::Shutdown => return Err(ExtractError::NoPicture),
+                Event::None => {}
+                event if seen.len() < 500 => seen.push_str(&format!("{event:?}, ")),
                 _ => {}
             }
         }
