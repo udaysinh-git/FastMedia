@@ -39,7 +39,13 @@ forget() {
 one() {
   local file=$out/marks/$1.$3.$5.$4.json picture=()
   [ "$5" = folder ] || picture=("$(mixed "$out/pictures/1-a.jpg")")
-  [ "$3" = warm ] || forget
+  if [ "$3" = cold ]; then
+    forget
+  else
+    # The last cold start, perhaps of the other program, has left only its own files in memory.
+    "$2" --measure-start "$(mixed "$file.first")" -- ${picture[@]+"${picture[@]}"} | cat
+    rm -f "$file.first"
+  fi
   "$2" --measure-start "$(mixed "$file")" -- ${picture[@]+"${picture[@]}"} | cat
   [ -s "$file" ] || {
     echo "$1, $3, $5: the start has left no marks"
