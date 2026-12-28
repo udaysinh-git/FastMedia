@@ -35,9 +35,14 @@ impl Index {
         Self(entries.collect())
     }
 
+    /// A whole key finds only its setting.
     pub fn find(&self, typed: &str) -> Vec<Hit> {
+        let exact = schema::find(typed.trim()).map(|setting| setting.key);
         let typed = words(typed);
-        let entries = self.0.iter().filter(|_| !typed.is_empty());
+        let entries = self
+            .0
+            .iter()
+            .filter(|entry| !typed.is_empty() && exact.is_none_or(|key| entry.setting.key == key));
         entries.filter_map(|entry| entry.matches(&typed)).collect()
     }
 }
