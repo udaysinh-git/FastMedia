@@ -20,6 +20,7 @@ pub(super) const WATCHED: &[&str] = &[
     FILTERED[1],
     "deinterlace",
     "hwdec",
+    "hwdec-current",
 ];
 
 /// The furthest that a colour goes, in steps to each side.

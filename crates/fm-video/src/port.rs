@@ -1,11 +1,12 @@
 //! The way of the frames from mpv to the compositor, 02 section 6.
 //!
 //! A thread draws whenever mpv has a frame and publishes the texture. The interface takes the
-//! newest one and never waits. How a frame gets into a texture is up to a [`FramePort`]: today
-//! through main memory, later through textures that both sides share.
+//! newest one and never waits. How a frame gets into a texture is up to a [`FramePort`]: through
+//! main memory, or through textures that both sides share.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 use std::{fmt, io};
 
 use fm_gpu::GpuContext;
@@ -23,7 +24,60 @@ pub trait FramePort {
         mpv: &mut RenderContext,
         gpu: &GpuContext,
         size: [u32; 2],
-    ) -> Result<SurfaceFrame, PortError>;
+    ) -> Result<Drawn, PortError>;
+}
+
+/// A frame, and how long its thread was busy with it.
+pub struct Drawn {
+    /// Its number is not set yet.
+    pub frame: SurfaceFrame,
+    /// Until mpv had drawn it, or had told the GPU how to.
+    pub picture: Duration,
+    /// Until the device of the window has it: the upload, or the wait for the GPU.
+    pub hand_over: Duration,
+}
+
+/// The way that the frames of a film take.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FramePath {
+    /// mpv converts and scales on the processor, and each frame is uploaded.
+    #[default]
+    Memory,
+    /// mpv draws on the GPU, into textures that the window reads.
+    Gpu,
+}
+
+/// Which way to take, for [`crate::Player::set_frames`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Frames {
+    /// The GPU where there is a real one and the settings allow it.
+    #[default]
+    Automatic,
+    Memory,
+    /// As the settings say, but also with a GPU that is only software. For tests.
+    AnyGpu,
+    /// The GPU for all films, even one that is only software. For tests and measurements.
+    Gpu,
+}
+
+/// What the frames of the open file have cost.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameReport {
+    pub path: FramePath,
+    pub drawn: u64,
+    /// Of all frames together, see [`Drawn`].
+    pub picture: Duration,
+    pub hand_over: Duration,
+    /// The slowest frame.
+    pub longest: Duration,
+}
+
+/// Why no more frames come on this way.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Broken {
+    /// The window has another device now.
+    OtherDevice,
+    Failed,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -32,6 +86,11 @@ pub enum PortError {
     Mpv(#[from] fm_mpv_sys::Error),
     #[error("GPU: {0}")]
     Gpu(String),
+    /// The window still needs all frames that it has. The next one may find a place.
+    #[error("no texture is free")]
+    Busy,
+    #[error("the window has another device")]
+    OtherDevice,
 }
 
 /// What the threads tell the one that draws, and what it gives back.
@@ -49,10 +108,19 @@ struct State {
     /// Frames of the last file do not count.
     open: bool,
     latest: Option<SurfaceFrame>,
+    /// Counts the frames of all ways.
+    revision: u64,
     colors: Colors,
     /// The last frame was drawn with other ones.
     recolored: bool,
     quit: bool,
+    /// The device of the window, which is known before the size of the film.
+    gpu: Option<GpuContext>,
+    frames: Frames,
+    broken: Option<Broken>,
+    report: FrameReport,
+    /// The next frame on the GPU fails. For tests.
+    breaks: bool,
 }
 
 #[derive(Clone)]
@@ -83,7 +151,65 @@ impl Exchange {
         self.changed.notify_all();
     }
 
+    pub fn set_gpu(&self, gpu: &GpuContext) {
+        let mut state = self.lock();
+        let is_known = |old: &GpuContext| old.generation == gpu.generation;
+        if !state.gpu.as_ref().is_some_and(is_known) {
+            state.gpu = Some(gpu.clone());
+            drop(state);
+            self.changed.notify_all();
+        }
+    }
+
+    /// Waits for the device of the window, but only while `goes_on` says so.
+    pub fn gpu_within(&self, limit: Duration, goes_on: impl Fn() -> bool) -> Option<GpuContext> {
+        const LOOK_AGAIN: Duration = Duration::from_millis(20);
+        let start = Instant::now();
+        let mut state = self.lock();
+        while state.gpu.is_none() && !state.quit && start.elapsed() < limit && goes_on() {
+            let waited = self.changed.wait_timeout(state, LOOK_AGAIN);
+            state = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
+        state.gpu.clone()
+    }
+
+    pub fn set_frames(&self, frames: Frames) {
+        self.lock().frames = frames;
+    }
+
+    pub fn frames(&self) -> Frames {
+        self.lock().frames
+    }
+
+    pub fn break_next(&self) {
+        self.lock().breaks = true;
+        self.changed.notify_all();
+    }
+
+    pub fn set_broken(&self, broken: Broken) {
+        self.lock().broken = Some(broken);
+    }
+
+    pub fn take_broken(&self) -> Option<Broken> {
+        self.lock().broken.take()
+    }
+
+    pub fn report(&self) -> FrameReport {
+        self.lock().report
+    }
+
+    /// Ready for another thread that draws. The last frame stays until it has one.
+    pub fn renew(&self, path: FramePath) {
+        let mut state = self.lock();
+        (state.quit, state.updated, state.broken) = (false, false, None);
+        state.report = FrameReport {
+            path,
+            ..FrameReport::default()
+        };
+    }
+
     pub fn set_target(&self, gpu: &GpuContext, size: [u32; 2]) {
+        self.set_gpu(gpu);
         let mut state = self.lock();
         if state.target.as_ref().is_some_and(|old| old.is(gpu, size)) {
             return;
@@ -100,7 +226,12 @@ impl Exchange {
     pub fn set_open(&self, open: bool) {
         let mut state = self.lock();
         state.open = open;
-        if !open {
+        if open {
+            state.report = FrameReport {
+                path: state.report.path,
+                ..FrameReport::default()
+            };
+        } else {
             state.latest = None;
         }
         drop(state);
@@ -133,19 +264,28 @@ impl Exchange {
     }
 }
 
-/// Starts the thread that owns the render context. It ends after [`Exchange::quit`].
+/// Starts the thread that owns the render context. It ends after [`Exchange::quit`]. `broken` is
+/// called when a port on the GPU cannot go on, and then the thread only waits for its end.
 pub(crate) fn start(
     mpv: RenderContext,
-    port: impl FramePort + Send + 'static,
+    port: Box<dyn FramePort + Send>,
     exchange: Arc<Exchange>,
     wake: Wake,
+    broken: impl Fn() + Send + 'static,
 ) -> io::Result<JoinHandle<()>> {
     thread::Builder::new()
         .name("video frames".into())
-        .spawn(move || run(mpv, port, &exchange, &wake))
+        .spawn(move || run(mpv, port, &exchange, &wake, &broken))
 }
 
-fn run(mut mpv: RenderContext, mut port: impl FramePort, exchange: &Exchange, wake: &Wake) {
+fn run(
+    mut mpv: RenderContext,
+    mut port: Box<dyn FramePort + Send>,
+    exchange: &Exchange,
+    wake: &Wake,
+    broken: &dyn Fn(),
+) {
+    let is_gpu = exchange.report().path == FramePath::Gpu;
     // The size and device of the last frame that was drawn.
     let mut drawn: Option<Target> = None;
     // mpv has a frame that no texture shows.
@@ -189,17 +329,55 @@ fn run(mut mpv: RenderContext, mut port: impl FramePort, exchange: &Exchange, wa
             continue;
         }
         waiting = false;
-        let result = port.draw(&mut mpv, &target.gpu, target.size);
+        let result = if is_gpu && std::mem::take(&mut exchange.lock().breaks) {
+            Err(PortError::Gpu("a test asked for an error".into()))
+        } else {
+            port.draw(&mut mpv, &target.gpu, target.size)
+        };
         drawn = Some(target);
         match result {
-            Ok(frame) => {
+            Ok(Drawn {
+                mut frame,
+                picture,
+                hand_over,
+            }) => {
                 failed = false;
                 let mut state = exchange.lock();
                 if state.open {
+                    state.revision += 1;
+                    frame.revision = state.revision;
                     state.latest = Some(frame);
+                    let report = &mut state.report;
+                    report.drawn += 1;
+                    report.picture += picture;
+                    report.hand_over += hand_over;
+                    report.longest = report.longest.max(picture + hand_over);
                     drop(state);
                     wake();
                 }
+            }
+            Err(PortError::Busy) => {
+                if let Err(error) = mpv.skip() {
+                    tracing::debug!(%error, "mpv keeps a frame");
+                }
+            }
+            Err(error) if is_gpu => {
+                let is_other = matches!(error, PortError::OtherDevice);
+                if !is_other {
+                    tracing::warn!(%error, "films leave the GPU");
+                }
+                exchange.set_broken(if is_other {
+                    Broken::OtherDevice
+                } else {
+                    Broken::Failed
+                });
+                broken();
+                let mut state = exchange.lock();
+                while !state.quit {
+                    let waited = exchange.changed.wait(state);
+                    state = waited.unwrap_or_else(PoisonError::into_inner);
+                }
+                return;
             }
             Err(error) => {
                 // Once, since the next frame most likely fails as well.

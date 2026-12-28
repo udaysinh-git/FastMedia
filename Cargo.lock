@@ -2203,6 +2203,7 @@ dependencies = [
  "fm-scene",
  "thiserror 2.0.24",
  "tracing",
+ "windows",
 ]
 
 [[package]]

@@ -527,7 +527,7 @@ Two version facts matter:
 | Vulkan render API | Wait: [pull request 18952](https://github.com/mpv-player/mpv/pull/18952) is open. It would replace the Linux path |
 | Child window with `--wid` | Rejected: no rounded clip, opacity or animated rectangle, overlays need a second transparent window, no 360, and native Wayland has no foreign child windows |
 
-If a machine has broken interop, it falls back to the software path. Morphs and overlays then still work, at a lower resolution.
+If a machine has broken interop, it falls back to the software path. Morphs and overlays then still work, at a lower resolution. This happens inside the film: the player sets `vo=null`, makes the other render context, sets `vo=libmpv` again, and mpv follows with an exact seek to the present position.
 
 ### Frame port
 
@@ -589,13 +589,23 @@ Cap the output at 1920 x 1080. The conversion runs on one CPU thread, and mpv's 
 
 mpv draws with D3D11 and we draw with D3D12, so frames cross between APIs on the same adapter.
 
-1. Create a D3D11 device on the adapter with our LUID, with video support and without the single threaded flag. Only the video thread uses its immediate context.
-2. Create three textures in D3D12 on `raw_device()` with a shared heap, `ALLOW_RENDER_TARGET` and `ALLOW_SIMULTANEOUS_ACCESS`. The second flag lets the resource return to the common state after each submit, which wgpu's state tracking does not know about.
+Built in `fm-video/src/interop/windows.rs` and `fm-video/src/player/frames.rs`. Hardware with a GPU is still to be reported (X2). `fastmedia --bench-film <file>` measures both ways.
+
+1. Create a D3D11 device on the adapter with our LUID, with video support and without the single threaded flag. Only the video thread uses its immediate context, apart from mpv's decoder, for which the device has its lock on.
+2. Create the textures, up to six, in D3D12 on `raw_device()` with a shared heap, `ALLOW_RENDER_TARGET` and `ALLOW_SIMULTANEOUS_ACCESS`. The second flag lets the resource return to the common state after each submit, which wgpu's state tracking does not know about.
 3. Open them in D3D11 with `OpenSharedResource1` and pass each as `MPV_RENDER_PARAM_D3D11_FBO`.
 4. Wrap the D3D12 side with `Device::texture_from_raw` and `create_texture_from_hal`, with the initial state set to shader resource.
 5. After each render, signal a D3D11 fence, flush, and wait for it on the video thread.
+6. A texture is drawn again after the last frame with it was dropped and the queue has passed that point (`on_submitted_work_done`).
 
-Hardware decode is `d3d11va` on the same D3D11 device, with no trip through main memory. Our own part adds no pixel copy: mpv draws into the texture we sample.
+Before the first film a small picture with a known colour goes across and is read back. A machine where it does not arrive uses the software path. The same happens after an error of a call, a fence that takes over a second, a lost device, or an error that mpv logs for `libmpv_render`, since mpv draws a blue frame then and returns no error. `playback.films_on_gpu` turns the path off, WARP does not use it, and songs stay on the software path.
+
+Hardware decode is `d3d11va` on the same D3D11 device, with no trip through main memory. mpv copies each decoded picture once inside the GPU, because `d3d11va-zero-copy` is off by default. Our own part adds no pixel copy: mpv draws into the texture we sample.
+
+- `hwdec` is `d3d11va,auto-copy`. A film with a filter of FFmpeg (black bars, adjusted colours, turned subtitles) uses `auto-copy` until its end, since mpv does not download frames for those filters.
+- The texture is `RGB10A2`, holds the values of mpv as they are, and our shader undoes the sRGB curve, as the software path does with its format. mpv leaves the curve of SDR films alone and maps HDR films to SDR, with the peak of each scene.
+- HDR films (PQ and HLG) take this path too, and `playback.hdr_on_gpu` sends them to the software path when it is off. mpv maps their brightness on the GPU, with the curve of BT.2390. The software path has its own curve in `tone.rs`, so the two do not look the same. The curve of a film is known only after it opens, so the player chooses again before it lets the first frame through.
+- There is no size cap on this path. `playback.largest_picture` counts for the software path.
 
 If a driver refuses step 3, create the textures in D3D11 with `SHARED | SHARED_NTHANDLE` and open them in D3D12. If both fail, use the software path. mpv's header suggests a keyed mutex for sharing. D3D12 offers no keyed mutex call, so a fence is the way across.
 

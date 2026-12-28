@@ -2,6 +2,8 @@
 //! viewer and tells how long each step took. There is no window, and the textures go nowhere. The
 //! folder can be the address of one on a server, with the login that the viewer has saved for it.
 
+#[cfg(feature = "video")]
+pub mod film;
 pub mod window;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -102,6 +104,8 @@ pub fn command(args: impl IntoIterator<Item = OsString>) -> Option<Result<(), St
     let mut args = args.into_iter();
     match args.next()?.to_str()? {
         FLAG => Some(run(args)),
+        #[cfg(feature = "video")]
+        film::FLAG => Some(film::run(args)),
         window::FLAG => Some(window::run(args)),
         window::PASS => Some(window::pass(args)),
         _ => None,
