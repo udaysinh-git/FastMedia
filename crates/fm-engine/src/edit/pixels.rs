@@ -10,6 +10,8 @@ use fm_core::{
 };
 use fm_decode::{frame_to_srgb, open, to_srgb, turned};
 
+use super::crop::cut;
+use super::save::Edit;
 use crate::job::Outside;
 
 /// Nobody waits in front of an empty window for this, so it can take longer than a picture on its
@@ -60,7 +62,16 @@ impl Original {
         self.pixels(turn, false, cancel)
     }
 
-    /// The same, but a picture with a colour profile keeps its colours and the profile. Sometimes
+    /// The picture as it looks with a change that is not saved.
+    pub fn read_edited(&self, edit: &Edit, cancel: &Cancel) -> Result<PixelBuf, DecodeError> {
+        let pixels = self.read(Some(edit.orient), cancel)?;
+        match &edit.crop {
+            Some(crop) => cut(&pixels, crop),
+            None => Ok(pixels),
+        }
+    }
+
+    /// The same as `read`, but a picture with a colour profile keeps its colours and the profile. Sometimes
     /// that is not possible, and then the pixels are in sRGB too.
     pub(super) fn read_with_profile(
         &self,
@@ -154,6 +165,14 @@ mod tests {
         let cancel = Cancel::new();
         let pixels = original.read(None, &cancel).unwrap();
         assert_eq!((pixels.width, pixels.height), (480, 640));
+        let mut crop = crate::Crop::all(pixels.size());
+        crop.width = 100.0;
+        let edit = Edit {
+            orient: Orientation::Rotate90,
+            crop: Some(crop),
+        };
+        let part = original.read_edited(&edit, &cancel).unwrap();
+        assert_eq!((part.width, part.height), (100, 640));
 
         let png = encode_png(&pixels).unwrap();
         let limits = Limits::for_open();

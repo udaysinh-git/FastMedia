@@ -542,7 +542,7 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     ctx.set_cursor_icon(if look.no_pointer {
         egui::CursorIcon::None
     } else {
-        egui::CursorIcon::Default
+        cx.window.viewer.parts.tools.cursor()
     });
 }
 

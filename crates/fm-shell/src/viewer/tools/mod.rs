@@ -72,6 +72,21 @@ impl State {
         }
     }
 
+    /// The part of a picture that the user has chosen and that is not saved.
+    pub(crate) fn part(&self, item: ItemId) -> Option<Crop> {
+        let open = self.crop.as_ref().filter(|tool| tool.item == item);
+        match open {
+            Some(tool) => Some(tool.crop).filter(|_| !tool.is_all()),
+            None => self.crops.get(&item).copied(),
+        }
+    }
+
+    pub(super) fn cursor(&self) -> egui::CursorIcon {
+        self.crop
+            .as_ref()
+            .map_or_else(Default::default, crop::Tool::cursor)
+    }
+
     /// Whether the picture on screen comes from a file that was just saved. Then its changes are
     /// over.
     pub(super) fn is_saved(&mut self, item: ItemId, shown: fm_core::SourceKey) -> bool {

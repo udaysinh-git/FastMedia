@@ -1,6 +1,8 @@
 //! The frame that says which part of a picture stays, and the slider that makes a horizon level.
 
-use egui::{Align2, Color32, Id, Order, Painter, Pos2, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{
+    Align2, Color32, CursorIcon, Id, Order, Painter, Pos2, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 use fm_canvas::ViewTransform;
 use fm_core::{ItemId, Orientation, Size};
 use fm_engine::Crop;
@@ -44,6 +46,8 @@ pub(super) struct Tool {
     wish: Crop,
     ratio: usize,
     held: Option<Held>,
+    /// What the pointer is over, as in [`Held`].
+    over: Option<[f64; 2]>,
     /// What the last frame showed.
     pub view: Option<ViewTransform>,
 }
@@ -160,6 +164,7 @@ impl Tool {
             wish: crop,
             ratio: 0,
             held: None,
+            over: None,
             view: None,
         }
     }
@@ -258,6 +263,18 @@ impl Tool {
         Some([edge(at[0], left, right)?, edge(at[1], top, bottom)?])
     }
 
+    /// Says what a press would take.
+    pub fn cursor(&self) -> CursorIcon {
+        match self.held.map(|held| held.edges).or(self.over) {
+            None => CursorIcon::Default,
+            Some([0.0, 0.0]) => CursorIcon::Move,
+            Some([_, 0.0]) => CursorIcon::ResizeHorizontal,
+            Some([0.0, _]) => CursorIcon::ResizeVertical,
+            Some([x, y]) if x == y => CursorIcon::ResizeNwSe,
+            Some(_) => CursorIcon::ResizeNeSw,
+        }
+    }
+
     pub fn pointer(&mut self, event: &PointerEvent, cx: &mut ViewCx<'_>) -> Handled {
         let Some(view) = self.view else {
             return Handled::Yes;
@@ -265,6 +282,15 @@ impl Tool {
         match event.kind {
             // The picture under the frame can still get larger.
             PointerKind::Scroll { .. } | PointerKind::Pinch { .. } => return Handled::No,
+            PointerKind::Move | PointerKind::Leave => {
+                let at = event.position.filter(|_| event.kind == PointerKind::Move);
+                let over =
+                    at.and_then(|at| self.edges_at(&view, at.map(f64::from), cx.scale.into()));
+                if over != self.over {
+                    self.over = over;
+                    *cx.dirty |= Dirty::CHROME;
+                }
+            }
             PointerKind::DragStart(MouseButton::Left) => {
                 let at = event.position.map(f64::from);
                 self.held = self.edges_at(&view, at, cx.scale.into()).map(|edges| Held {
@@ -462,6 +488,25 @@ mod tests {
         }
         tool.set_angle(0.0);
         assert!(tool.is_all(), "it gets as large as it was");
+    }
+
+    #[test]
+    fn the_pointer_says_what_a_press_takes() {
+        let mut tool = tool();
+        let view = tool.view.unwrap();
+        let [left, top, right, bottom] = tool.frame(&view);
+        let middle = [(left + right) / 2.0, (top + bottom) / 2.0];
+        for (at, icon) in [
+            ([left, top], CursorIcon::ResizeNwSe),
+            ([right, top], CursorIcon::ResizeNeSw),
+            ([right, middle[1]], CursorIcon::ResizeHorizontal),
+            ([middle[0], bottom], CursorIcon::ResizeVertical),
+            (middle, CursorIcon::Move),
+            ([left - 100.0, top], CursorIcon::Default),
+        ] {
+            tool.over = tool.edges_at(&view, at, 1.0);
+            assert_eq!(tool.cursor(), icon, "{at:?}");
+        }
     }
 
     #[test]
