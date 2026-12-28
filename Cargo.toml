@@ -83,6 +83,7 @@ interprocess = "2.4.11"
 # engine
 zune-jpeg = "0.5.19"
 fast_image_resize = "6.2.0"
+fearless_simd = "1.4.0"
 kamadak-exif = "0.6.2"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 notify = "9.0.1"

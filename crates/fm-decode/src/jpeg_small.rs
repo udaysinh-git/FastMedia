@@ -9,6 +9,8 @@
 
 use fm_core::Size;
 
+use crate::simd::fast;
+
 /// Why there is no picture.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Miss {
@@ -64,12 +66,15 @@ pub fn decode(
     out: &mut [u8],
     stop: &dyn Fn() -> bool,
 ) -> Result<(), Miss> {
-    let frame = match side {
-        1 => read::<1>(file, size, stop),
-        2 => read::<2>(file, size, stop),
-        4 => read::<4>(file, size, stop),
-        _ => Err(Miss::Unknown),
-    }?;
+    let frame = fast(
+        #[inline(always)]
+        || match side {
+            1 => read::<1>(file, size, stop),
+            2 => read::<2>(file, size, stop),
+            4 => read::<4>(file, size, stop),
+            _ => Err(Miss::Unknown),
+        },
+    )?;
     let scaled = |length: u32| (length as usize * side).div_ceil(8);
     let (width, height) = (scaled(size.width), scaled(size.height));
     match (&frame.parts[..], is_gray) {
@@ -84,9 +89,15 @@ pub fn decode(
             let mut blue = Spread::new(blue, &frame, side, width);
             let mut red = Spread::new(red, &frame, side, width);
             let rows = light.samples.chunks_exact(light.across * side);
-            for (y, (out, light)) in out.chunks_exact_mut(width * 4).zip(rows).enumerate() {
-                color_row(light, blue.row(y), red.row(y), out);
-            }
+            let rows = out.chunks_exact_mut(width * 4).zip(rows);
+            fast(
+                #[inline(always)]
+                || {
+                    for (y, (out, light)) in rows.enumerate() {
+                        color_row(light, blue.row(y), red.row(y), out);
+                    }
+                },
+            );
             Ok(())
         }
         _ => Err(Miss::Unknown),
@@ -94,6 +105,7 @@ pub fn decode(
 }
 
 /// YCbCr as JFIF defines it.
+#[inline(always)]
 fn color_row(light: &[u8], blue: &[u8], red: &[u8], out: &mut [u8]) {
     let colors = blue.iter().zip(red);
     let pixels = out.as_chunks_mut::<4>().0.iter_mut();
@@ -213,6 +225,7 @@ struct Part {
     known: Option<u32>,
 }
 
+#[inline(always)]
 fn read<const SIDE: usize>(
     file: &[u8],
     size: Size,
@@ -327,6 +340,7 @@ fn end_of_scan(file: &[u8], mut at: usize) -> usize {
 }
 
 /// Whether one of the bytes is 0xff.
+#[inline(always)]
 fn has_marker_byte(word: u64) -> bool {
     const LOW_BITS: u64 = 0x7f7f_7f7f_7f7f_7f7f;
     const ONES: u64 = 0x0101_0101_0101_0101;
@@ -396,14 +410,17 @@ impl Skip {
         Self((length | coefficients << 4 | u32::from(is_end) << 11) as u16)
     }
 
+    #[inline(always)]
     fn length(self) -> u32 {
         u32::from(self.0) & 15
     }
 
+    #[inline(always)]
     fn coefficients(self) -> u32 {
         u32::from(self.0) >> 4 & 127
     }
 
+    #[inline(always)]
     fn is_end(self) -> bool {
         self.0 >> 11 != 0
     }
@@ -681,6 +698,7 @@ impl<'a> Bits<'a> {
     }
 
     /// Whether every bit so far was in the file.
+    #[inline(always)]
     fn is_real(&self) -> bool {
         self.count >= self.made_up
     }
@@ -743,6 +761,7 @@ impl<'a> Bits<'a> {
     }
 
     /// Goes to the start of the next interval.
+    #[inline(always)]
     fn restart(&mut self) -> Option<()> {
         if !self.is_real() || self.count - self.made_up >= 8 {
             return None;
@@ -765,6 +784,7 @@ type Tables<'a> = [&'a [Option<Table>; 4]; 2];
 
 /// Calls `block` with the component and the number of every block of a scan, in the order of the
 /// file.
+#[inline(always)]
 fn each_block(
     frame: &mut Frame,
     scan: &mut [ScanPart],
@@ -812,6 +832,7 @@ fn each_block(
 }
 
 /// A scan of a progressive file with the averages of the blocks.
+#[inline(always)]
 fn averages(
     frame: &mut Frame,
     scan: &Scan,
@@ -864,6 +885,7 @@ fn averages(
 }
 
 /// A scan with whole blocks.
+#[inline(always)]
 fn blocks<const SIDE: usize>(
     frame: &mut Frame,
     scan: &Scan,
@@ -956,6 +978,7 @@ impl Bits<'_> {
 }
 
 /// The inverse transform of the 4 x 4 lowest frequencies.
+#[inline(always)]
 fn waves(low: &[[i32; 4]; 4]) -> [[f32; 4]; 4] {
     const LONG: f32 = 1.306_563;
     const SHORT: f32 = 0.541_196_1;

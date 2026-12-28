@@ -33,6 +33,7 @@ mod raw;
 mod registry;
 mod resize;
 mod rows;
+mod simd;
 mod svg;
 mod texture;
 mod tga;
