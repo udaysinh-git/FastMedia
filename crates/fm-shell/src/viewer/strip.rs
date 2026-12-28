@@ -22,6 +22,9 @@ const GAP: f32 = space::S16;
 /// The name keeps at least this much. Other texts go first.
 const NAME: f32 = 160.0;
 
+/// What the strip can say about a file, by the names in the settings.
+pub(super) const ITEMS: [&str; 4] = ["folder", "position", "pixels", "zoom"];
+
 /// In physical pixels.
 pub fn height(scale: f32) -> f32 {
     (HEIGHT * scale).round()
@@ -250,12 +253,25 @@ fn texts(
         moves::End::Last => t!("view-last-item"),
     });
     // From the right, the least important one last.
+    let [has_folder, has_position, has_pixels, has_zoom] = cx.window.viewer.options.strip_items;
     let mut right = vec![];
-    right.extend(facts.percent().map(|text| (text, second)));
-    right.extend(facts.dimensions().map(|text| (text, second)));
+    right.extend(
+        facts
+            .percent()
+            .filter(|_| has_zoom)
+            .map(|text| (text, second)),
+    );
+    right.extend(
+        facts
+            .dimensions()
+            .filter(|_| has_pixels)
+            .map(|text| (text, second)),
+    );
     right.extend(facts.stats.iter().rev().map(|text| (text.clone(), second)));
     match end {
         Some(end) => right.push((end, first)),
+        // The last place stays when the others leave.
+        None if !has_position => right.push((String::new(), second)),
         None => {
             // Together, so that the page stays when the others leave.
             let parts = [facts.page.as_deref(), facts.counter.as_deref()];
@@ -276,7 +292,7 @@ fn texts(
         let (text, _) = right.remove(right.len() - 2);
         wide -= figure(&text) + GAP;
     }
-    let mut folder = Some(facts.folder.as_str()).filter(|folder| !folder.is_empty());
+    let mut folder = Some(facts.folder.as_str()).filter(|folder| has_folder && !folder.is_empty());
     let mut left = 0.0;
     if let Some(name) = folder {
         left = measure(name, TextStyle::Small).min(room.width() / 4.0) + GAP;

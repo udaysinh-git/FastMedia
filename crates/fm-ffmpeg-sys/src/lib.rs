@@ -11,8 +11,10 @@ mod decoder;
 mod input;
 mod layout;
 mod library;
+mod still;
 pub mod sys;
 
 pub use decoder::{Decoder, Frame, Scaled};
 pub use input::{Input, Kind, Packet, Source, Stream};
 pub use library::{Error, Library, LoadError};
+pub use still::{Colors, StillCodec, StillDecoder};

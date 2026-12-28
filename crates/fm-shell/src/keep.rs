@@ -1,7 +1,6 @@
 //! What the program keeps from one run to the next: `state.toml`, in memory for all windows and on
 //! the disk.
 
-use std::path::PathBuf;
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -38,9 +37,9 @@ pub(crate) fn is_loaded() -> bool {
     kept().paths.is_some()
 }
 
-/// Where the program keeps files of its own. `None` until the folders are known.
-pub(crate) fn data_folder() -> Option<PathBuf> {
-    kept().paths.as_ref().map(|paths| paths.data.clone())
+/// Where the files are, once the settings are read.
+pub(crate) fn paths() -> Option<Paths> {
+    kept().paths.clone()
 }
 
 /// Looks at the state. Do not call this module again inside `look`.

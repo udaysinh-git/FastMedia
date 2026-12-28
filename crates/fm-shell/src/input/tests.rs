@@ -308,7 +308,7 @@ fn the_wheel_gives_whole_notches_and_one_command_each_time() {
 
     desk.contexts = VIDEO;
     let routed = desk.wheel(0.0, 1.0);
-    assert_eq!(desk.bound(&routed), ["playback.volume 2"]);
+    assert_eq!(desk.bound(&routed), ["playback.volume step"]);
     desk.over_panel = true;
     assert_eq!(desk.wheel(0.0, 1.0), Routed::egui());
 }

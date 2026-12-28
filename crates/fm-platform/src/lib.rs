@@ -11,6 +11,7 @@ mod memory;
 pub mod open_with;
 pub mod picture_clip;
 mod print;
+mod process;
 mod scale;
 mod strip;
 #[cfg_attr(windows, path = "windows/mod.rs")]
@@ -18,6 +19,7 @@ mod strip;
 #[cfg_attr(not(any(windows, target_os = "macos")), path = "linux/mod.rs")]
 mod system;
 mod time;
+mod usual;
 pub mod wallpaper;
 
 use winit::window::{Window, WindowAttributes};
@@ -27,12 +29,14 @@ pub use canvas::paint_canvas;
 pub use libraries::missing_library;
 pub use media_keys::{Cover, MediaKey, MediaPanel, NowPlaying};
 pub use memory::{MemoryStatus, memory_status};
+pub use process::end_process;
 pub use scale::expected_scale;
 pub use strip::{
     EventSink, FrameError, MenuItem, PlatformEvent, StripButton, StripLayout, StripRect,
     WindowFrame,
 };
 pub use time::local_time;
+pub use usual::{double_click_time, high_contrast, reduces_motion};
 
 /// Hooks into the program: files that the system opens, and the menu bar on macOS.
 ///

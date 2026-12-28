@@ -9,7 +9,6 @@ use egui::{
     Align, Area, Color32, Event, Id, Key, Layout, Modifiers, Order, Popup, Rect, Role, ScrollArea,
     Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
-use fm_config::Motion;
 use fm_config::SettingValue;
 use fm_config::schema::{Applies, Kind, SECTIONS, Setting, Store};
 use fm_motion::{MotionMode, Step};
@@ -340,11 +339,7 @@ fn contents(
 }
 
 fn mode(cx: &ScreenCx<'_>) -> MotionMode {
-    match cx.window.settings.appearance.motion {
-        Motion::System | Motion::On => MotionMode::On,
-        Motion::Reduced => MotionMode::Reduced,
-        Motion::Off => MotionMode::Off,
-    }
+    super::motion(&cx.window.settings)
 }
 
 fn titles() -> Vec<String> {

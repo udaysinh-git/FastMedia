@@ -2,8 +2,8 @@
 //! the event loop.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,7 @@ use fm_core::{Mark, Timeline, ViewId};
 use fm_instance::{Arrival, Collector, Opening, Owner, Request, Server};
 
 use crate::event_loop::ShellError;
+use crate::shutdown;
 use crate::startup::{Mailbox, Message, Startup, leave, spawn};
 use crate::state::{Mode, Origin};
 
@@ -93,6 +94,11 @@ pub fn place_open(
 
 /// Opens the files of other processes in this one, and of the command line together with them.
 pub struct Openings {
+    /// `None` once somebody has taken what is left.
+    running: Arc<Mutex<Option<Running>>>,
+}
+
+struct Running {
     server: Server,
     thread: JoinHandle<()>,
     mailbox: Arc<Mailbox>,
@@ -109,28 +115,48 @@ impl Openings {
             let mailbox = mailbox.clone();
             spawn("openings", move || collect(&mailbox, &arrivals, own))?
         };
-        Ok(Self {
+        let running = Running {
             server,
             thread,
             mailbox,
+        };
+        Ok(Self {
+            running: Arc::new(Mutex::new(Some(running))),
         })
+    }
+
+    /// When the end of the program hangs, `open` gets what [`Openings::finish`] would return.
+    pub fn rescue(&self, open: impl FnOnce(Vec<OpenRequest>) + Send + 'static) {
+        let running = Arc::clone(&self.running);
+        shutdown::before_the_watchdog(move || open(finish(&running)));
     }
 
     /// Frees the channel. Returns what other processes have handed over after the last window was
     /// closed. They have ended, so somebody else has to open it.
     pub fn finish(self) -> Vec<OpenRequest> {
-        drop(self.server);
-        leave(self.thread);
-        let mut left = Vec::new();
-        for message in self.mailbox.take() {
-            if let Message::Open(request, is_folder) = message {
-                queue(&mut left, request, is_folder);
-            }
-        }
-        // The window of the others is closed.
-        let left = left.into_iter().filter(|(request, _)| !request.joins);
-        left.map(|(request, _)| request).collect()
+        finish(&self.running)
     }
+}
+
+fn finish(running: &Mutex<Option<Running>>) -> Vec<OpenRequest> {
+    let running = running
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let Some(running) = running else {
+        return Vec::new();
+    };
+    drop(running.server);
+    leave(running.thread);
+    let mut left = Vec::new();
+    for message in running.mailbox.take() {
+        if let Message::Open(request, is_folder) = message {
+            queue(&mut left, request, is_folder);
+        }
+    }
+    // The window of the others is closed.
+    let left = left.into_iter().filter(|(request, _)| !request.joins);
+    left.map(|(request, _)| request).collect()
 }
 
 /// Runs until the server ends.

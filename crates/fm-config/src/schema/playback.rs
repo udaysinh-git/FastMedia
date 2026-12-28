@@ -10,8 +10,11 @@ pub(super) const ROWS: &[Setting] = &[
         "playback.largest_picture",
         "1080p",
         &["1080p", "1440p", "2160p", "window"],
-    ),
-    choice("playback.deinterlace", "off", &["off", "auto", "on"]).look(Look::Segments),
+    )
+    .wired(),
+    choice("playback.deinterlace", "off", &["off", "auto", "on"])
+        .look(Look::Segments)
+        .wired(),
     choice(
         "playback.crop_bars",
         "manual",
@@ -38,7 +41,8 @@ pub(super) const ROWS: &[Setting] = &[
     ),
     toggle("playback.autoplay", true)
         .group("playback-ends")
-        .applies(Applies::NextFile),
+        .applies(Applies::NextFile)
+        .wired(),
     choice("playback.when_paging", "play", &["play", "paused", "muted"])
         .look(Look::Segments)
         .applies(Applies::NextFile)
@@ -70,7 +74,9 @@ pub(super) const ROWS: &[Setting] = &[
     toggle("playback.keep_music", true),
     choice("audio.open_in", "bar", &["bar", "viewer"]).look(Look::Segments),
     toggle("playback.awake", true),
-    toggle("playback.remember_volume", true).group("playback-sound"),
+    toggle("playback.remember_volume", true)
+        .group("playback-sound")
+        .wired(),
     slider(
         "playback.start_volume",
         100.0,
@@ -78,22 +84,28 @@ pub(super) const ROWS: &[Setting] = &[
         5.0,
         Unit::Percent,
     )
-    .applies(Applies::Restart),
+    .applies(Applies::Restart)
+    .wired(),
     stops(
         "playback.largest_volume",
-        100.0,
+        130.0,
         &[100.0, 130.0, 150.0, 200.0],
         Unit::Percent,
-    ),
-    choice("playback.loudness", "off", &["off", "track", "album"]),
+    )
+    .wired(),
+    choice("playback.loudness", "off", &["off", "track", "album"]).wired(),
     text("playback.equalizer", "flat"),
     toggle("playback.night_mode", false),
     toggle("playback.skip_silence", false),
     text("playback.device", "auto").wired(),
-    toggle("playback.exclusive", false).applies(Applies::NextFile),
-    number("playback.short_step", 5.0, [1.0, 60.0], 1.0, Unit::Seconds).group("playback-controls"),
-    number("playback.long_step", 60.0, [5.0, 600.0], 5.0, Unit::Seconds),
-    number("playback.volume_step", 2.0, [1.0, 20.0], 1.0, Unit::Percent),
+    toggle("playback.exclusive", false)
+        .applies(Applies::NextFile)
+        .wired(),
+    number("playback.short_step", 5.0, [1.0, 60.0], 1.0, Unit::Seconds)
+        .group("playback-controls")
+        .wired(),
+    number("playback.long_step", 60.0, [5.0, 600.0], 5.0, Unit::Seconds).wired(),
+    number("playback.volume_step", 2.0, [1.0, 20.0], 1.0, Unit::Percent).wired(),
     choice(
         "playback.remember_speed",
         "never",
@@ -107,7 +119,8 @@ pub(super) const ROWS: &[Setting] = &[
         [1.0, 10.0],
         1.0,
         Unit::Seconds,
-    ),
+    )
+    .wired(),
     choice("playback.previews", "local", &["local", "always", "off"]),
     toggle("playback.media_keys", true).wired(),
     list("playback.audio_languages", 9, false)

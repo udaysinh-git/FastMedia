@@ -132,8 +132,8 @@ fn is_known(file: &Path) -> bool {
 
 /// The desktop reads the file again after a restart, so it stays.
 fn store(jpeg: &[u8]) -> io::Result<PathBuf> {
-    let folder = keep::data_folder().ok_or(io::ErrorKind::NotFound)?;
-    let folder = folder.join("wallpaper");
+    let folder = keep::paths().ok_or(io::ErrorKind::NotFound)?;
+    let folder = folder.data.join("wallpaper");
     fs::create_dir_all(&folder)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     // The desktop does not look again at a name that it knows.

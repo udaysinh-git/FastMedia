@@ -125,8 +125,14 @@ impl Clock {
     }
 }
 
+impl State {
+    pub(super) fn is_on(&self) -> bool {
+        self.run.is_some()
+    }
+}
+
 pub(crate) fn is_on(window: &WindowState) -> bool {
-    window.viewer.parts.slideshow.run.is_some()
+    window.viewer.parts.slideshow.is_on()
 }
 
 pub(crate) fn runs(window: &WindowState) -> bool {
@@ -474,11 +480,8 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
             pos2(region.x, region.y) / cx.scale,
             vec2(region.width, region.height) / cx.scale,
         );
-        let [r, g, b] = if window.full_screen {
-            cx.theme.color.canvas_full
-        } else {
-            window.viewer.options.canvas.color(cx.theme)
-        };
+        let options = &window.viewer.options;
+        let [r, g, b] = options.canvas_color(window.full_screen, cx.theme);
         let color = egui::Color32::from_rgba_premultiplied(r, g, b, 255).gamma_multiply(hidden);
         let layer = LayerId::new(Order::Middle, Id::unique("slideshow"));
         ctx.layer_painter(layer).rect_filled(rect, 0.0, color);
