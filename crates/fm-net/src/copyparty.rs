@@ -1,5 +1,8 @@
 //! Our client for copyparty, checked against its `docs/devnotes.md` and version 1.20.
 
+mod thumbs;
+mod zip;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -14,7 +17,7 @@ use reqwest::header::{
     CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, DATE, HeaderMap, HeaderValue, LAST_MODIFIED,
     RANGE, RETRY_AFTER, SET_COOKIE,
 };
-use reqwest::{Method, Response, StatusCode};
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
 
 use crate::access::{Access, Secret};
@@ -24,10 +27,6 @@ use crate::tls::Trusted;
 
 /// For one whole request.
 const LIMIT: Duration = Duration::from_secs(120);
-/// A server without Pillow or a cached thumbnail can take long. The file itself is the other way.
-const THUMB: Duration = Duration::from_secs(20);
-/// Of a thumbnail.
-const MOST: usize = 32 << 20;
 /// Of a page that says why a request was refused.
 const PAGE: usize = 64 << 10;
 
@@ -37,6 +36,7 @@ pub(crate) struct Copyparty {
     session: OnceLock<Result<Session, VfsErrorKind>>,
     /// copyparty bans an address after a few wrong passwords, so it is asked only once.
     rejected: AtomicBool,
+    learned: thumbs::Learned,
 }
 
 struct Session {
@@ -80,6 +80,7 @@ impl Copyparty {
             access,
             session: OnceLock::new(),
             rejected: AtomicBool::new(false),
+            learned: thumbs::Learned::default(),
         }
     }
 
@@ -140,19 +141,28 @@ impl Copyparty {
         path: &str,
         range: Option<String>,
     ) -> Result<Response, VfsError> {
+        let mut request = session.http.request(method, path);
+        if let Some(range) = range {
+            request = request.header(RANGE, range);
+        }
+        self.answer(session, request).await
+    }
+
+    /// Adds the login to a request and sends it.
+    async fn answer(
+        &self,
+        session: &Session,
+        mut request: RequestBuilder,
+    ) -> Result<Response, VfsError> {
         if self.rejected.load(Ordering::Relaxed) {
             return Err(VfsErrorKind::AuthFailed.into());
         }
-        let mut request = session.http.request(method, path);
         match &session.login {
             Some(Login::Password(password)) => request = request.header("pw", password.clone()),
             Some(Login::User(user, secret)) => {
                 request = request.basic_auth(user, Some(secret.expose()));
             }
             None => {}
-        }
-        if let Some(range) = range {
-            request = request.header(RANGE, range);
         }
         let reply = session.http.send(request).await?;
         // It clears its cookie with the value `x` when the password is wrong.
@@ -364,6 +374,7 @@ impl Remote for Copyparty {
     }
 
     fn list(&self, folder: &VPath, cancel: &Cancel) -> Result<Vec<Entry>, VfsError> {
+        self.learned.look_again();
         self.with(folder, cancel, |session| {
             run(cancel, LIMIT, self.listing(session, folder))
         })
@@ -434,20 +445,25 @@ impl Remote for Copyparty {
         })
     }
 
-    fn thumbnail(&self, path: &VPath, cancel: &Cancel) -> Result<Bytes, VfsError> {
-        self.with(path, cancel, |session| {
-            // WebP, not cropped, three times the usual size.
-            let at = self.on_server(path) + "?th=wf3";
-            run(cancel, THUMB, async {
-                let reply = self.send(session, Method::GET, &at, None).await?;
-                let kind = reply.headers().get(CONTENT_TYPE).map(HeaderValue::as_bytes);
-                // An icon in SVG says that there is no thumbnail.
-                if !matches!(kind, Some(b"image/webp" | b"image/jpeg" | b"image/png")) {
-                    return Err(VfsErrorKind::Unsupported.into());
-                }
-                body(reply, 0, MOST).await
-            })
-        })
+    fn thumbnail(
+        &self,
+        path: &VPath,
+        kind: MediaKind,
+        edge: u32,
+        cancel: &Cancel,
+    ) -> Result<Bytes, VfsError> {
+        self.thumb(path, kind, edge, cancel)
+    }
+
+    fn thumbnails(
+        &self,
+        folder: &VPath,
+        names: &[Name],
+        edge: u32,
+        cancel: &Cancel,
+        each: &mut dyn FnMut(usize, Bytes),
+    ) -> Result<(), VfsError> {
+        self.many_thumbs(folder, names, edge, cancel, each)
     }
 }
 

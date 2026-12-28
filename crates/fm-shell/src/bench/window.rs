@@ -28,6 +28,8 @@ pub const FLAG: &str = "--bench-window";
 pub const PASS: &str = "--bench-window-pass";
 const USAGE: &str = "usage: fastmedia --bench-window <folder> [--runs N] [--json <file>]";
 const PATIENCE: Duration = Duration::from_secs(120);
+/// For a whole pass. A window that hangs is ended after that.
+const MOST: Duration = Duration::from_secs(240);
 /// The window is at rest after this time without a frame.
 const QUIET: Duration = Duration::from_secs(1);
 const LOOK_AGAIN: Duration = Duration::from_millis(1);
@@ -54,6 +56,8 @@ impl Seen {
     }
 }
 
+/// What the pass does now, for the case that it hangs.
+static STEP: Mutex<&str> = Mutex::new("start");
 static SEEN: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
 
 /// After the present of each frame, while something is measured.
@@ -96,6 +100,18 @@ pub(crate) fn presented(
     SEEN.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .push(seen);
+}
+
+fn step(name: &'static str) {
+    *STEP.lock().unwrap_or_else(PoisonError::into_inner) = name;
+}
+
+fn end_when_it_hangs() {
+    thread::sleep(MOST);
+    let step = *STEP.lock().unwrap_or_else(PoisonError::into_inner);
+    let last = seen().last().map(|seen| (seen.at.elapsed(), *seen));
+    eprintln!("fastmedia: the window hangs at: {step}. Last frame: {last:?}");
+    std::process::exit(1);
 }
 
 fn seen() -> Vec<Seen> {
@@ -176,9 +192,15 @@ pub fn pass(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
         empty: empty.into(),
     };
     trace::set_on(true);
+    thread::spawn(end_when_it_hangs);
     let name = name.to_string_lossy().into_owned();
     let thread = thread::spawn(move || {
         let result = driver.drive(&name);
+        step(if result.is_ok() {
+            "quit"
+        } else {
+            "quit after an error"
+        });
         driver.command("app.quit");
         result
     });
@@ -293,12 +315,16 @@ impl Driver {
 
     fn drive(&self, name: &str) -> Result<(String, String), String> {
         self.settle()?;
+        step("open");
         let first = self.open_and_wait()?;
         self.settle()?;
+        step("leave");
         self.open(&self.empty);
         self.settle()?;
+        step("open again");
         let again = self.open_and_wait()?;
         self.settle()?;
+        step("scroll");
         let scroll = self.scroll();
         let mut text = String::new();
         let _ = writeln!(text, "\n{name}");
