@@ -6,6 +6,7 @@
 //! every window and to the file.
 
 mod control;
+mod gone;
 mod keys;
 mod page;
 mod search;
@@ -72,6 +73,7 @@ pub struct SettingsPage {
     asks_reset: bool,
     keys: keys::KeyList,
     picked: Picked,
+    gone: gone::Gone,
     index: Option<search::Index>,
     /// For the event loop, after the pass.
     pub(crate) requests: Vec<Request>,
