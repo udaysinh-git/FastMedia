@@ -175,8 +175,8 @@ fn the_folders_around_follow_and_then_the_places() {
     assert_eq!(sim.core.timer(), None, "nothing is left to do");
 
     // The hook of the watcher.
-    sim.at(6000, vec![Input::FoldersChanged(vec![local("photos/new")])]);
-    assert_eq!(only(sim.at(6001, Vec::new())).at, local("photos/new"));
+    let changed = Input::FoldersChanged(vec![local("photos/new")]);
+    assert_eq!(only(sim.at(6000, vec![changed])).at, local("photos/new"));
 }
 
 #[test]
