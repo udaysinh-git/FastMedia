@@ -1,0 +1,34 @@
+# Next to smoke.sh: two pictures for a second each, a clip of 4 seconds and a last picture. The
+# settings say that the slideshow ends there.
+expect name "1.jpg"
+wait idle
+run view.slideshow
+expect slideshow "on"
+expect name "2.jpg"
+expect name "3.mp4"
+expect playback "playing"
+run view.slideshow_pause
+expect slideshow "paused"
+expect playback "paused"
+wait 1500
+expect name "3.mp4"
+shot 95-slideshow-film.png
+run view.slideshow_pause
+expect playback "playing"
+expect name "4.png"
+expect slideshow "off"
+wait idle
+expect name "4.png"
+
+run nav.first
+expect name "1.jpg"
+run view.slideshow
+run view.slideshow_next
+expect name "2.jpg"
+run view.slideshow_seconds 8
+wait 1500
+expect name "2.jpg"
+shot 96-slideshow-seconds.png
+run view.slideshow
+expect slideshow "off"
+wait idle

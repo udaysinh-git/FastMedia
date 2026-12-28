@@ -173,6 +173,16 @@ cp "$corpus/../crates/fm-video/tests/clip.mp4" panels/20.mp4
 limited 300 "$program" --script "$(dirname "$script")/panels.script" --data-dir data panels/01.jpg
 echo "The script used the panels at the edges"
 
+rm -rf slides shows
+mkdir -p slides shows/config
+cp "$corpus/a.jpg" slides/1.jpg
+cp "$corpus/b.jpg" slides/2.jpg
+cp "$corpus/../crates/fm-video/tests/clip.mp4" slides/3.mp4
+cp "$corpus/c.png" slides/4.png
+printf '[slideshow]\nseconds = 1\nloop = false\nfade_ms = 200\n' >shows/config/settings.toml
+limited 300 "$program" --script "$(dirname "$script")/slideshow.script" --data-dir shows slides/1.jpg
+echo "The script watched a slideshow"
+
 rm -rf models
 mkdir -p models
 cp "$corpus/models/"*.{glb,stl,ply,obj,mtl} models
