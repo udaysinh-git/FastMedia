@@ -97,7 +97,7 @@ pub(crate) fn presented(
         Some(range) => engine.thumb(*item, range.bucket),
         None => ThumbState::Pending,
     });
-    let drawn: HashSet<SurfaceKey> = out.thumbs.iter().map(|(key, _)| *key).collect();
+    let drawn: HashSet<SurfaceKey> = out.thumbs.iter().map(|(key, ..)| *key).collect();
     let (mut pending, mut failed) = (0, 0);
     for state in states {
         match state {

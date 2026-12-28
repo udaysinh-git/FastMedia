@@ -126,6 +126,12 @@ tunes! {
     /// Automatic, date, size, dimensions, nothing.
     SECOND_LINE = "browser.details", 0.0;
     EXTENSIONS = "browser.extensions", 1.0;
+    /// Lengths and kinds of files beside the names.
+    BADGES = "browser.badges", 1.0;
+    FOLDER_COUNTS = "browser.folder_counts", 1.0;
+    HOVER_CARD = "browser.hover_card", 1.0;
+    /// Whole, square.
+    CELL_SHAPE = "browser.cell", 0.0;
 
     /// Off, few, automatic, many.
     PRELOAD = "viewer.preload", 2.0;

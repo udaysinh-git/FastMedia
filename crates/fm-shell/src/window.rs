@@ -10,7 +10,7 @@ use fm_engine::{Engine, OpId};
 use fm_gpu::Rect;
 use fm_motion::MotionClock;
 use fm_platform::{StripButton, WindowFrame};
-use fm_scene::{Compositor, ThumbPainter};
+use fm_scene::{Compositor, ThumbFit, ThumbPainter};
 use fm_ui::Theme;
 use fm_ui::theme::{Density, ThemeKind};
 use fm_ui::widgets::Notice;
@@ -58,7 +58,7 @@ pub(crate) struct AppWindow {
     pub compositor: Option<Compositor>,
     pub thumbs: Option<ThumbPainter>,
     /// The revision of the thumbnails that the last pass could see, and those in the browser layer.
-    pub painted: (u64, Vec<(SurfaceKey, Rect)>),
+    pub painted: (u64, Vec<(SurfaceKey, Rect, ThumbFit)>),
     /// The pipelines of `compositor` are being built.
     pub layers_asked: bool,
     pub screen: Option<Screen>,

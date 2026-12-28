@@ -13,7 +13,7 @@ use fm_core::{
 };
 use fm_vfs::ListSource;
 
-use super::job::SRGB_TO_WORKING;
+use super::job::{SRGB_TO_WORKING, as_shown};
 use super::stored::first_wanted;
 use crate::core::Core;
 use crate::job::Gpu;
@@ -129,6 +129,13 @@ impl KnownSet {
         let at = self.at.path.as_bytes();
         let at = at.strip_suffix(b"/").unwrap_or(at);
         (path[..cut] == *at).then_some(&path[cut + 1..])
+    }
+
+    /// The size of the picture itself, and how long a film runs.
+    pub fn facts(&self, set: &SetSnapshot, item: ItemId) -> Option<(Size, Option<Duration>)> {
+        let thumb = self.thumb(set, item)?;
+        let size = as_shown(thumb.full_size, thumb.size(Tier::Px160));
+        Some((size, thumb.duration))
     }
 
     pub fn hint(&self, set: &SetSnapshot, item: ItemId, bucket: ThumbBucket) -> Option<ThumbHint> {

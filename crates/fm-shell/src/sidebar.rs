@@ -818,4 +818,4 @@ fn arc(ui: &Ui, cx: &ScreenCx<'_>, since: Instant, at: egui::Pos2) {
 }
 
 #[cfg(all(test, feature = "automation"))]
-mod tests;
+pub(crate) mod tests;

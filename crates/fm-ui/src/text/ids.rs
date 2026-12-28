@@ -82,6 +82,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("cmd-app-undo", &[]),
     ("cmd-browse-accept-new", &[]),
     ("cmd-browse-back", &[]),
+    ("cmd-browse-cell", &[]),
     ("cmd-browse-descending", &[]),
     ("cmd-browse-dismiss", &[]),
     ("cmd-browse-edit-path", &[]),

@@ -276,6 +276,26 @@ limited 300 "$program" --script "$(dirname "$script")/sidebar-2.script" --data-d
 tr -d '\n' <side/config/state.toml | grep -q 'pinned = .*deep.*deep/One/Two.*deep/Other'
 echo "The script used the tree and the pins of the sidebar"
 
+rm -rf kinds
+mkdir -p kinds/Holiday
+cp "$corpus/a.jpg" "$corpus/b.jpg" "$corpus/c.png" kinds/Holiday
+cp "$corpus/a.jpg" "kinds/A photo with a name that does not fit below its cell.jpg"
+cp "$corpus/turned.webp" kinds/tall.webp
+cp "$corpus/../crates/fm-video/tests/clip.mp4" kinds/film.mp4
+cp "$corpus/../crates/fm-video/tests/song.mp3" kinds/song.mp3
+cp "$corpus/documents/pages.pdf" kinds/pages.pdf
+cp "$corpus/documents/comic.cbz" kinds/comic.cbz
+cp "$corpus/models/spheres.glb" kinds/model.glb
+cp "$corpus/photo.dng" kinds/raw.dng
+cp "$corpus/animated.gif" kinds/moving.gif
+printf '\377\330\377\340 no picture follows' >kinds/damaged.jpg
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  cp "$corpus/b.jpg" kinds/cloud.jpg
+  attrib +O 'kinds\cloud.jpg'
+fi
+limited 300 "$program" --script "$(dirname "$script")/cells.script" --data-dir data kinds
+echo "The script looked at the texts of cells"
+
 # Last, since the windows of other programs stay in front.
 rm -rf outside bin opened.txt
 mkdir -p outside/sub bin

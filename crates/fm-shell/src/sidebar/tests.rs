@@ -16,11 +16,11 @@ use crate::state::{Mode, WindowState};
 const SIZE: [f32; 2] = [900.0, 640.0];
 const PATIENCE: Duration = Duration::from_secs(20);
 
-struct Shown {
+pub(crate) struct Shown {
     has_fonts: bool,
-    engine: Engine,
-    window: WindowState,
-    theme: Theme,
+    pub engine: Engine,
+    pub window: WindowState,
+    pub theme: Theme,
     commands: Vec<Command>,
 }
 
@@ -55,7 +55,7 @@ fn draw_all(ui: &mut Ui, shown: &mut Shown) {
     shown.commands.append(&mut out.commands);
 }
 
-fn harness() -> Harness<'static, Shown> {
+pub(crate) fn harness() -> Harness<'static, Shown> {
     let config = EngineConfig {
         canvas: Size::new(100, 100),
         cache_bytes: Some(1 << 20),
@@ -77,7 +77,7 @@ fn harness() -> Harness<'static, Shown> {
     harness
 }
 
-fn save(name: &str, harness: &mut Harness<'static, Shown>) {
+pub(crate) fn save(name: &str, harness: &mut Harness<'static, Shown>) {
     let image = harness.render().expect("a picture");
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/gallery");
     std::fs::create_dir_all(&folder).expect("a folder");
@@ -86,7 +86,7 @@ fn save(name: &str, harness: &mut Harness<'static, Shown>) {
         .expect("a file");
 }
 
-fn go(shown: &mut Shown, folder: &Path) {
+pub(crate) fn go(shown: &mut Shown, folder: &Path) {
     let to = folder.to_owned();
     browser::visit(&mut shown.window, &shown.engine, to.clone(), Way::New, None);
     shown.engine.send(EngineCommand::OpenFolder {

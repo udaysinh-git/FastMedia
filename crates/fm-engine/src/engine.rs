@@ -23,7 +23,9 @@ use crate::ops::Ops;
 use crate::remotes::{Remotes, Servers, is_remote_url};
 use crate::runtime::{self, Shared};
 use crate::thumbs::Folders;
-use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbHint, ThumbKinds, ThumbState};
+use crate::{
+    Command, Event, ItemView, MediaThumbs, OpId, ThumbFacts, ThumbHint, ThumbKinds, ThumbState,
+};
 
 /// Called from any thread when events wait. It must not block, and it must work before the event
 /// loop runs. The engine calls it once and then not again before [`Engine::drain`].
@@ -234,6 +236,11 @@ impl Engine {
         self.front(|front| front.duration(item))
     }
 
+    /// What the thumbnail, or the one of the last time, tells about the file. Only looks things up.
+    pub fn thumb_facts(&self, item: ItemId) -> ThumbFacts {
+        self.front(|front| front.facts(item))
+    }
+
     /// What a folder shows in the grid. `remote` allows it for folders on servers too. Before this
     /// call they have no thumbnails.
     pub fn set_folder_thumbs(&self, mode: FolderThumbs, remote: bool) {
@@ -247,9 +254,10 @@ impl Engine {
     }
 
     /// What is inside a folder, once it has been counted. Asking starts the work, and
-    /// [`Event::DetailsReady`] says that something is there.
-    pub fn folder_facts(&self, folder: &Location) -> Option<FolderFacts> {
-        self.handle.facts.ask(folder, &self.handle.shared)
+    /// [`Event::DetailsReady`] for `set` says that something is there. A later question counts
+    /// again, and gives the old answer until then.
+    pub fn folder_facts(&self, set: SetId, folder: &Location) -> Option<FolderFacts> {
+        self.handle.facts.ask(set, folder, &self.handle.shared)
     }
 
     /// The folders inside a folder in natural order, without the hidden ones. `folder` is a path or

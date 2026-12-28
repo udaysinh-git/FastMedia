@@ -135,6 +135,11 @@ impl FormatId {
         Self::from_extension(&ext.to_ascii_lowercase())
     }
 
+    /// What a camera writes before it makes a picture.
+    pub const fn is_raw(self) -> bool {
+        self.is_tiff_based_raw() || matches!(self, Self::Cr3 | Self::Raf)
+    }
+
     pub(crate) const fn is_tiff_based_raw(self) -> bool {
         matches!(
             self,

@@ -8,7 +8,7 @@
 
 pub(crate) mod additions;
 mod audio_bar;
-mod cell;
+pub(crate) mod cell;
 mod drag;
 mod empty;
 pub(crate) mod filter;
@@ -43,6 +43,7 @@ use fm_core::{
 };
 use fm_engine::{Command as EngineCommand, Engine, Event, FolderView, Kinds, ThumbState};
 use fm_gpu::{Rect, TexturePool};
+use fm_scene::ThumbFit;
 use fm_ui::grid::{CellFill, CellLook, EDGES, GridLayout, GridState, RenameEvent, Selection};
 use fm_ui::t;
 use fm_ui::widgets::Message;
@@ -1004,7 +1005,7 @@ fn grid(
         }
         let shape = shapes.get(&item).copied();
         let mut look = cell::look(set, item, edge, cx.scale, shape);
-        cell::finish(cx, set, item, &mut look);
+        cell::finish(cx, set, item, edge, &mut look);
         match key {
             Some(_) => CellLook {
                 fill: CellFill::Picture,
@@ -1065,9 +1066,14 @@ fn grid(
     out.regions.cells = cells
         .map(|(item, frame)| (item, physical(frame, cx.scale)))
         .collect();
+    let fit = |item: &ItemId| match browser.shapes.get(item).filter(|_| cell::is_square()) {
+        Some(shape) => ThumbFit::Crop(shape.map(|side| side.round() as u32)),
+        // The cell has the shape of the picture, up to a pixel.
+        None => ThumbFit::Cover,
+    };
     let cells = out.regions.cells.iter();
     out.thumbs = cells
-        .filter_map(|(item, rect)| Some((*keys.get(item)?, *rect)))
+        .filter_map(|(item, rect)| Some((*keys.get(item)?, *rect, fit(item))))
         .collect();
 }
 

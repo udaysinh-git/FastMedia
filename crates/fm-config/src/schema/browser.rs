@@ -17,7 +17,9 @@ pub(super) const ROWS: &[Setting] = &[
     .store(Store::State)
     .per_place()
     .wired(),
-    choice("browser.cell", "whole", &["whole", "square"]).look(Look::Segments),
+    choice("browser.cell", "whole", &["whole", "square"])
+        .look(Look::Segments)
+        .wired(),
     choice(
         "browser.sort",
         "name",
@@ -82,10 +84,10 @@ pub(super) const ROWS: &[Setting] = &[
         &["auto", "date", "size", "dimensions", "none"],
     )
     .wired(),
-    toggle("browser.badges", true),
+    toggle("browser.badges", true).wired(),
     toggle("browser.ratings", true),
-    toggle("browser.folder_counts", true),
-    toggle("browser.hover_card", true),
+    toggle("browser.folder_counts", true).wired(),
+    toggle("browser.hover_card", true).wired(),
     choice("browser.hover_scrub", "local", &["local", "always", "off"]),
     choice("browser.open_with", "double", &["double", "single"])
         .look(Look::Segments)
