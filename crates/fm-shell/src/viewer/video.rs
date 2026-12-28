@@ -19,6 +19,7 @@ use fm_engine::{Engine, ItemView};
 use fm_gpu::{Rect, wgpu};
 use fm_scene::{DrawCx, Filter, FrameCx, MediaQuad, MediaSurface, Next, RoundedClip, SurfaceFrame};
 use fm_ui::theme::radius;
+use fm_ui::widgets::Notice;
 use fm_ui::{ControllerModel, t, text};
 use fm_video::{
     Command as Order, Options, Playback, Player, Stage as Phase, Track, TrackKind, Wake,
@@ -29,7 +30,7 @@ use super::controls::{Playing, Readout};
 use super::film_menus::{self, MenuCx, speed_text, track_name};
 use super::film_picture::Shape;
 use super::image::{SWIPE, Swipe};
-use super::remember::{self, Places};
+use super::remember::Places;
 use super::{Side, Stage, SyncCx, ViewerState, audio, film_click};
 use crate::commands::{Command, Contexts, Outcome, playback};
 use crate::media::{Handled, MediaView, PointerEvent, PointerKind, ViewCx};
@@ -52,7 +53,7 @@ pub(crate) struct Film {
     item: Option<(ItemId, PathBuf)>,
     /// Of the item.
     kind: Option<MediaKind>,
-    /// Where files were left.
+    /// What is kept about them.
     places: Places,
     shape: Shape,
     /// The properties of mpv that the settings ask for, as they were sent last.
@@ -72,6 +73,11 @@ impl Film {
     pub fn playback(&self) -> Option<Playback> {
         let player = self.player.as_ref().filter(|_| self.item.is_some())?;
         Some(self.shape.read(player))
+    }
+
+    /// What plays. A file of a server has its address here.
+    pub(super) fn file(&self) -> Option<&Path> {
+        self.item.as_ref().map(|(_, file)| file.as_path())
     }
 
     /// `None` while no video and no sound is in the viewer.
@@ -117,12 +123,7 @@ impl Film {
                 }
             }
             Readout::Audio => t!("playback-audio-now", track = name(chosen(TrackKind::Audio))),
-            Readout::Subtitles => {
-                let track = chosen(TrackKind::Subtitle).filter(|_| now.subtitles_shown);
-                t!("playback-subtitles-now", track = name(track))
-            }
             Readout::Text => return None,
-            Readout::Resumed(at) => t!("playback-resumed", time = text::duration(at)),
         })
     }
 
@@ -135,12 +136,25 @@ impl Film {
             }
         }
         self.set = set;
+        self.places.configured();
+    }
+
+    pub(super) fn places(&mut self) -> &mut Places {
+        &mut self.places
+    }
+
+    /// Space turns the sound on when it is off only because of the way to this film.
+    pub fn play_or_pause(&mut self) -> Outcome {
+        if self.places.unhush() {
+            return self.order(Order::set("mute", "no"));
+        }
+        self.order(Order::TogglePause)
     }
 
     /// Notes where the file is left.
     pub(super) fn remember(&mut self) {
-        if let (Some((_, path)), Some(player)) = (&self.item, &self.player) {
-            self.places.note(path, &player.playback());
+        if let (Some(_), Some(player)) = (&self.item, &self.player) {
+            self.places.note(&player.playback());
         }
     }
 
@@ -241,14 +255,17 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     let Some(player) = film.player.clone().or_else(|| start(film)) else {
         return false;
     };
-    let is_new = film.item.as_ref().is_none_or(|(_, old)| *old != path);
+    let is_new = film.places.again() || film.item.as_ref().is_none_or(|(_, old)| *old != path);
     if is_new {
         film.remember();
-        let start = film.places.start(&path);
+        let file = (item, kind, path.as_path());
+        let start = film.places.start(cx.engine, &window.settings, file);
         load(&player, cx.engine, window.set, item, &path, start);
-        remember::opened(&player, &path, kind);
+        film.places.opened(&player, &window.settings);
         if let Some(start) = start {
-            viewer.controls.read_out(Readout::Resumed(start), cx.now);
+            let text = t!("playback-resumed", time = text::duration(start));
+            let notice = Notice::new(text).action(t!("playback-start-over"));
+            window.offers.say(notice, Command::new("playback.start"));
             window.dirty |= Dirty::CHROME;
         }
         film.seen = Playback::default();

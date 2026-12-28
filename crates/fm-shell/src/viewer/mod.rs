@@ -52,7 +52,7 @@ mod sleep;
 mod slideshow;
 mod stats;
 #[cfg(feature = "video")]
-mod subtitle_room;
+pub(crate) mod subtitle_room;
 pub(crate) mod tools;
 
 use std::cell::RefCell;
@@ -302,6 +302,7 @@ impl ViewerState {
         };
         #[cfg(feature = "video")]
         self.film.configure(settings);
+        remember::configured(self);
         let mut stage = self.stage.borrow_mut();
         stage.options.pixel_grid = settings.image.pixel_grid;
         stage.camera.start_with(match settings.viewer.fit {
@@ -476,6 +477,7 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     if cx.window.mode != Mode::Browser {
         fetch::show(&ctx, cx, &item, region);
     }
+    crate::files::show(ui, cx, out);
     places::show(ui, cx, out);
     let look = &cx.window.viewer.look;
     ctx.set_cursor_icon(if look.no_pointer {

@@ -8,9 +8,12 @@ mod companions;
 mod copy;
 mod journal;
 mod rename;
+#[cfg(test)]
+mod tests;
 mod trash;
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -20,7 +23,7 @@ use fm_core::{Cancel, Location, VfsError, VfsErrorKind};
 use crate::core::Input;
 use crate::runtime::Shared;
 use crate::{Event, OpId};
-use journal::Journal;
+use journal::{Journal, Step};
 
 pub use rename::is_valid_name;
 
@@ -125,6 +128,13 @@ impl FileReport {
         }
     }
 
+    /// Something in the folder of `path` is different.
+    fn touched(&mut self, path: &Path) {
+        let folder = path.parent().map(rename::at);
+        self.folders
+            .extend(folder.filter(|folder| !self.folders.contains(folder)));
+    }
+
     /// The error of the operation as a whole belongs to its first item.
     fn fail(&mut self, error: VfsError) {
         self.cancelled |= error.kind == VfsErrorKind::Cancelled;
@@ -173,6 +183,13 @@ pub(crate) struct OpCx<'a> {
 
 #[allow(dead_code, reason = "the operations are still to come")]
 impl OpCx<'_> {
+    /// Remembers how to take back what was done. Call it once, at the end.
+    pub fn keep(&self, steps: Vec<Step>, report: &mut FileReport) {
+        report.can_undo = !steps.is_empty();
+        let journal = self.journal.lock();
+        journal.unwrap_or_else(PoisonError::into_inner).add(steps);
+    }
+
     /// Call it at most a few times per second.
     pub fn progress(&self, progress: FileProgress) {
         let op = self.op;

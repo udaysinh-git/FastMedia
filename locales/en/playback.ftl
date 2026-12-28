@@ -25,11 +25,20 @@ cmd-playback-subtitles = Show subtitles
 cmd-playback-next-subtitle = Next subtitle track
 cmd-playback-previous-subtitle = Previous subtitle track
 cmd-playback-subtitle-delay = Change the subtitle delay
+cmd-playback-load-subtitle = Open a subtitle file
+cmd-playback-subtitle-scale = Change the size of the subtitles
+cmd-playback-subtitle-position = Move the subtitles up or down
+cmd-playback-subtitle-line = Go to the next spoken line
+cmd-playback-subtitle-shift = Fit the subtitles to this moment
+cmd-playback-second-subtitle = Second subtitles
+cmd-playback-subtitle-look = Change the look of the subtitles
+cmd-playback-set-subtitle-delay = Set the subtitle delay
 cmd-playback-loop-file = Repeat the file
 cmd-playback-loop-point = Set a point of the A-B loop
 cmd-playback-set-speed = Set the speed
 cmd-playback-set-audio = Choose an audio track
 cmd-playback-set-subtitle = Choose a subtitle track
+cmd-playback-set-device = Choose the sound device
 
 # The controller
 playback-position = Position
@@ -55,4 +64,4 @@ playback-speed-now = Speed { $value }x
 playback-time-now = { $position } / { $length }
 playback-audio-now = Audio: { $track }
 playback-subtitles-now = Subtitles: { $track }
-playback-resumed = Resumed at { $time }. Press Home to start over.
+playback-resumed = Resumed at { $time }

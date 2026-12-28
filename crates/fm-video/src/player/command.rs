@@ -71,6 +71,14 @@ impl Command {
         let args = args.iter().map(|arg| arg.as_bytes().to_vec());
         Self::Run(args.collect())
     }
+
+    /// The others are for the file that is open.
+    pub(super) fn is_for_all_files(&self) -> bool {
+        matches!(
+            self,
+            Self::Set { .. } | Self::AddVolume(_) | Self::SetVolume(_) | Self::ToggleMute
+        )
+    }
 }
 
 impl Control {

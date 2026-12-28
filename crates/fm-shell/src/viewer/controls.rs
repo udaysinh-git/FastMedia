@@ -24,8 +24,6 @@ use crate::screen::{ScreenCx, ScreenOut};
 const HIDE_AFTER: Duration = super::CALM_AFTER;
 const READOUT: Duration = Duration::from_millis(800);
 const TEXT: Duration = Duration::from_secs(2);
-/// Long enough to read a sentence.
-const RESUMED: Duration = Duration::from_secs(4);
 /// The time label while a film plays. No other part of the interface moves by itself.
 const TICK: Duration = Duration::from_millis(250);
 /// Points between the bar and the edges of the picture.
@@ -41,8 +39,6 @@ pub(crate) enum Readout {
     Speed,
     Time,
     Audio,
-    Subtitles,
-    Resumed(Duration),
     /// What [`Controls::tell`] was given.
     Text,
 }
@@ -206,7 +202,6 @@ impl Controls {
         let fades = self.opacity.step(step.fade());
         if let Some((what, since)) = self.readout {
             let length = match what {
-                Readout::Resumed(_) => RESUMED,
                 Readout::Text => TEXT,
                 _ => READOUT,
             };

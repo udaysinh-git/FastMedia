@@ -35,6 +35,20 @@ trash-failed =
         [one] { $count } file could not be deleted
        *[other] { $count } files could not be deleted
     }
+trash-nothing = There is nothing to undo
+trash-undo-failed =
+    { $count ->
+        [one] { $count } change could not be undone
+       *[other] { $count } changes could not be undone
+    }
+trash-undo-done = Undone
+files-in-use = Another program is using it
+files-denied = You have no permission for it
+files-taken = Something else has its name now
+files-gone = It is not there any more
+files-not-here = Files on a server or in an archive can't be changed here
+rename-title = New name
+rename-keep = Rename
 rename-exists = { $name } is already in this folder
 rename-wrong = A file can't have this name
 rename-failed = The name was not changed
