@@ -44,8 +44,9 @@ chord Ctrl+Z
 expect name "2.mp4"
 expect playback "playing"
 
-# The copy leaves the view as it is, and a move goes on to the next file.
-chord C
+# The copy leaves the view as it is, and a move goes on to the next file. A film has other uses for
+# the letters.
+chord F8
 wait 500
 shot 132-copy-to.png
 key 1
@@ -54,17 +55,32 @@ expect name "2.mp4"
 run nav.next
 expect name "3.mp3"
 expect playback "playing"
-chord M
+chord F7
 wait 500
-key M
+key F7
 expect name "4.png"
 expect counter "3 / 4"
 run files.undo
 expect name "3.mp3"
 expect counter "3 / 5"
-chord M
+chord F7
 wait 500
 key 1
+expect name "4.png"
+
+# The letters, twice each.
+chord M
+wait 500
+key M
+expect name "5.jpg"
+expect counter "3 / 3"
+run files.undo
+expect name "4.png"
+expect counter "3 / 4"
+chord C
+wait 500
+key C
+wait 1000
 expect name "4.png"
 
 # Nothing goes for good without the question.
