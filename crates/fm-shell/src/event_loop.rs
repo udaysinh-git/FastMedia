@@ -432,6 +432,10 @@ impl App {
                 }
                 Message::Config(config) => {
                     self.shared.engine.set_thumb_folder(&config.thumbs);
+                    let folders = &config.settings.browser;
+                    let (mode, remote) =
+                        (folders.folder_thumbnails, folders.folder_thumbnails_remote);
+                    self.shared.engine.set_folder_thumbs(mode, remote);
                     for window in &mut self.windows {
                         window.configure(&config);
                     }

@@ -12,7 +12,9 @@ use fm_core::{
     Uploader, Version, VfsError, VfsErrorKind,
 };
 use fm_decode::{Opened, Prepared, decoders};
-use fm_vfs::{FolderView, ListRequest, ListSource, Lister, LocalLister, list_storage};
+use fm_vfs::{
+    FolderView, ListRequest, ListSource, Lister, LocalLister, LocalStorage, Peeked, list_storage,
+};
 
 use crate::memory::{DecodeBudget, Memory, MemoryProbe};
 use crate::policy::{self, PREFETCH_INPUT};
@@ -164,6 +166,21 @@ pub(crate) trait Outside: Send + Sync {
         self.open(location, max_bytes, cancel)
     }
 
+    /// See [`fm_vfs::peek`].
+    fn peek(
+        &self,
+        folder: &Location,
+        most: usize,
+        cancel: &Cancel,
+    ) -> Result<Vec<Peeked>, VfsError> {
+        fm_vfs::peek(&LocalStorage, folder, most, cancel)
+    }
+
+    /// The place is a server that makes thumbnails itself.
+    fn has_server_thumbs(&self, _: PlaceId) -> bool {
+        false
+    }
+
     /// Where the address of a server leads. Must not wait for the network.
     fn resolve(&self, _url: &str) -> Result<Location, VfsError> {
         Err(VfsErrorKind::Unsupported.into())
@@ -261,6 +278,23 @@ impl Outside for RealOutside {
         }
         let storage = self.0.storage(location.place)?;
         storage.open_thumb(&location.path, max_bytes, cancel)
+    }
+
+    fn peek(
+        &self,
+        folder: &Location,
+        most: usize,
+        cancel: &Cancel,
+    ) -> Result<Vec<Peeked>, VfsError> {
+        if folder.place == PlaceId::LOCAL {
+            return fm_vfs::peek(&LocalStorage, folder, most, cancel);
+        }
+        fm_vfs::peek(&*self.0.storage(folder.place)?, folder, most, cancel)
+    }
+
+    fn has_server_thumbs(&self, place: PlaceId) -> bool {
+        let storage = self.0.storage(place);
+        storage.is_ok_and(|storage| storage.caps().server_thumbs)
     }
 
     #[cfg(feature = "net")]

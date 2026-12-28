@@ -5,6 +5,7 @@ use std::thread;
 use std::time::Duration;
 
 use fm_cache::{FileThumbs, budget_for};
+use fm_config::FolderThumbs;
 use fm_core::{
     Cancel, Demand, ItemId, Location, SetId, SetSnapshot, Size, SurfaceKey, ThumbBucket, Uploader,
     ViewId,
@@ -19,6 +20,7 @@ use crate::runtime::{self, Shared};
 use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbState};
 
 /// Called from any thread when events wait. It must not block, and it must work before the event
+use crate::thumbs::Folders;
 /// loop runs. The engine calls it once and then not again before [`Engine::drain`].
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -217,6 +219,13 @@ impl Engine {
         let name = location.path.to_string_lossy().into_owned();
         let open =
             move |max_bytes, cancel: &Cancel| Ok(outside.open(&location, max_bytes, cancel)?);
+        /// What a folder shows in the grid. `remote` allows it for folders on servers too. Before this
+        /// call they have no thumbnails.
+        pub fn set_folder_thumbs(&self, mode: FolderThumbs, remote: bool) {
+            let folders = Folders { mode, remote };
+            self.handle.shared.send(Input::FolderThumbs(folders));
+        }
+
         Animation::start(name, open, max_side, wake)
     }
 

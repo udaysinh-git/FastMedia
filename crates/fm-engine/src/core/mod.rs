@@ -25,7 +25,7 @@ use smallvec::{SmallVec, smallvec};
 use crate::front::Outbox;
 use crate::job::{Done, Gpu, Header, Job, JobId, Outside, Stage};
 use crate::memory::Memory;
-use crate::thumbs::{ThumbDone, ThumbJob, Thumbs};
+use crate::thumbs::{Folders, ThumbDone, ThumbJob, Thumbs};
 use crate::{Command, MediaThumbs, OpId};
 use picture::Picture;
 use sets::Set;
@@ -48,6 +48,7 @@ pub(crate) enum Input {
     ThumbDone(ThumbDone),
     ThumbStore(Arc<dyn ThumbStore>),
     MediaThumbs(Arc<dyn MediaThumbs>),
+    FolderThumbs(Folders),
     Listed(Run, SetSnapshot),
     ListEnded(Run, Result<(), VfsError>),
     Arranged(Run, SetSnapshot),
@@ -226,6 +227,7 @@ impl Core {
             Input::Done(done) => self.done(now, *done),
             Input::ThumbDone(done) => self.thumb_done(done),
             Input::ThumbStore(store) => self.thumbs.store = Some(store),
+            Input::FolderThumbs(folders) => self.set_folder_thumbs(folders),
             Input::MediaThumbs(media) => self.set_media_thumbs(media),
             Input::Listed(run, snapshot) => self.listed(run, snapshot),
             Input::ListEnded(run, result) => self.list_ended(run, result),

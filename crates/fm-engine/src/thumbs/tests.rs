@@ -46,6 +46,7 @@ fn make_all(folder: &Path, cache: &Path) -> Vec<(String, Option<Size>)> {
     };
     let engine = Engine::start(config, Arc::new(wake));
     engine.set_thumb_folder(cache);
+    engine.set_folder_thumbs(fm_config::FolderThumbs::Composed, false);
     let gpu = HeadlessUploader::new(4096, 1 << 30);
     engine.gpu_ready(Arc::new(gpu.clone()));
     let at = Location {
@@ -233,11 +234,40 @@ fn films_that_were_scrolled_past_are_cancelled() {
     let first = step(vec![look(1, 100..120)]).thumbs;
     assert_eq!(
         first.len(),
-        MEDIA_JOBS,
+        SLOW_JOBS,
         "a folder of films does not take every thread"
     );
-    assert!(first.iter().all(|(_, job)| job.media.is_some()));
+    let is_film = |job: &ThumbJob| matches!(job.maker, Maker::Media(..));
+    assert!(first.iter().all(|(_, job)| is_film(job)));
     let next = step(vec![look(2, 500..520)]).thumbs;
     assert!(first.iter().all(|(_, job)| job.cancel.is_cancelled()));
     assert!(next.is_empty(), "the workers have not come back yet");
+}
+
+#[test]
+fn folders_show_what_is_in_them() {
+    let (folder, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let inside = |folder_name: &str, files: &[(&str, &str)]| {
+        let path = folder.path().join(folder_name);
+        std::fs::create_dir(&path).unwrap();
+        for (name, from) in files {
+            std::fs::write(path.join(name), corpus_bytes(from)).unwrap();
+        }
+    };
+    inside("empty", &[]);
+    inside("covered", &[("Cover.jpg", "b.jpg"), ("a.jpg", "a.jpg")]);
+    inside(
+        "many",
+        &[("1.jpg", "a.jpg"), ("2.jpg", "b.jpg"), ("3.png", "c.png")],
+    );
+    let made = make_all(folder.path(), cache.path());
+    let size = |name: &str| made.iter().find(|(n, _)| n == name).unwrap().1;
+    assert_eq!(size("empty"), None);
+    let cover = size("covered").expect("the cover");
+    assert!(
+        cover.height > cover.width,
+        "{cover:?}, the cover stands upright"
+    );
+    let many = size("many").expect("a tile");
+    assert!(many.width == 256 && many.height < many.width, "{many:?}");
 }

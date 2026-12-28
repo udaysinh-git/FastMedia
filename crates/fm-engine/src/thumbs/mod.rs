@@ -4,6 +4,7 @@
 //! slots of their own behind those of the general pool, so a full screen of thumbnails never keeps
 //! a neighbour of the open picture waiting.
 
+mod folder;
 mod job;
 #[cfg(test)]
 mod tests;
@@ -20,10 +21,11 @@ use fm_core::{
 use crate::core::Core;
 use crate::job::JobId;
 use crate::{Event, MediaThumbs, ThumbState};
-pub(crate) use job::{ThumbDone, ThumbJob, ThumbOutcome, is_exact, run};
+pub(crate) use folder::Folders;
+pub(crate) use job::{Maker, Picture, ThumbDone, ThumbJob, ThumbOutcome, run};
 
 /// More of them would only wait for the same disk.
-const MEDIA_JOBS: usize = 2;
+const SLOW_JOBS: usize = 2;
 
 type Wanted = (ItemId, ThumbBucket);
 
@@ -31,6 +33,8 @@ type Wanted = (ItemId, ThumbBucket);
 pub(crate) struct Thumbs {
     pub store: Option<Arc<dyn ThumbStore>>,
     media: Option<Arc<dyn MediaThumbs>>,
+    /// Off until the settings are there.
+    folders: Folders,
     known: HashMap<Wanted, Known>,
     running: Vec<Running>,
 }
@@ -54,7 +58,8 @@ struct Running {
     id: JobId,
     wanted: Wanted,
     slot: usize,
-    is_media: bool,
+    /// Films and folders.
+    is_slow: bool,
     cancel: Cancel,
     version: Option<Version>,
 }
@@ -91,7 +96,7 @@ impl Core {
         };
         // Next to a film that plays, one is enough.
         let plays = self.views.iter().any(|view| view.demand.media_playing);
-        let most_media = if plays { 1 } else { MEDIA_JOBS.min(threads) };
+        let most_slow = if plays { 1 } else { SLOW_JOBS.min(threads) };
         for (item, bucket) in wanted {
             let wanted = (item, bucket);
             if self.thumbs.known.contains_key(&wanted) {
@@ -111,11 +116,12 @@ impl Core {
             let Some(set) = self.sets.get(&item.set) else {
                 continue;
             };
-            let kind = set.snapshot.row(item).map(|row| row.kind);
-            let media = self.thumbs.media.as_ref();
-            let media = media.filter(|_| !kind.is_some_and(is_decoded)).cloned();
+            let Some(maker) = self.maker(&set.snapshot, item) else {
+                continue;
+            };
+            let is_slow = !matches!(maker, Maker::Decoder);
             // The pictures behind this one do not wait for it. A cancelled one still counts.
-            if media.is_some() && running.iter().filter(|job| job.is_media).count() >= most_media {
+            if is_slow && running.iter().filter(|job| job.is_slow).count() >= most_slow {
                 continue;
             }
             let store = &set.snapshot.store;
@@ -129,7 +135,7 @@ impl Core {
                 id,
                 wanted,
                 slot,
-                is_media: media.is_some(),
+                is_slow,
                 cancel: cancel.clone(),
                 version: version.clone(),
             });
@@ -141,7 +147,7 @@ impl Core {
                 cancel,
                 gpu: gpu.clone(),
                 store: self.thumbs.store.clone(),
-                media: media.zip(kind),
+                maker,
             };
             self.out.thumbs.push((slot, job));
         }
@@ -187,7 +193,7 @@ impl Core {
                     };
                     let absent = EntryFlags::PLACEHOLDER | EntryFlags::DELETED;
                     let entry = (item, range.bucket);
-                    let can_make = is_decoded(row.kind) || self.is_media(snapshot, item, row.kind);
+                    let can_make = self.maker(snapshot, item).is_some();
                     if can_make && !row.flags.intersects(absent) {
                         wanted.push((lane, entry));
                     } else if !self.thumbs.known.contains_key(&entry) {
@@ -204,13 +210,35 @@ impl Core {
         wanted.into_iter().map(|(_, entry)| entry).collect()
     }
 
-    /// Films are read by a library that wants a path, so they have to be on a local disk.
-    fn is_media(&self, set: &SetSnapshot, item: ItemId, kind: MediaKind) -> bool {
-        let takes = |media: &Arc<dyn MediaThumbs>| media.takes(kind);
-        self.thumbs.media.as_ref().is_some_and(takes)
-            && set.store.location(item.slot).is_some_and(|location| {
-                location.member.is_none() && location.path.as_local().is_some()
-            })
+    /// Who can make the thumbnail of an item.
+    fn maker(&self, set: &SetSnapshot, item: ItemId) -> Option<Maker> {
+        let kind = set.row(item)?.kind;
+        if is_decoded(kind) {
+            return Some(Maker::Decoder);
+        }
+        let location = set.store.location(item.slot)?;
+        let media = self.thumbs.media.as_ref();
+        if kind == MediaKind::Folder {
+            let job = self.thumbs.folders.job(&location, media)?;
+            return Some(Maker::Folder(job));
+        }
+        folder::media_for(media, &location, kind)
+    }
+
+    pub(crate) fn set_folder_thumbs(&mut self, folders: Folders) {
+        if self.thumbs.folders == folders {
+            return;
+        }
+        self.thumbs.folders = folders;
+        let mut is_folder = HashSet::new();
+        for (item, _) in self.thumbs.known.keys() {
+            let set = self.sets.get(&item.set);
+            let row = set.and_then(|set| set.snapshot.row(*item));
+            if row.is_some_and(|row| row.kind == MediaKind::Folder) {
+                is_folder.insert(*item);
+            }
+        }
+        self.forget_thumbs(|(item, _), _| is_folder.contains(item));
     }
 
     pub(crate) fn set_media_thumbs(&mut self, media: Arc<dyn MediaThumbs>) {

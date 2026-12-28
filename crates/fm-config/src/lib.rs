@@ -9,6 +9,7 @@ mod folder_views;
 mod keys;
 mod paths;
 mod pins;
+mod progress;
 mod recent;
 mod settings;
 mod state;
@@ -21,8 +22,15 @@ pub use pins::Pins;
 pub use recent::Recent;
 pub use settings::{
     Appearance, AudioOpen, BrowserSettings, CanvasColor, CellShape, DefaultFit, DropRule,
-    FileSettings, History, HoverScrub, ImageSettings, Motion, OpenRule, OtherFiles, RawJpeg,
-    Settings, Start, StorageSettings, ThemeChoice, ViewerSettings,
+    FileSettings, FolderThumbs, History, HoverScrub, ImageSettings, Motion, OpenRule, OtherFiles,
+    RawJpeg, Settings, Start, StorageSettings, ThemeChoice, ViewerSettings,
+};
+// Of the viewer, in `settings/media.rs`.
+pub use settings::{
+    Adjust, AtEnd, AtFolderEnd, ColorFormat, CropBars, Deinterlace, DocumentSettings, FilmClick,
+    FrameFormat, Loudness, ModelBackground, ModelSettings, ModelUnit, PlaybackSettings, Previews,
+    RawDetail, RememberSpeed, Repeat, ShotSize, ShowSubtitles, SlideshowOrder, SlideshowSettings,
+    SubtitleSearch, SubtitleSettings, ToneMapping, WhenPaging,
 };
 pub use state::{BrowserView, Sidebar, State, WindowGeometry};
 pub use targets::Targets;

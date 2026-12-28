@@ -4,6 +4,7 @@ mod list;
 mod local;
 mod natural;
 mod open;
+mod peek;
 mod remote;
 mod sort;
 mod storage;
@@ -14,5 +15,6 @@ pub use list::{
 };
 pub use local::LocalStorage;
 pub use open::open_local;
+pub use peek::{Peeked, peek};
 pub use remote::{BlockFile, Originals, Places, Remote, RemoteStorage, Tuning};
 pub use storage::{Caps, Entry, ListOpts, ListPage, Name, Stat, Storage};

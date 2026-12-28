@@ -400,8 +400,8 @@ fn look(
     let dimensions = details.and_then(|details| details.dimensions);
     let icon = kind_icon(kind);
     let size = match (dimensions, kind) {
-        (_, MediaKind::Folder) => [FOLDER; 2],
         _ if let Some(shape) = shape => shape,
+        (_, MediaKind::Folder) => [FOLDER; 2],
         (Some(size), _) => [size.width, size.height].map(|side| side as f32 / scale),
         (None, MediaKind::Image) => [edge, edge * 2.0 / 3.0],
         (None, MediaKind::Video) => [edge, edge * 9.0 / 16.0],

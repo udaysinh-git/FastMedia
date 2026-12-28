@@ -36,3 +36,12 @@ browse-selected-size = { $count } selected, { $size }
 # In place of the grid
 browse-no-folder = Open a folder to begin
 browse-not-opened = { $name } does not open
+
+# Settings, by the keys of `browser` in settings.toml
+settings-browser-folder-thumbnails = Folder thumbnails
+settings-browser-folder-thumbnails-description = What the cell of a folder shows
+settings-browser-folder-thumbnails-off = Folder icon
+settings-browser-folder-thumbnails-cover = Cover picture only
+settings-browser-folder-thumbnails-composed = Cover or first pictures
+settings-browser-folder-thumbnails-remote = Folder thumbnails on servers
+settings-browser-folder-thumbnails-remote-description = Looks into each folder on screen, which takes a few requests
