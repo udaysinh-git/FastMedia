@@ -165,6 +165,7 @@ impl AppWindow {
                 dirty |= Dirty::BROWSER;
             }
         }
+        let copied = work.elapsed();
         let mut layered = false;
         // A pass that opens or closes an item shows it in this same frame.
         for again in [false, true] {
@@ -237,6 +238,7 @@ impl AppWindow {
             step.dt = 0.0;
         }
 
+        let laid_out = work.elapsed();
         let view = texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -291,6 +293,7 @@ impl AppWindow {
             self.clock.sleep();
         }
 
+        let submitted = work.elapsed();
         if let Some(screen) = &self.screen {
             self.window.pre_present_notify();
             screen.surface.present(&gpu.context, texture);
@@ -305,8 +308,9 @@ impl AppWindow {
         });
         self.send_demand(engine);
         if trace::is_on() {
-            let (demand, work) = (self.demand.as_ref(), work.elapsed());
-            bench::window::presented(engine, demand, &self.out, work, self.refresh);
+            let demand = self.demand.as_ref();
+            let steps = [copied, laid_out, submitted, work.elapsed()];
+            bench::window::presented(engine, demand, &self.out, steps, self.refresh);
         }
         moving
     }
