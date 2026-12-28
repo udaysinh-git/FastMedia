@@ -10,6 +10,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use fm_config::{Connection, RemoteUrl};
 #[cfg(feature = "net")]
 use fm_config::{Paths, Protocol};
+#[cfg(feature = "net")]
+use fm_core::Cause;
 use fm_core::{ByteSource, Cancel, Challenge, Location, MediaKind, PlaceId, Trust, VfsError};
 use fm_core::{VPath, VfsErrorKind};
 #[cfg(feature = "net")]
@@ -128,11 +130,15 @@ impl Remotes {
             source: Some(source),
             ..VfsErrorKind::NameNotAllowed.into()
         };
+        let unread = |wrong: String| {
+            tracing::warn!(wrong, "cannot read the saved servers");
+            Cause::SavedServers.error(VfsErrorKind::Other)
+        };
         let url = RemoteUrl::parse(url).map_err(|wrong| error(wrong.into()))?;
         let net = self.net();
-        let saved = net.connections().map_err(|wrong| error(wrong.into()))?;
-        let saved = saved.get(&url.connection.id()).cloned();
-        let mut connection = saved.unwrap_or(url.connection);
+        let saved = net.connections().map_err(unread)?;
+        let known = saved.get(&url.connection.id()).cloned();
+        let mut connection = known.unwrap_or_else(|| saved.with_key(url.connection));
         let environment = |name| std::env::var(name).ok().filter(|text| !text.is_empty());
         if let Some(password) = environment(PASSWORD) {
             net.set_password(&connection, Some(Secret::new(password)));
@@ -149,7 +155,11 @@ impl Remotes {
         // The place holds a session with the server, which the next folder can use too.
         let mut open = self.open();
         let known = open.get(&place);
-        if known.is_some_and(|open| open.connection.key_file == connection.key_file) {
+        let is_same = |open: &Open| {
+            let open = &open.connection;
+            open.id() == connection.id() && open.key_file == connection.key_file
+        };
+        if known.is_some_and(is_same) {
             return Ok(location);
         }
         let storage = Arc::new(net.open(&connection)?);
@@ -195,6 +205,7 @@ impl Servers {
         password: Option<String>,
     ) -> Result<Option<String>, String> {
         let net = self.0.net();
+        let connection = &net.with_key(connection);
         let secret = password.map(Secret::new);
         let saved = net.save(connection, secret.as_ref());
         self.0.renew(connection);
@@ -226,6 +237,17 @@ impl Servers {
         }
     }
 
+    /// Bytes of opened files that this computer keeps of a server. Reads the disk.
+    pub fn kept(&self, connection: &Connection) -> u64 {
+        self.0.net().kept(connection)
+    }
+
+    /// Removes these files. The error is a line for the log.
+    pub fn forget_files(&self, connection: &Connection) -> Result<(), String> {
+        let forgotten = self.0.net().forget_files(connection);
+        forgotten.map_err(|error| error.to_string())
+    }
+
     /// For this session only. An open place logs in with it again.
     pub fn set_password(&self, connection: &Connection, password: String) {
         let secret = Secret::new(password);
@@ -243,7 +265,8 @@ impl Servers {
     ) -> Result<(), VfsError> {
         let folder = first_folder(connection);
         let secret = password.map(Secret::new);
-        self.0.net().test(connection, secret, &folder, cancel)
+        let net = self.0.net();
+        net.test(&net.with_key(connection), secret, &folder, cancel)
     }
 
     /// The next request connects again, which it does not after a refused login or host key.
@@ -305,6 +328,14 @@ impl Servers {
 
     pub fn remove(&self, _: &Connection) -> Result<(), String> {
         Err("this build knows no servers".into())
+    }
+
+    pub fn kept(&self, _: &Connection) -> u64 {
+        0
+    }
+
+    pub fn forget_files(&self, _: &Connection) -> Result<(), String> {
+        Ok(())
     }
 
     pub fn set_password(&self, _: &Connection, _: String) {}

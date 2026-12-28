@@ -41,6 +41,19 @@ impl Protocol {
     }
 }
 
+fn yes() -> bool {
+    true
+}
+
+// Serde calls these two with a reference.
+fn is_yes(value: &bool) -> bool {
+    *value
+}
+
+fn is_no(value: &bool) -> bool {
+    !*value
+}
+
 /// How to reach a server.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Connection {
@@ -64,6 +77,19 @@ pub struct Connection {
     /// The fingerprint of the host key that the user has approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_key: Option<String>,
+    /// The fingerprint of the certificate that the user has approved, for HTTPS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<String>,
+    /// Whether opened files stay on this computer, so that they open faster the next time.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub cache_files: bool,
+    /// Nothing on this server may be changed from here.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub read_only: bool,
+    /// The address under which it was saved first, when that was another one. Passwords and kept
+    /// files stay under that name when the user changes the port or the account.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kept_as: String,
 }
 
 impl Connection {
@@ -77,6 +103,42 @@ impl Connection {
             folder: String::new(),
             key_file: None,
             host_key: None,
+            certificate: None,
+            cache_files: true,
+            read_only: false,
+            kept_as: String::new(),
+        }
+    }
+
+    /// The approved fingerprint of the kind that this protocol has.
+    pub fn approved(&self) -> Option<&String> {
+        match self.protocol {
+            Protocol::Sftp => self.host_key.as_ref(),
+            Protocol::Copyparty | Protocol::Copypartys => self.certificate.as_ref(),
+        }
+    }
+
+    pub fn approve(&mut self, fingerprint: Option<String>) {
+        match self.protocol {
+            Protocol::Sftp => self.host_key = fingerprint,
+            Protocol::Copyparty | Protocol::Copypartys => self.certificate = fingerprint,
+        }
+    }
+
+    /// What passwords and kept files belong to. Stays the same when the address changes.
+    pub fn key(&self) -> String {
+        if self.kept_as.is_empty() {
+            self.id()
+        } else {
+            self.kept_as.clone()
+        }
+    }
+
+    /// Makes this the new form of a connection that the user has edited.
+    pub fn replaces(&mut self, old: &Self) {
+        self.kept_as = old.key();
+        if self.kept_as == self.id() {
+            self.kept_as.clear();
         }
     }
 
@@ -180,6 +242,137 @@ impl RemoteUrl {
     }
 }
 
+/// What a user types or pastes to name a server, taken apart: an address from a browser, one of
+/// ours, `user@host`, `host:port/folder` or only a host.
+#[derive(Clone, Eq, PartialEq)]
+pub struct Pasted {
+    /// Set when the text names it.
+    pub protocol: Option<Protocol>,
+    /// Without the brackets of an IPv6 address.
+    pub host: String,
+    /// Also set when the text starts with `http://` or `https://`, which have a usual port of
+    /// their own.
+    pub port: Option<u16>,
+    pub user: String,
+    pub password: String,
+    /// Decoded, without a slash at the start and the end.
+    pub folder: String,
+    /// The text ends with a slash.
+    pub is_folder: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PasteError {
+    /// There is nothing in it.
+    Empty,
+    /// It has characters that no name of a server has.
+    Host,
+    Port,
+    /// Of an address that begins with something like `ftp://`.
+    Protocol,
+}
+
+impl Pasted {
+    pub fn parse(text: &str) -> Result<Self, PasteError> {
+        // Mails and documents put them around an address.
+        let around = |c: char| c.is_whitespace() || c.is_control() || "<>\"'\u{feff}".contains(c);
+        let text = text.trim_matches(around);
+        let (scheme, rest) = match text.split_once("://") {
+            Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
+            None => (String::new(), text),
+        };
+        let is_ssh = matches!(&*scheme, "ssh" | "scp");
+        let (protocol, usual_port) = match &*scheme {
+            "" => (None, None),
+            "http" => (Some(Protocol::Copyparty), Some(80)),
+            "https" => (Some(Protocol::Copypartys), Some(443)),
+            name => {
+                let mut all = Protocol::ALL.into_iter();
+                let known = all.find(|known| known.scheme() == name);
+                let known = known.or(is_ssh.then_some(Protocol::Sftp));
+                let known = known.ok_or(PasteError::Protocol)?;
+                (Some(known), Some(known.usual_port()))
+            }
+        };
+        // A browser adds these, and copyparty takes a password in there.
+        let (rest, query) = match rest.find(['?', '#']) {
+            Some(at) => rest.split_at(at),
+            None => (rest, ""),
+        };
+        let query = query.split('#').next().unwrap_or_default();
+        let mut query = query.trim_start_matches('?').split('&');
+        let query_password = query.find_map(|pair| pair.strip_prefix("pw="));
+        let (server, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        let (login, server) = server.rsplit_once('@').unwrap_or(("", server));
+        let (user, password) = login.split_once(':').unwrap_or((login, ""));
+        let (host, port) = if let Some(rest) = server.strip_prefix('[') {
+            let (host, rest) = rest.split_once(']').ok_or(PasteError::Host)?;
+            (host, rest.strip_prefix(':'))
+        } else if server.matches(':').count() > 1 {
+            // An IPv6 address without brackets has no port.
+            (server, None)
+        } else {
+            match server.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (server, None),
+            }
+        };
+        let host = host.trim();
+        if host.is_empty() {
+            return Err(PasteError::Empty);
+        }
+        let is_address = host.contains(':');
+        let is_strange = |c: char| {
+            c.is_whitespace()
+                || c.is_control()
+                || "/\\@?#%<>[]{}|^`\"'*,;=!$&()+".contains(c)
+                || is_address && !(c.is_ascii_hexdigit() || c == ':' || c == '.')
+        };
+        if host.contains(is_strange) {
+            return Err(PasteError::Host);
+        }
+        let port = match port.map(str::trim).filter(|port| !port.is_empty()) {
+            Some(port) => {
+                let port = port.parse().ok().filter(|port| *port > 0);
+                Some(port.ok_or(PasteError::Port)?)
+            }
+            None => usual_port,
+        };
+        let text_of = |part: &str| String::from_utf8_lossy(&percent_decode(part)).into_owned();
+        let parts = path.split('/').map(text_of);
+        let parts: Vec<String> = parts
+            .filter(|part| !matches!(&**part, "" | "." | ".."))
+            .collect();
+        let password = if password.is_empty() {
+            query_password.unwrap_or_default().replace('+', " ")
+        } else {
+            password.to_owned()
+        };
+        Ok(Self {
+            protocol,
+            host: host.trim_end_matches('.').to_ascii_lowercase(),
+            port,
+            user: text_of(user),
+            password: text_of(&password),
+            is_folder: parts.is_empty() || path.ends_with('/'),
+            folder: parts.join("/"),
+        })
+    }
+}
+
+/// Leaves the password out.
+impl fmt::Debug for Pasted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pasted")
+            .field("protocol", &self.protocol)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("user", &self.user)
+            .field("folder", &self.folder)
+            .finish_non_exhaustive()
+    }
+}
+
 fn split_scheme(text: &str) -> Option<(Protocol, &str)> {
     let (scheme, rest) = text.split_once("://")?;
     let mut all = Protocol::ALL.into_iter();
@@ -259,17 +452,38 @@ impl Connections {
         self.list.iter().find(|known| known.id() == id)
     }
 
-    /// Takes the place of the one with the same id, or goes to the end.
-    pub fn set(&mut self, connection: Connection) {
+    /// The connection with a key of its own: another one may have been saved first under this
+    /// address and moved away since.
+    pub fn with_key(&self, mut connection: Connection) -> Connection {
+        if !connection.kept_as.is_empty() {
+            return connection;
+        }
         let id = connection.id();
-        match self.list.iter_mut().find(|known| known.id() == id) {
+        if let Some(known) = self.get(&id) {
+            connection.kept_as.clone_from(&known.kept_as);
+            return connection;
+        }
+        let is_taken = |key: &str| self.list.iter().any(|known| known.key() == key);
+        if is_taken(&id) {
+            let mut others = (2..).map(|number: u32| format!("{id}#{number}"));
+            connection.kept_as = others.find(|key| !is_taken(key)).unwrap_or_default();
+        }
+        connection
+    }
+
+    /// Takes the place of the one with the same key, or goes to the end.
+    pub fn set(&mut self, connection: Connection) {
+        let (key, id) = (connection.key(), connection.id());
+        self.list
+            .retain(|known| known.key() == key || known.id() != id);
+        match self.list.iter_mut().find(|known| known.key() == key) {
             Some(known) => *known = connection,
             None => self.list.push(connection),
         }
     }
 
-    pub fn remove(&mut self, id: &str) {
-        self.list.retain(|known| known.id() != id);
+    pub fn remove(&mut self, key: &str) {
+        self.list.retain(|known| known.key() != key);
     }
 }
 
@@ -304,6 +518,91 @@ mod tests {
         assert_eq!(error("sftp://a:b@host/a"), UrlError::Password);
     }
 
+    fn pasted(text: &str) -> Pasted {
+        Pasted::parse(text).unwrap_or_else(|error| panic!("{text}: {error:?}"))
+    }
+
+    #[test]
+    fn what_people_paste_is_taken_apart() {
+        let one = pasted(" https://example.org:3923/pics/ \n");
+        assert_eq!(one.protocol, Some(Protocol::Copypartys));
+        assert_eq!((&*one.host, one.port), ("example.org", Some(3923)));
+        assert_eq!((&*one.folder, one.is_folder), ("pics", true));
+
+        let one = pasted("nas:3923");
+        assert_eq!(
+            (one.protocol, &*one.host, one.port),
+            (None, "nas", Some(3923))
+        );
+        let one = pasted("192.0.2.5:3923/photos/Lisbon%202025");
+        assert_eq!((&*one.host, one.port), ("192.0.2.5", Some(3923)));
+        assert_eq!((&*one.folder, one.is_folder), ("photos/Lisbon 2025", false));
+
+        let one = pasted("http://u:p%40ss@NAS:3923/x");
+        assert_eq!((&*one.user, &*one.password), ("u", "p@ss"));
+        assert_eq!((&*one.host, &*one.folder), ("nas", "x"));
+        assert!(!format!("{one:?}").contains("p@ss"));
+        let one = pasted("http://nas:3923/photos/?pw=secret&v#gallery");
+        assert_eq!((&*one.password, &*one.folder), ("secret", "photos"));
+
+        for (text, host, port) in [
+            ("[::1]:3923", "::1", Some(3923)),
+            ("[::1]", "::1", None),
+            ("fe80::1", "fe80::1", None),
+            ("https://[2001:db8::5]/", "2001:db8::5", Some(443)),
+            ("nas", "nas", None),
+            ("nas:", "nas", None),
+            ("HTTP://nas", "nas", Some(80)),
+            ("copyparty://nas", "nas", Some(3923)),
+            ("<sftp://nas.>", "nas", Some(22)),
+            ("ssh://nas:2222", "nas", Some(2222)),
+        ] {
+            let one = pasted(text);
+            assert_eq!((&*one.host, one.port), (host, port), "{text}");
+        }
+        assert_eq!(pasted("sftp://nas").protocol, Some(Protocol::Sftp));
+        assert_eq!(pasted("me@nas:/home/me").folder, "home/me");
+    }
+
+    #[test]
+    fn a_text_that_names_no_server_says_why() {
+        let wrong = |text| Pasted::parse(text).unwrap_err();
+        assert_eq!(wrong("  "), PasteError::Empty);
+        assert_eq!(wrong("http://"), PasteError::Empty);
+        assert_eq!(wrong("my nas"), PasteError::Host);
+        assert_eq!(wrong(r"\\\\nas\photos"), PasteError::Host);
+        assert_eq!(wrong("nas:99999"), PasteError::Port);
+        assert_eq!(wrong("nas:0"), PasteError::Port);
+        assert_eq!(wrong("nas:photos"), PasteError::Port);
+        assert_eq!(wrong("ftp://nas"), PasteError::Protocol);
+    }
+
+    #[test]
+    fn a_new_address_keeps_the_key() {
+        let mut saved = Connections::default();
+        let old = Connection::new(Protocol::Copyparty, "nas");
+        saved.set(old.clone());
+        let mut moved = Connection::new(Protocol::Copypartys, "nas");
+        moved.replaces(&old);
+        assert_eq!(moved.key(), "copyparty://nas");
+        saved.set(moved.clone());
+        assert_eq!(saved.list, [moved.clone()]);
+
+        // A new one at the old address gets no password of the other.
+        let new = saved.with_key(old.clone());
+        assert_eq!(new.key(), "copyparty://nas#2");
+        assert_eq!(new.id(), "copyparty://nas");
+        saved.set(new);
+        assert_eq!(saved.list.len(), 2);
+        assert_eq!(saved.with_key(old.clone()).key(), "copyparty://nas#2");
+
+        let mut back = old.clone();
+        back.replaces(&moved);
+        assert_eq!(back.kept_as, "");
+        saved.remove("copyparty://nas#2");
+        assert_eq!(saved.list, [moved]);
+    }
+
     #[test]
     fn connections_survive_a_restart() {
         let folder = tempfile::tempdir().unwrap();
@@ -314,6 +613,8 @@ mod tests {
         one.key_file = Some("key".into());
         connections.set(one.clone());
         one.host_key = Some("SHA256:abc".into());
+        one.cache_files = false;
+        one.read_only = true;
         connections.set(one.clone());
         connections.set(Connection::new(Protocol::Copyparty, "host"));
         connections.save(&paths).unwrap();

@@ -3,13 +3,16 @@
 
 use std::borrow::Cow;
 use std::env;
+use std::io;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use fm_core::{
-    Cancel, Challenge, EntryFlags, MediaKind, PlaceId, VPath, Version, VfsError, VfsErrorKind,
+    Cancel, Cause, Challenge, EntryFlags, MediaKind, PlaceId, VPath, Version, VfsError,
+    VfsErrorKind,
 };
 use fm_vfs::{Caps, Entry, Name, Remote, Stat, Tuning};
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse};
@@ -20,6 +23,7 @@ use russh::keys::{
 use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, SftpHandle, StatusCode};
+use tokio::net::TcpStream;
 use tokio::runtime::Handle;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
@@ -105,6 +109,7 @@ impl Client {
             algorithm: key.algorithm().to_string(),
             fingerprint,
             previous,
+            certificate: None,
         });
         Some(if changed {
             VfsErrorKind::TrustChanged(challenge)
@@ -145,6 +150,29 @@ impl Drop for Open {
             });
         }
     }
+}
+
+/// A connection to the port, or why there is none.
+async fn reach(host: &str, port: u16) -> Result<TcpStream, VfsError> {
+    let offline = |cause: Cause, error: Option<io::Error>| {
+        tracing::debug!(?error, "cannot reach a server");
+        cause.error(VfsErrorKind::Offline)
+    };
+    let connect = async {
+        let found = tokio::net::lookup_host((host, port)).await;
+        let found = found.map_err(|error| offline(Cause::NameNotFound, Some(error)))?;
+        let found: Vec<SocketAddr> = found.collect();
+        TcpStream::connect(&found[..]).await.map_err(|error| {
+            let cause = match error.kind() {
+                io::ErrorKind::ConnectionRefused => Cause::Refused,
+                io::ErrorKind::TimedOut => Cause::NoAnswer,
+                _ => Cause::Unreachable,
+            };
+            offline(cause, Some(error))
+        })
+    };
+    let late = |_| offline(Cause::NoAnswer, None);
+    timeout(CONNECT, connect).await.map_err(late)?
 }
 
 fn ssh_error(error: russh::Error) -> VfsError {
@@ -279,7 +307,7 @@ impl Sftp {
     async fn connect(&self) -> Result<Session, VfsError> {
         let connection = &self.access.connection;
         let (host, port) = (connection.host.clone(), connection.port);
-        let approved = self.access.host_key();
+        let approved = self.access.fingerprint();
         let mut config = client::Config::default();
         // Asks for the kind of key that the user knows already.
         if approved.is_none() {
@@ -301,18 +329,7 @@ impl Sftp {
             approved,
             challenge: Arc::clone(&challenge),
         };
-        let stream = timeout(
-            CONNECT,
-            tokio::net::TcpStream::connect((host.as_str(), port)),
-        );
-        let offline = |source: fm_core::BoxError| VfsError {
-            source: Some(source),
-            ..VfsErrorKind::Offline.into()
-        };
-        let stream = stream
-            .await
-            .map_err(|late| offline(late.into()))?
-            .map_err(|error| offline(error.into()))?;
+        let stream = reach(&host, port).await?;
         let _ = stream.set_nodelay(true);
         let ssh = client::connect_stream(Arc::new(config), stream, client);
         let ssh = timeout(ANSWER, ssh)
@@ -325,7 +342,11 @@ impl Sftp {
         if let Some(problem) = problem {
             return Err(problem.into());
         }
-        let mut ssh = ssh.map_err(ssh_error)?;
+        // The other side has not even shown a key.
+        let mut ssh = ssh.map_err(|error| {
+            tracing::debug!(%error, "no SSH handshake");
+            Cause::NotSsh.error(VfsErrorKind::Protocol)
+        })?;
         self.login(&mut ssh).await?;
         let channel = ssh.channel_open_session().await.map_err(ssh_error)?;
         channel
@@ -343,6 +364,13 @@ impl Sftp {
     /// Keys first, then the password.
     async fn login(&self, ssh: &mut client::Handle<Client>) -> Result<(), VfsError> {
         let connection = &self.access.connection;
+        if connection
+            .key_file
+            .as_ref()
+            .is_some_and(|key| !key.is_file())
+        {
+            return Err(Cause::KeyFile.error(VfsErrorKind::NotFound));
+        }
         let user = if connection.user.is_empty() {
             ["USER", "USERNAME", "LOGNAME"]
                 .iter()

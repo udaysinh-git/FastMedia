@@ -80,7 +80,7 @@ jobs:
         with:
           tool: nextest@0.9.154
       - run: cargo clippy --workspace --all-targets --features fastmedia/full,fastmedia/automation --locked
-      - name: Start a copyparty and an SFTP server
+      - name: Start copyparty servers and an SFTP server
         run: bash .github/servers.sh
       - name: Make films for the timing test
         shell: bash
@@ -127,6 +127,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --features fastmedia/full,fastmedia/automation --locked
       - run: cargo xtask fetch-native libmpv-windows-x64
       - run: cargo xtask fetch-native ffmpeg-windows-x64
+      - name: Start copyparty servers
+        shell: bash
+        run: bash .github/copyparty.sh
       - name: Make films for the timing test
         shell: bash
         run: bash .github/films.sh target/native/ffmpeg-windows-x64/bin/ffmpeg.exe target/films
@@ -175,6 +178,9 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+      - name: Start copyparty servers
+        shell: bash
+        run: bash .github/copyparty.sh
       - name: Make films for the timing test
         shell: bash
         run: bash .github/films.sh ffmpeg target/films

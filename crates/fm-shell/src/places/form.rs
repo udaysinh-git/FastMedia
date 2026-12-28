@@ -2,12 +2,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, OnceLock};
 
-use fm_config::{Connection, Protocol, RemoteUrl};
-use fm_core::Cancel;
+use fm_config::{Connection, PasteError, Pasted, Protocol, RemoteUrl};
+use fm_core::{Cancel, Cause};
 use fm_engine::Servers;
 use fm_ui::t;
 
+use super::pick::PickedFile;
 use super::{explain, first_folder, folder_url, list_servers, reason, saved, wake};
 use crate::args::remote_url;
 use crate::startup::spawn;
@@ -36,6 +38,8 @@ pub(super) struct Form {
     /// Empty leaves the saved one alone.
     pub password: String,
     pub key_file: String,
+    /// From the dialog of the system.
+    pub picked: PickedFile,
     pub error: Option<(Field, String)>,
     /// What the last test or an attempt to save has said.
     pub result: Option<Result<String, String>>,
@@ -57,9 +61,15 @@ pub(super) enum Kind {
 }
 
 pub(super) enum Answer {
-    Tested(Result<(), String>),
+    Tested(Result<(), Failure>),
     /// The folder to open, and why the password is not in the key store.
     Saved(Result<(PathBuf, Option<String>), String>),
+}
+
+#[derive(Default)]
+pub(super) struct Failure {
+    pub text: String,
+    pub cause: Option<Cause>,
 }
 
 impl Work {
@@ -88,7 +98,7 @@ impl Work {
             Ok(answer) => Some(answer),
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => Some(match self.kind {
-                Kind::Test => Answer::Tested(Err(String::new())),
+                Kind::Test => Answer::Tested(Err(Failure::default())),
                 Kind::Save => Answer::Saved(Err(String::new())),
             }),
         }
@@ -127,6 +137,7 @@ impl Form {
             folder: shown.folder,
             user: shown.user,
             password: String::new(),
+            picked: PickedFile::default(),
             old,
             error: None,
             result: None,
@@ -143,49 +154,57 @@ impl Form {
         }
     }
 
-    /// An address that was pasted as the host fills the other fields.
-    pub fn take_address(&mut self) {
-        let text = self.host.trim();
-        let text = match text.split_once("://") {
-            Some(("http", rest)) => format!("copyparty://{}", with_port(rest, 80)),
-            Some(("https", rest)) => format!("copypartys://{}", with_port(rest, 443)),
-            _ => text.to_owned(),
-        };
-        let Ok(url) = RemoteUrl::parse(&text) else {
-            return;
-        };
-        let Connection {
-            protocol,
-            host,
-            port,
-            user,
-            ..
-        } = url.connection;
-        self.is_sftp = protocol == Protocol::Sftp;
-        self.https = protocol == Protocol::Copypartys;
-        self.host = host;
-        self.port = if port == protocol.usual_port() {
+    /// An address in the field for the host fills the other fields.
+    pub fn take_address(&mut self) -> Result<(), (Field, String)> {
+        let one = Pasted::parse(&self.host).map_err(|error| match error {
+            PasteError::Empty => (Field::Host, t!("places-needs-host")),
+            PasteError::Host => (Field::Host, t!("places-wrong-host")),
+            PasteError::Port => (Field::Host, t!("places-wrong-address-port")),
+            PasteError::Protocol => (Field::Host, t!("places-wrong-protocol")),
+        })?;
+        if let Some(protocol) = one.protocol {
+            self.is_sftp = protocol == Protocol::Sftp;
+            self.https = protocol == Protocol::Copypartys;
+        } else if one.port == Some(443) && !self.is_sftp {
+            self.https = true;
+        }
+        if let Some(port) = one.port {
+            self.set_port(port);
+        }
+        // The browser opens the folder of a file.
+        let mut folder = one.folder;
+        if !one.is_folder && fm_engine::is_remote_file(&format!("copyparty://host/{folder}")) {
+            folder.truncate(folder.rfind('/').unwrap_or(0));
+        }
+        self.host = one.host;
+        for (new, to) in [
+            (one.user, &mut self.user),
+            (one.password, &mut self.password),
+            (folder, &mut self.folder),
+        ] {
+            if !new.is_empty() {
+                *to = new;
+            }
+        }
+        Ok(())
+    }
+
+    fn set_port(&mut self, port: u16) {
+        self.port = if port == self.protocol().usual_port() {
             String::new()
         } else {
             port.to_string()
         };
-        if !user.is_empty() {
-            self.user = user;
-        }
-        let folder = String::from_utf8_lossy(&url.path);
-        if folder != "/" {
-            self.folder = folder.into_owned();
-        }
+    }
+
+    /// The server has said that it wants HTTPS.
+    pub fn use_https(&mut self, port: u16) {
+        self.https = true;
+        self.set_port(port);
     }
 
     fn connection(&self) -> Result<Connection, (Field, String)> {
-        let host = self.host.trim().trim_matches(['[', ']']);
-        if host.is_empty() {
-            return Err((Field::Host, t!("places-needs-host")));
-        }
-        if host.contains(['/', ' ', '@', '?', '#']) {
-            return Err((Field::Host, t!("places-wrong-host")));
-        }
+        let host = self.host.trim();
         let mut connection = Connection::new(self.protocol(), host.to_ascii_lowercase());
         let port = self.port.trim();
         if !port.is_empty() {
@@ -207,7 +226,14 @@ impl Form {
                 && (&old.host, old.port) == (&connection.host, connection.port)
         };
         let old = self.old.as_ref().filter(is_same_server);
-        connection.host_key = old.and_then(|old| old.host_key.clone());
+        if let Some(old) = &self.old {
+            connection.cache_files = old.cache_files;
+            connection.read_only = old.read_only;
+        }
+        connection.approve(old.and_then(|old| old.approved().cloned()));
+        if let Some(old) = &self.old {
+            connection.replaces(old);
+        }
         let id = connection.id();
         let is_other = self.old.as_ref().is_none_or(|old| old.id() != id);
         if is_other && saved().iter().any(|known| known.id() == id) {
@@ -218,9 +244,8 @@ impl Form {
 
     /// `None` when a field is wrong, which the dialog then shows.
     fn checked(&mut self) -> Option<Connection> {
-        self.take_address();
         self.result = None;
-        match self.connection() {
+        match self.take_address().and_then(|()| self.connection()) {
             Ok(connection) => {
                 self.error = None;
                 Some(connection)
@@ -239,12 +264,12 @@ impl Form {
         let password = given(&self.password);
         self.work = Work::start(Kind::Test, move |cancel| {
             let result = servers.test(&connection, password, cancel);
-            Answer::Tested(result.map_err(|error| {
-                let text = explain(&error);
-                match reason(&error) {
-                    Some(reason) => format!("{text} {reason}"),
-                    None => text,
-                }
+            Answer::Tested(result.map_err(|error| Failure {
+                text: match reason(&error) {
+                    Some(reason) => format!("{} {reason}", explain(&error)),
+                    None => explain(&error),
+                },
+                cause: Cause::of(&error).cloned(),
             }))
         });
     }
@@ -254,15 +279,8 @@ impl Form {
             return;
         };
         let password = given(&self.password);
-        let old = self.old.clone();
         self.work = Work::start(Kind::Save, move |_| {
             let result = servers.save(&connection, password);
-            if result.is_ok()
-                && let Some(old) = old.filter(|old| old.id() != connection.id())
-                && let Err(error) = servers.remove(&old)
-            {
-                tracing::warn!(error, "the connection from before is still there");
-            }
             list_servers(&servers);
             Answer::Saved(result.map(|refused| (first_folder(&connection), refused)))
         });
@@ -294,6 +312,38 @@ impl Form {
             Ok(_) => "works",
             Err(_) => "failed",
         })
+    }
+}
+
+/// The question whether to forget a server.
+pub(super) struct Removal {
+    pub connection: Connection,
+    /// Bytes of its files on this computer. Not set until the disk has answered.
+    kept: Arc<OnceLock<u64>>,
+    pub with_files: bool,
+}
+
+impl Removal {
+    pub fn new(connection: Connection, servers: Servers) -> Self {
+        let kept: Arc<OnceLock<u64>> = Arc::default();
+        let (to, of) = (Arc::clone(&kept), connection.clone());
+        let started = spawn("servers", move || {
+            // Only this thread sets it.
+            let _ = to.set(servers.kept(&of));
+            wake();
+        });
+        if let Err(error) = started {
+            tracing::error!(%error, "cannot count the files of a server");
+        }
+        Self {
+            connection,
+            kept,
+            with_files: true,
+        }
+    }
+
+    pub fn kept(&self) -> u64 {
+        self.kept.get().copied().unwrap_or_default()
     }
 }
 
@@ -332,10 +382,11 @@ impl Login {
 
     pub fn save(&mut self, servers: Servers) {
         let old = self.connection.clone();
-        let connection = Connection {
+        let mut connection = Connection {
             user: self.user.trim().to_owned(),
             ..old.clone()
         };
+        connection.replaces(&old);
         if old.protocol == Protocol::Sftp && connection.user.is_empty() {
             self.error = Some(t!("places-needs-user"));
             return;
@@ -349,12 +400,6 @@ impl Login {
                 return Answer::Saved(Ok((folder, None)));
             }
             let result = servers.save(&connection, Some(password));
-            if result.is_ok()
-                && old.id() != connection.id()
-                && let Err(error) = servers.remove(&old)
-            {
-                tracing::warn!(error, "the connection from before is still there");
-            }
             list_servers(&servers);
             Answer::Saved(result.map(|refused| (folder, refused)))
         });
@@ -368,17 +413,6 @@ impl Login {
             _ => return false,
         }
         true
-    }
-}
-
-/// `host/path` with a port, when it has none.
-fn with_port(rest: &str, port: u16) -> String {
-    let (server, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let after = server.rsplit_once(']').map_or(server, |(_, after)| after);
-    if after.contains(':') {
-        rest.to_owned()
-    } else {
-        format!("{server}:{port}{path}")
     }
 }
 
@@ -413,6 +447,29 @@ mod tests {
         let connection = one.checked().unwrap();
         assert_eq!((&*connection.user, connection.port), ("me", 22));
         assert!(one.is_sftp && one.port.is_empty());
+        let mut one = form(" http://u:p@nas:3923/a/b.jpg ");
+        let connection = one.checked().unwrap();
+        assert_eq!(connection.id(), "copyparty://u@nas");
+        assert_eq!((&*connection.folder, &*one.password), ("a", "p"));
+        assert_eq!((&*one.host, &*one.port), ("nas", ""));
+        let mut one = form("[::1]:8080");
+        let connection = one.checked().unwrap();
+        assert_eq!((&*connection.host, connection.port), ("::1", 8080));
+        // The field keeps the address without brackets, which is read again.
+        assert_eq!(one.checked().unwrap(), connection);
+        let mut one = form("nas:3923");
+        one.https = true;
+        assert_eq!(one.checked().unwrap().id(), "copypartys://nas");
+    }
+
+    #[test]
+    fn an_edited_connection_keeps_its_key() {
+        let old = Connection::new(Protocol::Copyparty, "nas");
+        let mut form = Form::new(Some(old.clone()));
+        form.use_https(8443);
+        let new = form.checked().unwrap();
+        assert_eq!(new.id(), "copypartys://nas:8443");
+        assert_eq!(new.key(), old.key());
     }
 
     #[test]
@@ -428,6 +485,11 @@ mod tests {
         assert_eq!(wrong(|form| form.port = "x".into()), Some(Field::Port));
         assert_eq!(wrong(|form| form.port = "0".into()), Some(Field::Port));
         assert_eq!(wrong(|form| form.is_sftp = true), Some(Field::User));
+        assert_eq!(wrong(|form| form.host = "nas:x".into()), Some(Field::Host));
+        assert_eq!(
+            wrong(|form| form.host = "smb://nas".into()),
+            Some(Field::Host)
+        );
     }
 
     #[test]

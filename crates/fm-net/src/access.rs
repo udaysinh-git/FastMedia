@@ -87,7 +87,7 @@ pub(crate) struct Keeper {
     /// Between reading and writing `connections.toml`.
     pub file: Mutex<()>,
     pub ask: RwLock<Option<AskTrust>>,
-    /// Host keys that were approved in this session, by the id of the connection.
+    /// Host keys and certificates that were approved in this session, by the id of the connection.
     pub approved: Mutex<HashMap<String, Approved>>,
 }
 
@@ -112,23 +112,21 @@ impl Access {
     /// Can wait for the user, who has to unlock the key store on some systems.
     pub fn secret(&self) -> Option<Secret> {
         let secret = self.secret.clone();
-        secret.or_else(|| stored(&self.connection.id()))
+        secret.or_else(|| stored(&self.connection.key()))
     }
 
-    /// The approved host key, which can be younger than `connection`.
-    #[cfg(feature = "sftp")]
-    pub fn host_key(&self) -> Option<String> {
+    /// The approved host key or certificate, which can be younger than `connection`.
+    pub fn fingerprint(&self) -> Option<String> {
         if let Some(approved) = self.keeper.approved(&self.connection.id()) {
             return Some(approved.fingerprint);
         }
         let saved = Connections::load(&self.keeper.paths).ok();
         saved
-            .and_then(|saved| saved.get(&self.connection.id())?.host_key.clone())
-            .or_else(|| self.connection.host_key.clone())
+            .and_then(|saved| saved.get(&self.connection.id())?.approved().cloned())
+            .or_else(|| self.connection.approved().cloned())
     }
 
     /// Asks the user and saves a yes that has to be remembered. Without anybody to ask the answer is no.
-    #[cfg(feature = "sftp")]
     pub fn approve(&self, challenge: &Challenge) -> bool {
         let ask = self.keeper.ask.read();
         let ask = ask.unwrap_or_else(PoisonError::into_inner).clone();
@@ -150,19 +148,18 @@ impl Access {
             // `Net::save` takes the key over when the user keeps what was tested.
             let new = (!self.is_trial).then(|| self.connection.clone());
             if let Some(mut connection) = known.or(new) {
-                connection.host_key = Some(challenge.fingerprint.clone());
+                connection.approve(Some(challenge.fingerprint.clone()));
                 saved.set(connection);
             }
         });
         if let Err(error) = saved {
-            tracing::warn!(error, "cannot save the approved host key");
+            tracing::warn!(error, "cannot save what the user has approved");
         }
         true
     }
 }
 
 impl Keeper {
-    #[cfg(feature = "sftp")]
     pub fn approve(&self, id: &str, approved: Approved) {
         let all = self.approved.lock();
         let mut all = all.unwrap_or_else(PoisonError::into_inner);

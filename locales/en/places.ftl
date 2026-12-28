@@ -25,14 +25,15 @@ places-connecting = Connecting
 places-connected = Connected
 places-offline = Offline
 places-needs-login = Sign in needed
-places-untrusted = Host key not approved
+places-untrusted = Identity not approved
 
 # Status bar
 places-status-connecting = Connecting to { $name }
 places-status-connected = { $name }: connected
+places-status-plain = { $name }: connected, not encrypted
 places-status-offline = { $name }: offline
 places-status-login = { $name }: sign in needed
-places-status-trust = { $name }: host key not approved
+places-status-trust = { $name }: identity not approved
 
 # The dialog that adds or changes a server
 places-add-title = Add a connection
@@ -44,7 +45,7 @@ places-name = Name
 places-host = Host
 places-port = Port
 places-https = Use HTTPS
-places-no-https = Others in the same network can read the password.
+places-no-https = Not encrypted. Others in the same network can read the password and the files.
 places-folder = Folder
 places-user = User
 places-optional = Optional
@@ -52,6 +53,7 @@ places-password = Password
 places-passphrase = Password or key passphrase
 places-unchanged = Unchanged
 places-key-file = Private key file
+places-key-choose = Choose a file
 places-key-usual = The usual keys in ~/.ssh
 places-test = Test connection
 places-testing = Connecting to the server
@@ -63,7 +65,9 @@ places-remove = Remove
 places-not-saved = The connection was not saved. { $reason }
 places-key-store = The password is kept until FastMedia closes, because the key store of the system is not available
 places-needs-host = Enter the name or address of the server.
-places-wrong-host = This is no name of a server.
+places-wrong-host = This is not the name of a server. Paste the address from your browser, or type a name such as nas.local.
+places-wrong-address-port = The port after the colon must be a number from 1 to 65535.
+places-wrong-protocol = FastMedia can open copyparty (http, https) and SFTP addresses.
 places-known-host = This server is already in the list.
 places-wrong-port = Enter a number from 1 to 65535.
 places-needs-user = Enter the name of your account.
@@ -72,13 +76,22 @@ places-needs-user = Enter the name of your account.
 places-remove-title = Remove { $name }?
 places-remove-text = FastMedia forgets the connection and its password. The files stay on the server.
 
+places-remove-files = Also delete { $size } of its files that are kept on this computer
+
 # Signing in
 places-login-title = Sign in to { $name }
 places-login-text = The server asks for a password or has refused the last one.
 places-sign-in = Sign in
 places-remember = Remember the password
 
-# Host keys
+# Host keys and certificates
+places-certificate-text = The server shows a certificate that this computer does not know. A server at home often has one like that. Compare the fingerprint with the one on the server. FastMedia then accepts only this certificate.
+places-certificate-changed-title = The certificate of { $host } has changed
+places-certificate-subject = Made for: { $name }
+places-certificate-issuer = Made by: { $name }
+places-certificate-hosts = Addresses: { $names }
+places-certificate-valid = Valid from { $from } to { $until }
+places-certificate-outdated = Not valid today, only from { $from } to { $until }
 places-trust-title = Connect to { $host } for the first time?
 places-trust-changed-title = The host key of { $host } has changed
 places-trust-text = Compare this fingerprint with the one that the owner of the server gives you.
@@ -91,16 +104,59 @@ places-trust-remember = Trust and remember
 # What went wrong with a server
 places-error-login = The server asks for a password.
 places-error-password = The server has refused the user or the password.
-places-error-trust = The host key of the server was not approved.
-places-error-changed = The host key of the server has changed.
+places-error-trust = The identity of the server was not approved.
+places-error-changed = The identity of the server has changed.
 places-error-offline = The server can't be reached.
 places-error-time = The server took too long to answer.
 places-error-lost = The connection to the server was lost.
 places-error-folder = This folder is not on the server.
 places-error-permission = Your account may not open this folder.
 places-error-unsupported = This build of FastMedia can't open such a server.
-places-error-protocol = The answer of the server makes no sense. Check the type and the port.
-places-error-other = The server reports an error ({ $reason }).
+places-error-protocol = The answer of the server makes no sense.
+places-error-busy = The server is busy.
+places-error-server = The server has reported an error of its own (HTTP { $status }).
+places-error-address = This is not an address that FastMedia can open.
+places-error-cancelled = The request was cancelled.
+places-error-other = The server could not do this.
+places-error-name = No computer with this name was found.
+places-error-refused = The computer is there, but nothing answers on this port.
+places-error-no-answer = Nothing answers at this address.
+places-error-needs-https = This server wants HTTPS.
+places-error-no-https = This server does not use HTTPS on this port.
+places-error-tls = No secure connection to the server was possible.
+places-error-certificate = The certificate of the server is not trusted.
+places-error-not-http = Something other than a web server answers on this port.
+places-error-not-copyparty = A web server answers, but it is not copyparty.
+places-error-not-ssh = No SFTP server answers on this port.
+places-error-elsewhere = The server sends FastMedia on to { $host }.
+places-error-banned = The server has blocked this computer for a while, usually after several wrong passwords.
+places-error-nothing = The login works, but this account may not read anything here.
+places-error-key-file = The private key file was not found.
+places-error-list = The list of saved servers can't be read.
+
+# What to try then
+places-try-name = Check the spelling, or enter the IP address of the server instead.
+places-try-refused = Check the port, and that the server program is running.
+places-try-offline = Check the address and the network, and that a firewall does not block the port.
+places-try-https = Turn on "Use HTTPS" for this connection. The port is { $port }.
+places-try-no-https = Turn off "Use HTTPS", or enter the port that the server uses for HTTPS.
+places-try-tls = Check the port and the HTTPS settings of the server.
+places-try-trust = Connect again to see its fingerprint and to approve it.
+places-try-changed = Ask the owner of the server whether it was set up again. Connect again to compare the fingerprints.
+places-try-not-copyparty = Check the port. copyparty usually uses 3923, and SFTP uses 22.
+places-try-not-ssh = Check the type and the port. SFTP usually uses 22, and copyparty uses 3923.
+places-try-elsewhere = A proxy with its own login page may stand in front of it. Enter the address of copyparty itself.
+places-try-banned = Ask the owner of the server to lift the block, or wait. copyparty blocks for a day unless it is set up differently.
+places-try-nothing = Enter the folder that you may read as the folder of this connection.
+places-try-key-file = Check the path of the key file.
+places-try-list = Look for a mistake in the file connections.toml beside the settings.
+places-try-password = Type the password again. After several wrong ones the server may block this computer.
+places-try-again = Try again in a moment.
+places-try-folder = Check the folder. The names on a server can differ in upper and lower case.
+places-try-permission = Sign in with another account, or ask the owner of the server for access.
+places-try-protocol = Check the type and the port.
+places-try-server = Try again. If it stays like this, the log of the server says more.
+places-try-address = An address looks like copyparty://nas.local/photos or sftp://user@nas.local/photos.
 
 # While a picture or video comes from a server
 places-fetched = { $done } of { $total }, { $speed }/s

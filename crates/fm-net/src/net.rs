@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use fm_config::{Connection, Connections, Paths, Protocol};
 use fm_core::{Cancel, Location, PlaceId, SourceKey, VPath, Version, VfsError, VfsErrorKind};
-use fm_vfs::{ListOpts, Originals, Remote, RemoteStorage, Storage};
+use fm_vfs::{Originals, Remote, RemoteStorage};
 
 use crate::access::{self, Access, AskTrust, Keeper, Secret};
 
@@ -11,7 +11,7 @@ use crate::access::{self, Access, AskTrust, Keeper, Secret};
 pub struct Net {
     keeper: Arc<Keeper>,
     originals: Arc<Originals>,
-    /// Passwords that were given for this session, by the id of the connection.
+    /// Passwords that were given for this session, by the key of the connection.
     secrets: Mutex<HashMap<String, Secret>>,
 }
 
@@ -50,8 +50,8 @@ impl Net {
         }
     }
 
-    /// Who decides about unknown and changed host keys. Without it they are refused, unless the
-    /// `known_hosts` file of the user has them.
+    /// Who decides about unknown and changed host keys and certificates. Without it they are
+    /// refused, unless the system or the `known_hosts` file of the user has them.
     pub fn set_trust_prompt(&self, ask: AskTrust) {
         let place = self.keeper.ask.write();
         *place.unwrap_or_else(PoisonError::into_inner) = Some(ask);
@@ -61,8 +61,8 @@ impl Net {
     pub fn set_password(&self, connection: &Connection, secret: Option<Secret>) {
         let mut secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
         match secret {
-            Some(secret) => secrets.insert(connection.id(), secret),
-            None => secrets.remove(&connection.id()),
+            Some(secret) => secrets.insert(connection.key(), secret),
+            None => secrets.remove(&connection.key()),
         };
     }
 
@@ -70,24 +70,33 @@ impl Net {
         Connections::load(&self.keeper.paths)
     }
 
+    /// The connection with the key under which its password is or will be.
+    pub fn with_key(&self, connection: &Connection) -> Connection {
+        match self.connections() {
+            Ok(saved) => saved.with_key(connection.clone()),
+            Err(_) => connection.clone(),
+        }
+    }
+
     /// Saves a connection, and its password in the key store of the system. `None` leaves an
-    /// earlier password alone, and a connection without a host key keeps the approved one. Blocks: the system may ask the user to unlock the key store.
+    /// earlier password alone, and a connection without a host key or certificate keeps the approved one. Blocks: the system may ask the user to unlock the key store.
     pub fn save(&self, connection: &Connection, secret: Option<&Secret>) -> Result<(), SaveError> {
-        let id = connection.id();
+        let (id, key) = (connection.id(), connection.key());
         let mut connection = connection.clone();
         self.keeper
             .change(|saved| {
-                if connection.host_key.is_none() {
+                if connection.approved().is_none() {
                     let approved = self.keeper.approved(&id).filter(|approved| approved.keep);
-                    let known = || saved.get(&id)?.host_key.clone();
-                    connection.host_key = approved.map(|key| key.fingerprint).or_else(known);
+                    let known = || saved.get(&id)?.approved().cloned();
+                    let fingerprint = approved.map(|key| key.fingerprint).or_else(known);
+                    connection.approve(fingerprint);
                 }
                 saved.set(connection);
             })
             .map_err(SaveError::File)?;
         match secret {
             Some(secret) => {
-                access::store(&id, secret).map_err(|error| SaveError::KeyStore(error.to_string()))
+                access::store(&key, secret).map_err(|error| SaveError::KeyStore(error.to_string()))
             }
             None => Ok(()),
         }
@@ -101,9 +110,19 @@ impl Net {
         approved.remove(&connection.id());
         drop(approved);
         self.keeper
-            .change(|saved| saved.remove(&connection.id()))
+            .change(|saved| saved.remove(&connection.key()))
             .map_err(SaveError::File)?;
-        access::forget(&connection.id()).map_err(|error| SaveError::KeyStore(error.to_string()))
+        access::forget(&connection.key()).map_err(|error| SaveError::KeyStore(error.to_string()))
+    }
+
+    /// Bytes of opened files that this computer keeps of a server. Reads the disk.
+    pub fn kept(&self, connection: &Connection) -> u64 {
+        self.originals.size_of(Self::place(connection))
+    }
+
+    /// Removes these files.
+    pub fn forget_files(&self, connection: &Connection) -> std::io::Result<()> {
+        self.originals.forget(Self::place(connection))
     }
 
     /// The same in every session, so that kept thumbnails and originals are found again.
@@ -113,8 +132,8 @@ impl Net {
             path: VPath::remote(""),
             member: None,
         };
-        let id = connection.id();
-        let key = SourceKey::new(id.as_bytes(), &nowhere, &Version::default()).0;
+        let key = connection.key();
+        let key = SourceKey::new(key.as_bytes(), &nowhere, &Version::default()).0;
         PlaceId(u32::from_le_bytes([key[0], key[1], key[2], key[3]]).max(1))
     }
 
@@ -122,9 +141,11 @@ impl Net {
     /// wrong password or a refused host key all requests fail until the place is opened again.
     pub fn open(&self, connection: &Connection) -> Result<RemoteStorage, VfsError> {
         let secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
-        let secret = secrets.get(&connection.id()).cloned();
+        let secret = secrets.get(&connection.key()).cloned();
         drop(secrets);
-        self.open_with(connection, secret, false)
+        let remote = self.remote(connection, secret, false)?;
+        let originals = connection.cache_files.then(|| Arc::clone(&self.originals));
+        Ok(RemoteStorage::new(remote, originals))
     }
 
     /// Connects and lists the first folder, without saving anything. Blocks.
@@ -137,18 +158,19 @@ impl Net {
     ) -> Result<(), VfsError> {
         let secret = secret.or_else(|| {
             let secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
-            secrets.get(&connection.id()).cloned()
+            secrets.get(&connection.key()).cloned()
         });
-        let storage = self.open_with(connection, secret, true)?;
-        storage.list(folder, ListOpts::default(), cancel, &mut |_| Ok(()))
+        // Without the storage around it, which would repeat a request that fails.
+        let remote = self.remote(connection, secret, true)?;
+        remote.list(folder, cancel).map(drop)
     }
 
-    fn open_with(
+    fn remote(
         &self,
         connection: &Connection,
         secret: Option<Secret>,
         is_trial: bool,
-    ) -> Result<RemoteStorage, VfsError> {
+    ) -> Result<Arc<dyn Remote>, VfsError> {
         let access = Access {
             connection: connection.clone(),
             secret,
@@ -156,7 +178,7 @@ impl Net {
             is_trial,
         };
         let place = Self::place(connection);
-        let remote: Arc<dyn Remote> = match connection.protocol {
+        Ok(match connection.protocol {
             #[cfg(feature = "copyparty")]
             Protocol::Copyparty | Protocol::Copypartys => {
                 Arc::new(crate::copyparty::Copyparty::new(place, access))
@@ -168,10 +190,6 @@ impl Net {
                 drop(access);
                 return Err(VfsErrorKind::Unsupported.into());
             }
-        };
-        Ok(RemoteStorage::new(
-            remote,
-            Some(Arc::clone(&self.originals)),
-        ))
+        })
     }
 }

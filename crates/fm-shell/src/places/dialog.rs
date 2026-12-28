@@ -3,15 +3,15 @@
 use std::time::Duration;
 
 use egui::{Id, Key, Ui};
-use fm_config::Connection;
-use fm_core::{Challenge, Trust};
+use fm_core::{Cause, Certificate, Challenge, Trust};
 use fm_ui::t;
+use fm_ui::text::file_size;
 use fm_ui::theme::{ControlKind, TextRole, TextStyle};
 use fm_ui::widgets::{
-    Dialog as Window, DialogButton, Notice, Select, Text, TextField, check, side_by_side,
+    Button, Dialog as Window, DialogButton, Notice, Select, Text, TextField, check, side_by_side,
 };
 
-use super::form::{Answer, Field, Form, Kind, Login, finished};
+use super::form::{Answer, Field, Form, Kind, Login, Removal, finished};
 use super::{answer, disconnect, find, list_servers, question, wake};
 use crate::commands::Command;
 use crate::screen::{ScreenCx, ScreenOut};
@@ -26,7 +26,7 @@ pub(super) enum Dialog {
     Form(Box<Form>),
     Login(Box<Login>),
     /// Whether to forget this server.
-    Remove(Connection),
+    Remove(Box<Removal>),
 }
 
 /// What a pass has made of the dialog.
@@ -68,7 +68,7 @@ pub(crate) fn show(ui: &Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
         None => return,
         Some(Dialog::Form(form)) => show_form(ui, cx, form, &is_pressed, out),
         Some(Dialog::Login(login)) => show_login(ui, cx, login, &is_pressed, out),
-        Some(Dialog::Remove(connection)) => show_remove(ui, cx, connection, &is_pressed),
+        Some(Dialog::Remove(removal)) => show_remove(ui, cx, removal, &is_pressed),
     };
     match next {
         Next::Stay => return,
@@ -81,10 +81,11 @@ pub(crate) fn show(ui: &Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
 fn ask_trust(ui: &Ui, challenge: &Challenge, is_pressed: &dyn Fn(&str) -> bool) -> Option<Trust> {
     let changed = challenge.previous.is_some();
     let host = format!("{}:{}", challenge.host, challenge.port);
-    let title = if changed {
-        t!("places-trust-changed-title", host = host.as_str())
-    } else {
-        t!("places-trust-title", host = host.as_str())
+    let about = challenge.certificate.as_ref();
+    let title = match (changed, about) {
+        (true, None) => t!("places-trust-changed-title", host = host.as_str()),
+        (true, Some(_)) => t!("places-certificate-changed-title", host = host.as_str()),
+        (false, _) => t!("places-trust-title", host = host.as_str()),
     };
     let (cancel, once) = (t!("places-cancel"), t!("places-trust-once"));
     let remember = t!("places-trust-remember");
@@ -100,16 +101,22 @@ fn ask_trust(ui: &Ui, challenge: &Challenge, is_pressed: &dyn Fn(&str) -> bool) 
     ];
     let window = Window::new(Id::unique("host key"), &title, &buttons, 0);
     let pressed = window.show(ui.ctx(), |ui| {
-        let text = if changed {
-            t!("places-trust-changed")
-        } else {
-            t!("places-trust-text")
+        let (text, role) = match (changed, about) {
+            (true, _) => (t!("places-trust-changed"), TextRole::Danger),
+            (false, None) => (t!("places-trust-text"), TextRole::Secondary),
+            (false, Some(_)) => (t!("places-certificate-text"), TextRole::Secondary),
         };
-        ui.add(Text::new(text).role(TextRole::Secondary).wrap());
+        ui.add(Text::new(text).role(role).wrap());
         let key = Text::new(&*challenge.fingerprint).style(TextStyle::BodyStrong);
         ui.add(key.wrap());
-        let kind = t!("places-trust-kind", kind = challenge.algorithm.as_str());
-        ui.add(Text::new(kind).role(TextRole::Muted));
+        if let Some(about) = about {
+            for (text, role) in describe(about) {
+                ui.add(Text::new(text).role(role).wrap());
+            }
+        } else {
+            let kind = t!("places-trust-kind", kind = challenge.algorithm.as_str());
+            ui.add(Text::new(kind).role(TextRole::Muted));
+        }
         if let Some(previous) = &challenge.previous {
             let text = t!("places-trust-previous", key = previous.as_str());
             ui.add(Text::new(text).role(TextRole::Danger).wrap());
@@ -124,6 +131,37 @@ fn ask_trust(ui: &Ui, challenge: &Challenge, is_pressed: &dyn Fn(&str) -> bool) 
         None if is_pressed("remember") => Some(Trust::Remember),
         None => None,
     }
+}
+
+/// What a certificate says about itself, line by line.
+fn describe(about: &Certificate) -> Vec<(String, TextRole)> {
+    let mut lines = Vec::new();
+    if !about.subject.is_empty() {
+        let text = t!("places-certificate-subject", name = about.subject.as_str());
+        lines.push((text, TextRole::Muted));
+    }
+    if !about.issuer.is_empty() && about.issuer != about.subject {
+        let text = t!("places-certificate-issuer", name = about.issuer.as_str());
+        lines.push((text, TextRole::Muted));
+    }
+    if !about.hosts.is_empty() {
+        let hosts = about.hosts.join(", ");
+        lines.push((
+            t!("places-certificate-hosts", names = hosts),
+            TextRole::Muted,
+        ));
+    }
+    if !about.until.is_empty() {
+        let (from, until) = (about.from.as_str(), about.until.as_str());
+        if about.is_outdated {
+            let text = t!("places-certificate-outdated", from = from, until = until);
+            lines.push((text, TextRole::Danger));
+        } else {
+            let text = t!("places-certificate-valid", from = from, until = until);
+            lines.push((text, TextRole::Muted));
+        }
+    }
+    lines
 }
 
 /// A field that gets the focus at the start. Returns whether Enter has left it.
@@ -148,7 +186,14 @@ fn show_form(
 ) -> Next {
     match finished(&mut form.work) {
         Some(Answer::Tested(Ok(()))) => form.result = Some(Ok(t!("places-works"))),
-        Some(Answer::Tested(Err(error))) => form.result = Some(Err(error)),
+        Some(Answer::Tested(Err(failure))) => match failure.cause {
+            // Nothing secret has gone out over HTTPS yet, so this goes on by itself.
+            Some(Cause::NeedsHttps { port }) if !form.https => {
+                form.use_https(port);
+                form.test(cx.engine.servers());
+            }
+            _ => form.result = Some(Err(failure.text)),
+        },
         Some(Answer::Saved(Ok((folder, refused)))) => {
             if let Some(reason) = refused {
                 tell_key_store(out, &reason);
@@ -212,7 +257,8 @@ fn show_form(
     } else if on(3, "remove")
         && let Some(old) = &form.old
     {
-        return Next::Open(Dialog::Remove(old.clone()));
+        let removal = Removal::new(old.clone(), cx.engine.servers());
+        return Next::Open(Dialog::Remove(Box::new(removal)));
     }
     Next::Stay
 }
@@ -245,6 +291,7 @@ fn fields(ui: &mut Ui, form: &mut Form) -> bool {
         },
     );
     let usual = form.protocol().usual_port().to_string();
+    let mut address = (false, false);
     let (host, port) = side_by_side(
         ui,
         0.75,
@@ -253,7 +300,12 @@ fn fields(ui: &mut Ui, form: &mut Form) -> bool {
             let text = TextField::new(id("host"), &name, &mut form.host)
                 .hint("nas.local")
                 .error(error(Field::Host));
-            field(ui, text, is_new)
+            let response = text.show(ui);
+            if is_new {
+                response.request_focus();
+            }
+            address = (response.lost_focus(), response.changed());
+            response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
         },
         |ui| {
             let name = t!("places-port");
@@ -263,6 +315,13 @@ fn fields(ui: &mut Ui, form: &mut Form) -> bool {
             field(ui, text, false)
         },
     );
+    let (has_left, has_changed) = address;
+    let is_paste = |event: &egui::Event| matches!(event, egui::Event::Paste(_));
+    let is_pasted = has_changed && ui.input(|input| input.events.iter().any(is_paste));
+    if has_left || is_pasted {
+        form.error = form.take_address().err();
+        ui.ctx().request_repaint();
+    }
     entered |= host | port;
     if !form.is_sftp {
         check(ui, &mut form.https, &t!("places-https"));
@@ -317,6 +376,13 @@ fn fields(ui: &mut Ui, form: &mut Form) -> bool {
             .hint(&hint)
             .error(error(Field::KeyFile));
         entered |= field(ui, text, false);
+        if ui.add(Button::new(&t!("places-key-choose"))).clicked() {
+            form.picked.ask_for_key();
+        }
+        if let Some(file) = form.picked.take() {
+            form.key_file = file.to_string_lossy().into_owned();
+            ui.ctx().request_repaint();
+        }
     }
     entered
 }
@@ -390,9 +456,10 @@ fn show_login(
 fn show_remove(
     ui: &Ui,
     cx: &ScreenCx<'_>,
-    connection: &Connection,
+    removal: &mut Removal,
     is_pressed: &dyn Fn(&str) -> bool,
 ) -> Next {
+    let connection = &removal.connection;
     let title = t!("places-remove-title", name = connection.to_string());
     let (cancel, remove) = (t!("places-cancel"), t!("places-remove"));
     let buttons = [
@@ -403,19 +470,29 @@ fn show_remove(
     let pressed = window.show(ui.ctx(), |ui| {
         let text = Text::new(t!("places-remove-text")).role(TextRole::Secondary);
         ui.add(text.wrap());
+        let kept = removal.kept();
+        if kept > 0 {
+            let text = t!("places-remove-files", size = file_size(kept));
+            check(ui, &mut removal.with_files, &text);
+        }
     });
     if pressed == Some(0) || is_pressed("cancel") {
         return Next::Close;
     }
+    let (connection, with_files) = (&removal.connection, removal.with_files);
     if pressed != Some(1) && !is_pressed("remove") {
         return Next::Stay;
     }
     disconnect(cx.engine, connection);
     let (servers, id) = (cx.engine.servers(), connection.id());
     let removed = spawn("servers", move || {
-        let connection = find(&id);
-        if let Some(Err(error)) = connection.map(|known| servers.remove(&known)) {
-            tracing::warn!(error, "cannot remove a connection");
+        if let Some(known) = find(&id) {
+            if let Err(error) = servers.remove(&known) {
+                tracing::warn!(error, "cannot remove a connection");
+            }
+            if with_files && let Err(error) = servers.forget_files(&known) {
+                tracing::warn!(error, "cannot remove the files of a server");
+            }
         }
         list_servers(&servers);
         wake();

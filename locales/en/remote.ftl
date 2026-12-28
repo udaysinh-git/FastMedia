@@ -1,0 +1,60 @@
+# Settings about servers. The ids follow the keys in settings.toml.
+set-cache-originals-limit-mb = Space for files from servers
+set-cache-originals-limit-mb-about = Opened files stay on this computer and open faster the next time. The ones that were not used for the longest time go first.
+set-cache-keep-listings = Remember what is in server folders
+set-cache-keep-listings-about = A folder opens at once with what was in it before, also when the server is away.
+
+set-remote-reconnect = Connect again by itself
+set-remote-reconnect-about = After sleep or a change of the network, an open folder comes back without a click.
+set-remote-idle-disconnect-minutes = End unused connections after
+set-remote-idle-disconnect-minutes-about = The next click connects again.
+set-remote-find-servers = Look for servers in this network
+set-remote-find-servers-about = Shows servers that announce themselves in the list of places.
+set-remote-warn-plain-http = Warn before a password goes out unencrypted
+set-remote-warn-plain-http-about = Only for servers outside the home network that are used without HTTPS.
+set-remote-server-previews = Use small pictures from the server
+set-remote-server-previews-about = copyparty makes them. Large pictures then appear sooner.
+set-remote-thumbs-without-server = Thumbnails when the server makes none
+set-remote-thumbs-without-server-about = Cameras put a small picture into each file. Reading whole files takes longer.
+set-remote-thumbs-without-server-embedded = Only the small picture in the file
+set-remote-thumbs-without-server-embedded-and-small = The small picture in the file, or small files
+set-remote-thumbs-without-server-all = Read every file
+set-remote-thumbs-without-server-off = None
+set-remote-video-thumbs = Thumbnails of films on servers
+set-remote-video-thumbs-about = Without help from the server, each one reads several megabytes.
+set-remote-video-thumbs-server = Only those from the server
+set-remote-video-thumbs-always = Always
+set-remote-video-thumbs-off = None
+set-remote-read-ahead-pictures = Pictures fetched in advance
+set-remote-read-ahead-pictures-about = The next pictures of a server folder load while you look at one.
+set-remote-use-ssh-agent = Use the keys of the SSH agent
+set-remote-use-ssh-agent-about = For SFTP servers that accept a key.
+set-remote-use-ssh-config = Read the SSH configuration
+set-remote-use-ssh-config-about = Names, users and jump hosts from ~/.ssh/config also work in FastMedia.
+set-remote-rclone-path = rclone program
+set-remote-rclone-path-about = Empty looks for it in the usual places.
+
+set-video-network-cache-mb = Loaded in advance for films on servers
+set-video-network-cache-mb-about = More helps on a slow or shaky network and needs more memory.
+set-video-network-back-mb = Kept of the part already played
+set-video-network-back-mb-about = Going back within this part does not load it again.
+set-video-network-retry-minutes = Wait for a lost server
+set-video-network-retry-minutes-about = A film goes on where it stopped when the server is back within this time.
+
+set-transfers-max-concurrent = Copies at the same time
+set-transfers-max-concurrent-about = More can help with many small files.
+set-transfers-conflict = When a file is there already
+set-transfers-conflict-about = For copies to and from servers.
+set-transfers-conflict-ask = Ask
+set-transfers-conflict-skip = Skip it
+set-transfers-conflict-replace = Replace it
+set-transfers-conflict-keep-both = Keep both
+set-transfers-folder = Folder for copies from servers
+set-transfers-folder-about = Empty uses the folder for downloads.
+set-transfers-keep-finished = Keep finished copies in the list
+set-transfers-keep-finished-about = Until you clear the list.
+set-transfers-notify = Tell me when copies are done
+set-transfers-notify-about = Shows a message of the system while FastMedia is in the background.
+
+set-files-confirm-remote-delete = Ask before deleting on a server
+set-files-confirm-remote-delete-about = Servers have no recycle bin, so deleted files cannot come back.

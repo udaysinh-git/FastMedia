@@ -1,46 +1,57 @@
 //! Our client for copyparty, checked against its `docs/devnotes.md` and version 1.20.
 
-use std::error::Error;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use fm_config::{Protocol, percent_decode};
-use fm_core::{Cancel, EntryFlags, MediaKind, PlaceId, VPath, Version, VfsError, VfsErrorKind};
+use fm_core::{
+    Cancel, Cause, EntryFlags, MediaKind, PlaceId, VPath, Version, VfsError, VfsErrorKind,
+};
 use fm_vfs::{Caps, Entry, Name, Remote, Stat, Tuning};
 use reqwest::header::{
-    CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HeaderMap, HeaderValue, LAST_MODIFIED, RANGE,
-    RETRY_AFTER, SET_COOKIE,
+    CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, DATE, HeaderMap, HeaderValue, LAST_MODIFIED,
+    RANGE, RETRY_AFTER, SET_COOKIE,
 };
-use reqwest::redirect::Policy;
-use reqwest::{Client, Method, Response, StatusCode};
+use reqwest::{Method, Response, StatusCode};
 use serde::Deserialize;
 
-use crate::access::Access;
+use crate::access::{Access, Secret};
+use crate::http::{Http, body, failed};
 use crate::runtime::{about, run};
+use crate::tls::Trusted;
 
-const CONNECT: Duration = Duration::from_secs(10);
-/// Without a single byte.
-const SILENCE: Duration = Duration::from_secs(20);
 /// For one whole request.
 const LIMIT: Duration = Duration::from_secs(120);
 /// A server without Pillow or a cached thumbnail can take long. The file itself is the other way.
 const THUMB: Duration = Duration::from_secs(20);
 /// Of a thumbnail.
 const MOST: usize = 32 << 20;
+/// Of a page that says why a request was refused.
+const PAGE: usize = 64 << 10;
 
 pub(crate) struct Copyparty {
     place: PlaceId,
     access: Access,
-    client: OnceLock<Result<Http, VfsErrorKind>>,
+    session: OnceLock<Result<Session, VfsErrorKind>>,
     /// copyparty bans an address after a few wrong passwords, so it is asked only once.
     rejected: AtomicBool,
 }
 
-struct Http {
-    client: Client,
-    has_password: bool,
+struct Session {
+    http: Http,
+    /// Set for HTTPS.
+    trusted: Option<Arc<Trusted>>,
+    login: Option<Login>,
+}
+
+enum Login {
+    /// In a header of copyparty, ready to send.
+    Password(HeaderValue),
+    /// As HTTP Basic. The server takes both, or only the password when it was started without
+    /// `--usernames`. In its own header the pair would be a wrong password then.
+    User(String, Secret),
 }
 
 #[derive(Deserialize)]
@@ -49,8 +60,7 @@ struct Listing {
     dirs: Vec<Item>,
     #[serde(default)]
     files: Vec<Item>,
-    #[serde(default)]
-    perms: Vec<String>,
+    perms: Option<Vec<String>>,
     acct: Option<String>,
 }
 
@@ -68,84 +78,83 @@ impl Copyparty {
         Self {
             place,
             access,
-            client: OnceLock::new(),
+            session: OnceLock::new(),
             rejected: AtomicBool::new(false),
         }
     }
 
-    fn http(&self) -> Result<&Http, VfsError> {
-        let http = self.client.get_or_init(|| {
-            let secret = self.access.secret();
-            let mut headers = HeaderMap::new();
-            if let Some(secret) = &secret {
-                let user = &self.access.connection.user;
-                let text = if user.is_empty() {
-                    secret.expose().to_owned()
-                } else {
-                    format!("{user}:{}", secret.expose())
-                };
-                let mut value = HeaderValue::from_bytes(text.as_bytes())
-                    .map_err(|_| VfsErrorKind::AuthFailed)?;
-                value.set_sensitive(true);
-                headers.insert("pw", value);
-            }
-            let client = Client::builder()
-                .default_headers(headers)
-                .user_agent("FastMedia")
-                .connect_timeout(CONNECT)
-                .read_timeout(SILENCE)
-                // The password must not follow to another server.
-                .redirect(Policy::none())
-                .tcp_nodelay(true)
-                .build()
-                .map_err(|error| {
-                    tracing::error!(%error, "cannot set up HTTP");
-                    VfsErrorKind::Other
-                })?;
-            Ok(Http {
-                client,
-                has_password: secret.is_some(),
+    fn session(&self) -> Result<&Session, VfsError> {
+        let session = self.session.get_or_init(|| {
+            let connection = &self.access.connection;
+            let trusted = (connection.protocol == Protocol::Copypartys).then(|| {
+                let approved = self.access.fingerprint();
+                Trusted::new(&connection.host, connection.port, approved)
+            });
+            let http = Http::new(connection, trusted.clone())?;
+            let login = match self.access.secret() {
+                Some(secret) if connection.user.is_empty() => {
+                    let mut value = HeaderValue::from_bytes(secret.expose().as_bytes())
+                        .map_err(|_| VfsErrorKind::AuthFailed)?;
+                    value.set_sensitive(true);
+                    Some(Login::Password(value))
+                }
+                Some(secret) => Some(Login::User(connection.user.clone(), secret)),
+                None => None,
+            };
+            Ok(Session {
+                http,
+                trusted,
+                login,
             })
         });
-        http.as_ref().map_err(|kind| kind.clone().into())
+        session.as_ref().map_err(|kind| kind.clone().into())
     }
 
-    fn url(&self, path: &VPath, query: &str) -> String {
+    /// The path as the server wants it.
+    fn on_server(&self, path: &VPath) -> String {
         let connection = &self.access.connection;
-        let url = connection.url(path.as_bytes());
-        let scheme = if connection.protocol == Protocol::Copypartys {
-            "https"
-        } else {
-            "http"
-        };
-        let rest = url.split_once("://").map_or("", |(_, rest)| rest);
-        // The user is in the password header.
-        let (server, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-        let server = server.rsplit_once('@').map_or(server, |(_, server)| server);
-        let port = if connection.port == connection.protocol.usual_port() {
-            format!(":{}", connection.port)
-        } else {
-            String::new()
-        };
-        format!("{scheme}://{server}{port}{path}{query}")
+        let mut url = connection.url(path.as_bytes());
+        url.split_off(connection.id().len())
+    }
+
+    /// Runs `work`, and asks the user about the certificate when that is all it needs.
+    fn with<T>(
+        &self,
+        path: &VPath,
+        cancel: &Cancel,
+        work: impl Fn(&Session) -> Result<T, VfsError>,
+    ) -> Result<T, VfsError> {
+        let session = self.session();
+        let result = session.and_then(|session| match &session.trusted {
+            Some(trusted) => trusted.with(&self.access, cancel, || work(session)),
+            None => work(session),
+        });
+        result.map_err(|error| about(self.place, path, error))
     }
 
     /// Sends one request and turns every refusal into an error.
     async fn send(
         &self,
-        http: &Http,
+        session: &Session,
         method: Method,
-        url: String,
+        path: &str,
         range: Option<String>,
     ) -> Result<Response, VfsError> {
         if self.rejected.load(Ordering::Relaxed) {
             return Err(VfsErrorKind::AuthFailed.into());
         }
-        let mut request = http.client.request(method, url);
+        let mut request = session.http.request(method, path);
+        match &session.login {
+            Some(Login::Password(password)) => request = request.header("pw", password.clone()),
+            Some(Login::User(user, secret)) => {
+                request = request.basic_auth(user, Some(secret.expose()));
+            }
+            None => {}
+        }
         if let Some(range) = range {
             request = request.header(RANGE, range);
         }
-        let reply = request.send().await.map_err(failed)?;
+        let reply = session.http.send(request).await?;
         // It clears its cookie with the value `x` when the password is wrong.
         let cookies = reply.headers().get_all(SET_COOKIE).iter();
         let wrong = |cookie: &HeaderValue| {
@@ -153,7 +162,8 @@ impl Copyparty {
             cookie.starts_with(b"cppwd=x;") || cookie.starts_with(b"cppws=x;")
         };
         let status = reply.status();
-        if http.has_password && (cookies.into_iter().any(wrong) || status == 401) {
+        let has_login = session.login.is_some();
+        if has_login && (cookies.into_iter().any(wrong) || status == 401) {
             self.rejected.store(true, Ordering::Relaxed);
             return Err(VfsErrorKind::AuthFailed.into());
         }
@@ -161,37 +171,112 @@ impl Copyparty {
             return Ok(reply);
         }
         Err(match status {
-            StatusCode::UNAUTHORIZED => VfsErrorKind::AuthNeeded,
-            StatusCode::FORBIDDEN if !http.has_password => VfsErrorKind::AuthNeeded,
-            StatusCode::FORBIDDEN => VfsErrorKind::PermissionDenied,
-            StatusCode::NOT_FOUND => VfsErrorKind::NotFound,
-            StatusCode::RANGE_NOT_SATISFIABLE => VfsErrorKind::Changed,
+            StatusCode::UNAUTHORIZED => VfsErrorKind::AuthNeeded.into(),
+            StatusCode::FORBIDDEN => {
+                // Only the short answer to a banned address comes without a date.
+                let is_short = reply.headers().get(DATE).is_none();
+                if is_short || says(reply, &["thank you for playing"]).await {
+                    Cause::Banned.error(VfsErrorKind::PermissionDenied)
+                } else if has_login {
+                    VfsErrorKind::PermissionDenied.into()
+                } else {
+                    VfsErrorKind::AuthNeeded.into()
+                }
+            }
+            StatusCode::NOT_FOUND => VfsErrorKind::NotFound.into(),
+            StatusCode::RANGE_NOT_SATISFIABLE => VfsErrorKind::Changed.into(),
             // The address of a folder without a slash at the end.
-            _ if status.is_redirection() => VfsErrorKind::IsAFolder,
+            _ if status.is_redirection() => VfsErrorKind::IsAFolder.into(),
             StatusCode::TOO_MANY_REQUESTS => VfsErrorKind::RateLimited {
                 retry_after: number(reply.headers().get(RETRY_AFTER)).map(Duration::from_secs),
-            },
-            _ => VfsErrorKind::ServerError(status.as_u16()),
-        }
-        .into())
+            }
+            .into(),
+            // nginx, Apache and Go say this on a port for HTTPS.
+            StatusCode::BAD_REQUEST
+                if self.access.connection.protocol == Protocol::Copyparty
+                    && says(reply, &["HTTPS port", "SSL-enabled", "HTTPS server"]).await =>
+            {
+                let port = self.access.connection.port;
+                Cause::NeedsHttps { port }.error(VfsErrorKind::Protocol)
+            }
+            _ => VfsErrorKind::ServerError(status.as_u16()).into(),
+        })
     }
 
-    fn entries(&self, listing: Listing, has_password: bool) -> Result<Vec<Entry>, VfsError> {
-        if has_password && listing.acct.as_deref() == Some("*") {
+    async fn listing(&self, session: &Session, folder: &VPath) -> Result<Vec<Entry>, VfsError> {
+        let mut path = self.on_server(folder);
+        if !path.ends_with('/') {
+            path.push('/');
+        }
+        path.push_str("?ls&dots");
+        let is_root = folder.as_bytes().iter().all(|byte| *byte == b'/');
+        let stranger = || Cause::NotCopyparty.error(VfsErrorKind::Protocol);
+        let reply = match self.send(session, Method::GET, &path, None).await {
+            // copyparty always has something to say about its root.
+            Err(error) if error.kind == VfsErrorKind::NotFound && is_root => {
+                return Err(stranger());
+            }
+            Err(error)
+                if error.kind == VfsErrorKind::PermissionDenied && Cause::of(&error).is_none() =>
+            {
+                return Err(self.closed(session));
+            }
+            reply => reply?,
+        };
+        let kind = reply.headers().get(CONTENT_TYPE).map(HeaderValue::as_bytes);
+        if !kind.is_some_and(|kind| kind.starts_with(b"application/json")) {
+            if !kind.is_some_and(|kind| kind.starts_with(b"text/html")) {
+                // The answer for a file is the file.
+                return Err(VfsErrorKind::NotAFolder.into());
+            }
+            // Before 1.20 an account without rights in this folder got the start page.
+            return Err(if says(reply, &["copyparty", "/.cpr/"]).await {
+                self.closed(session)
+            } else {
+                stranger()
+            });
+        }
+        let text = reply.bytes().await.map_err(failed)?;
+        let listing = serde_json::from_slice::<Listing>(&text).map_err(|error| {
+            tracing::debug!(%error, "the answer is no listing");
+            stranger()
+        })?;
+        self.entries(session, listing)
+    }
+
+    /// The error for a folder in which this account may read nothing.
+    fn closed(&self, session: &Session) -> VfsError {
+        if session.login.is_some() {
+            Cause::NothingToRead.error(VfsErrorKind::PermissionDenied)
+        } else {
+            VfsErrorKind::AuthNeeded.into()
+        }
+    }
+
+    fn entries(&self, session: &Session, listing: Listing) -> Result<Vec<Entry>, VfsError> {
+        if session.login.is_some() && listing.acct.as_deref() == Some("*") {
             self.rejected.store(true, Ordering::Relaxed);
             return Err(VfsErrorKind::AuthFailed.into());
         }
-        if listing.perms.is_empty() {
-            return Err(if has_password {
-                VfsErrorKind::PermissionDenied.into()
-            } else {
-                VfsErrorKind::AuthNeeded.into()
-            });
+        let Some(perms) = &listing.perms else {
+            return Err(Cause::NotCopyparty.error(VfsErrorKind::Protocol));
+        };
+        // An account without rights in this folder sees the way to the folders below that it may
+        // read.
+        if perms.is_empty() && listing.dirs.is_empty() {
+            return Err(self.closed(session));
         }
         let folders = listing.dirs.iter().filter_map(|item| entry(item, true));
         let files = listing.files.iter().filter_map(|item| entry(item, false));
         Ok(folders.chain(files).collect())
     }
+}
+
+/// Whether the page of an answer has one of the texts in it.
+async fn says(reply: Response, texts: &[&str]) -> bool {
+    let page = body(reply, 0, PAGE).await.unwrap_or_default();
+    let page = String::from_utf8_lossy(&page);
+    texts.iter().any(|text| page.contains(text))
 }
 
 /// The names come percent encoded, with a slash behind folders and sometimes with a file key.
@@ -220,31 +305,6 @@ fn entry(item: &Item, folder: bool) -> Option<Entry> {
             flags,
         },
     })
-}
-
-/// A failure of the network. The address stays out of it.
-fn failed(error: reqwest::Error) -> VfsError {
-    let error = error.without_url();
-    let mut cause = error.source();
-    let mut bad_certificate = false;
-    while let Some(inner) = cause {
-        bad_certificate |= inner.to_string().contains("certificate");
-        cause = inner.source();
-    }
-    let kind = if bad_certificate {
-        // Retrying does not help, and the server is there.
-        VfsErrorKind::Protocol
-    } else if error.is_connect() {
-        VfsErrorKind::Offline
-    } else if error.is_timeout() {
-        VfsErrorKind::TimedOut
-    } else {
-        VfsErrorKind::ConnectionLost
-    };
-    VfsError {
-        source: Some(error.into()),
-        ..kind.into()
-    }
 }
 
 fn number(value: Option<&HeaderValue>) -> Option<u64> {
@@ -281,21 +341,6 @@ fn modified(headers: &HeaderMap) -> Option<i64> {
     seconds(date)?.checked_mul(1_000_000_000)
 }
 
-/// Reads at most `most` bytes after `skip`.
-async fn body(mut reply: Response, mut skip: u64, most: usize) -> Result<Bytes, VfsError> {
-    let mut bytes = BytesMut::new();
-    while bytes.len() < most {
-        let Some(mut chunk) = reply.chunk().await.map_err(failed)? else {
-            break;
-        };
-        let drop = skip.min(chunk.len() as u64);
-        skip -= drop;
-        let chunk = chunk.split_off(drop as usize);
-        bytes.extend_from_slice(&chunk[..chunk.len().min(most - bytes.len())]);
-    }
-    Ok(bytes.freeze())
-}
-
 impl Remote for Copyparty {
     fn place(&self) -> PlaceId {
         self.place
@@ -319,30 +364,9 @@ impl Remote for Copyparty {
     }
 
     fn list(&self, folder: &VPath, cancel: &Cancel) -> Result<Vec<Entry>, VfsError> {
-        let work = || {
-            let http = self.http()?;
-            let slash = if folder.as_bytes().ends_with(b"/") {
-                "?ls&dots"
-            } else {
-                "/?ls&dots"
-            };
-            let url = self.url(folder, slash);
-            run(cancel, LIMIT, async {
-                let reply = self.send(http, Method::GET, url, None).await?;
-                let kind = reply.headers().get(CONTENT_TYPE);
-                if !kind.is_some_and(|kind| kind.as_bytes().starts_with(b"application/json")) {
-                    // The answer for a file is the file.
-                    return Err(VfsErrorKind::NotAFolder.into());
-                }
-                let text = reply.bytes().await.map_err(failed)?;
-                let listing = serde_json::from_slice(&text).map_err(|error| VfsError {
-                    source: Some(error.into()),
-                    ..VfsErrorKind::Protocol.into()
-                })?;
-                self.entries(listing, http.has_password)
-            })
-        };
-        work().map_err(|error| about(self.place, folder, error))
+        self.with(folder, cancel, |session| {
+            run(cancel, LIMIT, self.listing(session, folder))
+        })
     }
 
     fn stat(&self, path: &VPath, cancel: &Cancel) -> Result<Stat, VfsError> {
@@ -352,11 +376,10 @@ impl Remote for Copyparty {
             mtime_ns: None,
             flags: EntryFlags::empty(),
         };
-        let work = || {
-            let http = self.http()?;
-            let url = self.url(path, "");
+        self.with(path, cancel, |session| {
+            let at = self.on_server(path);
             run(cancel, LIMIT, async {
-                let reply = match self.send(http, Method::HEAD, url, None).await {
+                let reply = match self.send(session, Method::HEAD, &at, None).await {
                     Err(error) if error.kind == VfsErrorKind::IsAFolder => return Ok(folder),
                     reply => reply?,
                 };
@@ -370,8 +393,7 @@ impl Remote for Copyparty {
                     flags: EntryFlags::empty(),
                 })
             })
-        };
-        work().map_err(|error| about(self.place, path, error))
+        })
     }
 
     fn read(
@@ -382,12 +404,11 @@ impl Remote for Copyparty {
         len: u32,
         cancel: &Cancel,
     ) -> Result<Bytes, VfsError> {
-        let work = || {
-            let http = self.http()?;
-            let url = self.url(path, "");
+        self.with(path, cancel, |session| {
+            let at = self.on_server(path);
             let range = format!("bytes={offset}-{}", offset + u64::from(len) - 1);
             run(cancel, LIMIT, async {
-                let reply = self.send(http, Method::GET, url, Some(range)).await?;
+                let reply = self.send(session, Method::GET, &at, Some(range)).await?;
                 let headers = reply.headers();
                 let date = modified(headers);
                 let part = reply.status() == StatusCode::PARTIAL_CONTENT;
@@ -410,17 +431,15 @@ impl Remote for Copyparty {
                 let skip = if part { 0 } else { offset };
                 body(reply, skip, len as usize).await
             })
-        };
-        work().map_err(|error| about(self.place, path, error))
+        })
     }
 
     fn thumbnail(&self, path: &VPath, cancel: &Cancel) -> Result<Bytes, VfsError> {
-        let work = || {
-            let http = self.http()?;
+        self.with(path, cancel, |session| {
             // WebP, not cropped, three times the usual size.
-            let url = self.url(path, "?th=wf3");
+            let at = self.on_server(path) + "?th=wf3";
             run(cancel, THUMB, async {
-                let reply = self.send(http, Method::GET, url, None).await?;
+                let reply = self.send(session, Method::GET, &at, None).await?;
                 let kind = reply.headers().get(CONTENT_TYPE).map(HeaderValue::as_bytes);
                 // An icon in SVG says that there is no thumbnail.
                 if !matches!(kind, Some(b"image/webp" | b"image/jpeg" | b"image/png")) {
@@ -428,8 +447,7 @@ impl Remote for Copyparty {
                 }
                 body(reply, 0, MOST).await
             })
-        };
-        work().map_err(|error| about(self.place, path, error))
+        })
     }
 }
 

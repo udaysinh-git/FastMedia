@@ -27,6 +27,10 @@ pub struct Settings {
     pub slideshow: SlideshowSettings,
     pub model: ModelSettings,
     pub documents: DocumentSettings,
+    pub cache: CacheSettings,
+    pub remote: RemoteSettings,
+    pub video: VideoSettings,
+    pub transfers: TransferSettings,
 }
 
 /// A value as the file writes it.
@@ -150,6 +154,7 @@ impl Settings {
         see("audio", "open_in", audio_open);
         see("storage", "thumbnails_mb", &mut storage.thumbnails_mb);
         media::fields(self, see);
+        remote::fields(self, see);
     }
 }
 
@@ -254,12 +259,17 @@ macro_rules! choice {
 
 // Behind the macro, which it uses.
 mod media;
+mod remote;
 
 pub use media::{
     Adjust, AtEnd, AtFolderEnd, ColorFormat, CropBars, Deinterlace, DocumentSettings, FilmClick,
     FrameFormat, Loudness, ModelBackground, ModelSettings, ModelUnit, PlaybackSettings, Previews,
     RawDetail, RememberSpeed, Repeat, ShotSize, ShowSubtitles, SlideshowOrder, SlideshowSettings,
     SubtitleSearch, SubtitleSettings, ToneMapping, WhenPaging,
+};
+pub use remote::{
+    CacheSettings, Conflict, RemoteSettings, ThumbsWithoutServer, TransferSettings, VideoSettings,
+    VideoThumbs,
 };
 
 choice!(OpenRule {
@@ -556,6 +566,7 @@ pub enum Start {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileSettings {
     pub confirm_trash: bool,
+    pub confirm_remote_delete: bool,
     /// Copied paths stand in quotation marks.
     pub quote_paths: bool,
     /// The folders for copying and moving that the digits stand for, at most nine.
@@ -569,6 +580,7 @@ impl Default for FileSettings {
     fn default() -> Self {
         Self {
             confirm_trash: false,
+            confirm_remote_delete: true,
             quote_paths: false,
             targets: Vec::new(),
             move_sidecars: true,

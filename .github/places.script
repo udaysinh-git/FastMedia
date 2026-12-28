@@ -25,8 +25,8 @@ expect name "places-home"
 run places.add
 expect dialog "form"
 fill name nas
-fill host 127.0.0.1
-fill folder photos
+# As copied from a browser. The test takes it apart.
+fill host http://127.0.0.1:3923/photos/
 fill password not-the-password
 wait 300
 shot places-71-form.png
@@ -140,5 +140,22 @@ choose remove
 expect dialog "remove"
 wait 300
 shot places-84-remove.png
+choose cancel
+expect dialog "none"
+
+# HTTPS with a certificate that nobody knows.
+run places.add
+expect dialog "form"
+fill host https://127.0.0.1:3924/
+fill password $FM_TEST_COPYPARTY_PASSWORD
+choose test
+expect dialog "trust"
+wait 300
+shot places-85-certificate.png
+choose once
+expect dialog "form"
+expect tested "works"
+wait 300
+shot places-86-certificate-works.png
 choose cancel
 expect dialog "none"

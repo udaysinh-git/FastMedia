@@ -11,11 +11,17 @@
 mod access;
 #[cfg(feature = "copyparty")]
 mod copyparty;
+#[cfg(feature = "copyparty")]
+mod http;
 mod net;
 #[cfg(any(feature = "copyparty", feature = "sftp"))]
 mod runtime;
 #[cfg(feature = "sftp")]
 mod sftp;
+#[cfg(feature = "copyparty")]
+mod tls;
+#[cfg(feature = "copyparty")]
+mod x509;
 
 pub use access::{AskTrust, Secret};
 pub use net::{Net, SaveError};

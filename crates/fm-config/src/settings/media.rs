@@ -98,7 +98,7 @@ pub(super) fn fields(settings: &mut Settings, see: &mut dyn FnMut(&str, &str, &m
 }
 
 /// A whole number with its least and greatest value.
-struct Whole<'a>(&'a mut u32, u32, u32);
+pub(super) struct Whole<'a>(pub &'a mut u32, pub u32, pub u32);
 
 impl Field for Whole<'_> {
     fn read(&mut self, item: &Item) -> bool {
@@ -119,7 +119,7 @@ impl Field for Whole<'_> {
 }
 
 /// A whole number out of a few.
-struct Stops<'a>(&'a mut u32, &'static [u32]);
+pub(super) struct Stops<'a>(pub &'a mut u32, pub &'static [u32]);
 
 impl Field for Stops<'_> {
     fn read(&mut self, item: &Item) -> bool {

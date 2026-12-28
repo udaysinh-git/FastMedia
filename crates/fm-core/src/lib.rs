@@ -4,6 +4,7 @@
 
 mod anim;
 mod cancel;
+mod cause;
 mod decode;
 mod demand;
 mod error;
@@ -20,6 +21,7 @@ mod upload;
 
 pub use anim::{FrameStream, NextFrame, ReadyFrame};
 pub use cancel::Cancel;
+pub use cause::Cause;
 pub use decode::{
     AnimInfo, Checkpoint, DecodeCtx, DecodeReq, Decoder, DecoderCaps, DecoderId, Frame,
     FrameReader, ImageInfo, ImageReader, Limits, PartialImage, Target, TileCost, TileGeometry,
@@ -28,7 +30,9 @@ pub use decode::{
 pub use demand::{
     Demand, DemandMode, Direction, FocusItem, FocusNeed, Nav, ThumbBucket, ViewId, VisibleRange,
 };
-pub use error::{BoxError, Challenge, Codec, DecodeError, Retry, Trust, VfsError, VfsErrorKind};
+pub use error::{
+    BoxError, Certificate, Challenge, Codec, DecodeError, Retry, Trust, VfsError, VfsErrorKind,
+};
 pub use format::{FormatId, MediaKind};
 pub use geometry::{Orientation, Rect, Size};
 pub use id::{ItemId, Location, MemberPath, PlaceId, SetId, SourceKey, VPath, Version};

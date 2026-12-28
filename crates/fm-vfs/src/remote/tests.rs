@@ -153,16 +153,26 @@ fn old_originals_make_room() {
     let originals = Originals::new(folder.path(), 8_000);
     let key = |n| SourceKey([n; 16]);
     for n in 0..12 {
-        originals.put(&key(n), &[n; 1_000]);
-        let file = File::options().write(true).open(originals.path(&key(n)));
+        originals.put(PlaceId(7), &key(n), &[n; 1_000]);
+        let file = File::options()
+            .write(true)
+            .open(originals.path(PlaceId(7), &key(n)));
         let date = std::time::UNIX_EPOCH + Duration::from_secs(n.into());
         // Gone already when it was the oldest.
         if let Ok(file) = file {
             file.set_modified(date).unwrap();
         }
     }
-    assert!(originals.get(&key(11), 1_000).is_some());
-    assert!(originals.get(&key(0), 1_000).is_none());
+    assert!(originals.get(PlaceId(7), &key(11), 1_000).is_some());
+    assert!(originals.get(PlaceId(7), &key(0), 1_000).is_none());
     let sum: u64 = originals.files().iter().map(|file| file.1).sum();
     assert!(sum <= 8_000, "{sum}");
+
+    // One place goes and the others stay.
+    originals.put(PlaceId(8), &key(1), &[1; 500]);
+    assert_eq!(originals.size_of(PlaceId(8)), 500);
+    originals.forget(PlaceId(7)).unwrap();
+    originals.forget(PlaceId(9)).unwrap();
+    assert_eq!(originals.size_of(PlaceId(7)), 0);
+    assert!(originals.get(PlaceId(8), &key(1), 500).is_some());
 }

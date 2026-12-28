@@ -156,10 +156,28 @@ pub struct Challenge {
     pub port: u16,
     /// Of the key, for example `ssh-ed25519`.
     pub algorithm: String,
-    /// As `ssh-keygen -l` prints it, for example `SHA256:...`.
+    /// As `ssh-keygen -l` prints it, for example `SHA256:...`, and of a certificate as browsers
+    /// show it, for example `62:5B:...`.
     pub fingerprint: String,
     /// The approved one, when it is another.
     pub previous: Option<String>,
+    /// Of a server with HTTPS. `None` stands for the host key of SSH.
+    pub certificate: Option<Certificate>,
+}
+
+/// What a certificate says about itself. Anybody can write anything in there, only the
+/// fingerprint counts.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Certificate {
+    pub subject: String,
+    pub issuer: String,
+    /// The names and addresses for which it was made.
+    pub hosts: Vec<String>,
+    /// The first and the last day, as `2026-12-28`. Empty when it cannot be read.
+    pub from: String,
+    pub until: String,
+    /// Today is not between them.
+    pub is_outdated: bool,
 }
 
 /// What the user says to a [`Challenge`].
@@ -168,7 +186,7 @@ pub enum Trust {
     Refuse,
     /// Until the program ends.
     Once,
-    /// The key is saved with the connection.
+    /// The key or certificate is saved with the connection.
     Remember,
 }
 

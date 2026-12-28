@@ -59,7 +59,7 @@ pub const COMMANDS: &[CommandDef] = &[
     }),
     command("places.remove", None, |cx| match named(cx) {
         Some(connection) => {
-            cx.window.places.remove(connection);
+            cx.window.places.remove(connection, cx.engine.servers());
             shown(cx)
         }
         None => Outcome::Ignored,

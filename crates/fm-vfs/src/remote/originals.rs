@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use bytes::Bytes;
-use fm_core::SourceKey;
+use fm_core::{PlaceId, SourceKey};
 
 use super::lock;
 
@@ -36,14 +36,37 @@ impl Originals {
         }
     }
 
-    pub(super) fn path(&self, key: &SourceKey) -> PathBuf {
+    /// The files of one place, in a folder of their own.
+    fn of(&self, place: PlaceId) -> PathBuf {
+        self.folder.join(format!("{:08x}", place.0))
+    }
+
+    pub(super) fn path(&self, place: PlaceId, key: &SourceKey) -> PathBuf {
         let name: String = key.0.iter().map(|byte| format!("{byte:02x}")).collect();
-        self.folder.join(&name[..2]).join(name)
+        self.of(place).join(name)
+    }
+
+    /// Bytes that are kept of one place. Reads the disk.
+    pub fn size_of(&self, place: PlaceId) -> u64 {
+        let files = fs::read_dir(self.of(place)).into_iter().flatten().flatten();
+        let sizes = files.filter_map(|file| Some(file.metadata().ok()?.len()));
+        sizes.sum()
+    }
+
+    /// Removes what is kept of one place.
+    pub fn forget(&self, place: PlaceId) -> io::Result<()> {
+        let mut total = lock(&self.total);
+        // The next file counts the rest.
+        *total = None;
+        match fs::remove_dir_all(self.of(place)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 
     /// `None` as well for a file of another size, which was cut off by a crash.
-    pub(super) fn get(&self, key: &SourceKey, size: u64) -> Option<Bytes> {
-        let path = self.path(key);
+    pub(super) fn get(&self, place: PlaceId, key: &SourceKey, size: u64) -> Option<Bytes> {
+        let path = self.path(place, key);
         let bytes = fs::read(&path).ok()?;
         if bytes.len() as u64 != size {
             return None;
@@ -59,11 +82,11 @@ impl Originals {
     }
 
     /// One file takes at most an eighth of the room.
-    pub(super) fn put(&self, key: &SourceKey, bytes: &[u8]) {
+    pub(super) fn put(&self, place: PlaceId, key: &SourceKey, bytes: &[u8]) {
         if bytes.len() as u64 > self.limit / 8 {
             return;
         }
-        if let Err(error) = self.write(&self.path(key), bytes) {
+        if let Err(error) = self.write(&self.path(place, key), bytes) {
             tracing::debug!(%error, "cannot keep a file from a server");
             return;
         }

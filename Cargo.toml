@@ -93,7 +93,8 @@ blake3 = "1.8.9"
 tokio = { version = "1.55.0", default-features = false }
 tokio-util = { version = "0.7.20", default-features = false }
 reqwest = { version = "0.13.5", default-features = false }
-rustls = "0.23.49"
+rustls = { version = "0.23.49", default-features = false }
+rustls-platform-verifier = "0.7.1"
 russh = { version = "0.67.1", default-features = false }
 russh-sftp = "4.0.0"
 keyring-core = "1.1.1"

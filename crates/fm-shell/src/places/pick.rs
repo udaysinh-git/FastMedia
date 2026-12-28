@@ -26,6 +26,37 @@ pub(crate) struct Picks {
     asks: Arc<AtomicBool>,
 }
 
+/// One file for a field of a dialog.
+#[derive(Clone, Default)]
+pub(super) struct PickedFile(Arc<Mutex<Option<PathBuf>>>);
+
+impl PickedFile {
+    /// Shows the dialog of the system, in the usual folder of SSH keys when there is one.
+    pub fn ask_for_key(&self) {
+        let mut dialog = AsyncFileDialog::new().set_title(t!("places-key-file"));
+        if let Some(home) = std::env::home_dir() {
+            dialog = dialog.set_directory(home.join(".ssh"));
+        }
+        let answer = dialog.pick_file();
+        let to = Arc::clone(&self.0);
+        let started = spawn("file dialog", move || {
+            if let Some(file) = pollster::block_on(answer) {
+                let mut to = to.lock().unwrap_or_else(PoisonError::into_inner);
+                *to = Some(file.path().to_owned());
+                drop(to);
+                wake();
+            }
+        });
+        if let Err(error) = started {
+            tracing::error!(%error, "cannot wait for the file dialog");
+        }
+    }
+
+    pub fn take(&self) -> Option<PathBuf> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
 type Answer = Pin<Box<dyn Future<Output = Vec<FileHandle>> + Send>>;
 
 impl Picks {

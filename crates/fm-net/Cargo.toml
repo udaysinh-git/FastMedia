@@ -9,7 +9,14 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-copyparty = ["dep:reqwest", "dep:serde", "dep:serde_json"]
+copyparty = [
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:rustls-platform-verifier",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+]
 sftp = ["dep:russh", "dep:russh-sftp"]
 
 [dependencies]
@@ -19,6 +26,9 @@ fm-vfs.workspace = true
 bytes.workspace = true
 keyring-core.workspace = true
 reqwest = { workspace = true, features = ["rustls"], optional = true }
+# Both are what reqwest uses. Named here for the check of certificates.
+rustls = { workspace = true, features = ["aws_lc_rs", "std", "tls12"], optional = true }
+rustls-platform-verifier = { workspace = true, optional = true }
 russh = { workspace = true, features = [
     "aws-lc-rs",
     "cipher-aes-ctr",
@@ -34,6 +44,7 @@ russh = { workspace = true, features = [
 russh-sftp = { workspace = true, features = ["raw-string"], optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tracing.workspace = true
 

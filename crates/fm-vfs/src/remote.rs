@@ -185,7 +185,9 @@ impl RemoteStorage {
         let keep = self.remote.caps().stable_mtime && version.mtime_ns.is_some();
         let originals = self.originals.as_ref().filter(|_| keep);
         let key = self.key(path, &version);
-        if let Some(bytes) = originals.and_then(|originals| originals.get(&key, size)) {
+        if let Some(bytes) =
+            originals.and_then(|originals| originals.get(self.remote.place(), &key, size))
+        {
             return Ok(Arc::new(MemorySource::new(bytes).with_version(version)));
         }
         let file = self.blocks(path, &version)?;
@@ -194,7 +196,7 @@ impl RemoteStorage {
         }
         let bytes = file.read_all(cancel)?;
         if let Some(originals) = originals {
-            originals.put(&key, &bytes);
+            originals.put(self.remote.place(), &key, &bytes);
         }
         Ok(Arc::new(MemorySource::new(bytes).with_version(version)))
     }

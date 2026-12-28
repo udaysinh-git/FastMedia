@@ -15,7 +15,9 @@ mod settings;
 mod state;
 mod targets;
 
-pub use connections::{Connection, Connections, Protocol, RemoteUrl, UrlError, percent_decode};
+pub use connections::{
+    Connection, Connections, PasteError, Pasted, Protocol, RemoteUrl, UrlError, percent_decode,
+};
 pub use keys::{KeyBinding, Keys};
 pub use paths::{Paths, UserFolder, user_folders};
 pub use pins::Pins;
@@ -31,6 +33,11 @@ pub use settings::{
     FrameFormat, Loudness, ModelBackground, ModelSettings, ModelUnit, PlaybackSettings, Previews,
     RawDetail, RememberSpeed, Repeat, ShotSize, ShowSubtitles, SlideshowOrder, SlideshowSettings,
     SubtitleSearch, SubtitleSettings, ToneMapping, WhenPaging,
+};
+// Of servers, in `settings/remote.rs`.
+pub use settings::{
+    CacheSettings, Conflict, RemoteSettings, ThumbsWithoutServer, TransferSettings, VideoSettings,
+    VideoThumbs,
 };
 pub use state::{BrowserView, Sidebar, State, WindowGeometry};
 pub use targets::Targets;

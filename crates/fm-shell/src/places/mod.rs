@@ -10,6 +10,7 @@ mod local;
 mod pick;
 pub(crate) mod pinned;
 mod tree;
+mod trouble;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -19,7 +20,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::Context;
-use fm_config::{Connection, RemoteUrl, Sidebar, UserFolder};
+use fm_config::{Connection, Protocol, RemoteUrl, Sidebar, UserFolder};
 use fm_core::{Challenge, Trust, VfsError, VfsErrorKind};
 use fm_engine::{Engine, Servers};
 use fm_ui::t;
@@ -30,10 +31,11 @@ use crate::startup::spawn;
 
 use dialog::Dialog;
 pub(crate) use dialog::{PICKED, show};
-use form::{Form, Login};
+use form::{Form, Login, Removal};
 pub use local::LocalPlace;
 pub(crate) use local::is_removed;
 pub(crate) use pick::{Picked, Picks};
+pub(crate) use trouble::{explain, reason};
 
 /// A worker does not wait longer for somebody who looks at a fingerprint.
 const PATIENCE: Duration = Duration::from_secs(600);
@@ -310,39 +312,6 @@ fn state_after(kind: &VfsErrorKind) -> PlaceState {
     }
 }
 
-/// What an error of a server means for the user.
-pub(crate) fn explain(error: &VfsError) -> String {
-    match &error.kind {
-        VfsErrorKind::AuthNeeded => t!("places-error-login"),
-        VfsErrorKind::AuthFailed => t!("places-error-password"),
-        VfsErrorKind::TrustNeeded(_) => t!("places-error-trust"),
-        VfsErrorKind::TrustChanged(_) => t!("places-error-changed"),
-        VfsErrorKind::Offline => t!("places-error-offline"),
-        VfsErrorKind::TimedOut => t!("places-error-time"),
-        VfsErrorKind::ConnectionLost => t!("places-error-lost"),
-        VfsErrorKind::NotFound | VfsErrorKind::NotAFolder => t!("places-error-folder"),
-        VfsErrorKind::PermissionDenied => t!("places-error-permission"),
-        VfsErrorKind::Unsupported => t!("places-error-unsupported"),
-        VfsErrorKind::Protocol => t!("places-error-protocol"),
-        kind => t!("places-error-other", reason = format!("{kind:?}")),
-    }
-}
-
-/// The words of the system or of the library about an error.
-pub(crate) fn reason(error: &VfsError) -> Option<String> {
-    let mut source: &dyn std::error::Error = &**error.source.as_ref()?;
-    let mut text = source.to_string();
-    // The first one often only says that a request has failed.
-    while let Some(next) = source.source() {
-        let more = next.to_string();
-        if !text.contains(&more) {
-            text = format!("{text}: {more}");
-        }
-        source = next;
-    }
-    Some(text)
-}
-
 /// What the status bar says about the place of a folder.
 pub(crate) fn status(folder: &Path) -> Option<String> {
     let connection = connection_of(folder)?;
@@ -350,6 +319,9 @@ pub(crate) fn status(folder: &Path) -> Option<String> {
     Some(match state(&connection.id()) {
         PlaceState::Idle => return None,
         PlaceState::Connecting(_) => t!("places-status-connecting", name = name),
+        PlaceState::Connected if connection.protocol == Protocol::Copyparty => {
+            t!("places-status-plain", name = name)
+        }
         PlaceState::Connected => t!("places-status-connected", name = name),
         PlaceState::Offline => t!("places-status-offline", name = name),
         PlaceState::NeedsLogin => t!("places-status-login", name = name),
@@ -416,8 +388,8 @@ impl WindowPlaces {
         self.open(Dialog::Form(Box::new(Form::new(Some(connection)))));
     }
 
-    pub(crate) fn remove(&self, connection: Connection) {
-        self.open(Dialog::Remove(connection));
+    pub(crate) fn remove(&self, connection: Connection, servers: Servers) {
+        self.open(Dialog::Remove(Box::new(Removal::new(connection, servers))));
     }
 
     /// Asks for the password of a server, unless another dialog is open. `folder` opens after it.
@@ -507,8 +479,6 @@ impl Drop for WindowPlaces {
 
 #[cfg(test)]
 mod tests {
-    use fm_config::Protocol;
-
     use super::*;
 
     #[test]
@@ -540,6 +510,7 @@ mod tests {
             algorithm: "ssh-ed25519".into(),
             fingerprint: "SHA256:abc".into(),
             previous: None,
+            certificate: None,
         };
         let asked = challenge.clone();
         let worker = std::thread::spawn(move || ask(&asked));
