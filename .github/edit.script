@@ -28,8 +28,20 @@ wait idle
 expect size "480 x 480"
 shot edit-6-saved.png
 
+# The lower right corner goes with the pointer. Esc leaves everything as it was.
+run edit.crop
+wait idle
+move 838 654
+press
+move 780 600
+move 700 560
+release
+wait idle
+shot edit-7-dragged.png
+run window.back
+wait idle
 run image.flip_vertical
 wait idle
 run edit.discard
 wait idle
-shot edit-7-discarded.png
+shot edit-8-discarded.png

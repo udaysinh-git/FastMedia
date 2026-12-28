@@ -441,6 +441,8 @@ pub(super) fn show(ui: &Ui, area: Rect, viewer: &ViewerState, out: &mut ScreenOu
         .constrain_to(area)
         .fade_in(false)
         .show(ui.ctx(), |ui| {
+            // The area remembers its width, and the next text may be longer.
+            ui.set_max_width(area.width());
             plate(ui, space::S8, |ui| {
                 ui.horizontal(|ui| {
                     ui.add(Text::new(&text));

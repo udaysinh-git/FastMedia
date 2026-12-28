@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use egui::{Color32, Ui, pos2, vec2};
+use egui::{Color32, Context, Id, LayerId, Order, Painter, Ui, pos2, vec2};
 use fm_core::{ItemId, Orientation, Size};
 use fm_engine::Crop;
 use fm_gpu::Rect;
@@ -274,24 +274,44 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
         pos2(region.x, region.y) / cx.scale,
         vec2(region.width, region.height) / cx.scale,
     );
-    let painter = ui.painter().with_clip_rect(area);
     let tools = &viewer.parts.tools;
     if let Some(tool) = &tools.crop {
-        crop::show(ui, &painter, tool, cx, out);
+        over_picture(ui.ctx(), area, |painter| {
+            crop::draw(painter, tool, cx.scale)
+        });
+        crop::show(ui, area, tool, out);
         return;
     }
     if let Some(crop) = tools.crops.get(&item) {
         let [r, g, b] = viewer.options.canvas_color(window.full_screen, cx.theme);
+        let color = Color32::from_rgba_premultiplied(r, g, b, 255);
         let view = viewer.stage.borrow().camera.view();
-        crop::cover(
-            &painter,
-            crop,
-            &view,
-            cx.scale,
-            Color32::from_rgba_premultiplied(r, g, b, 255),
-        );
+        over_picture(ui.ctx(), area, |painter| {
+            crop::cover(painter, crop, &view, cx.scale, color);
+        });
     }
     if !(window.full_screen && viewer.look.calm) {
         save::show(ui, area, viewer, out);
+    }
+}
+
+/// Draws over the picture and under everything else that lies over it.
+fn over_picture(ctx: &Context, area: egui::Rect, draw: impl FnOnce(&Painter)) {
+    let id = Id::unique("picture tool");
+    let own = LayerId::new(Order::Middle, id);
+    // A new area comes to the top of its order, so the others have to go there after it. The layers
+    // below this order are under the picture.
+    let is_new = ctx.memory(|memory| !memory.areas().visible_last_frame(&own));
+    let others = is_new.then(|| ctx.memory(|memory| memory.areas().visible_layer_ids()));
+    egui::Area::new(id)
+        .order(Order::Middle)
+        .fixed_pos(area.min)
+        .interactable(false)
+        .fade_in(false)
+        .show(ctx, |ui| draw(&ui.painter().with_clip_rect(area)));
+    for other in others.into_iter().flatten() {
+        if other.order == Order::Middle && other != own {
+            ctx.move_to_top(other);
+        }
     }
 }

@@ -12,7 +12,7 @@ use winit::event::MouseButton;
 use crate::commands::Command;
 use crate::media::{Handled, PointerEvent, PointerKind, ViewCx};
 use crate::redraw::Dirty;
-use crate::screen::{ScreenCx, ScreenOut};
+use crate::screen::ScreenOut;
 
 /// How near to an edge a press takes it, in points.
 const NEAR: f64 = 14.0;
@@ -340,21 +340,14 @@ fn command(arg: String) -> Command {
     }
 }
 
-pub(super) fn show(
-    ui: &Ui,
-    painter: &Painter,
-    tool: &Tool,
-    cx: &ScreenCx<'_>,
-    out: &mut ScreenOut,
-) {
+pub(super) fn draw(painter: &Painter, tool: &Tool, scale: f32) {
     let Some(view) = &tool.view else { return };
-    let area = painter.clip_rect();
-    let frame = frame_of(&tool.crop, view, cx.scale);
+    let frame = frame_of(&tool.crop, view, scale);
     cover(
         painter,
         &tool.crop,
         view,
-        cx.scale,
+        scale,
         Color32::from_black_alpha(150),
     );
 
@@ -378,6 +371,10 @@ pub(super) fn show(
             }
         }
     }
+}
+
+/// The shapes, the slider and the size.
+pub(super) fn show(ui: &Ui, area: egui::Rect, tool: &Tool, out: &mut ScreenOut) {
     egui::Area::new(Id::unique("crop tool"))
         .order(Order::Middle)
         .pivot(Align2::CENTER_TOP)
@@ -385,6 +382,8 @@ pub(super) fn show(
         .constrain_to(area)
         .fade_in(false)
         .show(ui.ctx(), |ui| {
+            // The area remembers its width, and the next text may be longer.
+            ui.set_max_width(area.width());
             plate(ui, space::S8, |ui| {
                 ui.horizontal(|ui| {
                     let (free, own) = (t!("edit-ratio-free"), t!("edit-ratio-original"));
