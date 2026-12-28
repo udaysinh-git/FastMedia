@@ -107,13 +107,13 @@ rm -rf "$work"
     ' "$json" | tr -d '\r'
   done
   echo
-  echo "| window | pass | cells | plates ms | first ms | all something ms | all sharp ms | again ms | store files | store MB | thread ms | copy ms p50 | p95 | wakes | egui passes | frames | scroll late | work p95 |"
-  echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+  echo "| window | pass | cells | plates ms | first ms | all something ms | all sharp ms | again something ms | again sharp ms | store files | store MB | thread ms | copy ms p50 | p95 | wakes | egui passes | frames | scroll late | work p95 |"
+  echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
   for json in "$out"/window-*.json; do
     [ -e "$json" ] || continue
     jq -r --arg name "$(basename "$json" .json)" '
       .passes[] | [$name, .pass, .open.cells, .open.plates_ms, .open.first_picture_ms, .open.all_something_ms, .open.all_sharp_ms,
-        .again.all_sharp_ms, .open.store_files, (.open.store_bytes / 1e5 | round / 10), .open.thread_ms,
+        .again.all_something_ms, .again.all_sharp_ms, .open.store_files, (.open.store_bytes / 1e5 | round / 10), .open.thread_ms,
         .open.copy_ms.p50, .open.copy_ms.p95, .open.wakes, .open.egui_passes, .open.frames,
         "\(.scroll.late) of \(.scroll.frames)", .scroll.work_ms.p95]
       | "| " + (map(tostring) | join(" | ")) + " |"

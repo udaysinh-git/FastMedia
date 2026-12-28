@@ -40,6 +40,8 @@ const SHOW_AFTER: Duration = Duration::from_millis(100);
 /// A busy swapchain is asked again after this time, then after twice as long each time.
 const RETRY_AFTER: Duration = Duration::from_millis(100);
 const RETRY_OCCLUDED_AFTER: Duration = Duration::from_secs(1);
+/// Events of the engine wait for the next frame, but not for a window that shows none.
+const ENGINE_WAITS: Duration = Duration::from_millis(50);
 const RETRY_AT_MOST: Duration = Duration::from_secs(5);
 /// For the threads of the engine at the end.
 const SHUTDOWN: Duration = Duration::from_secs(1);
@@ -258,6 +260,7 @@ impl Shell {
             #[cfg(feature = "automation")]
             script,
             result: Ok(()),
+            engine_waits: None,
         };
         let ran = self.event_loop.run_app(&mut app);
         for window in &mut app.windows {
@@ -298,6 +301,8 @@ struct App {
     #[cfg(feature = "automation")]
     script: Option<Script>,
     result: Result<(), ShellError>,
+    /// Since then the engine has events that nobody has looked at.
+    engine_waits: Option<Instant>,
 }
 
 impl App {
@@ -513,7 +518,9 @@ impl App {
                         return Err(ShellError::Fatal(error));
                     }
                 }
-                Message::Engine => self.engine_events(),
+                Message::Engine => {
+                    self.engine_waits.get_or_insert_with(Instant::now);
+                }
                 Message::Upload => {
                     self.shared.uploads = true;
                     self.dirty_all(Dirty::MEDIA);
@@ -545,6 +552,7 @@ impl App {
     }
 
     fn engine_events(&mut self) {
+        self.engine_waits = None;
         let mut events = Vec::new();
         self.shared.engine.drain(&mut events);
         for event in &events {
@@ -673,6 +681,7 @@ impl App {
         if files.is_empty() {
             return;
         }
+        let scale = self.windows[index].scale();
         let state = &mut self.windows[index].state;
         state.viewer.selection = files.len() > 1;
         state.mode = if is_folder {
@@ -689,6 +698,7 @@ impl App {
                 browser::visit(state, &self.shared.engine, folder.clone(), Way::New, None);
             }
             let view = state.browser.opening_view(&folder);
+            let first = state.browser.first_screen(scale);
             EngineCommand::OpenFolder {
                 at: Location {
                     place: PlaceId::LOCAL,
@@ -696,6 +706,7 @@ impl App {
                     member: None,
                 },
                 view,
+                first,
             }
         } else {
             EngineCommand::OpenFiles { files, focus: 0 }
@@ -706,6 +717,7 @@ impl App {
     /// The browser keeps the address of a folder in the place of its path.
     fn send_open_url(&mut self, index: usize, url: &str) {
         let engine = &self.shared.engine;
+        let scale = self.windows[index].scale();
         let state = &mut self.windows[index].state;
         state.viewer.selection = false;
         state.dirty = Dirty::all();
@@ -722,6 +734,7 @@ impl App {
         let command = EngineCommand::OpenUrl {
             url: url.to_owned(),
             view: state.browser.opening_view(url.as_ref()),
+            first: state.browser.first_screen(scale),
         };
         self.windows[index].opening = Some(engine.send(command));
     }
@@ -763,6 +776,12 @@ impl App {
     /// Shows windows, serves timers, asks for frames and returns when to wake up again.
     fn turn(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ShellError> {
         self.shared.counters.0.turns.fetch_add(1, Ordering::Relaxed);
+        // The next frame takes in the events, and until then the engine does not wake the loop.
+        if let Some(since) = self.engine_waits
+            && (since.elapsed() >= ENGINE_WAITS || !self.windows.iter().any(AppWindow::wants_frame))
+        {
+            self.engine_events();
+        }
         self.serve_requests(event_loop)?;
         for index in 0..self.windows.len() {
             self.turn_window(event_loop, index)?;
@@ -779,6 +798,7 @@ impl App {
         {
             // Decoders wait for staging memory even when no window can be drawn.
             if self.shared.uploads && !drawing {
+                self.startup.mailbox.records_uploads();
                 let mut encoder = gpu
                     .context
                     .device
@@ -789,6 +809,8 @@ impl App {
             }
             next = next.into_iter().chain(pool.idle(now)).min();
         }
+        let engine = self.engine_waits.map(|since| since + ENGINE_WAITS);
+        let next = next.into_iter().chain(engine).min();
         event_loop.set_control_flow(match next {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
@@ -907,6 +929,7 @@ impl App {
 
     /// Draws a frame and decides what follows. Returns whether one was presented.
     fn draw(&mut self, event_loop: &ActiveEventLoop, index: usize) -> Result<bool, ShellError> {
+        self.engine_events();
         let window = &mut self.windows[index];
         let presented = window.draw(&mut self.shared, &mut self.startup);
         match presented {

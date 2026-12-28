@@ -29,7 +29,8 @@ pub use decode::{
     TileSource,
 };
 pub use demand::{
-    Demand, DemandMode, Direction, FocusItem, FocusNeed, Nav, ThumbBucket, ViewId, VisibleRange,
+    Demand, DemandMode, Direction, FirstScreen, FocusItem, FocusNeed, Nav, ThumbBucket, ViewId,
+    VisibleRange,
 };
 pub use error::{
     BoxError, Certificate, Challenge, Codec, DecodeError, Retry, Trust, VfsError, VfsErrorKind,

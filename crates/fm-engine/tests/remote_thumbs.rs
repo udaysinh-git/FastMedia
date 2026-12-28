@@ -76,7 +76,11 @@ impl Grid {
         }
         let view = FolderView::default();
         let start = Instant::now();
-        engine.send(Command::OpenUrl { url, view });
+        engine.send(Command::OpenUrl {
+            url,
+            view,
+            first: None,
+        });
         Self {
             engine,
             woken,
@@ -93,7 +97,11 @@ impl Grid {
         (self.opened, self.snapshot) = (None, None);
         self.start = Instant::now();
         let view = FolderView::default();
-        self.engine.send(Command::OpenUrl { url, view });
+        self.engine.send(Command::OpenUrl {
+            url,
+            view,
+            first: None,
+        });
     }
 
     /// Looks at the rows until `is_done` says so, and gives the time since the folder was opened.

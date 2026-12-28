@@ -1,6 +1,14 @@
+[test-groups]
+key-store = { max-threads = 1 }
+
 # These measure times, so they run alone and their numbers go to the log.
 [[profile.default.overrides]]
 filter = "package(fm-engine) & binary(remote_thumbs)"
 threads-required = "num-test-threads"
 success-output = "immediate"
 slow-timeout = { period = "60s", terminate-after = 5 }
+
+# One of them saves a password in the key store of the system, where the others would find it.
+[[profile.default.overrides]]
+filter = "package(fm-net) & binary(copyparty)"
+test-group = "key-store"
