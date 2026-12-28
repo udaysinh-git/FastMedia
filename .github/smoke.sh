@@ -119,6 +119,8 @@ cp "$corpus/c.png" mixed/holiday/2.png
 cp "$corpus/../crates/fm-video/tests/clip.mp4" mixed/holiday/3.mp4
 limited 300 "$program" --script "$(dirname "$script")/thumbs.script" --data-dir data mixed
 echo "The script saw a folder with files of every kind"
+limited 300 "$program" --script "$(dirname "$script")/filter.script" --data-dir data mixed
+echo "The script narrowed a folder down"
 
 mkdir -p films
 cp "$corpus/a.jpg" films/1.jpg
@@ -171,6 +173,16 @@ cp "$corpus/../crates/fm-video/tests/clip.mp4" panels/20.mp4
 limited 300 "$program" --script "$(dirname "$script")/panels.script" --data-dir data panels/01.jpg
 echo "The script used the panels at the edges"
 
+rm -rf slides shows
+mkdir -p slides shows/config
+cp "$corpus/a.jpg" slides/1.jpg
+cp "$corpus/b.jpg" slides/2.jpg
+cp "$corpus/../crates/fm-video/tests/clip.mp4" slides/3.mp4
+cp "$corpus/c.png" slides/4.png
+printf '[slideshow]\nseconds = 1\nloop = false\nfade_ms = 200\n' >shows/config/settings.toml
+limited 300 "$program" --script "$(dirname "$script")/slideshow.script" --data-dir shows slides/1.jpg
+echo "The script watched a slideshow"
+
 rm -rf models
 mkdir -p models
 cp "$corpus/models/"*.{glb,stl,ply,obj,mtl} models
@@ -191,3 +203,14 @@ cp "$corpus/documents/pages.pdf" documents/6.pdf
 cp "$corpus/documents/locked.pdf" documents/7.pdf
 limited 300 "$program" --script "$(dirname "$script")/documents.script" --data-dir data documents
 echo "The script read comics and a PDF"
+
+rm -rf menu
+mkdir -p menu
+python=$(command -v python3 || command -v python)
+"$python" "$(dirname "$script")/gif.py" menu/1.gif 24
+cp "$corpus/a.jpg" menu/2.jpg
+cp "$corpus/../crates/fm-video/tests/clip.mp4" menu/3.mp4
+cp "$corpus/../crates/fm-video/tests/song.mp3" menu/4.mp3
+cp "$corpus/models/spheres.glb" menu/5.glb
+limited 300 "$program" --script "$(dirname "$script")/menu.script" --data-dir data menu/1.gif
+echo "The script opened the menu of each kind of file"

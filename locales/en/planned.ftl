@@ -3,18 +3,9 @@
 # Said in place of a command that is not built
 app-not-yet = This is not available yet
 
-cmd-image-pause-animation = Pause or play the animation
-cmd-image-previous-frame = Previous frame of the animation
-cmd-image-next-frame = Next frame of the animation
-cmd-image-slower = Slower animation
-cmd-image-faster = Faster animation
 cmd-image-copy-frame = Copy this frame
-cmd-nav-ask = Go to a time, item or page
 cmd-image-paste = Show the picture from the clipboard
 cmd-image-wallpaper = Set as wallpaper
-cmd-view-slideshow = Slideshow
-cmd-view-slideshow-next = Next picture of the slideshow
-cmd-view-slideshow-pause = Pause the slideshow
 cmd-edit-save = Save
 cmd-edit-crop = Crop
 cmd-edit-apply = Apply
@@ -101,4 +92,3 @@ cmd-playback-shuffle = Shuffle
 cmd-playback-lyrics = Lyrics
 cmd-playback-sleep-timer = Sleep timer
 cmd-playback-enqueue = Add to the queue
-cmd-view-context-menu = Menu

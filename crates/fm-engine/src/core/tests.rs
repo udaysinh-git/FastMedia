@@ -103,7 +103,14 @@ impl Sim {
     fn open_folder(&mut self, files: Files) {
         let at = files.files[0].0.clone();
         let view = FolderView::default();
-        self.step([Input::Command(OpId(1), Command::OpenFolder { at, view })]);
+        self.step([Input::Command(
+            OpId(1),
+            Command::OpenFolder {
+                at,
+                view,
+                first: None,
+            },
+        )]);
         let (run, ..) = self.lists.pop().unwrap();
         let snapshot = files.snapshot(run.set, 2, ListState::Complete);
         self.step([Input::Listed(run, snapshot), Input::ListEnded(run, Ok(()))]);
@@ -821,7 +828,11 @@ fn a_folder_that_does_not_open_leaves_no_set() {
     let mut sim = Sim::empty(1000);
     let at = Files::of(0, &names(1)).files[0].0.clone();
     let view = FolderView::default();
-    let open = Command::OpenFolder { at, view };
+    let open = Command::OpenFolder {
+        at,
+        view,
+        first: None,
+    };
     sim.step([Input::Command(OpId(4), open)]);
     assert!(sim.events.is_empty());
     let (run, ..) = sim.lists.pop().unwrap();

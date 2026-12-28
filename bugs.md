@@ -245,7 +245,7 @@ Problems found during development. They get fixed after the first working build.
 | 239 | 3D models | Low. Bump maps with heights and separate opacity maps of MTL files are ignored, and FBX files are not opened. | M5 | Open |
 | 240 | 3D models | Low. Transparent parts are sorted as a whole, so a part that overlaps itself can show its triangles in the wrong order. | M5 | Open |
 | 241 | Video | Low. Rows 199 and 201 are done for one session: a small text shows volume, speed, seeks and tracks, and a film goes on where it was left. The places, the volume and the speed are lost when the window closes. | M3.5 | Closed |
-| 242 | Player | Medium. Only videos and songs have a controller. Pictures need one with the zoom, and `view.controller` does nothing there. | M3.4 | Open |
+| 242 | Player | Medium. Only videos and songs have a controller. Pictures need one with the zoom, and `view.controller` does nothing there. | M3.4 | Fixed in a1195b6 |
 | 243 | Player | Low. The timeline shows no preview picture under the pointer, only the time and the chapter. The loaded part of remote files is not drawn, since `Playback` does not know it. | M3.4 | Open |
 | 244 | Player | Low. The menus have no delay, size and position of subtitles, no second subtitle track, no file to load, no output device and no slider for the speed. The keys for the delays work but show nothing. | M3.5 | Open |
 | 245 | Player | Low. Tracks show their language as the code in the file (`eng`) and not as a name. | M3.5 | Open |
@@ -264,7 +264,7 @@ Problems found during development. They get fixed after the first working build.
 | 258 | Info panel | Low. The groups for HDR, the output in use, the map link, the video path, dropped frames and the texture memory and frame time of models are missing. | M2.12 | Open |
 | 259 | Info panel | Low. The histogram counts the values of the file without its colour profile, shows brightness only, and is missing for pictures with floating point values. The two ends do not count for its height. | M2.12 | Open |
 | 260 | Tools panel | Low. Crop, resize, adjust, copy to and move to are missing, since the commands do not exist. The keys shown are the defaults, also when the user has changed them. | M2.8 | Open |
-| 261 | Animation | Low. `Reduce motion` does not start an animated picture paused, and there is no key to pause it or to step through its frames. | M3.11 | Open |
+| 261 | Animation | Low. `Reduce motion` does not start an animated picture paused, and there is no key to pause it or to step through its frames. | M3.11 | Fixed in 938e3cc |
 | 262 | Animation | Low. An animation whose frames need more than 128 MiB together is decoded again on every loop. Nobody has watched a long one on a slow computer. | M3.11 | Open |
 | 263 | Animation | Low. HEIF and AVIF sequences always repeat, whatever the file says about loops. | M3.11 | Open |
 | 264 | RAW | Medium. RAW files show the JPEG of the camera. The sensor data is not developed, and the size shown is that of the JPEG. A file without a JPEG says that it is not supported. | M5 | Open |
@@ -349,3 +349,6 @@ Problems found during development. They get fixed after the first working build.
 | 343 | CI | Low. The Linux smoke job stopped once in `places.script`, "line 14: waited too long", in run 52208581213. The next run passed. The cause is not known. | Browser batch B | Open |
 | 344 | Viewer | Low. Subtitles of a film with a quarter turn, for instance from an upright phone, lie on their side, and they do not move above the controller. mpv draws them into the frame, which the viewer turns afterwards. | Viewer batch 3 | Open |
 | 345 | Viewer | Medium. A film on a server gets no subtitles from files beside it, since mpv and the search of the viewer read local folders only. A local subtitle file can be dropped on it or loaded by hand. | Viewer batch 3 | Open |
+| 346 | Animation | Low. `image.copy_frame` (Ctrl+Alt+C) does nothing yet and is grey in the menu. `fm-platform/src/clipboard.rs` has no function for pixels. `FramePlayer` keeps the frame on screen in memory, but has no method that returns it yet. | Viewer batch 1 | Open |
+| 347 | Tests | Low. Smoke scripts cannot press keys, so CI opens the viewer menu by a right click and by its command, and types nothing into the go to field. Shift+F10, the Menu key, the arrows in the menu, period, comma and Ctrl+J have to be tried by hand on the three systems. | Viewer batch 1 | Open |
+| 348 | Animation | Low. One step back in an animation with more than 128 MB of frames decodes it again from the first frame, which can take seconds in a long one. | Viewer batch 1 | Open |

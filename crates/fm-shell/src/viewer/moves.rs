@@ -53,6 +53,11 @@ impl Moves {
         self.end.map(|(end, _)| end)
     }
 
+    /// Where the item in focus is, or was before it was deleted.
+    pub fn last_index(&self) -> usize {
+        self.last_index
+    }
+
     /// For the demand. `held` is known by the window.
     pub fn nav(&self, held: bool) -> Nav {
         let speed = match (self.times.front(), self.times.back()) {
