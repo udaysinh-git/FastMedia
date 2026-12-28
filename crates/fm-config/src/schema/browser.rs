@@ -73,7 +73,7 @@ pub(super) const ROWS: &[Setting] = &[
     .wired(),
     toggle("browser.exact_thumbs", false).applies(Applies::NewThumbnails),
     toggle("browser.names", true).group("browser-cells").wired(),
-    toggle("browser.extensions", true),
+    toggle("browser.extensions", true).wired(),
     choice(
         "browser.details",
         "auto",

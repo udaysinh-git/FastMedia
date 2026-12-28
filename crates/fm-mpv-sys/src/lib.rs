@@ -13,6 +13,6 @@ mod stream;
 pub mod sys;
 
 pub use handle::{Error, Event, Format, Handle, Mpv, Value};
-pub use library::{Library, LoadError, NAME};
+pub use library::{Library, LoadError, NAME, use_library};
 pub use render::RenderContext;
 pub use stream::{OpenStream, Stream};

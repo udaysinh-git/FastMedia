@@ -13,7 +13,8 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use fm_3d::{GpuModel, Look, ModelSurface, RenderError, Renderer};
+use fm_3d::{GpuModel, Lighting, Look, ModelSurface, RenderError, Renderer, Shading};
+use fm_config::Settings;
 use fm_core::{Cancel, DecodeError, FormatId, GridSource as _, ItemId, MediaKind};
 use fm_engine::{Engine, ItemView};
 use fm_gpu::{GpuContext, Rect, wgpu};
@@ -60,6 +61,8 @@ struct Open {
 /// What the commands change and the view draws.
 pub(crate) struct ModelStage {
     pub look: Look,
+    /// What the settings said when the model was opened.
+    usual: Usual,
     up: UpAxis,
     phase: Phase,
     renderer: Option<Arc<Renderer>>,
@@ -185,16 +188,57 @@ fn grouped(number: usize) -> String {
     out
 }
 
+/// Light, shading and ground of the settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Usual {
+    lighting: Lighting,
+    shading: Shading,
+    grid: bool,
+}
+
+impl Usual {
+    fn of(settings: &Settings) -> Self {
+        Self {
+            lighting: match settings.text("model.light").as_str() {
+                "daylight" => Lighting::Daylight,
+                "overcast" => Lighting::Overcast,
+                "side" => Lighting::Side,
+                _ => Lighting::Studio,
+            },
+            shading: match settings.text("model.shading").as_str() {
+                "clay" => Shading::Clay,
+                "normals" => Shading::Normals,
+                "checker" => Shading::Checker,
+                _ => Shading::Material,
+            },
+            grid: settings.is_on("model.grid"),
+        }
+    }
+
+    fn look(self) -> Look {
+        Look {
+            lighting: self.lighting,
+            shading: self.shading,
+            grid: self.grid,
+            ..Look::default()
+        }
+    }
+}
+
 impl ModelStage {
-    /// `old` keeps the choices that are not about one file.
-    fn new(old: Option<Look>) -> Self {
-        let old = old.unwrap_or_default();
+    /// `old` keeps the choices that are not about one file, until the settings change.
+    fn new(old: Option<(Look, Usual)>, usual: Usual) -> Self {
+        let old = match old {
+            Some((look, before)) if before == usual => look,
+            _ => usual.look(),
+        };
         Self {
             look: Look {
                 camera: Orbit::default(),
                 light_turn: 0.0,
                 ..old
             },
+            usual,
             up: UpAxis::Y,
             phase: Phase::Waiting,
             renderer: None,
@@ -465,11 +509,11 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
                 Phase::Ready(loaded) => Some(Arc::clone(&loaded.renderer)),
                 _ => stage.renderer.clone(),
             };
-            (stage.look, renderer)
+            ((stage.look, stage.usual), renderer)
         });
         viewer.model.close();
         let (look, renderer) = old.map_or((None, None), |(look, renderer)| (Some(look), renderer));
-        let mut stage = ModelStage::new(look);
+        let mut stage = ModelStage::new(look, Usual::of(&window.settings));
         stage.renderer = renderer;
         let stage = Rc::new(RefCell::new(stage));
         let view = ModelView {

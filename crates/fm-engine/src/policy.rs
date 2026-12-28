@@ -1,5 +1,6 @@
 //! Which work comes first and how far ahead it goes. Tables of 01 sections 4.6 and 5.1.
 
+use fm_core::tune;
 use std::time::Duration;
 
 use fm_core::{DemandMode, Direction, Nav, Size};
@@ -14,9 +15,16 @@ const STALE_RATE: Duration = Duration::from_millis(500);
 /// Full pictures are decoded ahead of a request only on machines with this much memory.
 pub const REST_MEMORY: u64 = 8_000_000_000;
 /// Larger pictures wait for a request, since they will be shown in tiles.
-pub const REST_PIXELS: u64 = 100_000_000;
+pub fn rest_pixels() -> u64 {
+    tune::FULL_MEGAPIXELS.get() as u64 * 1_000_000
+}
 /// Larger files are never read ahead.
-pub const PREFETCH_INPUT: u64 = 200_000_000;
+pub fn prefetch_input() -> u64 {
+    tune::PRELOAD_MB.get() as u64 * 1_000_000
+}
+
+/// Larger files get no thumbnail.
+pub const THUMB_INPUT: u64 = 200_000_000;
 
 /// How fast the user moves through the set.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -44,13 +52,28 @@ pub fn pace(nav: &Nav, since: Duration) -> (Pace, Option<Duration>) {
 
 /// Neighbours to keep ready in the direction of travel and against it.
 pub fn reach(pace: Pace, mode: DemandMode, remote: bool) -> (u32, u32) {
-    match (pace, mode) {
-        (Pace::Run, _) => (8, 0),
-        _ if remote => (2, 1),
+    const OFF: usize = 0;
+    const FEW: usize = 1;
+    const MANY: usize = 3;
+    let chosen = tune::PRELOAD.choice();
+    if chosen == OFF {
+        return (0, 0);
+    }
+    let (ahead, behind) = match (pace, mode) {
+        (Pace::Run, _) => return (8, 0),
+        _ if remote => {
+            let ahead = tune::REMOTE_AHEAD.get() as u32;
+            return (ahead, ahead.div_ceil(2));
+        }
         // The selected item of a grid is rarely the way to the next one.
         (_, DemandMode::Browser) => (1, 1),
         (Pace::Moving, _) => (4, 1),
         (Pace::Steps, _) => (3, 2),
+    };
+    match chosen {
+        FEW => (1, 1),
+        MANY => (2 * ahead, 2 * behind),
+        _ => (ahead, behind),
     }
 }
 

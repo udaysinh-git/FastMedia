@@ -1,6 +1,7 @@
 //! Thumbnails that a server makes. Asking for one is waiting for the network, so these jobs have
 //! slots of their own and never take one from the decoders.
 
+use fm_core::tune;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,7 @@ use super::folder::{self, FolderJob};
 use super::job::{Maker, Picture, ThumbJob, is_jpeg};
 use super::{Core, Pace, Running, Wanted};
 use crate::job::{Bench, Gpu, JobId};
-use crate::policy::PREFETCH_INPUT;
+use crate::policy::THUMB_INPUT;
 
 /// Requests for rows that are wanted.
 const MOST: usize = 16;
@@ -43,7 +44,14 @@ const MAKING: Duration = Duration::from_millis(80);
 /// A picture up to this size is fetched when the server has no thumbnail of it.
 const SMALL: u64 = 2 << 20;
 /// Read at most of a larger file, which can hold a preview or be an archive.
-const PART: u64 = 8 << 20;
+fn part() -> u64 {
+    tune::THUMB_MB.bytes()
+}
+
+/// Choices of `remote.thumbs_without_server`.
+const EMBEDDED: usize = 0;
+const ALL: usize = 2;
+const OFF: usize = 3;
 /// The first bytes of a JPEG hold all of its EXIF data, with a preview from most cameras.
 const HEAD: usize = 64 << 10;
 /// Below this size the preview saves nothing.
@@ -156,7 +164,7 @@ impl ServerJob {
             Ok(file) => {
                 answers.record(self.kind, start.elapsed());
                 let file: Arc<dyn ByteSource> = Arc::new(file);
-                let picture = job.decoded(&file, None, PREFETCH_INPUT, tier, bench)?;
+                let picture = job.decoded(&file, None, THUMB_INPUT, tier, bench)?;
                 if self.kind == MediaKind::Folder {
                     return folder::framed(&picture, tier, &job.cancel);
                 }
@@ -182,9 +190,16 @@ impl ServerJob {
             return folder.make(job, tier, bench);
         }
         let size = job.version.as_ref().and_then(|version| version.size);
+        let part = part();
+        let small = match tune::THUMBS_WITHOUT_SERVER.choice() {
+            EMBEDDED => 0,
+            ALL => part,
+            OFF => return Err(DecodeError::damaged("the settings want none")),
+            _ => SMALL.min(part),
+        };
         let whole = match self.kind {
-            MediaKind::Image => SMALL,
-            MediaKind::Document => PART,
+            MediaKind::Image => small,
+            MediaKind::Document => part,
             MediaKind::Archive => u64::MAX,
             _ => return Err(DecodeError::damaged("nobody makes a thumbnail of it")),
         };
@@ -195,7 +210,7 @@ impl ServerJob {
         let mut whole = whole;
         if self.kind == MediaKind::Image && is_jpeg(name) {
             // Its decoder wants all of it, so half of a larger one is of no use.
-            whole = PART;
+            whole = if small == 0 { 0 } else { part };
             if !self.is_sharp && size.is_some_and(|size| size > SMALL_JPEG) {
                 let file = outside.open_ranged(at, job.version.as_ref(), cancel)?;
                 if let Some(picture) = from_head(job, &file, name, tier)? {
@@ -204,15 +219,15 @@ impl ServerJob {
             }
         }
         if size.is_some_and(|size| size <= whole) {
-            let file = outside.open(at, PREFETCH_INPUT, cancel)?;
-            return job.decoded(&file, name, PREFETCH_INPUT, tier, bench);
+            let file = outside.open(at, THUMB_INPUT, cancel)?;
+            return job.decoded(&file, name, THUMB_INPUT, tier, bench);
         }
         if self.kind != MediaKind::Image {
             return Err(DecodeError::damaged("too large to be fetched for this"));
         }
         // A decoder that wants the whole file gives up before it reads it.
         let file = outside.open_ranged(at, job.version.as_ref(), cancel)?;
-        job.decoded(&file, name, PART, tier, bench)
+        job.decoded(&file, name, part, tier, bench)
     }
 }
 
@@ -290,7 +305,12 @@ impl Core {
             return None;
         }
         let answers = &self.thumbs.answers;
-        if !self.outside.has_server_thumbs(location.place) {
+        let is_off = tune::THUMBS_WITHOUT_SERVER.choice() == OFF;
+        let asks = tune::SERVER_PREVIEWS.is_on();
+        if !asks || !self.outside.has_server_thumbs(location.place) {
+            if is_off {
+                return None;
+            }
             let is_file = matches!(
                 kind,
                 MediaKind::Image | MediaKind::Archive | MediaKind::Document
@@ -571,7 +591,7 @@ pub(super) fn run_ahead(
         &job.cancel,
         &mut |at, file| {
             let (item, file) = (&missing[at], Arc::new(file) as Arc<dyn ByteSource>);
-            match item.decoded(&file, None, PREFETCH_INPUT, tier, bench) {
+            match item.decoded(&file, None, THUMB_INPUT, tier, bench) {
                 Ok(picture) => {
                     if let Some(version) = &item.version {
                         item.store(version, &picture, None);

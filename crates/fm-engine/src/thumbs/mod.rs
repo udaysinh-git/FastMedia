@@ -12,6 +12,7 @@ mod stored;
 #[cfg(test)]
 mod tests;
 
+use fm_core::tune;
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -221,6 +222,9 @@ impl Core {
         let most = |pace: Pace| match pace {
             Pace::Film | Pace::Slow if plays => 1,
             // Each takes one thread. The last slot is for the pictures between them.
+            Pace::Film if tune::VIDEO_THUMBS.is_on() => {
+                (tune::VIDEO_THUMBS.get() as usize).min(threads)
+            }
             Pace::Film => threads.saturating_sub(1).max(SLOW_JOBS).min(threads),
             Pace::Slow => SLOW_JOBS.min(threads),
             Pace::Picture | Pace::Stored | Pace::Head => threads,

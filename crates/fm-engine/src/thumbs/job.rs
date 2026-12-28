@@ -16,7 +16,7 @@ use fm_decode::{
 };
 
 use crate::job::{Bench, Gpu, JobId, Stage, output_bytes, scaled};
-use crate::policy::PREFETCH_INPUT;
+use crate::policy::THUMB_INPUT;
 use crate::thumbs::folder::FolderJob;
 use crate::thumbs::net_lane::{self, ServerJob};
 use crate::thumbs::stored::{self, StoredDone, StoredFile};
@@ -300,7 +300,7 @@ impl ThumbJob {
         };
         let (version, picture) = match &self.maker {
             Maker::Decoder => {
-                let most = PREFETCH_INPUT;
+                let most = THUMB_INPUT;
                 let source = bench.outside.open(&self.location, most, &self.cancel)?;
                 let version = source.version().clone();
                 if listed.as_ref() != Some(&version)

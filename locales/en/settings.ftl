@@ -890,6 +890,7 @@ set-performance-threads-0 = Automatic
 set-performance-threads-words = cores cpu
 set-performance-video-thumbs = Video thumbnails made at the same time
 set-performance-video-thumbs-about = More needs a fast processor.
+set-performance-video-thumbs-0 = Automatic
 set-performance-battery = Do less on battery
 set-performance-battery-about = Makes no thumbnails ahead of time and prepares one picture.
 set-performance-battery-words = power

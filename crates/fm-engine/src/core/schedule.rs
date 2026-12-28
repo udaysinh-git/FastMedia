@@ -12,7 +12,7 @@ use fm_core::{
 use super::picture::{OVERRUN, Role};
 use super::{Core, PicId, Running};
 use crate::job::{Job, JobId, Stage};
-use crate::policy::{self, PREFETCH_INPUT, Pace, REST, REST_MEMORY, REST_PIXELS};
+use crate::policy::{self, Pace, REST, REST_MEMORY, prefetch_input, rest_pixels};
 
 /// Threads that may be given up in a session.
 const MAX_ABANDONED: u32 = 2;
@@ -234,7 +234,7 @@ impl Core {
         let item = snapshot.item_at(position)?;
         let row = snapshot.row(item)?;
         let absent = EntryFlags::PLACEHOLDER | EntryFlags::DELETED;
-        let small = row.size.is_none_or(|size| size <= PREFETCH_INPUT);
+        let small = row.size.is_none_or(|size| size <= prefetch_input());
         (row.kind == MediaKind::Image && !row.flags.intersects(absent) && small).then_some(item)
     }
 
@@ -243,7 +243,7 @@ impl Core {
         let size = self.pics.get(&id).and_then(|picture| picture.full_size());
         let max = self.gpu.as_ref().map(|gpu| gpu.uploader.limits().max_side);
         size.is_some_and(|size| {
-            size.pixels() <= REST_PIXELS && size.long_edge() <= max.unwrap_or(u32::MAX)
+            size.pixels() <= rest_pixels() && size.long_edge() <= max.unwrap_or(u32::MAX)
         })
     }
 

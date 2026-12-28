@@ -1,6 +1,7 @@
 //! SFTP on `russh` and `russh-sftp`. One SSH connection for each place, opened by the first
 //! request and opened again when it is lost.
 
+use fm_core::tune;
 use std::borrow::Cow;
 use std::env;
 use std::io;
@@ -31,9 +32,6 @@ use tokio::time::timeout;
 use crate::access::{Access, Secret};
 use crate::runtime::{about, run};
 
-const CONNECT: Duration = Duration::from_secs(10);
-/// For each step of the handshake and the login.
-const ANSWER: Duration = Duration::from_secs(20);
 /// For one whole request, with a login before it when there is no connection.
 const LIMIT: Duration = Duration::from_secs(120);
 const ALIVE: Duration = Duration::from_secs(30);
@@ -127,6 +125,9 @@ fn fingerprint(key: &PublicKey) -> String {
 
 /// What the `known_hosts` file of the user says about a server.
 fn known_keys(host: &str, port: u16) -> Vec<PublicKey> {
+    if !tune::KNOWN_HOSTS.is_on() {
+        return Vec::new();
+    }
     match known_hosts::known_host_keys(host, port) {
         Ok(keys) => keys.into_iter().map(|(_, key)| key).collect(),
         Err(error) => {
@@ -174,7 +175,9 @@ async fn reach(host: &str, port: u16) -> Result<TcpStream, VfsError> {
         })
     };
     let late = |_| offline(Cause::NoAnswer, None);
-    timeout(CONNECT, connect).await.map_err(late)?
+    timeout(tune::CONNECT_SECONDS.seconds(), connect)
+        .await
+        .map_err(late)?
 }
 
 fn ssh_error(error: russh::Error) -> VfsError {
@@ -334,7 +337,7 @@ impl Sftp {
         let stream = reach(&host, port).await?;
         let _ = stream.set_nodelay(true);
         let ssh = client::connect_stream(Arc::new(config), stream, client);
-        let ssh = timeout(ANSWER, ssh)
+        let ssh = timeout(tune::ANSWER_SECONDS.seconds(), ssh)
             .await
             .map_err(|_| VfsErrorKind::TimedOut)?;
         let problem = challenge
@@ -393,7 +396,10 @@ impl Sftp {
                 None
             };
             let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
-            let answer = timeout(ANSWER, ssh.authenticate_publickey(user.clone(), key));
+            let answer = timeout(
+                tune::ANSWER_SECONDS.seconds(),
+                ssh.authenticate_publickey(user.clone(), key),
+            );
             if let AuthResult::Success = answer.await.map_err(late)?.map_err(ssh_error)? {
                 return Ok(());
             }
@@ -402,13 +408,16 @@ impl Sftp {
             return Err(VfsErrorKind::AuthNeeded.into());
         };
         let password = secret.expose();
-        let answer = timeout(ANSWER, ssh.authenticate_password(user.clone(), password));
+        let answer = timeout(
+            tune::ANSWER_SECONDS.seconds(),
+            ssh.authenticate_password(user.clone(), password),
+        );
         if let AuthResult::Success = answer.await.map_err(late)?.map_err(ssh_error)? {
             return Ok(());
         }
         // Some servers take a password only as the answer to a question.
         let answer = ssh.authenticate_keyboard_interactive_start(user, None);
-        let mut answer = timeout(ANSWER, answer)
+        let mut answer = timeout(tune::ANSWER_SECONDS.seconds(), answer)
             .await
             .map_err(late)?
             .map_err(|_| VfsErrorKind::AuthFailed)?;
@@ -422,7 +431,7 @@ impl Sftp {
             };
             let answers = prompts.iter().map(hidden).collect();
             let next = ssh.authenticate_keyboard_interactive_respond(answers);
-            answer = timeout(ANSWER, next)
+            answer = timeout(tune::ANSWER_SECONDS.seconds(), next)
                 .await
                 .map_err(late)?
                 .map_err(|_| VfsErrorKind::AuthFailed)?;

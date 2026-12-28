@@ -8,7 +8,7 @@ use std::io::{self, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -22,9 +22,9 @@ use fm_core::{
 };
 use fm_engine::{Engine, EngineConfig, Memory};
 use fm_gpu::{
-    DeviceLost, DisplayTransform, FirstFrame, FirstPipeline, GpuContext, GpuOptions, PictureAlpha,
-    PictureData, PictureDraw, PictureError, PictureFormat, PictureTexture, PoolHooks, Rect,
-    SDR_FORMAT, Sampling, ShaderLibrary, Software, Strip, TexturePool, wgpu,
+    DeviceLost, DisplayTransform, FirstFrame, FirstPipeline, GpuContext, GpuOptions, GpuPreference,
+    PictureAlpha, PictureData, PictureDraw, PictureError, PictureFormat, PictureTexture, PoolHooks,
+    Rect, SDR_FORMAT, Sampling, ShaderLibrary, Software, Strip, TexturePool, wgpu,
 };
 use fm_platform::PlatformEvent;
 use fm_scene::{Compositor, Filter, MediaQuad, SurfaceFrame, SurfaceStore, ThumbPainter};
@@ -277,6 +277,41 @@ impl Mailbox {
     }
 }
 
+/// What has to be known before the device is opened.
+#[derive(Default)]
+struct First {
+    preference: GpuPreference,
+    backend: Option<wgpu::Backend>,
+}
+
+static FIRST: OnceLock<First> = OnceLock::new();
+
+/// Reads the settings that count from the first moment on, before [`Startup::new`]. Returns
+/// whether files go to a process that runs already.
+pub fn read_first(data_dir: Option<PathBuf>) -> bool {
+    let (settings, _) = Settings::load(&Paths::resolve(data_dir));
+    crate::settings::tune(&settings);
+    #[cfg(feature = "video")]
+    fm_video::use_library(settings.text("advanced.libmpv").into());
+    let first = First {
+        preference: match settings.text("performance.gpu").as_str() {
+            "low_power" => GpuPreference::PowerSaving,
+            "fastest" => GpuPreference::HighPerformance,
+            _ => GpuPreference::Automatic,
+        },
+        backend: match settings.text("advanced.gpu_backend").as_str() {
+            "dx12" => Some(wgpu::Backend::Dx12),
+            "vulkan" => Some(wgpu::Backend::Vulkan),
+            "metal" => Some(wgpu::Backend::Metal),
+            "gl" => Some(wgpu::Backend::Gl),
+            _ => None,
+        },
+    };
+    // Only the first call counts.
+    let _ = FIRST.set(first);
+    settings.is_on("general.single_instance")
+}
+
 impl Startup {
     /// Starts to read and decode the first of `files`.
     pub fn new(files: Vec<PathBuf>, must_open: bool) -> Result<Self, ShellError> {
@@ -364,7 +399,10 @@ impl Startup {
         }
         let options = {
             let mailbox = mailbox.clone();
+            let first = FIRST.get_or_init(First::default);
             GpuOptions {
+                preference: first.preference,
+                first_backend: first.backend,
                 on_lost: Some(Arc::new(move |lost| mailbox.send(Message::Lost(lost)))),
                 ..Default::default()
             }

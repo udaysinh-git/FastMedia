@@ -17,7 +17,9 @@ pub(super) const ROWS: &[Setting] = &[
         &["automatic", "new_window", "same_window"],
     )
     .wired(),
-    toggle("general.single_instance", true).applies(Applies::Restart),
+    toggle("general.single_instance", true)
+        .applies(Applies::Restart)
+        .wired(),
     toggle("general.remember_windows", true).applies(Applies::Restart),
     choice("general.language", "system", &["system"]),
     choice("general.dates", "system", &["system", "iso"]),
