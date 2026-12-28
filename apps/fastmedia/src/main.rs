@@ -32,6 +32,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if args.measure.is_some() {
+        bench::start::listen();
+    }
     let is_private = args.is_private();
     // A measurement writes only where it was told to.
     if args.data_dir.is_some() || !is_private {

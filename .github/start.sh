@@ -105,11 +105,13 @@ for heat in cold warm; do
 done
 
 echo
-echo "Slow steps of the interface thread in the last warm starts: when, what, how long, in ms"
-for what in picture folder; do
-  for name in "${names[@]}"; do
-    file=$out/marks/$name.warm.$what.$rounds.slow
-    [ ! -s "$file" ] || { echo "$name, $what" && cat "$file"; }
+echo "Slow steps in the last starts, and the libraries: when, what, how long, in ms"
+for heat in cold warm; do
+  for what in picture folder; do
+    for name in "${names[@]}"; do
+      file=$out/marks/$name.$heat.$what.$rounds.slow
+      [ ! -s "$file" ] || { echo "$name, $heat, $what" && cat "$file"; }
+    done
   done
 done
 

@@ -32,7 +32,7 @@ pub use awake::{Awake, KeepAwake};
 pub use background::{PowerStatus, background_thread, free_space, is_fixed_disk, power_status};
 pub use canvas::paint_canvas;
 pub use fatal::show_error;
-pub use libraries::missing_library;
+pub use libraries::{loaded_libraries, missing_library, watch_libraries};
 pub use media_keys::{Cover, MediaKey, MediaPanel, NowPlaying};
 pub use memory::{MemoryStatus, memory_status};
 pub use process::{attach_console, cpu_time, end_process, process_age, step_back};
