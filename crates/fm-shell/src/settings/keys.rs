@@ -101,7 +101,9 @@ struct Capture {
     old: Option<Chord>,
     got: Option<Heard>,
     by_place: bool,
-    is_new: bool,
+    /// Passes that may still give the focus to the box. The press that opens the dialog takes it
+    /// away again after the first one.
+    tries: u8,
     listens: bool,
     since: Instant,
     /// The box that waits.
@@ -684,7 +686,7 @@ fn ask(page: &mut SettingsPage, cx: &ScreenCx<'_>, row: &Row, old: Option<Chord>
         old,
         got: None,
         by_place: false,
-        is_new: true,
+        tries: 10,
         listens: false,
         since: cx.now,
         field: None,
@@ -788,6 +790,9 @@ pub(super) fn ask_key(ctx: &Context, cx: &ScreenCx<'_>, page: &mut SettingsPage)
     let in_box = capture
         .field
         .is_some_and(|id| ctx.memory(|memory| memory.has_focus(id)));
+    if in_box {
+        capture.tries = 0;
+    }
     let mut answer = None;
     if is_ready
         && in_box
@@ -880,10 +885,14 @@ fn body(
     let heard = heard.map(|heard| heard.best.to_string());
     let name = t!("keys-box");
     let field = KeyCapture::new(&name, &text)
-        .start(std::mem::take(&mut capture.is_new))
+        .start(capture.tries > 0)
         .heard(heard.as_deref())
         .wrong(is_fixed || !trouble.same.is_empty())
         .show(ui);
+    if capture.tries > 0 {
+        capture.tries -= 1;
+        ui.ctx().request_repaint();
+    }
     match field.value {
         Some(Captured::Cancel) => {
             capture.got = None;
