@@ -42,7 +42,9 @@ pub(super) const ROWS: &[Setting] = &[
     toggle("remote.known_hosts", true)
         .applies(Applies::NewConnection)
         .wired(),
-    file("remote.rclone_path").applies(Applies::NewConnection),
+    file("remote.rclone_path")
+        .applies(Applies::NewConnection)
+        .wired(),
     stops(
         "cache.originals_limit_mb",
         5120.0,

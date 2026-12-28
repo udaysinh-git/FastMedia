@@ -203,6 +203,26 @@ const FTP: Kind = Kind {
     needs_user: false,
     rows: &[HOST, Row::Secure, Row::ReadOnly, FOLDER, LOGIN],
 };
+const RCLONE: Kind = Kind {
+    name: || t!("places-rclone"),
+    protocol: Protocol::Rclone,
+    secure: None,
+    provider: "",
+    needs_user: false,
+    rows: &[
+        Row::ReadOnly,
+        Row::One(Input {
+            field: Field::Folder,
+            name: || t!("places-rclone-remote"),
+            hint: Hint::Text(|| t!("places-rclone-hint")),
+        }),
+        Row::One(Input {
+            field: Field::Password,
+            name: || t!("places-rclone-password"),
+            hint: Hint::Text(|| t!("places-optional")),
+        }),
+    ],
+};
 const R2: Kind = Kind {
     name: || t!("places-r2"),
     protocol: Protocol::S3,
@@ -294,7 +314,7 @@ const S3: Kind = Kind {
 
 /// In the order of the list in the dialog.
 pub(super) static ALL: &[Kind] = &[
-    COPYPARTY, SFTP, WEBDAV, SMB, R2, AMAZON, B2, WASABI, S3, FTP,
+    COPYPARTY, SFTP, WEBDAV, SMB, R2, AMAZON, B2, WASABI, S3, FTP, RCLONE,
 ];
 
 /// The place in [`ALL`]. `provider` is empty for those that are none of the known services.

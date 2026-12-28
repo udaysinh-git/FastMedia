@@ -21,12 +21,18 @@ const SHORTEST: usize = 2;
 /// Nobody scrolls further.
 const MOST: usize = 500;
 
+struct Row {
+    rank: (Rank, u32),
+    hit: SearchHit,
+    lit: Vec<Range<usize>>,
+}
+
 #[derive(Default)]
 pub(super) struct Hunt {
     typed: String,
     due: Option<Instant>,
     search: Option<Search>,
-    found: Vec<((Rank, u32), SearchHit, Vec<Range<usize>>)>,
+    found: Vec<Row>,
     failed: Vec<(String, String)>,
 }
 
@@ -85,7 +91,7 @@ impl Hunt {
                     // The words can stand in the middle of others.
                     let found = found.map(|found| (found.rank, found.lit));
                     let (rank, lit) = found.unwrap_or(((Rank::Letters, u32::MAX), Vec::new()));
-                    (rank, hit, lit)
+                    Row { rank, hit, lit }
                 })),
                 SearchNews::Failed { place, open, error } => {
                     let text = t!("palette-not-searched", place = place, why = explain(&error));
@@ -95,14 +101,14 @@ impl Hunt {
         }
         if is_new {
             // Stable, so the rows of one rank stay as they came.
-            self.found.sort_by_key(|(rank, ..)| *rank);
+            self.found.sort_by_key(|row| row.rank);
             self.found.truncate(MOST);
         }
         is_new || is_over
     }
 
     pub fn hits(&self) -> Vec<Hit> {
-        let found = self.found.iter().map(|(_, hit, lit)| Hit {
+        let found = self.found.iter().map(|Row { hit, lit, .. }| Hit {
             aim: Aim::Place(PathBuf::from(&hit.open)),
             title: hit.name.clone(),
             lit: lit.clone(),

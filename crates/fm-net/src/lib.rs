@@ -24,6 +24,8 @@ mod ftp;
 mod http;
 mod net;
 #[cfg(any(feature = "copyparty", feature = "sftp", feature = "smb"))]
+#[cfg(feature = "copyparty")]
+mod rclone;
 mod runtime;
 #[cfg(feature = "copyparty")]
 mod s3;

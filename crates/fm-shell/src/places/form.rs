@@ -221,6 +221,12 @@ impl Form {
             self.https = true;
             return Ok(());
         }
+        if self.kind.protocol == Protocol::Rclone {
+            // There is one on this computer.
+            self.host = Protocol::Rclone.scheme().to_owned();
+            self.port.clear();
+            return Ok(());
+        }
         let one = Pasted::parse(&self.host).map_err(|error| match error {
             PasteError::Empty => (Field::Host, t!("places-needs-host")),
             PasteError::Host => (Field::Host, t!("places-wrong-host")),

@@ -34,10 +34,12 @@ pub enum Protocol {
     Ftp,
     /// Over TLS, which the connection begins with a command.
     Ftps,
+    /// The program of that name on this computer, which knows many services.
+    Rclone,
 }
 
 impl Protocol {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Copyparty,
         Self::Copypartys,
         Self::Sftp,
@@ -48,6 +50,7 @@ impl Protocol {
         Self::S3s,
         Self::Ftp,
         Self::Ftps,
+        Self::Rclone,
     ];
 
     pub fn scheme(self) -> &'static str {
@@ -62,6 +65,7 @@ impl Protocol {
             Self::S3s => "s3s",
             Self::Ftp => "ftp",
             Self::Ftps => "ftps",
+            Self::Rclone => "rclone",
         }
     }
 
@@ -73,6 +77,8 @@ impl Protocol {
             Self::Webdavs | Self::S3s => 443,
             Self::Smb => 445,
             Self::Ftp | Self::Ftps => 21,
+            // Of its remote control, but ours gets a free one.
+            Self::Rclone => 5572,
         }
     }
 

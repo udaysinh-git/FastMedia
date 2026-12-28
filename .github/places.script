@@ -305,3 +305,16 @@ shot places-102-search.png
 expect palette "cover.jpg"
 key Escape
 expect palette "closed"
+# The remotes of the rclone of the user.
+run places.add
+wait 300
+fill type rclone
+wait 300
+choose browse
+wait 4000
+shot places-103-rclone.png
+choose save
+wait 4000
+expect dialog "none"
+expect folder "rclone"
+shot places-104-remotes.png

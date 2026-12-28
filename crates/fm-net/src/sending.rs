@@ -25,6 +25,8 @@ const LOOK: Duration = Duration::from_millis(500);
 const LONGEST: Duration = Duration::from_secs(7 * 24 * 3600);
 
 struct Pieces {
+    head: Bytes,
+    tail: Bytes,
     inbox: Receiver<Bytes>,
     left: Arc<AtomicU64>,
 }
@@ -43,8 +45,12 @@ impl http_body::Body for Pieces {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        if !self.head.is_empty() {
+            return Poll::Ready(Some(Ok(Frame::data(std::mem::take(&mut self.head)))));
+        }
         if self.left() == 0 {
-            return Poll::Ready(None);
+            let tail = std::mem::take(&mut self.tail);
+            return Poll::Ready((!tail.is_empty()).then(|| Ok(Frame::data(tail))));
         }
         match self.inbox.poll_recv(cx) {
             Poll::Ready(Some(piece)) => {
@@ -58,11 +64,11 @@ impl http_body::Body for Pieces {
     }
 
     fn is_end_stream(&self) -> bool {
-        self.left() == 0
+        self.left() == 0 && self.head.is_empty() && self.tail.is_empty()
     }
 
     fn size_hint(&self) -> SizeHint {
-        SizeHint::with_exact(self.left())
+        SizeHint::with_exact(self.left() + (self.head.len() + self.tail.len()) as u64)
     }
 }
 
@@ -78,9 +84,25 @@ pub(crate) fn send<F>(
 where
     F: Future<Output = Result<(), VfsError>>,
 {
+    send_between(upload, (Bytes::new(), Bytes::new()), cancel, sent, request)
+}
+
+/// The same with something before the file and after it, for a server that wants a form.
+pub(crate) fn send_between<F>(
+    upload: &Upload<'_>,
+    (head, tail): (Bytes, Bytes),
+    cancel: &Cancel,
+    sent: &mut dyn FnMut(u64),
+    request: impl FnOnce(reqwest::Body) -> F + Send,
+) -> Result<(), VfsError>
+where
+    F: Future<Output = Result<(), VfsError>>,
+{
     let (outbox, inbox) = channel(AHEAD);
     let left = Arc::new(AtomicU64::new(upload.size));
     let body = Pieces {
+        head,
+        tail,
         inbox,
         left: Arc::clone(&left),
     };

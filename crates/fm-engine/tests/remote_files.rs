@@ -83,6 +83,17 @@ impl Server {
         })
     }
 
+    /// The program that the settings name, with the remotes of its own configuration.
+    fn own_rclone() -> Option<Self> {
+        setting("FM_TEST_RCLONE")?;
+        Some(Self {
+            connection: Connection::new(Protocol::Rclone, "rclone"),
+            password: String::new(),
+            base: "/plain/desk".into(),
+            disk: setting("FM_TEST_RCLONE_DESK")?.into(),
+        })
+    }
+
     fn samba() -> Option<Self> {
         let mut connection = Connection::new(Protocol::Smb, "127.0.0.1");
         connection.port = 4450;
@@ -143,6 +154,12 @@ impl Desk {
             // The test may have ended.
             let _ = wake.send(());
         };
+        if let Ok(program) = env::var("FM_TEST_RCLONE") {
+            let folder = data.join("data/config");
+            fs::create_dir_all(&folder).unwrap();
+            let text = format!("[remote]\nrclone_path = '{program}'\n");
+            fs::write(folder.join("settings.toml"), text).unwrap();
+        }
         let engine = Engine::start(config, Arc::new(wake));
         engine.set_data_dir(Some(data.join("data")));
         let servers = engine.servers();
@@ -434,6 +451,13 @@ fn files_of_a_copyparty_can_be_changed_over_ftp() {
 #[test]
 fn files_of_an_ftps_server_can_be_changed() {
     if let Some(server) = Server::vsftpd() {
+        works(&server);
+    }
+}
+
+#[test]
+fn files_behind_rclone_can_be_changed() {
+    if let Some(server) = Server::own_rclone() {
         works(&server);
     }
 }

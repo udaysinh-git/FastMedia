@@ -61,6 +61,29 @@ wait_for() {
   return 1
 }
 
+# The user's own rclone, with a folder and a crypt remote over another one.
+if ! command -v rclone >/dev/null; then
+  release=1.71.0
+  case $(uname -s) in
+    Linux) system=linux-amd64 ;;
+    Darwin) system=osx-arm64 ;;
+    *) system=windows-amd64 ;;
+  esac
+  curl -fsSL --retry 3 -o rclone.zip "https://github.com/rclone/rclone/releases/download/v$release/rclone-v$release-$system.zip"
+  "$(command -v python3 || command -v python)" -m zipfile -e rclone.zip .
+  mkdir -p programs
+  mv rclone-v"$release"-*/rclone* programs/
+  chmod +x programs/*
+fi
+mkdir -p remotes/plain/desk remotes/hidden
+cp "$corpus"/{a.jpg,b.jpg} remotes/plain/
+export RCLONE_CONFIG="$work/remotes/rclone.conf"
+rclone=$(ls "$PWD"/programs/rclone* 2>/dev/null || command -v rclone)
+if command -v cygpath >/dev/null; then rclone=$(cygpath -m "$rclone"); fi
+"$rclone" config create plain alias remote="$work/remotes/plain" >/dev/null
+"$rclone" config create locked crypt remote="$work/remotes/hidden" password="$(openssl rand -hex 16)" --obscure >/dev/null
+"$rclone" copy "$corpus/../crates/fm-video/tests/long.mp4" locked:films
+
 viewer=$(secret)
 guest=$(secret)
 python=$(command -v python3 || command -v python)
@@ -123,6 +146,9 @@ for port in 3923 3924 3925 3926 3927 3928 3921 3932; do wait_for "$port"; done
   echo "FM_TEST_COPYPARTY_PASSWORD=$viewer"
   echo "FM_TEST_COPYPARTY_GUEST=$guest"
   echo "FM_TEST_COPYPARTY_LOG=$work/3923.log"
+  echo "RCLONE_CONFIG=$RCLONE_CONFIG"
+  echo "FM_TEST_RCLONE=$rclone"
+  echo "FM_TEST_RCLONE_DESK=$work/remotes/plain/desk"
   echo "FM_TEST_DESK=$work/desk"
   echo "FM_TEST_COPYPARTY_CERTIFICATE=$fingerprint"
 } >>"$GITHUB_ENV"
