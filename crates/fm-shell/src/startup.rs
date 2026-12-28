@@ -226,14 +226,16 @@ impl Config {
             tracing::warn!(?problem, "keys.toml");
         }
         let thumbs = settings.cache_folder(&paths).join("thumbs");
-        Self {
+        let config = Self {
             keymap: Arc::new(keymap),
             problems,
             reload,
             thumbs_limit: crate::ahead::limit(&settings, &thumbs),
             thumbs,
             settings,
-        }
+        };
+        Timeline::global().mark(Mark::ConfigReady);
+        config
     }
 }
 
@@ -778,6 +780,7 @@ impl GpuWorker {
         Timeline::global().mark(Mark::DeviceReady);
         let mut shaders = ShaderLibrary::new();
         let pipeline = FirstPipeline::new(&context, &shaders, SDR_FORMAT)?;
+        Timeline::global().mark(Mark::PipelineReady);
         #[cfg(feature = "model3d")]
         self.thumbs.set_gpu(Some(context.clone()));
         fm_scene::add_shaders(&mut shaders);

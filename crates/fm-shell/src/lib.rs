@@ -42,7 +42,7 @@ mod window;
 
 pub use args::{Args, ArgsError, remote_url};
 pub use event_loop::{Counters, Options, Shell, ShellError, Waker};
-pub use fm_platform::show_error;
+pub use fm_platform::{process_age, show_error};
 pub use redraw::Dirty;
 pub use startup::{Startup, read_first};
 
