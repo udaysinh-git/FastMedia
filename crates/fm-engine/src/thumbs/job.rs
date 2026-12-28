@@ -351,6 +351,12 @@ impl ThumbJob {
         {
             return Ok((version.clone(), Found::Stored(stored)));
         }
+        if let Some(version) = &listed
+            && let Some(store) = self.store.as_ref().filter(|_| self.may_have_nothing())
+            && store.has_nothing(&self.location, version)
+        {
+            return Err(DecodeError::NoPicture);
+        }
         let (version, picture) = match &self.maker {
             Maker::Decoder => {
                 let most = THUMB_INPUT;
@@ -379,12 +385,15 @@ impl ThumbJob {
                         version
                     }
                 };
-                let picture = media_thumbs::make(self, &**media, *kind, source_tier)?;
+                let made = media_thumbs::make(self, &**media, *kind, source_tier);
+                let picture = self.or_nothing(&version, made)?;
                 (version, picture)
             }
             Maker::Folder(folder) => {
                 let version = folder.version(self).unwrap_or_default();
-                (version, folder.make(self, source_tier, bench)?)
+                let made = folder.make(self, source_tier, bench);
+                let picture = self.or_nothing(&version, made)?;
+                (version, picture)
             }
             Maker::Server(server) => {
                 let version = listed.unwrap_or_default();
@@ -395,6 +404,30 @@ impl ThumbJob {
             }
         };
         Ok((version, Found::Made(picture)))
+    }
+
+    /// Songs without a cover and folders without pictures.
+    fn may_have_nothing(&self) -> bool {
+        matches!(
+            self.maker,
+            Maker::Media(_, MediaKind::Audio) | Maker::Folder(_)
+        )
+    }
+
+    /// Keeps that there is nothing, so the next start does not look again.
+    fn or_nothing(
+        &self,
+        version: &Version,
+        made: Result<Picture, DecodeError>,
+    ) -> Result<Picture, DecodeError> {
+        if matches!(made, Err(DecodeError::NoPicture))
+            && self.may_have_nothing()
+            && is_exact(version)
+            && let Some(store) = &self.store
+        {
+            store.put_nothing(&self.location, version);
+        }
+        made
     }
 
     pub fn stored(&self, version: &Version, tier: Tier) -> Option<StoredThumb> {

@@ -111,6 +111,31 @@ fn an_opened_file_finds_its_neighbours() {
     assert_eq!(names(&set), ["b.jpg"]);
 }
 
+/// A short name on Windows and another Unicode form on macOS lead to the same file.
+#[test]
+fn a_file_opened_by_another_name_is_there_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let (name, other) = if cfg!(windows) {
+        ("long name of a picture.jpg", "LONGNA~1.JPG")
+    } else {
+        ("caf\u{e9}.jpg", "cafe\u{301}.jpg")
+    };
+    for name in [name, "a.jpg", "z.jpg"] {
+        fs::write(folder.path().join(name), "x").unwrap();
+    }
+    let opened = folder.path().join(other);
+    if !opened.exists() {
+        eprintln!("this disk knows no other names");
+        return;
+    }
+    let known = known_files(SET, &[at(opened)]);
+    let set = list_with(folder.path(), Some(known), FolderView::default());
+    assert_eq!(names(&set), ["a.jpg", name, "z.jpg"]);
+    assert_eq!(slot(&set, name), 0, "it stays on screen");
+    let again = list_with(folder.path(), Some(set), FolderView::default());
+    assert_eq!(names(&again), ["a.jpg", name, "z.jpg"]);
+}
+
 #[test]
 fn a_file_name_without_a_folder() {
     // Tests run in the folder of the crate.

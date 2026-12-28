@@ -1,11 +1,11 @@
 //! A set without a disk, for tests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use fm_core::{
-    ItemDetails, ListState, Location, MediaKind, PlaceId, Row, SetId, SetSnapshot, StoreView,
-    VPath, Version,
+    EntryFlags, ItemDetails, ListState, Location, MediaKind, PlaceId, Row, SetId, SetSnapshot,
+    StoreView, VPath, Version,
 };
 
 /// Files in one folder. The slot is the position in the list.
@@ -14,6 +14,8 @@ pub struct Files {
     pub files: Vec<(Location, String)>,
     /// Milliseconds since 1970 by slot, 0 for all others.
     pub changed: HashMap<u32, i64>,
+    /// Slots of files that are only in the cloud.
+    pub in_cloud: HashSet<u32>,
 }
 
 impl Files {
@@ -26,6 +28,7 @@ impl Files {
         Self {
             files: files.iter().map(named).collect(),
             changed: HashMap::new(),
+            in_cloud: HashSet::new(),
         }
     }
 
@@ -60,7 +63,10 @@ impl StoreView for Files {
             kind: MediaKind::from_name(name),
             size: Some(1000),
             mtime_ns: Some(self.changed.get(&slot).copied().unwrap_or_default()),
-            flags: Default::default(),
+            flags: match self.in_cloud.contains(&slot) {
+                true => EntryFlags::PLACEHOLDER,
+                false => EntryFlags::empty(),
+            },
         })
     }
 

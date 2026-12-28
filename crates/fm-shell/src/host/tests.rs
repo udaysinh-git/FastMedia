@@ -3,6 +3,7 @@ use fm_gpu::{DisplayTransform, SDR_FORMAT, ShaderLibrary};
 use fm_gpu_test::{Image, headless, render};
 use fm_scene::{Media, MediaSurface, Pane, Scene};
 use fm_ui::theme::ThemeKind;
+use fm_ui::widgets::{Menu, MenuEntry};
 
 use super::media_slot::media_slot;
 use super::*;
@@ -78,6 +79,40 @@ fn two_clicks_within_the_time_of_the_system_are_a_double_click() {
     assert!(doubles(10.45));
     assert!(!doubles(20.0));
     assert!(!doubles(20.55));
+}
+
+/// The router asks between two passes who gets the next click, and a slow frame may keep the next pass
+/// away for long.
+#[test]
+fn a_closed_menu_takes_no_more_clicks() {
+    let mut host = host();
+    let mut open = true;
+    let entries = [MenuEntry::item((), "Copy")];
+    let mut menu = |ui: &mut Ui| {
+        if open {
+            let id = Id::unique("menu");
+            Menu::at(ui, id, pos2(20.0, 20.0), &mut open).show(&entries);
+        }
+    };
+    settle(&mut host, &mut menu);
+    assert!(host.is_active());
+    let outside = pos2(190.0, 150.0);
+    for pressed in [true, false] {
+        let button = Event::PointerButton {
+            pos: outside,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let time = host.ctx().input(|input| input.time) + 0.1;
+        let input = RawInput {
+            time: Some(time),
+            ..input(vec![Event::PointerMoved(outside), button])
+        };
+        host.run(input, &mut menu);
+    }
+    assert!(!host.is_active());
+    assert!(!host.covers(pos2(30.0, 30.0), false));
 }
 
 /// Areas in the reverse of their order on the screen.
