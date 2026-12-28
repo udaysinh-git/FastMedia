@@ -208,7 +208,8 @@ pub fn pass(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
         // The main thread waits for the result, and may never come to it.
         thread::spawn(move || {
             thread::sleep(CLOSE);
-            eprintln!("fastmedia: the window of the {name} pass does not close");
+            let stage = crate::shutdown::reached();
+            eprintln!("fastmedia: the window of the {name} pass does not close, it is at: {stage}");
             std::process::exit(i32::from(!is_done));
         });
         result

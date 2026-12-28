@@ -39,6 +39,11 @@ pub(crate) fn is_loaded() -> bool {
     kept().paths.is_some()
 }
 
+/// Where the files are, once the settings are read.
+pub(crate) fn paths() -> Option<Paths> {
+    kept().paths.clone()
+}
+
 /// Changes one setting in `settings.toml`, on a thread of its own. The caller changes what the
 /// windows have in memory.
 pub(crate) fn set(change: impl FnOnce(&mut Settings) + Send + 'static) {

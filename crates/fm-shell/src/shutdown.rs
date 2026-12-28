@@ -1,0 +1,142 @@
+//! The end of the program: which stage it is at, and a watchdog that ends the process when a stage
+//! hangs. Without it a process without a window would keep files and the instance channel.
+
+use std::io::Write as _;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::{env, fs, io, thread};
+
+use fm_config::Paths;
+
+use crate::keep;
+use crate::startup::spawn;
+
+/// From the last window to the end of the process. The waits for single threads are shorter.
+const GRACE: Duration = Duration::from_secs(5);
+/// For the last work of the watchdog itself, which may hang as well.
+const LAST: Duration = Duration::from_secs(2);
+/// For changes of the settings and the state that are still being written.
+const SAVE: Duration = Duration::from_secs(1);
+/// Exit code of a process that the watchdog has ended.
+const STUCK: i32 = 70;
+/// Prints each stage with its time.
+const LOG: &str = "FASTMEDIA_QUIT_LOG";
+/// For tests: the stage with this name never ends.
+#[cfg(feature = "automation")]
+const HANG: &str = "FASTMEDIA_HANG_AT";
+
+pub const LOG_FILE: &str = "shutdown.log";
+
+type Rescue = Box<dyn FnOnce() + Send>;
+
+struct Progress {
+    begun: Option<Instant>,
+    stage: &'static str,
+    rescue: Option<Rescue>,
+}
+
+static PROGRESS: Mutex<Progress> = Mutex::new(Progress {
+    begun: None,
+    stage: "not begun",
+    rescue: None,
+});
+
+fn progress() -> MutexGuard<'static, Progress> {
+    PROGRESS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The program is about to leave the event loop. With `watched` the process ends after [`GRACE`],
+/// whatever still runs then.
+pub(crate) fn begin(watched: bool) {
+    if progress().begun.replace(Instant::now()).is_some() {
+        return;
+    }
+    if watched && let Err(error) = spawn("watchdog", watch) {
+        tracing::warn!(%error, "nothing watches the end of the program");
+    }
+    stage("event loop");
+}
+
+/// Names what the program does next on its way out.
+pub fn stage(name: &'static str) {
+    let mut now = progress();
+    now.stage = name;
+    let begun = now.begun;
+    drop(now);
+    if let Some(begun) = begun
+        && env::var_os(LOG).is_some()
+    {
+        print(&format!(
+            "quit: {name} at {} ms",
+            begun.elapsed().as_millis()
+        ));
+    }
+    #[cfg(feature = "automation")]
+    if env::var(HANG).is_ok_and(|hangs| hangs == name) {
+        loop {
+            thread::park();
+        }
+    }
+}
+
+/// The stage that was reached last.
+pub(crate) fn reached() -> &'static str {
+    progress().stage
+}
+
+/// `work` runs before the watchdog ends the process, and only then.
+pub(crate) fn before_the_watchdog(work: impl FnOnce() + Send + 'static) {
+    progress().rescue = Some(Box::new(work));
+}
+
+/// Unlike `eprintln`, it does not panic when nobody reads.
+fn print(text: &str) {
+    let _ = writeln!(io::stderr(), "fastmedia: {text}");
+}
+
+fn watch() {
+    thread::sleep(GRACE);
+    let (stage, rescue) = {
+        let mut now = progress();
+        (now.stage, now.rescue.take())
+    };
+    let text = format!(
+        "the watchdog has ended the process {}, because the shutdown hung for {} s at: {stage}",
+        std::process::id(),
+        GRACE.as_secs(),
+    );
+    tracing::error!("{text}");
+    print(&text);
+    let last = spawn("last", move || {
+        if let Some(paths) = keep::paths()
+            && let Err(error) = write_log(&paths, &text)
+        {
+            print(&format!("cannot write {LOG_FILE}: {error}"));
+        }
+        keep::finish(SAVE);
+        if let Some(rescue) = rescue {
+            rescue();
+        }
+    });
+    let until = Instant::now() + LAST;
+    while last.as_ref().is_ok_and(|last| !last.is_finished()) && Instant::now() < until {
+        thread::sleep(Duration::from_millis(5));
+    }
+    fm_platform::end_process(STUCK);
+}
+
+/// Hangs should be rare, so the file only grows by a line for each.
+fn write_log(paths: &Paths, text: &str) -> io::Result<()> {
+    fs::create_dir_all(&paths.logs)?;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(paths.logs.join(LOG_FILE))?;
+    let now = UNIX_EPOCH.elapsed().map_or(0, |now| now.as_secs());
+    let [year, month, day, hour, minute, second] =
+        fm_platform::local_time(now as i64).unwrap_or_default();
+    writeln!(
+        file,
+        "{year}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} {text}"
+    )
+}
