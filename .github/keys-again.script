@@ -1,0 +1,7 @@
+# After a restart the new key still counts.
+wait idle
+wait 2000
+chord F9
+expect panels "info"
+run app.keys view.info
+expect keys "Info panel: F9, I, Alt+Enter"

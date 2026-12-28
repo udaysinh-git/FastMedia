@@ -173,6 +173,11 @@ rm -rf palette-data
 limited 300 "$program" --script "$(dirname "$script")/palette.script" --data-dir palette-data pictures
 grep -q 'browse.sort size' palette-data/config/state.toml
 echo "The script ran commands from the palette"
+rm -rf keys-data
+limited 300 "$program" --script "$(dirname "$script")/keys.script" --data-dir keys-data pictures/1.jpg
+limited 300 "$program" --script "$(dirname "$script")/keys-again.script" --data-dir keys-data pictures/1.jpg
+grep -q 'F9.*view.info' keys-data/config/keys.toml
+echo "The script changed keys, also for the next start"
 rm -rf start-data
 mkdir -p start-data/config
 start=$PWD/pictures

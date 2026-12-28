@@ -81,14 +81,38 @@ impl Keys {
 
     /// Writes one binding of the user. No commands take the key away.
     pub fn bind(paths: &Paths, context: &str, key: &str, commands: &[&str]) -> io::Result<()> {
-        let value: Value = match commands {
-            [] => "none".into(),
-            [command] => (*command).into(),
-            several => several.iter().copied().collect::<Array>().into(),
+        file::edit(&paths.config.join(FILE), |root| {
+            file::set(root, context, key, value(commands));
+        })
+    }
+
+    /// Writes what differs from `old`, which is what the file has. Lines that nobody could read
+    /// stay in it, and so do comments.
+    pub fn save(&self, old: &Self, paths: &Paths) -> io::Result<()> {
+        let is_at = |one: &KeyBinding, other: &KeyBinding| {
+            one.context == other.context && one.key == other.key
         };
         file::edit(&paths.config.join(FILE), |root| {
-            file::set(root, context, key, value);
+            for binding in &old.bindings {
+                if !self.bindings.iter().any(|new| is_at(new, binding)) {
+                    file::remove(root, &binding.context, &binding.key);
+                }
+            }
+            for binding in &self.bindings {
+                let mut known = old.bindings.iter().filter(|old| is_at(old, binding));
+                if known.any(|old| old.commands == binding.commands) {
+                    continue;
+                }
+                let commands: Vec<_> = binding.commands.iter().map(String::as_str).collect();
+                file::set(root, &binding.context, &binding.key, value(&commands));
+            }
         })
+    }
+
+    /// When the file was written last.
+    pub fn changed(paths: &Paths) -> Option<std::time::SystemTime> {
+        let file = std::fs::metadata(paths.config.join(FILE));
+        file.and_then(|file| file.modified()).ok()
     }
 
     /// Goes back to the binding of the preset.
@@ -96,6 +120,14 @@ impl Keys {
         file::edit(&paths.config.join(FILE), |root| {
             file::remove(root, context, key);
         })
+    }
+}
+
+fn value(commands: &[&str]) -> Value {
+    match commands {
+        [] => "none".into(),
+        [command] => (*command).into(),
+        several => several.iter().copied().collect::<Array>().into(),
     }
 }
 
@@ -153,6 +185,39 @@ mod tests {
         let (keys, messages) = Keys::parse(FILE, "[image\n");
         assert_eq!(keys, Keys::default());
         assert!(messages[0].starts_with("keys.toml, line 1: "));
+    }
+
+    #[test]
+    fn only_the_difference_is_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config: folder.path().to_owned(),
+            ..Paths::default()
+        };
+        let text = "version = 1\n\n[image]\n# mine\n\"X\" = \"none\"\n\"Y\" = \"nav.next\"\n\
+                    \"Z\" = 4\n";
+        let file = folder.path().join(FILE);
+        std::fs::write(&file, text).unwrap();
+        let (old, _) = Keys::load(&paths);
+        let mut new = old.clone();
+        new.bindings.retain(|binding| binding.key != "Y");
+        new.bindings.push(KeyBinding {
+            context: "viewer".into(),
+            key: "F9".into(),
+            commands: vec!["view.info".into()],
+            line: 0,
+        });
+        new.save(&old, &paths).unwrap();
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(written.contains("# mine\n\"X\" = \"none\""), "{written}");
+        assert!(written.contains("\"Z\" = 4") && !written.contains("\"Y\""));
+        assert!(
+            written.contains("[viewer]\nF9 = \"view.info\"")
+                || written.contains("\"F9\" = \"view.info\""),
+            "{written}"
+        );
+        old.save(&new, &paths).unwrap();
+        assert_eq!(Keys::load(&paths).0.bindings.len(), 2);
     }
 
     #[test]
