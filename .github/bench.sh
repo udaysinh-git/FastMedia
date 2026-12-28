@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bench.sh <program> <files of bench-files.py>
-# Measures the thumbnails of a folder of each kind and of a mixed one. Speed never fails this.
+# Measures the thumbnails of a folder of each kind and of a mixed one. bench-limits.sh looks at the times.
 set -euo pipefail
 
 program=$1

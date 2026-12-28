@@ -29,6 +29,7 @@ check() {
 printf '\n| median, ms | %s | limit | |\n| --- | --- | --- | --- |\n' "$system" | tee -a "$summary"
 check "warm folder, sharp" window-thousand.json '.passes[] | select(.pass == "warm") | .open.all_sharp_ms'
 check "read ahead, sharp" window-ahead.json '.passes[].open.all_sharp_ms'
-check "cold JPEG, 24 MP" jpg-24mp.json '.runs[] | select(.run == "cold") | .types.jpg.ms.p50'
+# Without the preview of a camera, so the photo itself is decoded.
+check "cold JPEG, 24 MP" jpg-24mp-plain.json '.runs[] | select(.run == "cold") | .types.jpg.ms.p50'
 check "cold JPEG, 2 MP" jpg-2mp.json '.runs[] | select(.run == "cold") | .types.jpg.ms.p50'
 exit $failed
