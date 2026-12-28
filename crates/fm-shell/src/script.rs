@@ -238,8 +238,12 @@ impl Script {
         let fail = |text: String| ScriptStep::End(Err(format!("line {line}: {text}")));
         let done = match step {
             Step::Idle => {
-                let quiet = is_idle(window, engine).then(|| *self.quiet.get_or_insert(now));
+                let waits = awaited(window, engine);
+                let quiet = waits.is_empty().then(|| *self.quiet.get_or_insert(now));
                 self.quiet = quiet;
+                if quiet.is_none() && now >= since + PATIENCE {
+                    return fail(format!("waited too long for {}", waits.join(" and ")));
+                }
                 quiet.is_some_and(|quiet| now >= quiet + QUIET)
             }
             Step::Pause(length) if now < since + length => {
@@ -641,30 +645,42 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
     }
 }
 
-/// The folder is listed, the item is as good as it gets for this window, and nothing moves.
-fn is_idle(window: &WindowState, engine: &Engine) -> bool {
+/// What the window still waits for. Nothing means that the folder is listed, the item is as good as
+/// it gets for this window, and nothing moves.
+fn awaited(window: &WindowState, engine: &Engine) -> Vec<String> {
     let set = window.set.and_then(|set| engine.snapshot(set));
-    if window.mode == Mode::Browser {
-        let is_listed = set.is_some_and(|set| !matches!(set.state, ListState::Listing { .. }));
-        return is_listed
-            && window.browser.is_settled()
-            && !window.flights.is_active()
-            && window.dirty.is_empty();
-    }
-    let is_listed =
-        set.is_some_and(|set| !matches!(set.state, ListState::Listing { .. }) && set.len() > 0);
-    let Some(item) = window.focus.map(|item| engine.view(item)) else {
-        return false;
+    let in_browser = window.mode == Mode::Browser;
+    let is_listed = set.is_some_and(|set| {
+        !matches!(set.state, ListState::Listing { .. }) && (in_browser || set.len() > 0)
+    });
+    let mut waits = Vec::new();
+    let mut need = |is_done: bool, what: &str| {
+        if !is_done {
+            waits.push(what.to_owned());
+        }
     };
-    let is_good = item.quality >= Some(Quality::Fit) && window.viewer.has_picture();
-    is_listed
-        && (is_good || item.error.is_some())
-        && window.viewer.view.is_some()
-        && !window.viewer.is_loading()
-        && !window.viewer.info.is_waiting()
-        && !window.viewer.is_moving()
-        && !window.flights.is_active()
-        && window.dirty.is_empty()
+    need(is_listed, "the list of the folder");
+    need(!window.flights.is_active(), "a flight");
+    if in_browser {
+        need(window.browser.is_settled(), "the browser");
+    } else {
+        let viewer = &window.viewer;
+        let item = window.focus.map(|item| engine.view(item));
+        need(item.is_some(), "an item in focus");
+        let item = item.unwrap_or_default();
+        if item.error.is_none() {
+            need(item.quality >= Some(Quality::Fit), "the pixels");
+            need(viewer.has_picture(), "the picture in the viewer");
+        }
+        need(viewer.view.is_some(), "the view of the picture");
+        need(!viewer.is_loading(), "a model");
+        need(!viewer.info.is_waiting(), "the info panel");
+        need(!viewer.is_moving(), "the camera");
+    }
+    if !window.dirty.is_empty() {
+        waits.push(format!("a frame for {}", window.dirty));
+    }
+    waits
 }
 
 #[cfg(test)]

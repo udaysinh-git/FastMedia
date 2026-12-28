@@ -130,6 +130,13 @@ impl EguiHost {
         });
     }
 
+    /// The longest time between the two clicks of a double click.
+    pub fn set_double_click(&self, time: Duration) {
+        self.ctx.options_mut(|options| {
+            options.input_options.max_double_click_delay = time.as_secs_f64()
+        });
+    }
+
     pub fn ctx(&self) -> &Context {
         &self.ctx
     }

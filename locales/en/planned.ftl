@@ -3,12 +3,7 @@
 # Said in place of a command that is not built
 app-not-yet = This is not available yet
 
-cmd-edit-save = Save
-cmd-edit-crop = Crop
-cmd-edit-apply = Apply
-cmd-edit-discard = Discard the changes
 cmd-edit-resize = Resize
-cmd-edit-save-as = Save a copy
 cmd-edit-adjust = Adjust light and colour
 cmd-edit-draw = Draw on the picture
 cmd-view-compare = Compare pictures

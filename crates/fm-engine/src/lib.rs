@@ -25,8 +25,10 @@ mod tests;
 mod thumbs;
 mod view;
 
+pub use edit::crop::Crop;
 pub use edit::encode::{encode_jpeg, encode_png};
 pub use edit::pixels::{Original, frame_pixels};
+pub use edit::save::{Edit, SaveOptions};
 pub use engine::{Engine, EngineConfig, Wake};
 pub use folder_facts::FolderFacts;
 pub use media_thumbs::{MediaPicture, MediaThumbs};

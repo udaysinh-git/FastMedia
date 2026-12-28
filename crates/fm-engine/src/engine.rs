@@ -349,6 +349,20 @@ impl Engine {
         Original::new(outside, location, page)
     }
 
+    /// This program has written a file. Its folder is listed again at once.
+    pub fn file_saved(&self, file: &Location) {
+        let folder = file.path.as_local().and_then(Path::parent);
+        let Some(folder) = folder else { return };
+        let folder = Location {
+            place: PlaceId::LOCAL,
+            path: VPath::local(folder.to_owned()),
+            member: None,
+        };
+        let shared = &self.handle.shared;
+        shared.send(Input::OwnFiles(vec![file.clone()]));
+        shared.send(Input::FoldersChanged(vec![folder]));
+    }
+
     /// Appends all waiting events to `out`. The interface calls it once at the start of a frame.
     pub fn drain(&self, out: &mut Vec<Event>) {
         self.handle.shared.drain(out);

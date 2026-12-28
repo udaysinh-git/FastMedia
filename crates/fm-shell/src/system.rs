@@ -54,8 +54,12 @@ impl System {
     }
 }
 
+/// How long the end of the program waits for a picture that is being saved.
+const SAVES: Duration = Duration::from_secs(3);
+
 impl Drop for System {
     fn drop(&mut self) {
+        crate::viewer::tools::save::finish(SAVES);
         media::clip::clean();
     }
 }

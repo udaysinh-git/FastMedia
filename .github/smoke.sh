@@ -94,6 +94,18 @@ printf '\377\330\377\340 no picture follows' >broken/notes.jpg
 printf '8BPS\0\001 no decoder reads this' >broken/poster.psd
 limited 300 "$program" --script "$script" --data-dir data pictures/1.jpg
 echo "The script went through the viewer"
+
+rm -rf edits
+mkdir -p edits
+cp "$corpus/a.jpg" edits/1.jpg
+limited 300 "$program" --script "$(dirname "$script")/edit.script" --data-dir data edits/1.jpg
+cmp "$corpus/a.jpg" edits/1.jpg.bak
+[ "$(ls -A edits | wc -l)" -eq 2 ] || {
+  ls -lA edits
+  echo "A save has left a file behind"
+  exit 1
+}
+echo "The script turned, cut and saved a picture"
 limited 300 "$program" --script "$(dirname "$script")/morph.script" --data-dir data pictures
 echo "The script flew between the grid and the viewer"
 
@@ -130,7 +142,13 @@ mkdir -p desk/to
 cp "$corpus/a.jpg" desk/a.jpg
 cp "$corpus/c.png" desk/b.png
 cp "$corpus/b.jpg" desk/to/a.jpg
-dd if=/dev/zero of=desk/large.bin bs=1 count=0 seek=3221225472 2>/dev/null
+# The script stops this copy after the picture of its progress. Some runners copy 3 GB before that
+# picture is saved, so there are 12. The file is sparse and takes no room itself.
+: >desk/large.bin
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  fsutil sparse setflag "$(cygpath -w "$PWD/desk/large.bin")"
+fi
+dd if=/dev/zero of=desk/large.bin bs=1 count=0 seek=12884901888 2>/dev/null
 limited 300 "$program" --script "$(dirname "$script")/transfer.script" --data-dir data desk
 rm desk/large.bin
 if [ "$(uname -s)" = Darwin ]; then
