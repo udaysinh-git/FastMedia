@@ -231,9 +231,9 @@ impl S3 {
         to: (&str, &str),
     ) -> Result<(), VfsError> {
         // The mark of a folder. SeaweedFS refuses to copy one.
-        if size == 0 && to.1.ends_with('/') {
+        if to.1.ends_with('/') {
             let ask = Ask::new(Method::PUT, to.0, to.1);
-            return self.ask(session, &ask).await.map(drop);
+            return self.send(session, &ask).await.map(drop);
         }
         let source = format!(
             "/{}/{}",

@@ -103,9 +103,9 @@ pub(crate) fn leave_gpu() {
 }
 
 /// The last call of the program. Ends the process here if the GPU was left with work, since the usual
-/// way out runs parts of the driver.
+/// way out runs parts of the driver. After an error a thread can still be in the driver as well.
 pub fn finish(code: u8) {
-    if progress().gpu_is_left {
+    if progress().gpu_is_left || code != 0 {
         fm_platform::end_process(code.into());
     }
 }

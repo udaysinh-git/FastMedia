@@ -48,7 +48,9 @@ python3 - pasted.txt "$FM_TEST_SFTP_FOLDER" <<'PY'
 import filecmp, os, sys, urllib.parse
 lines = open(sys.argv[1]).read().split()
 paths = [urllib.parse.unquote(line.removeprefix("file://")) for line in lines]
-assert sorted(map(os.path.basename, paths)) == sorted(os.listdir(sys.argv[2])), paths
+# Select all leaves hidden files out.
+there = sorted(name for name in os.listdir(sys.argv[2]) if not name.startswith("."))
+assert sorted(map(os.path.basename, paths)) == there, (paths, there)
 for path in paths:
     there = os.path.join(sys.argv[2], os.path.basename(path))
     if os.path.isfile(there):

@@ -1139,7 +1139,13 @@ impl<'a, 'b> Work<'a, 'b> {
             self.state.bytes_left = left.saturating_sub(offset);
             self.tell(false);
         }
-        if let Some(modified) = about.mtime_ns.and_then(|ns| u64::try_from(ns).ok()) {
+        let mut date = about.mtime_ns;
+        // A listing made for people has no seconds, and of an older file only the day.
+        if date.is_some_and(|date| date % 60_000_000_000 == 0) {
+            let exact = storage.stat(path, self.cx.cancel).ok();
+            date = exact.and_then(|exact| exact.mtime_ns).or(date);
+        }
+        if let Some(modified) = date.and_then(|ns| u64::try_from(ns).ok()) {
             // Some drives do not know it, and the contents count more.
             let _ = file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_nanos(modified));
         }
