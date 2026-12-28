@@ -314,7 +314,11 @@ async fn read_reply(
             inbox.advance(end + 1);
             let line = line.trim_end_matches('\r');
             let number = line.get(..3).and_then(|number| number.parse::<u16>().ok());
-            let first = *code.get_or_insert(number.ok_or_else(strange)?);
+            let first = match code {
+                Some(first) => first,
+                None => number.ok_or_else(strange)?,
+            };
+            code = Some(first);
             let is_own = number == Some(first);
             let rest = if is_own {
                 line.get(4..).unwrap_or("")

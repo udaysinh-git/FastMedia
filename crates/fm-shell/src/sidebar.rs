@@ -226,11 +226,11 @@ fn rows(ui: &mut Ui, cx: &ScreenCx<'_>, browser: &BrowserState, out: &mut Screen
         }
         entries.push(MenuEntry::Line);
         if !std::ptr::eq(connection, &saved[0]) {
-            let title = t!("cmd-places-move_up");
+            let title = t!("cmd-places-move-up");
             entries.push(MenuEntry::item(with("places.move_up", &id), title));
         }
         if !std::ptr::eq(connection, &saved[saved.len() - 1]) {
-            let title = t!("cmd-places-move_down");
+            let title = t!("cmd-places-move-down");
             entries.push(MenuEntry::item(with("places.move_down", &id), title));
         }
         entries.push(MenuEntry::item(

@@ -160,8 +160,7 @@ fn look_in(
     wake: &Arc<dyn Fn() + Send + Sync>,
 ) -> Result<(), VfsError> {
     let folder = crate::remotes::first_folder(connection);
-    let root = servers.at(&connection.url(folder.as_bytes()));
-    let root = root.ok_or(VfsErrorKind::NameNotAllowed)?;
+    let root = servers.0.resolve(&connection.url(folder.as_bytes()))?;
     let storage = servers.0.storage_of(&root).ok_or(VfsErrorKind::Offline)?;
     let walk = Walk {
         servers: servers.clone(),

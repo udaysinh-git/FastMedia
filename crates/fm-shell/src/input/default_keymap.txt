@@ -356,6 +356,7 @@ everywhere F1                 app.keys
 everywhere ?                  app.keys
 everywhere Ctrl+O             app.open
 everywhere Ctrl+G             places.go
+everywhere Ctrl+Alt+F         places.search
 everywhere Ctrl+N             app.new_window
 everywhere Ctrl+W             window.close
 everywhere Ctrl+Q             app.quit

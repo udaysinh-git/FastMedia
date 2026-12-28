@@ -347,4 +347,6 @@ expect mode "browser"
 wait idle
 shot places-107-saved.png
 run browse.parent
-expect name "trip.zip"
+expect name "july"
+wait 500
+shot places-108-top.png

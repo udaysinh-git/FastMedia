@@ -41,6 +41,7 @@ pub(super) fn members(
     let mut tail = vec![0; tail_len as usize];
     read(file, tail_at, &mut tail, cancel)?;
     let at = tail.windows(4).rposition(|sign| sign == END);
+    let at = at.filter(|at| at + END_LEN <= tail.len());
     let at = at.ok_or_else(damaged)?;
     let (mut size, mut start) = u32_at(&tail, at + 12)
         .zip(u32_at(&tail, at + 16))

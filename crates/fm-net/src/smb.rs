@@ -243,6 +243,23 @@ const FOLDER: Stat = Stat {
 };
 
 impl Smb {
+    /// The contents count more, so a server that refuses it does not matter.
+    fn set_date(&self, path: &VPath, ns: i64, cancel: &Cancel) {
+        let Ok(ns) = u64::try_from(ns) else {
+            return;
+        };
+        let time = SystemTime::UNIX_EPOCH + Duration::from_nanos(ns);
+        let set = self.with(path, cancel, limit(), async |link| {
+            let times = FileTimes::new().set_modified(time);
+            link.tree
+                .set_times(&mut link.connection, &link.path, times)
+                .await
+        });
+        if let Err(error) = set {
+            tracing::debug!(%error, "the server does not take the date of a file");
+        }
+    }
+
     pub fn new(place: PlaceId, access: Access) -> Self {
         Self {
             place,
@@ -680,7 +697,11 @@ impl RemoteWrite for Smb {
                 .tree
                 .server_side_copy_file(connection, &link.path, &to_path);
             copied.await.map(drop)
-        })
+        })?;
+        if let Some(ns) = self.stat(from, cancel)?.mtime_ns {
+            self.set_date(to, ns, cancel);
+        }
+        Ok(())
     }
 
     fn upload(
@@ -722,20 +743,9 @@ impl RemoteWrite for Smb {
         run(cancel, 3 * limit(), async {
             file.finish().await.map(drop).map_err(|error| wrong(&error))
         })?;
-        let time = upload.mtime_ns.and_then(|ns| u64::try_from(ns).ok());
-        if let Some(ns) = time {
-            let time = SystemTime::UNIX_EPOCH + Duration::from_nanos(ns);
+        if let Some(ns) = upload.mtime_ns {
             // Only now, because writing changes the date.
-            let set = self.with(&part, cancel, limit(), async |link| {
-                let times = FileTimes::new().set_modified(time);
-                link.tree
-                    .set_times(&mut link.connection, &link.path, times)
-                    .await
-            });
-            // The contents count more.
-            if let Err(error) = set {
-                tracing::debug!(%error, "the server does not take the date of a file");
-            }
+            self.set_date(&part, ns, cancel);
         }
         if self.stat(&part, cancel)?.size != Some(upload.size) {
             // An earlier try has left more than there is now.

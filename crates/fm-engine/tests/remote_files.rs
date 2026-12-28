@@ -330,7 +330,11 @@ fn works(server: &Server) {
     assert_eq!(fs::read(up.join("inside/\u{fc}.txt")).unwrap(), b"second");
     assert_eq!(fs::read(up.join("empty.txt")).unwrap(), b"");
     let changed = fs::metadata(up.join("a b+c&d.jpg")).unwrap().modified();
-    assert_eq!(changed.unwrap(), old());
+    // rclone takes no date with a file.
+    let keeps_dates = server.connection.protocol != Protocol::Rclone;
+    if keeps_dates {
+        assert_eq!(changed.unwrap(), old());
+    }
     let names = fs::read_dir(&up).unwrap().count();
     assert_eq!(names, 3, "a part stays");
 
@@ -388,7 +392,9 @@ fn works(server: &Server) {
     good(&desk.run(copy(&[&desk.there("album")], &at(&down))));
     let copied = down.join("album/inside/a#1 100%.jpg");
     assert_eq!(fs::read(&copied).unwrap(), picture);
-    assert_eq!(fs::metadata(&copied).unwrap().modified().unwrap(), old());
+    if keeps_dates {
+        assert_eq!(fs::metadata(&copied).unwrap().modified().unwrap(), old());
+    }
     good(&desk.run(transfer(&[&picture_there], &at(&down), Transfer::Move)));
     assert_eq!(fs::read(down.join("a#1 100%.jpg")).unwrap(), picture);
     assert!(!up.join("a#1 100%.jpg").exists());
@@ -623,12 +629,23 @@ fn a_large_copy_survives_the_server_and_the_program() {
     fs::remove_file(original).unwrap();
 }
 
+/// Into which both this test and the user of the server can write.
+fn open_folder(folder: &Path) {
+    fs::create_dir_all(folder).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o777)).unwrap();
+    }
+}
+
 /// The files come here once, and what another program has made of them stays.
 #[test]
 fn files_go_to_other_programs() {
     let Some(server) = Server::sftp() else {
         return;
     };
+    open_folder(&server.disk.join("handed"));
     let data = tempfile::tempdir().unwrap();
     let desk = Desk::new(&server, "handed", data.path());
     let names = ["a.jpg", "b c.jpg", "album/d.jpg"];
@@ -742,6 +759,7 @@ fn a_picture_in_a_large_archive_opens() {
     let Some(mut server) = Server::sftp() else {
         return;
     };
+    open_folder(&server.disk.join("packed"));
     let data = tempfile::tempdir().unwrap();
     Desk::new(&server, "packed", data.path()).close();
     let names = ["trip/1.jpg", "trip/2.jpg", "trip/3.jpg"];
