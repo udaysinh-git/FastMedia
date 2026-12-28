@@ -24,6 +24,7 @@ use crate::ahead;
 use crate::args::remote_url;
 use crate::browser::{self, Way};
 use crate::commands::{self, Request, StateCx};
+use crate::files;
 use crate::input::Keymap;
 use crate::keep;
 use crate::log;
@@ -379,6 +380,24 @@ impl App {
         let problem = self.result.as_ref().err().map(ToString::to_string);
         shutdown::begin(self.options.watchdog, problem);
         event_loop.exit();
+    }
+
+    /// The last window takes the program with it, and with that the work on files.
+    fn may_close(&mut self, index: usize) -> bool {
+        self.windows.len() > 1 || self.may_end(index, "window.close")
+    }
+
+    /// If not, this window asks the user.
+    fn may_end(&mut self, index: usize, command: &'static str) -> bool {
+        let window = &mut self.windows[index];
+        if files::leave::may_end(&mut window.state, command) {
+            return true;
+        }
+        // It can be closed from the taskbar.
+        window.window.set_minimized(false);
+        window.window.focus_window();
+        window.window.request_redraw();
+        false
     }
 
     fn close_window(&mut self, event_loop: &ActiveEventLoop, index: usize) {
@@ -893,10 +912,16 @@ impl App {
             let view = self.windows[index].state.view;
             for request in requests {
                 match request {
-                    Request::Quit => self.quit(event_loop),
+                    Request::Quit => {
+                        if self.may_end(index, "app.quit") {
+                            self.quit(event_loop);
+                        }
+                    }
                     Request::CloseWindow => {
-                        self.close_window(event_loop, index);
-                        break;
+                        if self.may_close(index) {
+                            self.close_window(event_loop, index);
+                            break;
+                        }
                     }
                     Request::NewWindow => {
                         self.open_window(event_loop, Mode::Browser, None)?;
@@ -1306,7 +1331,9 @@ impl ApplicationHandler<Wake> for App {
         let window = &mut self.windows[index];
         match &event {
             WindowEvent::CloseRequested => {
-                self.close_window(event_loop, index);
+                if self.may_close(index) {
+                    self.close_window(event_loop, index);
+                }
                 return;
             }
             WindowEvent::RedrawRequested => {

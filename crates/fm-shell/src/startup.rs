@@ -427,6 +427,7 @@ impl Startup {
         #[cfg(any(feature = "video", feature = "model3d"))]
         engine.set_media_thumbs(thumbs.clone());
         engine.set_thumb_priority(fm_platform::step_back);
+        engine.set_unplugs(fm_platform::can_be_unplugged);
         engine.set_index_host(crate::ahead::HOST);
         // On Linux the engine knows by itself.
         if cfg!(any(windows, target_os = "macos")) {

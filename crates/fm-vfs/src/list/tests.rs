@@ -315,6 +315,50 @@ fn a_second_listing_patches_the_first() {
 }
 
 #[test]
+fn a_file_renamed_between_two_listings_keeps_its_slot() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = |name: &str| folder.path().join(name);
+    for (name, text) in [("a.jpg", "1"), ("b.jpg", "22"), ("c.jpg", "333")] {
+        std::fs::write(path(name), text).unwrap();
+    }
+    let list = |known: Option<SetSnapshot>| {
+        let source = ListSource::Folder(Location {
+            place: PlaceId::LOCAL,
+            path: VPath::local(folder.path()),
+            member: None,
+        });
+        let request = ListRequest {
+            source,
+            ..request(known, FolderView::default())
+        };
+        let mut last = None;
+        let publish = &mut |set| last = Some(set);
+        LocalLister.list(&request, &Cancel::new(), publish).unwrap();
+        last.unwrap()
+    };
+    let first = list(None);
+    std::fs::rename(path("b.jpg"), path("z.jpg")).unwrap();
+    std::fs::remove_file(path("c.jpg")).unwrap();
+    std::fs::write(path("new.jpg"), "4444").unwrap();
+    let second = list(Some(first.clone()));
+    let slot = |set: &SetSnapshot, name: &str| {
+        let slots = 0..set.rank.len() as u32;
+        let shown = |slot: &u32| set.rank[*slot as usize] != u32::MAX;
+        let mut slots = slots.filter(shown);
+        slots.find(|slot| set.store.row(*slot).unwrap().name == name)
+    };
+    assert_eq!(names(&second), ["a.jpg", "new.jpg", "z.jpg"]);
+    assert_eq!(slot(&second, "a.jpg"), slot(&first, "a.jpg"));
+    assert_eq!(slot(&second, "z.jpg"), slot(&first, "b.jpg"));
+    let renamed = slot(&second, "z.jpg").unwrap();
+    let at = second.store.location(renamed).unwrap();
+    assert_eq!(at.path, VPath::local(path("z.jpg")));
+    let third = list(Some(second.clone()));
+    assert_eq!(slot(&third, "z.jpg"), Some(renamed));
+    assert_eq!(third.order, second.order);
+}
+
+#[test]
 fn another_spelling_is_the_same_file() {
     let mut fake = Fake::of(&["A.jpg", "b.jpg"]);
     fake.caps.ignores_case = true;
