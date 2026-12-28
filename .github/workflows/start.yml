@@ -91,4 +91,5 @@ jobs:
           path: |
             target/start/*.json
             target/start/marks/*.json
+            target/start/marks/*.slow
           retention-days: 30

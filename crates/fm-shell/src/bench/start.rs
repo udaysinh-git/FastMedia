@@ -10,8 +10,8 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
@@ -41,6 +41,31 @@ static ON: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn is_on() -> bool {
     ON.load(Ordering::Relaxed)
+}
+
+/// Work of the interface thread that lasts longer goes into the report of a measured start.
+const SLOW: Duration = Duration::from_millis(15);
+
+static SLOW_STEPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Notes how long a step of the interface thread takes, when it is slow.
+pub(crate) struct Step(Option<(&'static str, Instant)>);
+
+pub(crate) fn step(name: &'static str) -> Step {
+    Step(is_on().then(|| (name, Instant::now())))
+}
+
+impl Drop for Step {
+    fn drop(&mut self) {
+        let Some((name, begun)) = self.0 else { return };
+        let took = begun.elapsed();
+        if took >= SLOW {
+            let at = Timeline::global().elapsed().saturating_sub(took);
+            let [at, took] = [at, took].map(|time| time.as_secs_f64() * 1000.0);
+            let mut steps = SLOW_STEPS.lock().unwrap_or_else(PoisonError::into_inner);
+            steps.push(format!("{at:.0} {name} {took:.0}"));
+        }
+    }
 }
 
 /// After the present of each frame that shows the browser, while a start is measured.
@@ -89,6 +114,9 @@ pub fn watch(startup: &Startup, file: PathBuf) -> Result<(), ShellError> {
         if let Err(error) = fs::write(&file, marks.to_json()) {
             eprintln!("fastmedia: {}: {error}", file.display());
         }
+        let steps = SLOW_STEPS.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = fs::write(file.with_extension("slow"), steps.join("\n") + "\n");
+        drop(steps);
         mailbox.send(Message::Platform(PlatformEvent::Menu("app.quit".into())));
         thread::sleep(CLOSE);
         std::process::exit(1);

@@ -104,6 +104,15 @@ for heat in cold warm; do
   done
 done
 
+echo
+echo "Slow steps of the interface thread in the last warm starts: when, what, how long, in ms"
+for what in picture folder; do
+  for name in "${names[@]}"; do
+    file=$out/marks/$name.warm.$what.$rounds.slow
+    [ ! -s "$file" ] || { echo "$name, $what" && cat "$file"; }
+  done
+done
+
 failed=0
 # check <name in bench-limits.json> <medians> <mark>
 check() {

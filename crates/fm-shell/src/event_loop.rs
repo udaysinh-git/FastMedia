@@ -23,6 +23,7 @@ use winit::window::WindowId;
 
 use crate::ahead;
 use crate::args::remote_url;
+use crate::bench;
 use crate::browser::{self, Way};
 use crate::commands::{self, Request, StateCx};
 use crate::files;
@@ -533,6 +534,7 @@ impl App {
     /// Takes in what other threads have finished.
     fn receive(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ShellError> {
         for message in self.startup.mailbox.take() {
+            let _step = bench::start::step(message.name());
             match message {
                 Message::Picture(picture) => {
                     // One of the last device can still be on its way after a loss.
@@ -999,6 +1001,7 @@ impl App {
         if let Some(since) = self.engine_waits
             && (since.elapsed() >= ENGINE_WAITS || !self.windows.iter().any(AppWindow::wants_frame))
         {
+            let _step = bench::start::step("engine events");
             self.engine_events();
         }
         self.serve_requests(event_loop)?;
@@ -1008,7 +1011,9 @@ impl App {
                 return Ok(());
             }
         }
+        let following = bench::start::step("system");
         self.system.follow(&mut self.windows, &self.shared.sink);
+        drop(following);
         let now = Instant::now();
         let drawing = self.windows.iter().any(AppWindow::wants_frame);
         let mut next = self.windows.iter().filter_map(|w| w.timers.next()).min();
@@ -1073,7 +1078,9 @@ impl App {
         if window.timers.take_due(Timer::Release, now) {
             window.release_layers();
         }
+        let taking = bench::start::step("take layers");
         self.take_early_layers(index);
+        drop(taking);
         let window = &mut self.windows[index];
         // The interface comes in a moment, so an empty frame is not worth it.
         let waits = window.first && !matches!(self.early, Early::None);
@@ -1119,7 +1126,9 @@ impl App {
         if fills_screen && !cfg!(target_os = "macos") {
             window.set_full_screen(true);
         }
+        let showing = bench::start::step("set_visible");
         window.window.set_visible(true);
+        drop(showing);
         if fills_screen && cfg!(target_os = "macos") {
             window.set_full_screen(true);
         }
@@ -1454,6 +1463,7 @@ impl ApplicationHandler<Wake> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if !event_loop.exiting() {
+            let _step = bench::start::step("turn");
             let result = self.turn(event_loop);
             self.check(event_loop, result);
             if event_loop.exiting() {

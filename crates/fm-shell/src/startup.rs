@@ -198,6 +198,31 @@ pub(crate) enum Message {
     Open(OpenRequest, bool),
 }
 
+impl Message {
+    /// For the report of slow steps.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Picture(_) => "picture",
+            Self::Damaged | Self::Failed(_) => "failure",
+            Self::Folder => "folder",
+            Self::Config(_) => "config",
+            Self::Settings(_) => "settings",
+            Self::Keys(..) => "keys",
+            Self::Repaint(_) => "repaint",
+            Self::Gpu(_) => "gpu",
+            Self::Pool(..) => "pool",
+            Self::Lost(_) => "lost device",
+            Self::Fonts(_) => "fonts",
+            Self::Layers(..) | Self::EarlyLayers(_) | Self::LayersFailed(_) => "layers",
+            Self::Thread(_) => "thread",
+            Self::Engine => "engine",
+            Self::Upload => "upload",
+            Self::Platform(_) => "platform",
+            Self::Open(..) => "open",
+        }
+    }
+}
+
 /// What the user has set, read beside the first picture.
 pub(crate) struct Config {
     pub settings: Settings,
