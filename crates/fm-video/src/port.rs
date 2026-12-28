@@ -53,7 +53,9 @@ pub enum Frames {
     #[default]
     Automatic,
     Memory,
-    /// The GPU, even one that is only software. For tests and measurements.
+    /// As the settings say, but also with a GPU that is only software. For tests.
+    AnyGpu,
+    /// The GPU for all films, even one that is only software. For tests and measurements.
     Gpu,
 }
 

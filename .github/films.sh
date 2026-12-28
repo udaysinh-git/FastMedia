@@ -53,4 +53,5 @@ bars bt709-full bt709 bt709 bt709 pc yuv420p
 bars bt709-10bit bt709 bt709 bt709 tv yuv420p10le
 bars bt2020-limited bt2020nc bt2020 bt2020-10 tv yuv420p10le
 bars hdr-pq bt2020nc bt2020 smpte2084 tv yuv420p10le
+bars hdr-hlg bt2020nc bt2020 arib-std-b67 tv yuv420p10le
 ls -l "$out" "$out-bars"

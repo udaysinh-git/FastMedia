@@ -379,6 +379,43 @@ fn a_software_gpu_is_not_used_by_itself() {
     }
 }
 
+/// Films in PQ go to main memory before a frame is seen, and the next film is on the GPU again.
+#[test]
+fn hdr_films_stay_in_main_memory() {
+    let Some(folder) = env::var_os("FM_FILM_CLIPS") else {
+        eprintln!("skipped, FM_FILM_CLIPS is not set");
+        return;
+    };
+    let mut bars = folder;
+    bars.push("-bars");
+    let file = |name| Path::new(&bars).join(name);
+    let Some(bench) = Bench::open(&file("hdr-pq.mkv"), Frames::AnyGpu, SIZE) else {
+        return;
+    };
+    let player = &bench.player;
+    for name in ["hdr-pq.mkv", "hdr-hlg.mkv"] {
+        // Not from its beginning, which the change of the way must not forget.
+        player.load_at(&file(name), Duration::from_secs(1));
+        bench.until("the film", |now| now.stage == Stage::Ready);
+        bench.frame_after(0);
+        let now = player.playback();
+        assert_eq!(now.frames, FramePath::Memory, "{name}");
+        assert_eq!(player.report().path, FramePath::Memory, "{name}");
+        let place = bench.until("a position", |now| now.position > Duration::ZERO);
+        assert!(place.position >= Duration::from_millis(900), "{place:?}");
+
+        player.load(&clip());
+        bench.until_color("a usual film", is_red);
+        assert_eq!(player.playback().frames, EXPECTED);
+    }
+    fm_core::tune::HDR_ON_GPU.set(1.0);
+    player.load(&file("hdr-pq.mkv"));
+    bench.until("the film", |now| now.stage == Stage::Ready);
+    bench.frame_after(0);
+    assert_eq!(player.playback().frames, EXPECTED);
+    fm_core::tune::HDR_ON_GPU.set(0.0);
+}
+
 /// The clips of `.github/films.sh`, each on both ways.
 #[test]
 fn the_colours_are_those_of_main_memory() {
@@ -433,7 +470,8 @@ fn the_colours_are_those_of_main_memory() {
         let is_hdr = name.starts_with("hdr");
         // mpv maps the brightness of HDR films only on the GPU.
         // The red of the full cyan of BT.601 is 79 in BT.709. The GPU gives 80, and main memory 87,
-        // since zimg only comes near the curve.
+        // since zimg only comes near the curve. So the GPU is closer to the exact value, and the wider
+        // limit is for the error of main memory.
         let limit = if name.starts_with("bt601") { 8 } else { 3 };
         if most > limit && !is_hdr {
             wrong.push(format!("{name}: {most} steps, {worst:?}"));

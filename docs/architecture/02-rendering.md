@@ -604,6 +604,7 @@ Hardware decode is `d3d11va` on the same D3D11 device, with no trip through main
 
 - `hwdec` is `d3d11va,auto-copy`. A film with a filter of FFmpeg (black bars, adjusted colours, turned subtitles) uses `auto-copy` until its end, since mpv does not download frames for those filters.
 - The texture is `RGB10A2`, holds the values of mpv as they are, and our shader undoes the sRGB curve, as the software path does with its format. mpv leaves the curve of SDR films alone and maps HDR films to SDR, with the peak of each scene.
+- HDR films (PQ and HLG) stay on the software path unless `playback.hdr_on_gpu` is on. The two paths map the brightness differently: mpv uses a tone curve on the GPU, and the software path cuts off what is too bright. The curve of a film is known only after it opens, so the player changes the path before it lets the first frame through.
 - There is no size cap on this path. `playback.largest_picture` counts for the software path.
 
 If a driver refuses step 3, create the textures in D3D11 with `SHARED | SHARED_NTHANDLE` and open them in D3D12. If both fail, use the software path. mpv's header suggests a keyed mutex for sharing. D3D12 offers no keyed mutex call, so a fence is the way across.

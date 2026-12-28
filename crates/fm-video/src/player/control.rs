@@ -280,9 +280,7 @@ impl Control {
                 self.shared.update(session.serial, |playback| {
                     playback.stage = Stage::Ready;
                 });
-                if self.shared.is_current(session.serial) {
-                    self.shared.exchange.set_open(true);
-                }
+                self.check_format(session, false);
             }
             Event::EndFile(Some(error)) => {
                 session.started = false;
@@ -290,8 +288,12 @@ impl Control {
                 self.fail(session, &error.to_string());
             }
             // An unchanged value is not reported again for the next file.
-            Event::VideoReconfig => self.refresh(session),
+            Event::VideoReconfig => {
+                self.check_format(session, false);
+                self.refresh(session);
+            }
             Event::PlaybackRestart => {
+                self.check_format(session, true);
                 self.shared.lock().seeking = None;
                 self.refresh(session);
                 // The end of a seek. While the file is paused, nobody asks for the new position.

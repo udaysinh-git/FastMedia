@@ -20,6 +20,35 @@ use crate::{interop, player::Command};
 /// The window opens its device while the first film loads.
 const GPU_WITHIN: Duration = Duration::from_secs(2);
 
+/// The curve of the brightness in the words of mpv.
+const CURVE: &str = "video-params/gamma";
+
+const FAILED: &str = "the way over the GPU has failed before";
+
+fn is_hdr(curve: &str) -> bool {
+    matches!(curve, "pq" | "hlg")
+}
+
+/// What the settings allow on the GPU.
+struct Wanted {
+    films: bool,
+    /// The two ways map the brightness differently, and people know the one of main memory.
+    hdr: bool,
+}
+
+/// Why a film does not take the GPU even if there is a good one.
+fn refusal(frames: Frames, wanted: Wanted, is_hdr: bool) -> Option<&'static str> {
+    match frames {
+        Frames::Gpu => None,
+        Frames::Memory => Some("asked for"),
+        Frames::Automatic | Frames::AnyGpu if !wanted.films => Some("turned off in the settings"),
+        Frames::Automatic | Frames::AnyGpu if is_hdr && !wanted.hdr => {
+            Some("HDR films stay in main memory unless the settings say otherwise")
+        }
+        Frames::Automatic | Frames::AnyGpu => None,
+    }
+}
+
 /// The present way, and what mpv decodes with on it.
 pub(super) struct Way {
     /// The device of the window for frames on the GPU.
@@ -36,6 +65,10 @@ pub(super) struct Way {
     filters: bool,
     /// The same for the next one.
     keeps_filters: bool,
+    /// Whether the open film is HDR. `None` until mpv has seen its format.
+    is_hdr: Option<bool>,
+    /// Why the frames take this way, for the log.
+    reason: String,
 }
 
 impl Way {
@@ -48,6 +81,8 @@ impl Way {
             decoder,
             filters: false,
             keeps_filters: false,
+            is_hdr: None,
+            reason: String::new(),
         }
     }
 
@@ -117,16 +152,53 @@ impl Control {
     pub(super) fn choose_way(&self, session: &mut Session, name: &[u8]) -> Result<(), String> {
         let is_song = MediaKind::from_name(&String::from_utf8_lossy(name)) == MediaKind::Audio;
         session.way.filters = session.way.keeps_filters;
+        session.way.is_hdr = None;
         if session.way.thread.is_some() && is_song {
+            session.way.reason = "a song keeps the way of the file before".into();
             return Ok(());
         }
-        let gpu = self.gpu_for_films(session).filter(|_| !is_song);
-        let generation = gpu.as_ref().map(|gpu| gpu.generation);
+        let gpu = if is_song {
+            Err("songs have no use for the GPU")
+        } else {
+            self.gpu_for_films(session)
+        };
+        let generation = gpu.as_ref().ok().map(|gpu| gpu.generation);
         if session.way.thread.is_none() || generation != session.way.generation {
             return self.go(session, gpu);
         }
+        if let Err(reason) = gpu
+            // The error says more.
+            && reason != FAILED
+        {
+            reason.clone_into(&mut session.way.reason);
+        }
         report(self.set_decoder(session), "hwdec");
         Ok(())
+    }
+
+    /// Lets the frames of a new film through once its format is known, and before that takes HDR
+    /// films to main memory. `is_late` when the film plays and the format has to be there.
+    pub(super) fn check_format(&self, session: &mut Session, is_late: bool) {
+        if session.way.is_hdr.is_some() {
+            return;
+        }
+        let curve = match session.mpv.handle().get(CURVE, Format::Text) {
+            Value::Text(curve) => curve,
+            _ if is_late => "unknown".to_owned(),
+            _ => return,
+        };
+        session.way.is_hdr = Some(is_hdr(&curve));
+        if session.way.path() == FramePath::Gpu
+            && let Err(reason) = self.gpu_for_films(session)
+        {
+            self.change_way(session, Err(reason));
+        }
+        let Way { reason, told, .. } = &session.way;
+        let path = session.way.path();
+        tracing::info!(?path, reason, curve, decoder = told, "the way of a film");
+        if self.shared.is_current(session.serial) {
+            self.shared.exchange.set_open(true);
+        }
     }
 
     /// After an error, or when the window has another device.
@@ -141,6 +213,11 @@ impl Control {
             session.way.failed = Some(generation);
         }
         let gpu = self.gpu_for_films(session);
+        self.change_way(session, gpu);
+    }
+
+    /// While a file is open. It goes on where it was.
+    fn change_way(&self, session: &mut Session, gpu: Result<GpuContext, &'static str>) {
         let handle = session.mpv.handle().clone();
         let position = handle.get("time-pos", Format::Float);
         if let Err(error) = self.go(session, gpu) {
@@ -157,26 +234,42 @@ impl Control {
         }
     }
 
-    /// The device of the window, when films can stay on it.
-    fn gpu_for_films(&self, session: &Session) -> Option<GpuContext> {
+    /// The device of the window when films can stay on it, or why they cannot.
+    fn gpu_for_films(&self, session: &Session) -> Result<GpuContext, &'static str> {
         let exchange = &self.shared.exchange;
         let frames = exchange.frames();
-        let is_wanted = match frames {
-            Frames::Automatic => tune::FILMS_ON_GPU.is_on(),
-            Frames::Memory => false,
-            Frames::Gpu => true,
-        };
-        if !interop::EXISTS || !is_wanted {
-            return None;
+        if !interop::EXISTS {
+            return Err("this system has no other way");
         }
-        let gpu = exchange.gpu_within(GPU_WITHIN, || self.shared.is_current(session.serial))?;
-        let is_real = !gpu.caps.software || frames == Frames::Gpu;
-        let is_fit = gpu.caps.backend == wgpu::Backend::Dx12 && is_real && !gpu.is_lost();
-        (is_fit && session.way.failed != Some(gpu.generation)).then_some(gpu)
+        let wanted = Wanted {
+            films: tune::FILMS_ON_GPU.is_on(),
+            hdr: tune::HDR_ON_GPU.is_on(),
+        };
+        if let Some(reason) = refusal(frames, wanted, session.way.is_hdr == Some(true)) {
+            return Err(reason);
+        }
+        let gpu = exchange
+            .gpu_within(GPU_WITHIN, || self.shared.is_current(session.serial))
+            .ok_or("the window has no device yet")?;
+        if gpu.caps.backend != wgpu::Backend::Dx12 {
+            Err("the window is not drawn with Direct3D 12")
+        } else if gpu.caps.software && !matches!(frames, Frames::Gpu | Frames::AnyGpu) {
+            Err("the GPU is only software")
+        } else if gpu.is_lost() {
+            Err("the device is lost")
+        } else if session.way.failed == Some(gpu.generation) {
+            Err(FAILED)
+        } else {
+            Ok(gpu)
+        }
     }
 
     /// Takes the way over the GPU with a device, and falls back to main memory.
-    fn go(&self, session: &mut Session, gpu: Option<GpuContext>) -> Result<(), String> {
+    fn go(
+        &self,
+        session: &mut Session,
+        gpu: Result<GpuContext, &'static str>,
+    ) -> Result<(), String> {
         let handle = session.mpv.handle().clone();
         let exchange = &self.shared.exchange;
         let is_change = session.way.thread.is_some();
@@ -189,20 +282,24 @@ impl Control {
             }
         }
         session.way.generation = None;
-        let on_gpu = gpu.and_then(|gpu| match self.open_shared(&handle, &gpu) {
-            Ok(opened) => Some((gpu, opened)),
-            Err(error) => {
-                tracing::warn!(error, "films go through main memory");
-                session.way.failed = Some(gpu.generation);
-                None
-            }
+        let on_gpu = gpu.map_err(str::to_owned).and_then(|gpu| {
+            let opened = self.open_shared(&handle, &gpu);
+            opened
+                .map(|opened| (gpu.generation, opened))
+                .map_err(|error| {
+                    tracing::warn!(error, "films go through main memory");
+                    session.way.failed = Some(gpu.generation);
+                    error
+                })
         });
         let (context, port): (_, Box<dyn FramePort + Send>) = match on_gpu {
-            Some((gpu, (context, port))) => {
-                session.way.generation = Some(gpu.generation);
+            Ok((generation, (context, port))) => {
+                session.way.generation = Some(generation);
+                "a GPU that can show films".clone_into(&mut session.way.reason);
                 (context, port)
             }
-            None => {
+            Err(reason) => {
+                session.way.reason = reason;
                 let updated = Arc::clone(exchange);
                 let context = RenderContext::software(&handle, move || updated.updated())
                     .map_err(|error| format!("mpv does not start: {error}"))?;
@@ -226,7 +323,6 @@ impl Control {
         }
         self.shared.lock().playback.frames = path;
         (self.shared.wake)();
-        tracing::info!(?path, decoder = session.way.told, "the way of the frames");
         Ok(())
     }
 
@@ -274,6 +370,22 @@ impl Control {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hdr_films_need_a_setting_of_their_own() {
+        let ask = |frames, films, hdr, is_hdr| {
+            let refused = refusal(frames, Wanted { films, hdr }, is_hdr);
+            refused.is_none()
+        };
+        assert!(is_hdr("pq") && is_hdr("hlg") && !is_hdr("bt.1886"));
+        assert!(ask(Frames::Automatic, true, false, false));
+        assert!(!ask(Frames::Automatic, true, false, true));
+        assert!(ask(Frames::Automatic, true, true, true));
+        assert!(!ask(Frames::Automatic, false, true, true));
+        assert!(!ask(Frames::Automatic, false, true, false));
+        assert!(ask(Frames::Gpu, false, false, true));
+        assert!(!ask(Frames::Memory, true, true, false));
+    }
 
     #[test]
     fn the_decoder_follows_the_way_and_the_filters() {

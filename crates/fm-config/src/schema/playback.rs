@@ -9,6 +9,10 @@ pub(super) const ROWS: &[Setting] = &[
     toggle("playback.films_on_gpu", true)
         .applies(Applies::NextFile)
         .wired(),
+    toggle("playback.hdr_on_gpu", false)
+        .needs("playback.films_on_gpu")
+        .applies(Applies::NextFile)
+        .wired(),
     choice(
         "playback.largest_picture",
         "1080p",
