@@ -604,3 +604,14 @@ fn a_changed_file_does_not_show_its_old_picture() {
     assert_eq!(hint(3), None);
     assert_eq!(hint(4), None);
 }
+
+/// The start of a large photo shows its preview, and the photo itself follows.
+#[test]
+fn a_photo_of_many_megabytes_does_not_stay_a_preview() {
+    let (folder, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut photo = corpus_bytes("b.jpg");
+    photo.resize(9 << 20, 0);
+    std::fs::write(folder.path().join("large.jpg"), photo).unwrap();
+    let made = make_all(folder.path(), cache.path());
+    assert_eq!(made, [("large.jpg".into(), Some(Size::new(240, 320)))]);
+}
