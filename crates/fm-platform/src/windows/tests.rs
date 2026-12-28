@@ -126,6 +126,33 @@ fn a_hidden_taskbar_gets_its_edge() {
     assert_eq!([rect.right, rect.bottom], [100, 98]);
 }
 
+#[test]
+fn a_hidden_taskbar_is_looked_for_beside_another_bar() {
+    let rect = |left, bottom| RECT {
+        left,
+        top: 0,
+        right: 100,
+        bottom,
+    };
+    let monitor = rect(0, 100);
+    assert_eq!(Edges::unreserved(&monitor, &rect(0, 100)), Edges(0b1111));
+    // A bar docked at the left, and a hidden taskbar at the bottom.
+    let free = Edges::unreserved(&monitor, &rect(20, 100));
+    assert_eq!(free, Edges(0b1110));
+    assert_eq!(Edges(1 << 3).both(free), Edges(1 << 3));
+    // The taskbar has come out for good since the question.
+    let free = Edges::unreserved(&monitor, &rect(0, 60));
+    assert_eq!(Edges(1 << 3).both(free), Edges(0));
+}
+
+/// Windows takes the name for the media panel from the shortcut with the same id.
+#[test]
+fn the_installer_knows_the_id_of_the_program() {
+    let script = include_str!("../../../../packaging/windows/fastmedia.iss");
+    let id = super::APP_ID.to_string_lossy();
+    assert!(script.contains(&format!("AppUserModelID: \"{id}\"")));
+}
+
 /// The whole frame on a real window of winit. All messages are sent on the thread of the window,
 /// so each call returns with the answer. The event loop has a deadline.
 #[test]
