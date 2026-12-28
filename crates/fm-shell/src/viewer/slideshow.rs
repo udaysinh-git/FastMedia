@@ -35,7 +35,7 @@ struct Run {
     was_full_screen: bool,
     paused: bool,
     clock: Clock,
-    shuffle: Shuffle,
+    shuffle: Shuffle<ItemId>,
     /// Of a random order, known early so that it can be decoded.
     next: Option<ItemId>,
     /// The user does not want to wait.
@@ -133,6 +133,11 @@ impl State {
 
 pub(crate) fn is_on(window: &WindowState) -> bool {
     window.viewer.parts.slideshow.is_on()
+}
+
+pub(crate) fn runs(window: &WindowState) -> bool {
+    let run = &window.viewer.parts.slideshow.run;
+    run.as_ref().is_some_and(|run| !run.paused)
 }
 
 /// Starts or stops it. Returns whether the window has to fill the screen now.

@@ -408,6 +408,12 @@ impl Rates {
 }
 
 impl Bench {
+    /// Work that nobody waits for would push other programs out of memory.
+    pub fn is_short_of_memory(&self) -> bool {
+        let memory = self.probe();
+        memory.is_some_and(|memory| memory.available < memory.total / 16)
+    }
+
     fn probe(&self) -> Option<Memory> {
         let probe = Arc::clone(&self.probe.lock().unwrap_or_else(PoisonError::into_inner));
         probe()

@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod browse;
+pub(crate) mod choices;
 mod def;
 pub mod edit;
 pub mod external;
@@ -12,7 +13,7 @@ pub mod files;
 pub mod go;
 pub mod image;
 pub mod marks;
-mod media;
+pub(crate) mod media;
 pub mod model;
 pub mod nav;
 pub mod panes;

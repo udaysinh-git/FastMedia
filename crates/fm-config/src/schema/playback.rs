@@ -52,11 +52,20 @@ pub(super) const ROWS: &[Setting] = &[
         .wired(),
     choice(
         "playback.at_end",
-        "next_same_kind",
-        &["next_same_kind", "stop", "repeat_file", "repeat_folder"],
-    ),
-    choice("playback.repeat", "off", &["off", "one", "folder"]).look(Look::Segments),
-    toggle("playback.shuffle", false),
+        "songs_go_on",
+        &[
+            "songs_go_on",
+            "next_same_kind",
+            "stop",
+            "repeat_file",
+            "repeat_folder",
+        ],
+    )
+    .wired(),
+    choice("playback.repeat", "off", &["off", "one", "folder"])
+        .look(Look::Segments)
+        .wired(),
+    toggle("playback.shuffle", false).wired(),
     number(
         "playback.up_next_seconds",
         10.0,
@@ -71,7 +80,7 @@ pub(super) const ROWS: &[Setting] = &[
         5.0,
         Unit::Seconds,
     ),
-    toggle("playback.keep_music", true),
+    toggle("playback.keep_music", true).wired(),
     choice("audio.open_in", "bar", &["bar", "viewer"]).look(Look::Segments),
     toggle("playback.awake", true),
     toggle("playback.remember_volume", true)
@@ -122,7 +131,7 @@ pub(super) const ROWS: &[Setting] = &[
     )
     .wired(),
     choice("playback.previews", "local", &["local", "always", "off"]),
-    toggle("playback.media_keys", true),
+    toggle("playback.media_keys", true).wired(),
     list("playback.audio_languages", 9, false)
         .group("playback-subtitles")
         .applies(Applies::NextFile)

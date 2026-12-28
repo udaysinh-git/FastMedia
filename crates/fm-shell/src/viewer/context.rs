@@ -95,11 +95,21 @@ const PICTURE: &[Line] = &[
             Do("image.transparency"),
             Do("image.raw_source"),
             Rule,
-            Do("image.wallpaper"),
+            Do("image.copy_frame"),
             Do("image.paste"),
         ],
     ),
+    WALLPAPER,
 ];
+
+const WALLPAPER: Line = Sub(
+    TextId("cmd-image-wallpaper"),
+    &[
+        Named("image.wallpaper fill", TextId("wallpaper-fill")),
+        Named("image.wallpaper fit", TextId("wallpaper-fit")),
+        Named("image.wallpaper centre", TextId("wallpaper-centre")),
+    ],
+);
 
 const ANIMATION: Line = Sub(
     TextId("viewer-menu-animation"),
@@ -110,8 +120,6 @@ const ANIMATION: Line = Sub(
         Rule,
         Do("image.slower"),
         Do("image.faster"),
-        Rule,
-        Do("image.copy_frame"),
     ],
 );
 

@@ -33,6 +33,7 @@ use crate::screen::{ScreenOut, StripEnds};
 use crate::settings;
 use crate::startup::{Config, Layers, Mailbox, Message, last_window};
 use crate::state::{Layer, Mode, WindowState};
+use crate::system;
 use crate::transition::{self, Flying};
 use crate::viewer::{self, canvas_region, strip_layout, tools};
 
@@ -268,6 +269,20 @@ impl AppWindow {
         options.canvas_color(self.state.full_screen, &self.theme)
     }
 
+    /// A page or the palette lies over the picture and the grid.
+    fn is_covered(&self) -> bool {
+        self.state.page.is_open() || self.state.palette.is_open()
+    }
+
+    /// Input of a script, straight to the interface.
+    #[cfg(feature = "automation")]
+    pub fn type_events(&mut self, events: Vec<egui::Event>) {
+        if let Some(ui) = &mut self.ui {
+            ui.input.egui_input_mut().events.extend(events);
+            self.state.dirty |= Dirty::CHROME;
+        }
+    }
+
     /// The settings were changed on their page or in their file. Keys follow at the next start.
     pub fn settings_changed(&mut self, settings: &Settings) {
         let old = std::mem::replace(&mut self.state.settings, Arc::new(settings.clone()));
@@ -413,6 +428,14 @@ impl AppWindow {
     }
 
     fn contexts(&self) -> Contexts {
+        if self.state.palette.is_open() {
+            return Contexts::EVERYWHERE;
+        }
+        self.contexts_below()
+    }
+
+    /// Those of the screen, also while the palette is open.
+    pub fn contexts_below(&self) -> Contexts {
         if self.state.page.is_open() {
             // No arrow and no letter turns the picture below.
             return Contexts::EVERYWHERE;
@@ -490,6 +513,9 @@ impl AppWindow {
         {
             return;
         }
+        if system::has_come(event) {
+            return;
+        }
         let now = Instant::now();
         match event {
             WindowEvent::ThemeChanged(_) => self.set_theme(),
@@ -546,7 +572,8 @@ impl AppWindow {
         }
         let is_key = matches!(event, WindowEvent::KeyboardInput { .. });
         let asks = is_key && (self.state.places.asks() || self.state.files.asks());
-        let (on_page, held) = (self.state.page.is_open(), self.router.modifiers());
+        let on_page = self.is_covered();
+        let held = self.router.modifiers();
         let wants_keys = asks
             || self
                 .ui
@@ -581,7 +608,7 @@ impl AppWindow {
         egui_wants_keys: bool,
         ask: impl FnOnce(&mut Router, &RouteCx<'_>) -> Routed,
     ) -> Routed {
-        let browser = self.shows_browser() || self.state.page.is_open();
+        let browser = self.shows_browser() || self.is_covered();
         let cx = RouteCx {
             contexts: self.contexts(),
             regions: &self.out.regions,
@@ -600,7 +627,7 @@ impl AppWindow {
 
     fn serve(&mut self, engine: &Engine, routed: Routed, now: Instant) {
         for event in &routed.pointer {
-            if self.state.page.is_open() {
+            if self.is_covered() {
                 if event.kind == PointerKind::Click(MouseButton::Back) {
                     self.run(engine, vec![Command::new("window.back")], now);
                 }
@@ -709,7 +736,8 @@ impl AppWindow {
     /// Gives the event to egui, and asks for a pass only when the interface can change by it. A
     /// pointer that moves over the picture costs no layout.
     fn feed(&mut self, event: &WindowEvent) {
-        let browser = self.shows_browser() || self.state.page.is_open();
+        let covered = self.is_covered();
+        let browser = self.shows_browser() || covered;
         let Some(ui) = &mut self.ui else { return };
         let before = ui.input.egui_input().events.len();
         // In a field they belong to its text, and elsewhere to the commands.
@@ -736,7 +764,7 @@ impl AppWindow {
         };
         if wanted {
             self.state.dirty |= Dirty::CHROME;
-            if browser && !self.state.page.is_open() {
+            if browser && !covered {
                 self.state.dirty |= Dirty::BROWSER;
             }
         } else {

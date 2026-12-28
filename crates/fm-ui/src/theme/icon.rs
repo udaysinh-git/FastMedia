@@ -56,6 +56,7 @@ pub const PLUGS: Icon = Icon::new('\u{eb56}');
 pub const PLUS: Icon = Icon::new('\u{e3d4}');
 pub const PUSH_PIN: Icon = Icon::new('\u{e3e2}');
 pub const PUSH_PIN_FILL: Icon = Icon::filled('\u{e3e2}');
+pub const REPEAT: Icon = Icon::new('\u{e3f6}');
 pub const RESIZE: Icon = Icon::new('\u{ed6e}');
 pub const SKIP_BACK: Icon = Icon::new('\u{e5a4}');
 pub const SKIP_FORWARD: Icon = Icon::new('\u{e5a6}');
@@ -131,6 +132,7 @@ pub const ALL: &[(&str, Icon)] = &[
     ("plus", PLUS),
     ("push-pin", PUSH_PIN),
     ("push-pin fill", PUSH_PIN_FILL),
+    ("repeat", REPEAT),
     ("resize", RESIZE),
     ("skip-back", SKIP_BACK),
     ("skip-forward", SKIP_FORWARD),

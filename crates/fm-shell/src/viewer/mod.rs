@@ -51,6 +51,8 @@ mod shuffle;
 mod silence;
 mod sleep;
 pub(crate) mod slideshow;
+#[cfg(feature = "video")]
+mod song_tags;
 mod stats;
 #[cfg(feature = "video")]
 pub(crate) mod subtitle_room;
@@ -455,6 +457,11 @@ impl ViewerState {
         self.model.correct(item, view);
     }
 
+    /// How the stored pixels of the picture on screen are turned, by the file and by the user.
+    pub(crate) fn orientation(&self) -> Orientation {
+        self.stage.borrow().camera.view().orient
+    }
+
     /// Turns or flips the picture on screen. Nothing is written to the file.
     pub(crate) fn turn(&mut self, turn: Orientation) -> bool {
         let Some(item) = self.shown.filter(|_| self.has_picture()) else {
@@ -679,7 +686,7 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
         #[cfg(feature = "model3d")]
         model::leave(&mut window.viewer);
         #[cfg(feature = "video")]
-        video::leave(&mut window.viewer);
+        video::step_aside(&mut window.viewer);
     }
     sync_controls(window, cx, &mut wake);
     parts::follow(window, cx, &mut wake);
