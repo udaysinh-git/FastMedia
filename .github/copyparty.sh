@@ -73,6 +73,7 @@ if ! command -v rclone >/dev/null; then
   "$(command -v python3 || command -v python)" -m zipfile -e rclone.zip .
   mkdir -p programs
   mv rclone-v"$release"-*/rclone* programs/
+  rm -f programs/*.1
   chmod +x programs/*
 fi
 mkdir -p remotes/plain/desk remotes/hidden
