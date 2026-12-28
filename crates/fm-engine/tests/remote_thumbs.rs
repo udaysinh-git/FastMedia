@@ -187,8 +187,8 @@ fn all_there(states: &[ThumbState]) -> bool {
 }
 
 fn a_row_is_there(states: &[ThumbState]) -> bool {
-    let mut rows = states.chunks_exact(COLUMNS);
-    rows.any(|row| row.iter().all(is_there))
+    let (rows, _) = states.as_chunks::<COLUMNS>();
+    rows.iter().any(|row| row.iter().all(is_there))
 }
 
 struct Run {
