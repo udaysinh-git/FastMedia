@@ -14,7 +14,9 @@ use crate::theme::{
     surface,
 };
 use crate::timeline::{TimelineEvent, TimelineModel, exact, time_text, timeline, wheel};
-use crate::widgets::{Button, IconButton, Menu, MenuEntry, accent, last_input_was_key, tooltip};
+use crate::widgets::{
+    Button, IconButton, Menu, MenuEntry, NumberField, accent, last_input_was_key, tooltip,
+};
 use crate::{t, text_id};
 
 /// The widest it gets.
@@ -26,6 +28,8 @@ const WIDE: f32 = 620.0;
 /// Below this the sliders go.
 const NARROW: f32 = 460.0;
 const SLIDER: f32 = 96.0;
+const SCRUBBER: f32 = 160.0;
+const NUMBER: f32 = 64.0;
 const KNOB: f32 = 5.0;
 
 /// Built anew for each pass of egui. An empty model shows no bar.
@@ -53,6 +57,14 @@ pub enum Control {
     Button(ControlButton),
     Slider(ControlSlider),
     Menu(ControlMenu),
+    /// A button that a narrow bar leaves out.
+    Extra(ControlButton),
+    /// Like a slider, but wide, for the frames of an animation.
+    Scrubber(ControlSlider),
+    /// A number that the user can type.
+    Number(ControlNumber),
+    /// Changes with the time: `12 / 48`.
+    Text(ControlText),
     /// Between two groups.
     Gap,
     /// Everything behind it stands at the right end.
@@ -91,6 +103,26 @@ pub struct ControlMenu {
     pub text: String,
     pub icon: Option<Icon>,
     pub entries: Vec<MenuEntry<ControlAction>>,
+}
+
+/// A field with a whole number.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControlNumber {
+    /// Gets what was typed as its argument.
+    pub command: &'static str,
+    pub title: String,
+    pub value: f64,
+    pub range: RangeInclusive<f64>,
+    pub unit: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControlText {
+    /// For screen readers and the tooltip.
+    pub title: String,
+    pub text: String,
+    /// The longest text that can stand here, so that nothing moves while it changes.
+    pub longest: String,
 }
 
 /// A command with its argument.
@@ -271,9 +303,35 @@ fn show_control(ui: &mut Ui, control: &Control, width: f32, out: &mut Controller
                 out.actions.push(ControlAction::new(button.command));
             }
         }
+        Control::Extra(button) => {
+            if width >= WIDE {
+                show_control(ui, &Control::Button(button.clone()), width, out);
+            }
+        }
         Control::Slider(slider) => {
             if width >= NARROW {
-                show_slider(ui, slider, out);
+                let title = t!("view-percent", value = format!("{:.0}", slider.value));
+                show_slider(ui, slider, SLIDER, &title, out);
+            }
+        }
+        Control::Scrubber(slider) => {
+            if width >= WIDE {
+                let value = format!("{:.0}", slider.value);
+                show_slider(ui, slider, SCRUBBER, &value, out);
+            }
+        }
+        Control::Number(number) => {
+            let field = NumberField::new(&number.title, number.value, number.range.clone());
+            let reply = field.unit(number.unit).width(NUMBER).show(ui);
+            out.busy |= reply.response.has_focus();
+            tooltip(&reply.response, &number.title, None);
+            if let Some(value) = reply.value {
+                out.actions.push(ControlAction::with(number.command, value));
+            }
+        }
+        Control::Text(text) => {
+            if width >= NARROW {
+                show_text(ui, text);
             }
         }
         Control::Menu(menu) => {
@@ -297,12 +355,35 @@ fn show_control(ui: &mut Ui, control: &Control, width: f32, out: &mut Controller
     }
 }
 
-fn show_slider(ui: &mut Ui, slider: &ControlSlider, out: &mut ControllerOutput) {
+fn show_text(ui: &mut Ui, text: &ControlText) {
+    let color = Theme::of(ui.ctx()).on(surface(ui)).text_secondary;
+    let layout = |ui: &Ui, text: &str| {
+        let job = TextStyle::Figure.line(text, color, f32::INFINITY);
+        ui.painter().layout_job(job)
+    };
+    let width = layout(ui, &text.longest).size().x.ceil();
+    let galley = layout(ui, &text.text);
+    let room = vec2(width.max(galley.size().x), galley.size().y);
+    let (rect, response) = ui.allocate_exact_size(room, Sense::hover());
+    let name = format!("{}: {}", text.title, text.text);
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, &name));
+    let left = rect.right() - galley.size().x;
+    ui.painter().galley(pos2(left, rect.top()), galley, color);
+    tooltip(&response, &text.title, None);
+}
+
+fn show_slider(
+    ui: &mut Ui,
+    slider: &ControlSlider,
+    width: f32,
+    value_text: &str,
+    out: &mut ControllerOutput,
+) {
     let theme = Theme::of(ui.ctx());
     let color = theme.on(surface(ui));
-    let room = vec2(SLIDER, theme.control_height());
+    let room = vec2(width, theme.control_height());
     let (rect, response) = ui.allocate_exact_size(room, Sense::click_and_drag());
-    let line = Rect::from_center_size(rect.center(), vec2(SLIDER - 2.0 * KNOB, 4.0));
+    let line = Rect::from_center_size(rect.center(), vec2(width - 2.0 * KNOB, 4.0));
     let (low, high) = (*slider.range.start(), *slider.range.end());
     let mut value = slider.value.clamp(low, high);
     if let Some(pointer) = response.interact_pointer_pos() {
@@ -318,7 +399,7 @@ fn show_slider(ui: &mut Ui, slider: &ControlSlider, out: &mut ControllerOutput) 
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_min_numeric_value(low.into());
         node.set_max_numeric_value(high.into());
-        node.set_value(t!("view-percent", value = format!("{value:.0}")));
+        node.set_value(value_text);
     });
     let knob = line.left() + line.width() * (value - low) / (high - low);
     let (ink, filled) = if slider.idle {
@@ -355,7 +436,7 @@ fn turn_wheel(ui: &Ui, model: &ControllerModel, out: &mut ControllerOutput) {
         .timeline
         .is_some_and(|line| ui.rect_contains_pointer(line));
     let sliders = |control: &Control| match control {
-        Control::Slider(slider) => Some((slider.step, slider.notch)),
+        Control::Slider(slider) | Control::Scrubber(slider) => Some((slider.step, slider.notch)),
         _ => None,
     };
     let target = match &model.timeline {
@@ -498,5 +579,42 @@ mod tests {
             ControlAction::with("track", 2),
         ];
         assert_eq!(harness.state().0, wanted);
+    }
+
+    #[test]
+    fn a_typed_number_goes_to_its_command() {
+        let model = ControllerModel {
+            timeline: None,
+            controls: vec![Control::Number(ControlNumber {
+                command: "zoom_to",
+                title: "Zoom".into(),
+                value: 21.0,
+                range: 2.0..=6400.0,
+                unit: "%",
+            })],
+        };
+        let mut harness = Harness::builder()
+            .with_size(vec2(900.0, 200.0))
+            .with_context_setup(|ctx| {
+                install_bundled_fonts(ctx);
+                Theme::default().apply(ctx);
+            })
+            .build_ui_state(
+                move |ui, actions: &mut Vec<ControlAction>| {
+                    actions.extend(controller(ui, &model, 800.0).actions);
+                },
+                Vec::new(),
+            );
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        let field = harness.get_by_role_and_label(egui::Role::TextInput, "Zoom");
+        field.type_text("150");
+        harness.run();
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert_eq!(
+            harness.state().first(),
+            Some(&ControlAction::with("zoom_to", 150))
+        );
     }
 }

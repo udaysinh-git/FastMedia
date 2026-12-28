@@ -192,6 +192,18 @@ cp "$corpus/documents/locked.pdf" documents/7.pdf
 limited 300 "$program" --script "$(dirname "$script")/documents.script" --data-dir data documents
 echo "The script read comics and a PDF"
 
+rm -rf menu
+mkdir -p menu
+python=$(command -v python3 || command -v python)
+"$python" "$(dirname "$script")/gif.py" menu/1.gif 24
+cp "$corpus/a.jpg" menu/2.jpg
+cp "$corpus/../crates/fm-video/tests/clip.mp4" menu/3.mp4
+cp "$corpus/../crates/fm-video/tests/song.mp3" menu/4.mp3
+cp "$corpus/models/spheres.glb" menu/5.glb
+limited 300 "$program" --script "$(dirname "$script")/menu.script" --data-dir data menu/1.gif
+echo "The script opened the menu of each kind of file"
+
+# Last, since the windows of other programs stay in front.
 rm -rf outside bin opened.txt
 mkdir -p outside/sub bin
 cp "$corpus/a.jpg" "$corpus/b.jpg" outside
@@ -202,15 +214,15 @@ chmod +x outside/run.sh
 # The virtual screen of Linux has neither an editor nor a file manager, so this notes what is asked.
 printf '#!/bin/sh\necho "$1" >> "%s/opened.txt"\n' "$PWD" >bin/xdg-open
 chmod +x bin/xdg-open
-script=$(dirname "$script")/menu.script
-cp "$script" menu.script
+script=$(dirname "$script")/browser-menu.script
+cp "$script" browser-menu.script
 # macOS draws no frame for a window that others cover.
-[ "${RUNNER_OS:-}" = macOS ] || echo "shot 34-program.png" >>menu.script
+[ "${RUNNER_OS:-}" = macOS ] || echo "shot 34-program.png" >>browser-menu.script
 if [ "${RUNNER_OS:-}" = Windows ]; then
   explorer=$(cygpath -w "$(dirname "$script")/explorer.ps1")
   powershell -NoProfile -ExecutionPolicy Bypass -File "$explorer" "$(cygpath -w "$PWD/outside")"
 fi
-PATH="$PWD/bin:$PATH" limited 300 "$program" --script menu.script --data-dir data outside
+PATH="$PWD/bin:$PATH" limited 300 "$program" --script browser-menu.script --data-dir data outside
 if [ -e outside/ran.txt ]; then
   echo "A script in the folder was run"
   exit 1

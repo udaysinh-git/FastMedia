@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fm_cache::{DecodedCache, ThumbStore, budget_for};
+use fm_cache::{DecodedCache, KnownFolder, ThumbStore, budget_for};
 use fm_core::{
     Cancel, Demand, DemandMode, FocusItem, FocusNeed, ItemId, Location, Nav, SetId, SetSnapshot,
     Size, SourceKey, SurfaceKey, TextureClass, Uploader, VfsError, ViewId,
@@ -26,7 +26,7 @@ use smallvec::{SmallVec, smallvec};
 use crate::front::Outbox;
 use crate::job::{Done, Gpu, Header, Job, JobId, Outside, Stage};
 use crate::memory::Memory;
-use crate::thumbs::{Folders, ThumbDone, ThumbJob, Thumbs};
+use crate::thumbs::{Folders, ThumbDone, ThumbJob, Thumbs, TinyBatch};
 use crate::{Command, Event, MediaThumbs, OpId};
 use picture::Picture;
 use sets::Set;
@@ -52,6 +52,8 @@ pub(crate) enum Input {
     Done(Box<Done>),
     ThumbDone(ThumbDone),
     ThumbStore(Arc<dyn ThumbStore>),
+    /// The answer to [`Output::known`].
+    Known(SetId, Option<KnownFolder>),
     MediaThumbs(Arc<dyn MediaThumbs>),
     FolderThumbs(Folders),
     Listed(Run, SetSnapshot),
@@ -77,6 +79,10 @@ pub(crate) struct Output {
     /// Their slots follow those of the general pool.
     pub thumbs: Vec<(usize, ThumbJob)>,
     pub lists: Vec<(Run, ListRequest, Cancel)>,
+    /// Folders to look up in the store.
+    pub known: Vec<(SetId, Location, Arc<dyn ThumbStore>)>,
+    /// Goes to the GPU before the interface hears of `changes`.
+    pub tiny: Vec<TinyBatch>,
     pub arrange: Vec<(Run, Arc<SetSnapshot>, FolderView)>,
     /// All folders to watch, when they are other ones than before.
     pub watch: Option<Vec<Location>>,
@@ -116,6 +122,8 @@ pub(crate) struct Core {
     pub(crate) outside: Arc<dyn Outside>,
     /// Slots of the general pool.
     pub(crate) general: usize,
+    /// Slots for thumbnails while a grid is in front.
+    pub(crate) thumb_threads: usize,
     cache: DecodedCache,
     fixed_capacity: bool,
     memory: u64,
@@ -148,6 +156,7 @@ impl Core {
             canvas,
             outside,
             general,
+            thumb_threads: general,
             cache: DecodedCache::new(cache_bytes.unwrap_or(budget_for(USUAL_MEMORY))),
             fixed_capacity: cache_bytes.is_some(),
             memory: USUAL_MEMORY,
@@ -177,6 +186,9 @@ impl Core {
         }
         self.schedule(now);
         self.schedule_thumbs();
+        self.show_opened(now);
+        self.fill_tiny();
+        self.tell_quiet();
         self.out.watch = self.folders_to_watch();
         std::mem::take(&mut self.out)
     }
@@ -202,7 +214,7 @@ impl Core {
         self.last_id
     }
 
-    fn wake_at(&mut self, time: Duration) {
+    pub(crate) fn wake_at(&mut self, time: Duration) {
         self.timer = Some(self.timer.map_or(time, |timer| timer.min(time)));
     }
 
@@ -238,7 +250,8 @@ impl Core {
             }
             Input::Done(done) => self.done(now, *done),
             Input::ThumbDone(done) => self.thumb_done(done),
-            Input::ThumbStore(store) => self.thumbs.store = Some(store),
+            Input::ThumbStore(store) => self.set_thumb_store(store),
+            Input::Known(set, folder) => self.store_known(set, folder),
             Input::FolderThumbs(folders) => self.set_folder_thumbs(folders),
             Input::MediaThumbs(media) => self.set_media_thumbs(media),
             Input::Listed(run, snapshot) => self.listed(run, snapshot),
@@ -271,6 +284,12 @@ impl Core {
             }
             None => (true, true),
         };
+        // From here on the window says what it shows.
+        for range in &demand.visible {
+            if let Some(set) = self.sets.get_mut(&range.set) {
+                set.memory.first = None;
+            }
+        }
         let focus = demand.focus.clone();
         match known {
             Some(view) => {

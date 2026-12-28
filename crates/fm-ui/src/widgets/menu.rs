@@ -158,6 +158,7 @@ impl<'a> Menu<'a> {
         let id = self.popup.get_id().with("filter");
         let filter = self.filter;
         let shown = self.popup.frame(theme.raised(space::S4)).show(|ui| {
+            use_height(ui);
             if filter {
                 filtered(ui, &theme, entries, list, id)
             } else {
@@ -300,6 +301,12 @@ fn filtered<'e, T>(
     rows(ui, theme, entries, &list)
 }
 
+/// A new popup has 400 points otherwise, and the rows below them would only come by scrolling. Has to
+/// come before the contents, since it moves the cursor to the top.
+fn use_height(ui: &mut Ui) {
+    ui.set_max_height(ui.ctx().content_rect().height() - space::S32);
+}
+
 fn rows<'e, T>(
     ui: &mut Ui,
     theme: &Theme,
@@ -343,7 +350,10 @@ fn rows<'e, T>(
                         stays_open: list.stays_open,
                         typed: String::new(),
                     };
-                    let shown = SubMenu::new().show(ui, &row, |ui| rows(ui, theme, entries, &all));
+                    let shown = SubMenu::new().show(ui, &row, |ui| {
+                        use_height(ui);
+                        rows(ui, theme, entries, &all)
+                    });
                     if let Some(action) = shown.and_then(|shown| shown.inner) {
                         chosen = Some(action);
                     }

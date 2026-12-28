@@ -94,6 +94,15 @@ pub struct VisibleRange {
     pub bucket: ThumbBucket,
 }
 
+/// The cells that a grid is going to show once a folder is open. It goes with the command that
+/// opens the folder, so their thumbnails do not wait for the first frame.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FirstScreen {
+    /// Display positions. They may lie beyond the end of the folder.
+    pub items: Range<usize>,
+    pub bucket: ThumbBucket,
+}
+
 /// Long edge of a thumbnail texture. The store keeps the same sizes, so nothing is resized between
 /// the disk and the GPU.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
