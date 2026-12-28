@@ -3,7 +3,7 @@
 
 use egui::{Align2, Color32, Context, Id, LayerId, Order, pos2, vec2};
 use fm_canvas::{DVec2, ViewTransform};
-use fm_core::{PixelBuf, PixelFormat, Size};
+use fm_core::{PixelBuf, PixelFormat, Size, tune};
 use fm_engine::ItemView;
 use fm_gpu::Rect;
 use fm_ui::t;
@@ -68,6 +68,7 @@ pub fn pixels(ctx: &Context, cx: &ScreenCx<'_>, item: &ItemView, region: Rect) {
     let Some(pixels) = &item.pixels else { return };
     let pixels = &*pixels.base;
     if view.zoom < HEX_FROM
+        || !tune::PIXEL_VALUES.is_on()
         || view.straighten != 0.0
         || view.orient.apply(pixels.size()) != size
         || size.is_empty()
@@ -108,7 +109,7 @@ pub fn pixels(ctx: &Context, cx: &ScreenCx<'_>, item: &ItemView, region: Rect) {
             let middle = DVec2::new(f64::from(x) + 0.5, f64::from(y) + 0.5);
             let at = view.image_to_screen(middle, size);
             let at = pos2(at.x as f32, at.y as f32) / cx.scale;
-            let text = format!("{r:02X}{g:02X}{b:02X}");
+            let text = written([r, g, b]);
             painter.text(
                 at,
                 Align2::CENTER_CENTER,
@@ -118,6 +119,42 @@ pub fn pixels(ctx: &Context, cx: &ScreenCx<'_>, item: &ItemView, region: Rect) {
             );
         }
     }
+}
+
+/// The way in which the settings write colours. Three numbers stand below each other, since a
+/// pixel is narrow.
+fn written([r, g, b]: [u8; 3]) -> String {
+    match tune::COLOR_FORMAT.choice() {
+        1 => format!("{r}\n{g}\n{b}"),
+        2 => {
+            let [h, s, l] = hsl([r, g, b]);
+            format!("{h:.0}\n{s:.0}%\n{l:.0}%")
+        }
+        _ => format!("{r:02X}{g:02X}{b:02X}"),
+    }
+}
+
+/// Degrees, percent, percent.
+fn hsl(color: [u8; 3]) -> [f32; 3] {
+    let [r, g, b] = color.map(|part| f32::from(part) / 255.0);
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let (sum, range) = (most + least, most - least);
+    if range == 0.0 {
+        return [0.0, 0.0, sum * 50.0];
+    }
+    let sector = if most == r {
+        (g - b) / range
+    } else if most == g {
+        (b - r) / range + 2.0
+    } else {
+        (r - g) / range + 4.0
+    };
+    let saturation = range / (1.0 - (sum - 1.0).abs());
+    [
+        sector.rem_euclid(6.0) * 60.0,
+        saturation * 100.0,
+        sum * 50.0,
+    ]
 }
 
 /// The colour of one pixel of the upright picture, as the file has it, in 8 bits.
@@ -154,6 +191,13 @@ mod tests {
     use fm_core::{Alpha, Orientation};
 
     use super::*;
+
+    #[test]
+    fn colours_have_a_hue() {
+        assert_eq!(hsl([255, 0, 0]), [0.0, 100.0, 50.0]);
+        assert_eq!(hsl([0, 0, 255]), [240.0, 100.0, 50.0]);
+        assert_eq!(hsl([255, 255, 255]), [0.0, 0.0, 100.0]);
+    }
 
     #[test]
     fn values_follow_the_turn_of_the_picture() {

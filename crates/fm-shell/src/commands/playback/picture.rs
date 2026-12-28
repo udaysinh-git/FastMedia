@@ -14,7 +14,18 @@ pub(super) fn properties(settings: &Settings) -> Vec<(&'static str, String)> {
     } else {
         "no"
     };
-    vec![("hwdec", decoder.into())]
+    let deinterlace = match settings.text("playback.deinterlace").as_str() {
+        "auto" => "auto",
+        "on" => "yes",
+        _ => "no",
+    };
+    let megabytes = |key| format!("{}MiB", settings.number(key));
+    vec![
+        ("hwdec", decoder.into()),
+        ("deinterlace", deinterlace.into()),
+        ("demuxer-max-bytes", megabytes("video.network_cache_mb")),
+        ("demuxer-max-back-bytes", megabytes("video.network_back_mb")),
+    ]
 }
 
 pub(super) const COMMANDS: &[CommandDef] = &[

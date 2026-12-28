@@ -104,7 +104,7 @@ impl Core {
         let snapshot = &self.sets.get(&wanted.0.set)?.snapshot;
         // These are stored under another version than that of the listing.
         let row = snapshot.row(wanted.0);
-        row.filter(|row| row.kind != MediaKind::Folder)?;
+        row.filter(|row| row.kind != MediaKind::Folder && self.thumbs.kinds.has(row.kind))?;
         let slot = wanted.0.slot;
         Some(StoredFile {
             wanted: *wanted,

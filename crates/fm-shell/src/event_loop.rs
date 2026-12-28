@@ -8,7 +8,7 @@ use std::{fs, io};
 use fm_config::schema::Store;
 use fm_config::{OpenRule, Settings};
 use fm_core::{Location, Mark, PlaceId, Timeline, VPath, ViewId};
-use fm_engine::{Command as EngineCommand, Engine, Event};
+use fm_engine::{Command as EngineCommand, Engine, Event, ThumbKinds};
 use fm_gpu::{Software, SurfaceError};
 use fm_platform::{EventSink, PlatformEvent};
 use fm_ui::t;
@@ -560,7 +560,8 @@ impl App {
             return;
         };
         let new = config.reload.settings();
-        if new.browser != config.settings.browser {
+        settings::tune(&new);
+        if new != config.settings {
             follow(&self.shared.engine, &new);
         }
         for window in &mut self.windows {
@@ -1251,6 +1252,13 @@ fn follow(engine: &Engine, settings: &Settings) {
     let browser = &settings.browser;
     engine.send(EngineCommand::Watch(browser.watch));
     engine.set_folder_thumbs(browser.folder_thumbnails, browser.folder_thumbnails_remote);
+    engine.set_thumb_kinds(ThumbKinds {
+        pictures: settings.is_on("browser.thumbs_pictures"),
+        films: settings.is_on("browser.thumbs_video"),
+        songs: settings.is_on("browser.thumbs_audio"),
+        models: settings.is_on("browser.thumbs_models"),
+        documents: settings.is_on("browser.thumbs_documents"),
+    });
 }
 
 /// Decides what follows the loss of a device: 02 section 2.

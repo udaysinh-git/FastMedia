@@ -76,6 +76,9 @@ script=$(cd "$(dirname "$0")" && pwd)/viewer.script
 corpus=$(cd "$corpus" && pwd)
 cd "$out"
 rm -rf pictures broken many films data
+# The runners ask for less motion, and some scripts look at pictures on their way.
+mkdir -p data/config
+printf '[appearance]\nmotion = "on"\n' >data/config/settings.toml
 mkdir -p pictures broken
 cp "$corpus/a.jpg" pictures/1.jpg
 cp "$corpus/b.jpg" pictures/2.jpg
@@ -132,6 +135,15 @@ if grep -q 'ratings' settings-data/config/settings.toml; then
   exit 1
 fi
 echo "The script changed settings on their page"
+rm -rf start-data
+mkdir -p start-data/config
+start=$PWD/pictures
+if command -v cygpath >/dev/null; then
+  start=$(cygpath -m "$start")
+fi
+printf '[browser]\nstart = "%s"\nthumbs_pictures = false\n[viewer]\nzoom_step = 100\nstatus = "full"\n[playback]\nstart_volume = 50\nvolume_step = 7\nautoplay = false\n' "$start" >start-data/config/settings.toml
+limited 300 "$program" --script "$(dirname "$script")/start.script" --data-dir start-data
+echo "The script began in the folder of the settings"
 
 mkdir -p films
 cp "$corpus/a.jpg" films/1.jpg
@@ -146,6 +158,8 @@ cp "$corpus/../crates/fm-video/tests/clip.mp4" player/1.mp4
 cp "$corpus/../crates/fm-video/tests/song.mp3" player/2.mp3
 limited 300 "$program" --script "$(dirname "$script")/player.script" --data-dir data player/1.mp4
 echo "The script used the controller"
+limited 300 "$program" --script "$(dirname "$script")/start-film.script" --data-dir start-data player/1.mp4
+echo "The script saw a film with other settings"
 rm -rf subtitles loose
 mkdir -p subtitles loose
 cp "$corpus/../crates/fm-video/tests/clip.mp4" subtitles/1.mp4

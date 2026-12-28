@@ -11,6 +11,7 @@ mod scroll;
 mod selection;
 mod wheel;
 
+use fm_core::tune;
 use std::ops::Range;
 
 use egui::{
@@ -330,7 +331,8 @@ impl GridState {
             // Until here all chosen ones could have been dragged.
             self.selection.only(item);
         }
-        if response.double_clicked() {
+        let single = tune::OPEN_WITH.choice() == 1 && response.clicked() && !add && !extend;
+        if single || response.double_clicked() {
             out.open = under.map(|(_, item)| item);
         } else if response.clicked_by(PointerButton::Middle) {
             out.aside = under.map(|(_, item)| item);
@@ -446,7 +448,7 @@ impl GridState {
             let renamed = self.rename.as_ref().filter(|rename| rename.item == item);
             if renamed.is_some() {
                 field = Some(caption);
-            } else {
+            } else if tune::CELL_NAMES.is_on() {
                 Caption {
                     name: row.name,
                     look: &look,

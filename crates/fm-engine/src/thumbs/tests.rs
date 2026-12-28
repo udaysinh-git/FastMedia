@@ -45,6 +45,10 @@ fn location(path: &Path) -> Location {
 
 /// Opens `folder` and waits for the thumbnail of every file. Returns their sizes by name.
 fn make_all(folder: &Path, cache: &Path) -> Vec<(String, Option<Size>)> {
+    make_kinds(folder, cache, ThumbKinds::default())
+}
+
+fn make_kinds(folder: &Path, cache: &Path, kinds: ThumbKinds) -> Vec<(String, Option<Size>)> {
     let (wake, woken) = channel();
     let config = EngineConfig {
         canvas: Size::new(1000, 800),
@@ -57,6 +61,7 @@ fn make_all(folder: &Path, cache: &Path) -> Vec<(String, Option<Size>)> {
     let engine = Engine::start(config, Arc::new(wake));
     engine.set_thumb_folder(cache, u64::MAX);
     engine.set_folder_thumbs(fm_config::FolderThumbs::Composed, false);
+    engine.set_thumb_kinds(kinds);
     let gpu = HeadlessUploader::new(4096, 1 << 30);
     engine.gpu_ready(Arc::new(gpu.clone()));
     let at = location(folder);
@@ -114,6 +119,19 @@ fn make_all(folder: &Path, cache: &Path) -> Vec<(String, Option<Size>)> {
         engine.shutdown(Duration::from_secs(60));
         return sizes;
     }
+}
+
+#[test]
+fn a_kind_that_is_off_has_no_thumbnails() {
+    let (folder, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(folder.path().join("a.jpg"), corpus_bytes("a.jpg")).unwrap();
+    let kinds = ThumbKinds {
+        pictures: false,
+        ..ThumbKinds::default()
+    };
+    assert_eq!(make_kinds(folder.path(), cache.path(), kinds)[0].1, None);
+    let all = make_all(folder.path(), cache.path());
+    assert!(all[0].1.is_some());
 }
 
 #[test]
@@ -611,4 +629,15 @@ fn a_changed_file_does_not_show_its_old_picture() {
     assert!(hint(5).is_some());
     assert_eq!(hint(3), None);
     assert_eq!(hint(4), None);
+}
+
+/// The start of a large photo shows its preview, and the photo itself follows.
+#[test]
+fn a_photo_of_many_megabytes_does_not_stay_a_preview() {
+    let (folder, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut photo = corpus_bytes("b.jpg");
+    photo.resize(9 << 20, 0);
+    std::fs::write(folder.path().join("large.jpg"), photo).unwrap();
+    let made = make_all(folder.path(), cache.path());
+    assert_eq!(made, [("large.jpg".into(), Some(Size::new(240, 320)))]);
 }

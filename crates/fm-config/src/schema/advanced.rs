@@ -45,8 +45,11 @@ pub(super) const ROWS: &[Setting] = &[
         [5.0, 600.0],
         5.0,
         Unit::Seconds,
-    ),
+    )
+    .wired(),
     file("advanced.libmpv").applies(Applies::Restart),
-    list("advanced.mpv_options", 50, false).applies(Applies::NextFile),
+    list("advanced.mpv_options", 50, false)
+        .applies(Applies::NextFile)
+        .wired(),
     choice("advanced.log_level", "info", &["warn", "info", "debug"]),
 ];

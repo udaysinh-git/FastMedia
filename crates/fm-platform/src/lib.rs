@@ -18,6 +18,7 @@ mod strip;
 #[cfg_attr(not(any(windows, target_os = "macos")), path = "linux/mod.rs")]
 mod system;
 mod time;
+mod usual;
 mod wallpaper;
 
 use winit::window::{Window, WindowAttributes};
@@ -32,6 +33,7 @@ pub use strip::{
     WindowFrame,
 };
 pub use time::local_time;
+pub use usual::{double_click_time, high_contrast, reduces_motion};
 
 /// Hooks into the program: files that the system opens, and the menu bar on macOS.
 ///

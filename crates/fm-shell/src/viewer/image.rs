@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use fm_canvas::{FitMode, ImageCanvas};
-use fm_core::MediaKind;
+use fm_core::{MediaKind, tune};
 use fm_gpu::wgpu;
 use fm_scene::{DrawCx, FrameCx, MediaSurface, Next, SurfaceFrame};
 use fm_ui::ControllerModel;
@@ -42,6 +42,9 @@ pub(super) struct Swipe {
 impl Swipe {
     /// Returns the side of the next item when the fingers have gone far enough.
     pub fn go(&mut self, delta: f32, far: f32, now: Instant) -> Option<Side> {
+        if !tune::SWIPE.is_on() {
+            return None;
+        }
         if self.last.is_none_or(|last| now - last > SWIPE_PAUSE) {
             *self = Self::default();
         }
@@ -104,6 +107,14 @@ impl MediaView for ImageView {
                 delta,
             } if overflows != [false; 2] => camera.drag(delta),
             PointerKind::DragEnd(MouseButton::Left) => return Handled::Yes,
+            PointerKind::Click(MouseButton::Left) if tune::CLICK.choice() == 1 => {
+                cx.commands.push(Command::new("view.toggle_actual"));
+                return Handled::Yes;
+            }
+            // It was two clicks already.
+            PointerKind::DoubleClick(MouseButton::Left) if tune::CLICK.choice() == 1 => {
+                return Handled::Yes;
+            }
             PointerKind::Pinch { factor } => {
                 camera.pinch(factor.into(), event.position);
                 *cx.dirty |= Dirty::CHROME;

@@ -113,6 +113,14 @@ impl Theme {
         self
     }
 
+    /// The colour of the chosen item in place of the yellow one. High contrast keeps its own.
+    pub fn with_accent(mut self, name: &str) -> Self {
+        if self.kind != ThemeKind::HighContrast && name != "yellow" {
+            self.color.take_accent(name, self.kind == ThemeKind::Light);
+        }
+        self
+    }
+
     /// Sets the style of a context and the theme its components read. Cheap enough to call after
     /// every change of the theme, and needed before the first pass.
     pub fn apply(&self, ctx: &egui::Context) {

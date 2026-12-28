@@ -4,7 +4,7 @@ use egui::{Align, Color32, Id, Layout, Response, Ui, vec2};
 use fm_config::SettingValue;
 use fm_config::schema::{Kind, Look, Setting, Unit};
 use fm_motion::{MotionMode, Step};
-use fm_ui::theme::{Canvas, TextRole, TextStyle, Theme, named_accent, space};
+use fm_ui::theme::{Canvas, TextRole, TextStyle, Theme, named_accent, size, space};
 use fm_ui::widgets::{
     ListAction, NumberField, OrderedList, PathAction, PathField, Segments, Select, Slider, Swatch,
     Swatches, Text, TextField, TickList, Toggle,
@@ -44,7 +44,10 @@ pub(super) fn show(
             let at = names.iter().position(|choice| choice == chosen);
             let at = at.unwrap_or(0);
             let reply = match look {
-                Look::Select => Select::new(&title, &titles, at).without_label().pick(ui),
+                Look::Select => {
+                    let select = Select::new(&title, &titles, at).without_label();
+                    select.width(room(ui, &titles)).pick(ui)
+                }
                 Look::Segments => Segments::new(&title, &titles, at).show(ui),
                 Look::Swatches => {
                     let theme = Theme::of(ui.ctx());
@@ -193,6 +196,16 @@ pub(super) fn show(
         }
         _ => None,
     }
+}
+
+/// The width in which each choice fits. The usual one is enough for most.
+fn room(ui: &Ui, titles: &[&str]) -> f32 {
+    let width = |title: &&str| {
+        let line = TextStyle::Body.line(*title, Color32::PLACEHOLDER, f32::INFINITY);
+        ui.painter().layout_job(line).size().x
+    };
+    let widest = titles.iter().map(width).fold(0.0, f32::max);
+    (widest + space::S24 + size::ICON_ROW).ceil().max(TEXT)
 }
 
 fn slide(

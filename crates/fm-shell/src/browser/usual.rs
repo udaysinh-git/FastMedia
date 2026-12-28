@@ -1,12 +1,15 @@
 //! The size and order that the last window had, for the next one.
 
-use fm_config::BrowserView;
+use std::path::PathBuf;
+
+use fm_config::{BrowserView, Start};
 use fm_ui::grid::EDGES;
 
 use super::{BrowserState, EDGE, KEYS};
 use crate::keep;
+use crate::places;
 use crate::redraw::Dirty;
-use crate::state::WindowState;
+use crate::state::{Mode, WindowState};
 
 /// Takes over the choices of the last run or the last window, once per window.
 pub(crate) fn take(window: &mut WindowState) {
@@ -52,5 +55,35 @@ pub(crate) fn keep(browser: &BrowserState) {
     };
     if keep::read(|state| state.view.as_ref() != Some(&view)) {
         keep::change(|state| state.view = Some(view));
+    }
+}
+
+/// Where a window without a file begins. `None` until the settings and the places are read.
+pub(super) fn first_folder(browser: &BrowserState, window: &WindowState) -> Option<PathBuf> {
+    if !browser.is_usual {
+        return None;
+    }
+    let chosen = match &window.settings.browser.start {
+        Start::StartView => None,
+        Start::LastFolder => keep::read(|state| state.last_folder.clone()),
+        Start::Folder(folder) => Some(folder.clone()),
+    };
+    chosen.map(PathBuf::from).or_else(places::first_local)
+}
+
+/// Notes the folder on screen, when the next start is going to begin with it.
+pub(super) fn keep_last(window: &WindowState) {
+    if window.mode != Mode::Browser || window.settings.browser.start != Start::LastFolder {
+        return;
+    }
+    let folder = window
+        .browser
+        .folder
+        .as_deref()
+        .and_then(|folder| folder.to_str());
+    if let Some(folder) = folder
+        && keep::read(|state| state.last_folder.as_deref() != Some(folder))
+    {
+        keep::change(|state| state.last_folder = Some(folder.to_owned()));
     }
 }
