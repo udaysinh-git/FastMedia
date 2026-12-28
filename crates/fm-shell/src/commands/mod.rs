@@ -12,6 +12,7 @@ pub mod files;
 pub mod go;
 pub mod image;
 pub mod marks;
+mod media;
 pub mod model;
 pub mod nav;
 pub mod panes;
@@ -29,6 +30,8 @@ pub use def::{
     Command, CommandCx, CommandDef, CommandId, CommandState, Contexts, MenuPath, Outcome, Repeat,
     Request, StateCx,
 };
+
+pub use def::{NOT_YET, not_yet};
 
 /// Every area in the order of the palette.
 pub static AREAS: [&[CommandDef]; 22] = [
@@ -130,7 +133,7 @@ pub fn find(name: &str) -> Option<&'static CommandDef> {
 
 /// Every command, area by area.
 pub fn all() -> impl Iterator<Item = &'static CommandDef> {
-    AREAS.iter().copied().flatten()
+    AREAS.iter().chain(media::COMMANDS).copied().flatten()
 }
 
 /// The name of a command as part of a text id: `view.zoom_in` has the title `cmd-view-zoom-in`.
@@ -204,6 +207,7 @@ pub mod tests {
     #[test]
     fn every_command_has_a_title_a_context_and_a_way_to_reach_it() {
         let mut names = HashSet::new();
+        let planned = texts("planned");
         for (area, commands) in AREA_NAMES.into_iter().zip(AREAS) {
             let texts = texts(area);
             for def in commands {
@@ -212,7 +216,11 @@ pub mod tests {
                 assert_eq!(name.split('.').next(), Some(area), "{name}");
                 let is_plain = |c: char| c.is_ascii_lowercase() || c == '.' || c == '_';
                 assert!(name.chars().all(is_plain), "{name}");
-                assert!(texts.contains(&title_id(name)), "{name} has no title");
+                let is_known = |texts: &HashSet<String>| texts.contains(&title_id(name));
+                assert!(
+                    is_known(&texts) || is_known(&planned),
+                    "{name} has no title"
+                );
                 assert!(!def.contexts.is_empty(), "{name} has no context");
                 assert!(def.palette || def.menu.is_some(), "nothing leads to {name}");
                 if let Some(menu) = def.menu {
@@ -225,6 +233,29 @@ pub mod tests {
         for menu in menus::ALL {
             assert!(app.contains(menu.0), "{} has no text", menu.0);
         }
+    }
+
+    #[test]
+    fn commands_to_come_have_a_title_and_refuse() {
+        let planned = texts("planned");
+        assert!(planned.contains(NOT_YET.0));
+        let mut bench = Bench::new(Mode::Browser);
+        let mut names: HashSet<&str> = AREAS.into_iter().flatten().map(|def| def.name).collect();
+        for def in media::COMMANDS.iter().copied().flatten() {
+            let name = def.name;
+            assert!(names.insert(name), "{name} exists twice");
+            let area = name.split('.').next().unwrap_or_default();
+            assert!(AREA_NAMES.contains(&area), "{name}");
+            // The title goes to the file of its area when the command is built.
+            let is_known =
+                planned.contains(&title_id(name)) || texts(area).contains(&title_id(name));
+            assert!(is_known, "{name} has no title");
+            assert!(!def.contexts.is_empty(), "{name} has no context");
+        }
+        assert_eq!(
+            bench.run(&Command::new("view.slideshow")),
+            Outcome::Refused(NOT_YET)
+        );
     }
 
     #[test]

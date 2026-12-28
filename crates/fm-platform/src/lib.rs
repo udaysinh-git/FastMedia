@@ -1,12 +1,15 @@
 //! Title strip, open events, menus, drag out, file clipboard and system preferences.
 #![allow(unsafe_code)]
 
+mod awake;
 mod canvas;
 pub mod clipboard;
 mod drag;
 mod libraries;
+mod media_keys;
 mod memory;
 pub mod open_with;
+mod print;
 mod scale;
 mod strip;
 #[cfg_attr(windows, path = "windows/mod.rs")]
@@ -14,6 +17,7 @@ mod strip;
 #[cfg_attr(not(any(windows, target_os = "macos")), path = "linux/mod.rs")]
 mod system;
 mod time;
+mod wallpaper;
 
 use winit::window::{Window, WindowAttributes};
 

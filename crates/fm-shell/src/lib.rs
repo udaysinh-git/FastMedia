@@ -19,6 +19,7 @@ pub mod open;
 mod places;
 mod present;
 mod redraw;
+mod reload;
 pub mod screen;
 #[cfg(feature = "automation")]
 pub mod script;
@@ -27,6 +28,7 @@ mod shot;
 mod sidebar;
 mod startup;
 pub mod state;
+mod system;
 mod transition;
 pub mod viewer;
 mod window;

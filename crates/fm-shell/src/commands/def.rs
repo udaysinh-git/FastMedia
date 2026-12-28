@@ -42,6 +42,22 @@ impl CommandDef {
     }
 }
 
+/// A command that is still to come. It has its name, its title and its keys, and tells the user that
+/// it is not there yet.
+pub const fn not_yet(name: &'static str, contexts: Contexts) -> CommandDef {
+    CommandDef {
+        name,
+        contexts,
+        repeat: Repeat::Ignored,
+        menu: None,
+        palette: true,
+        run: |_| Outcome::Refused(NOT_YET),
+        state: |_| CommandState::Disabled(NOT_YET),
+    }
+}
+
+pub const NOT_YET: TextId = TextId("app-not-yet");
+
 /// The name of a command that exists. [`super::parse`] makes one from the text of a key file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct CommandId(pub &'static str);
@@ -69,16 +85,20 @@ bitflags::bitflags! {
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
     pub struct Contexts: u16 {
         const TOOL = 1 << 0;
-        const COMPARE = 1 << 1;
-        const MODEL = 1 << 2;
-        const PANORAMA = 1 << 3;
+        /// While one runs, whatever it shows.
+        const SLIDESHOW = 1 << 1;
+        const COMPARE = 1 << 2;
+        const MODEL = 1 << 3;
+        const PANORAMA = 1 << 4;
         /// Video and audio.
-        const PLAYBACK = 1 << 4;
-        const IMAGE = 1 << 5;
+        const PLAYBACK = 1 << 5;
+        /// Something with pages. The keys of a picture count there too.
+        const DOCUMENT = 1 << 6;
+        const IMAGE = 1 << 7;
         /// Every media type.
-        const VIEWER = 1 << 6;
-        const BROWSER = 1 << 7;
-        const EVERYWHERE = 1 << 8;
+        const VIEWER = 1 << 8;
+        const BROWSER = 1 << 9;
+        const EVERYWHERE = 1 << 10;
     }
 }
 

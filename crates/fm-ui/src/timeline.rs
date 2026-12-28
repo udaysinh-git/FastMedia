@@ -20,6 +20,8 @@ const LINE: f32 = 4.0;
 const LINE_HOVER: f32 = 6.0;
 /// Marks of the A-B loop.
 const MARK: Vec2 = vec2(2.0, 12.0);
+/// A bookmark.
+const TICK: Vec2 = vec2(2.0, 8.0);
 const CHAPTER_GAP: f32 = 2.0;
 /// What a trackpad sends in place of one line of a wheel.
 const POINTS_PER_LINE: f32 = 50.0;
@@ -35,6 +37,8 @@ pub struct TimelineModel {
     pub chapters: Vec<(Duration, Option<String>)>,
     /// The ends of the A-B loop.
     pub loop_points: [Option<Duration>; 2],
+    /// Bookmarks, as small ticks.
+    pub marks: Vec<Duration>,
 }
 
 /// What the user wants.
@@ -121,6 +125,10 @@ pub fn timeline(ui: &mut Ui, model: &TimelineModel, label: f32) -> TimelineOutpu
             fill(x_of(part.start), x_of(part.end), color.text_muted);
         }
         fill(piece.left(), x_of(position), color.accent);
+    }
+    for at in model.marks.iter().filter(|_| live) {
+        let tick = Rect::from_center_size(pos2(x_of(*at), line.center().y), TICK);
+        painter.rect_filled(tick, 0.0, color.text_muted);
     }
     for at in model.loop_points.into_iter().flatten().filter(|_| live) {
         let mark = Rect::from_center_size(pos2(x_of(at), line.center().y), MARK);

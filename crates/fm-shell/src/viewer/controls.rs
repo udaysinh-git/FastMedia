@@ -23,6 +23,7 @@ use crate::screen::{ScreenCx, ScreenOut};
 /// It leaves when the pointer has rested for this long, in the same moment as the pointer.
 const HIDE_AFTER: Duration = super::CALM_AFTER;
 const READOUT: Duration = Duration::from_millis(800);
+const TEXT: Duration = Duration::from_secs(2);
 /// Long enough to read a sentence.
 const RESUMED: Duration = Duration::from_secs(4);
 /// The time label while a film plays. No other part of the interface moves by itself.
@@ -42,12 +43,14 @@ pub(crate) enum Readout {
     Audio,
     Subtitles,
     Resumed(Duration),
+    /// What [`Controls::tell`] was given.
+    Text,
 }
 
 /// What plays, for one frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Playing {
-    /// A film or a song is in the viewer.
+    /// A film or a song is in the viewer, or something else with a controller.
     pub any: bool,
     /// Nothing lies under the controller, so it stays.
     pub is_sound: bool,
@@ -65,6 +68,7 @@ pub(crate) struct Controls {
     /// Position and time of the last pass that wrote it.
     written: (Duration, Option<Instant>),
     readout: Option<(Readout, Instant)>,
+    text: String,
     /// The upper edge of the zone, in physical pixels.
     zone: Option<f32>,
     /// From the last pass of egui, in physical pixels.
@@ -89,6 +93,7 @@ impl Default for Controls {
             opacity: Eased::new(0.0, 0.0, Duration::ZERO, Curve::Linear),
             written: (Duration::ZERO, None),
             readout: None,
+            text: String::new(),
             zone: None,
             area: Cell::default(),
             parts: Cell::default(),
@@ -120,6 +125,14 @@ impl Controls {
 
     pub fn read_out(&mut self, what: Readout, now: Instant) {
         self.readout = Some((what, now));
+    }
+
+    /// Shows any text in the place of a readout. Set `Dirty::CHROME` too.
+    // For the batches of docs/research/09-viewer-gaps.md.
+    #[allow(dead_code)]
+    pub fn tell(&mut self, text: String, now: Instant) {
+        self.text = text;
+        self.read_out(Readout::Text, now);
     }
 
     /// Returns true when it has to appear.
@@ -180,7 +193,7 @@ impl Controls {
         let wanted = playing.any && (stays || recent);
         if !playing.any {
             self.called = None;
-            self.readout = None;
+            self.readout = self.readout.filter(|(what, _)| *what == Readout::Text);
             self.opacity = Eased::new(0.0, 0.0, Duration::ZERO, Curve::Linear);
         } else if wanted {
             // It appears at once.
@@ -194,6 +207,7 @@ impl Controls {
         if let Some((what, since)) = self.readout {
             let length = match what {
                 Readout::Resumed(_) => RESUMED,
+                Readout::Text => TEXT,
                 _ => READOUT,
             };
             if wake.over(since, length, now) {
@@ -299,9 +313,13 @@ pub fn readout(ctx: &Context, cx: &ScreenCx<'_>, region: Rect) {
         return;
     };
     #[cfg(feature = "video")]
-    let text = cx.window.viewer.film.say(what);
+    let film = || cx.window.viewer.film.say(what);
     #[cfg(not(feature = "video"))]
-    let text = None::<String>.filter(|_| what == Readout::Time);
+    let film = || None;
+    let text = match what {
+        Readout::Text => Some(cx.window.viewer.controls.text.clone()),
+        _ => film(),
+    };
     let Some(text) = text else { return };
     egui::Area::new(Id::unique("viewer readout"))
         .order(Order::Middle)

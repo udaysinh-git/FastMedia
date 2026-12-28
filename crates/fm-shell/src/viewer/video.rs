@@ -1,38 +1,37 @@
 //! Video and sound in the viewer.
 //!
 //! The controller shows [`Film::playback`], which is cheap enough for every pass of egui, and acts
-//! through the commands of `commands/playback.rs`. The position moves on without waking the window,
+//! through the commands of `commands/playback`, `film_menus` has its content. The position moves on without waking the window,
 //! so `controls.rs` asks for a pass while a timeline is visible. `audio.rs` draws what a song has
 //! instead of a picture.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use fm_config::Settings;
 use fm_core::{
     Cancel, DecodeError, FormatId, GridSource as _, ItemId, MediaKind, Orientation, SetId, Size,
 };
 use fm_engine::{Engine, ItemView};
 use fm_gpu::{Rect, wgpu};
 use fm_scene::{DrawCx, Filter, FrameCx, MediaQuad, MediaSurface, Next, RoundedClip, SurfaceFrame};
-use fm_ui::controller::{Control, ControlAction, ControlMenu, ControlSlider, Track as Line};
-use fm_ui::theme::{icon, radius};
-use fm_ui::timeline::TimelineModel;
-use fm_ui::widgets::MenuEntry;
-use fm_ui::{ControllerModel, controller, t, text};
+use fm_ui::theme::radius;
+use fm_ui::{ControllerModel, t, text};
 use fm_video::{
     Command as Order, Options, Playback, Player, Stage as Phase, Track, TrackKind, Wake,
 };
 use winit::event::MouseButton;
 
-use super::audio;
-use super::controls::{Playing, Readout, button};
+use super::controls::{Playing, Readout};
+use super::film_menus::{self, MenuCx, speed_text, track_name};
+use super::film_picture::Shape;
 use super::image::{SWIPE, Swipe};
-use super::{Side, Stage, SyncCx, ViewerState};
-use crate::commands::{Command, Contexts, Outcome};
+use super::remember::{self, Places};
+use super::{Side, Stage, SyncCx, ViewerState, audio, film_click};
+use crate::commands::{Command, Contexts, Outcome, playback};
 use crate::media::{Handled, MediaView, PointerEvent, PointerKind, ViewCx};
 use crate::redraw::Dirty;
 use crate::state::{Mode, WindowState};
@@ -41,10 +40,6 @@ use crate::state::{Mode, WindowState};
 const RESIZE_AFTER: Duration = Duration::from_millis(100);
 /// A wheel that has moved on to a video goes further while its notches follow this closely.
 const WHEEL_CARRIES: Duration = Duration::from_millis(400);
-/// A film goes on where it was left when it was watched for longer than this, and not to its end.
-const WORTH_RESUMING: Duration = Duration::from_secs(60);
-const NEARLY_OVER: f64 = 0.95;
-const SPEEDS: [f32; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
 
 /// The player of a window and what it plays. The player starts with the first video or sound and
 /// then stays for the next ones.
@@ -57,8 +52,11 @@ pub(crate) struct Film {
     item: Option<(ItemId, PathBuf)>,
     /// Of the item.
     kind: Option<MediaKind>,
-    /// Where files were left, until the window closes.
-    left: HashMap<PathBuf, Duration>,
+    /// Where files were left.
+    places: Places,
+    shape: Shape,
+    /// The properties of mpv that the settings ask for, as they were sent last.
+    set: Vec<(&'static str, String)>,
     /// The picture view, which comes back after the film.
     parked: Option<Box<dyn MediaView>>,
     /// What the interface knows.
@@ -73,7 +71,7 @@ impl Film {
     /// `None` while no video and no sound is in the viewer.
     pub fn playback(&self) -> Option<Playback> {
         let player = self.player.as_ref().filter(|_| self.item.is_some())?;
-        Some(player.playback())
+        Some(self.shape.read(player))
     }
 
     /// `None` while no video and no sound is in the viewer.
@@ -123,23 +121,26 @@ impl Film {
                 let track = chosen(TrackKind::Subtitle).filter(|_| now.subtitles_shown);
                 t!("playback-subtitles-now", track = name(track))
             }
+            Readout::Text => return None,
             Readout::Resumed(at) => t!("playback-resumed", time = text::duration(at)),
         })
     }
 
+    /// Takes over the settings, also for what plays now.
+    pub fn configure(&mut self, settings: &Settings) {
+        let set = playback::properties(settings);
+        if let Some(player) = &self.player {
+            for (name, value) in set.iter().filter(|one| !self.set.contains(one)) {
+                player.command(Order::set(name, value));
+            }
+        }
+        self.set = set;
+    }
+
     /// Notes where the file is left.
-    fn remember(&mut self) {
-        let (Some((_, path)), Some(player)) = (&self.item, &self.player) else {
-            return;
-        };
-        let now = player.playback();
-        let Some(length) = now.duration.filter(|_| now.stage == Phase::Ready) else {
-            return;
-        };
-        if now.position > WORTH_RESUMING && now.position < length.mul_f64(NEARLY_OVER) {
-            self.left.insert(path.clone(), now.position);
-        } else {
-            self.left.remove(path);
+    pub(super) fn remember(&mut self) {
+        if let (Some((_, path)), Some(player)) = (&self.item, &self.player) {
+            self.places.note(path, &player.playback());
         }
     }
 
@@ -243,8 +244,9 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     let is_new = film.item.as_ref().is_none_or(|(_, old)| *old != path);
     if is_new {
         film.remember();
-        let start = film.left.get(&path).copied();
+        let start = film.places.start(&path);
         load(&player, cx.engine, window.set, item, &path, start);
+        remember::opened(&player, &path, kind);
         if let Some(start) = start {
             viewer.controls.read_out(Readout::Resumed(start), cx.now);
             window.dirty |= Dirty::CHROME;
@@ -261,6 +263,7 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     if is_new || !has_view {
         let view = VideoView {
             player: Rc::clone(&player),
+            shape: film.shape.clone(),
             stage: Rc::clone(&viewer.stage),
             kind,
             quad: None,
@@ -276,7 +279,7 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
         window.dirty |= Dirty::CHROME;
     }
 
-    let mut playback = player.playback();
+    let mut playback = film.shape.read(&player);
     let mut stage = viewer.stage.borrow_mut();
     stage.camera.set_viewport(match kind {
         // The camera looks at the cover only.
@@ -320,7 +323,14 @@ fn load(
 
 fn start(film: &mut Film) -> Option<Rc<Player>> {
     let wake = film.wake.clone()?;
-    match Player::new(Options::default(), wake) {
+    let set = film.set.iter();
+    let options = Options {
+        mpv: set
+            .map(|(name, value)| ((*name).to_owned(), value.clone()))
+            .collect(),
+        watch: playback::watched(),
+    };
+    match Player::new(options, wake) {
         Ok(player) => {
             let player = Rc::new(player);
             film.player = Some(Rc::clone(&player));
@@ -336,6 +346,7 @@ fn start(film: &mut Film) -> Option<Rc<Player>> {
 /// Draws the newest frame of the player as one quad.
 struct VideoView {
     player: Rc<Player>,
+    shape: Shape,
     stage: Rc<RefCell<Stage>>,
     kind: MediaKind,
     quad: Option<MediaQuad>,
@@ -373,174 +384,6 @@ fn cut(rect: Rect, other: Rect) -> Rect {
     Rect::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
 }
 
-/// `1.0`, `1.25`
-fn speed_text(speed: f32) -> String {
-    let text = format!("{speed:.2}");
-    text.strip_suffix('0').unwrap_or(&text).to_owned()
-}
-
-fn track_name(track: &Track) -> String {
-    match (&track.title, &track.language) {
-        (Some(title), Some(language)) => t!(
-            "playback-track-language",
-            title = title.as_str(),
-            language = language.as_str()
-        ),
-        (Some(name), None) | (None, Some(name)) => name.clone(),
-        (None, None) => t!("playback-track", number = track.id.to_string()),
-    }
-}
-
-/// The controller of a film or a song.
-fn model(now: &Playback, kind: MediaKind) -> ControllerModel {
-    let chapters = &now.about.chapters;
-    let timeline = Line {
-        model: TimelineModel {
-            position: now.position,
-            length: now.duration.unwrap_or_default(),
-            cached: Vec::new(),
-            chapters: chapters
-                .iter()
-                .map(|chapter| (chapter.at, chapter.title.clone()))
-                .collect(),
-            loop_points: now.loop_points,
-        },
-        scrub: "playback.scrub_to",
-        seek: "playback.seek_to",
-        step: "playback.seek",
-        notch: 5.0,
-    };
-    let mut play = button(
-        "playback.toggle",
-        if now.is_playing() {
-            icon::PAUSE_FILL
-        } else {
-            icon::PLAY_FILL
-        },
-    );
-    play.large = true;
-    play.title = if now.is_playing() {
-        text::format("cmd-playback-pause", &[])
-    } else {
-        text::format("cmd-playback-play", &[])
-    };
-    let volume = ControlSlider {
-        command: "playback.set_volume",
-        step: "playback.volume",
-        notch: 2.0,
-        title: t!("playback-volume"),
-        value: now.volume,
-        range: 0.0..=100.0,
-        idle: now.muted,
-    };
-    let mut controls = vec![
-        Control::Button(button("nav.previous", icon::SKIP_BACK)),
-        Control::Button(play),
-        Control::Button(button("nav.next", icon::SKIP_FORWARD)),
-        Control::Gap,
-        Control::Button(button("playback.mute", controller::volume_icon(now.muted))),
-        Control::Slider(volume),
-        Control::Gap,
-        Control::Menu(speed_menu(now.speed)),
-        Control::Fill,
-    ];
-    if !chapters.is_empty() {
-        controls.push(Control::Menu(chapter_menu(now)));
-    }
-    if kind == MediaKind::Video {
-        controls.push(Control::Menu(subtitle_menu(now)));
-    }
-    controls.push(Control::Menu(audio_menu(now)));
-    ControllerModel {
-        timeline: Some(timeline),
-        controls,
-    }
-}
-
-fn speed_menu(speed: f32) -> ControlMenu {
-    let entry = |one: f32| {
-        let title = t!("playback-times", value = speed_text(one));
-        let action = ControlAction::with("playback.set_speed", one);
-        MenuEntry::item(action, title).checked((one - speed).abs() < 0.005)
-    };
-    ControlMenu {
-        title: t!("playback-speed"),
-        text: t!("playback-times", value = speed_text(speed)),
-        icon: None,
-        entries: SPEEDS.into_iter().map(entry).collect(),
-    }
-}
-
-fn chapter_menu(now: &Playback) -> ControlMenu {
-    let chapters = &now.about.chapters;
-    let current = chapters.iter().rposition(|one| one.at <= now.position);
-    let entry = |(index, chapter): (usize, &fm_video::Chapter)| {
-        let title = chapter.title.clone();
-        let number = (index + 1).to_string();
-        let title = title.unwrap_or_else(|| t!("playback-chapter", number = number));
-        let action = ControlAction::with("playback.seek_to", chapter.at.as_secs_f64());
-        MenuEntry::item(action, title)
-            .key(text::duration(chapter.at))
-            .checked(current == Some(index))
-    };
-    ControlMenu {
-        title: t!("playback-chapters"),
-        text: t!("playback-chapters"),
-        icon: Some(icon::LIST),
-        entries: chapters.iter().enumerate().map(entry).collect(),
-    }
-}
-
-fn track_entries(
-    now: &Playback,
-    kind: TrackKind,
-    command: &'static str,
-) -> Vec<MenuEntry<ControlAction>> {
-    let is_shown = kind == TrackKind::Audio || now.subtitles_shown;
-    let tracks = now.about.tracks.iter().filter(|track| track.kind == kind);
-    let entry = |track: &Track| {
-        let action = ControlAction::with(command, track.id);
-        MenuEntry::item(action, track_name(track)).checked(track.chosen && is_shown)
-    };
-    tracks.map(entry).collect()
-}
-
-fn subtitle_menu(now: &Playback) -> ControlMenu {
-    const COMMAND: &str = "playback.set_subtitle";
-    let tracks = track_entries(now, TrackKind::Subtitle, COMMAND);
-    let off = ControlAction::with(COMMAND, 0);
-    let entries = if tracks.is_empty() {
-        vec![MenuEntry::item(off, t!("playback-no-subtitles")).disabled("")]
-    } else {
-        let mut all = now.about.tracks.iter();
-        let is_on = now.subtitles_shown
-            && all.any(|track| track.kind == TrackKind::Subtitle && track.chosen);
-        let off = MenuEntry::item(off, t!("playback-off")).checked(!is_on);
-        [off].into_iter().chain(tracks).collect()
-    };
-    ControlMenu {
-        title: t!("playback-subtitles"),
-        text: t!("playback-subtitles"),
-        icon: Some(icon::SUBTITLES),
-        entries,
-    }
-}
-
-fn audio_menu(now: &Playback) -> ControlMenu {
-    const COMMAND: &str = "playback.set_audio";
-    let mut entries = track_entries(now, TrackKind::Audio, COMMAND);
-    if entries.is_empty() {
-        let none = ControlAction::with(COMMAND, 0);
-        entries.push(MenuEntry::item(none, t!("playback-no-sound")).disabled(""));
-    }
-    ControlMenu {
-        title: t!("playback-audio"),
-        text: t!("playback-audio"),
-        icon: Some(icon::MUSIC_NOTE),
-        entries,
-    }
-}
-
 /// The sides of the stored picture for those of the upright one, and the other way round.
 fn turned([width, height]: [u32; 2], orientation: Orientation) -> [u32; 2] {
     match orientation {
@@ -571,6 +414,9 @@ impl MediaView for VideoView {
     }
 
     fn pointer(&mut self, event: &PointerEvent, cx: &mut ViewCx<'_>) -> Handled {
+        if let Some(handled) = film_click::pointer(event, cx) {
+            return handled;
+        }
         let mut stage = self.stage.borrow_mut();
         let camera = &mut stage.camera;
         let overflows = camera.overflows() != [false; 2];
@@ -623,9 +469,12 @@ impl MediaView for VideoView {
     }
 
     fn controller(&self) -> ControllerModel {
-        let now = self.player.playback();
+        let now = self.shape.read(&self.player);
         match now.stage {
-            Phase::Opening | Phase::Ready => model(&now, self.kind),
+            Phase::Opening | Phase::Ready => film_menus::model(&MenuCx {
+                now: &now,
+                kind: self.kind,
+            }),
             Phase::Idle | Phase::Failed(_) => ControllerModel::default(),
         }
     }
@@ -635,7 +484,7 @@ impl MediaSurface for VideoView {
     fn prepare(&mut self, cx: &mut FrameCx<'_>) -> Next {
         // A frame was drawn, so the item in focus is the one of this view.
         self.moved_on = false;
-        let playback = self.player.playback();
+        let playback = self.shape.read(&self.player);
         self.quad = None;
         if playback.size.is_none() {
             return Next::Idle;

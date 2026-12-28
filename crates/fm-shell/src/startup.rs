@@ -38,6 +38,7 @@ use crate::host::{self, Renderers};
 use crate::input::Keymap;
 use crate::open::OpenRequest;
 use crate::present::Presented;
+use crate::reload::Reload;
 use crate::viewer::{fit_view, strip_height};
 use crate::window::SIZE;
 
@@ -166,6 +167,8 @@ pub(crate) enum Message {
     /// The path of the command line is a folder.
     Folder,
     Config(Box<Config>),
+    /// The settings have changed while the program runs, with what is wrong in their file.
+    Settings(Box<Settings>, Vec<String>),
     /// Another thread has changed what the interface of a window shows.
     Repaint(WindowId),
     Gpu(Result<Box<Gpu>, FatalError>),
@@ -192,6 +195,7 @@ pub(crate) struct Config {
     pub keymap: Arc<Keymap>,
     /// What is wrong with the files.
     pub problems: Vec<String>,
+    pub reload: Arc<Reload>,
     /// For `Engine::set_thumb_folder`.
     pub thumbs: PathBuf,
 }
@@ -199,6 +203,7 @@ pub(crate) struct Config {
 impl Config {
     fn load(data_dir: Option<PathBuf>) -> Self {
         let paths = Paths::resolve(data_dir);
+        let reload = Arc::new(Reload::new(&paths));
         let (settings, mut problems) = Settings::load(&paths);
         crate::keep::load(&paths);
         let (keys, wrong) = Keys::load(&paths);
@@ -211,6 +216,7 @@ impl Config {
             settings,
             keymap: Arc::new(keymap),
             problems,
+            reload,
             thumbs: paths.cache.join("thumbs"),
         }
     }

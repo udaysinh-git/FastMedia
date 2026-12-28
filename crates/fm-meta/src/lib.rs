@@ -7,6 +7,8 @@ mod container;
 mod exif;
 mod histogram;
 mod icc;
+mod lrc;
+mod tags;
 
 pub use container::{exif_block, read_exif};
 pub use exif::Exif;

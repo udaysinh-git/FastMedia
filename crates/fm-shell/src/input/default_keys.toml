@@ -7,8 +7,22 @@
 version = 1
 
 [tool]
+# To come, from docs/research/09-viewer-gaps.md
+"Enter" = "edit.apply"
+
+[slideshow]
+# To come, from docs/research/09-viewer-gaps.md
+"Space" = "view.slideshow_next"
+"P" = "view.slideshow_pause"
+"Esc" = "view.slideshow"
 
 [compare]
+# To come, from docs/research/09-viewer-gaps.md
+"Tab" = "view.compare_switch"
+"Right" = "view.compare_replace next"
+"Left" = "view.compare_replace previous"
+"Delete" = "view.compare_remove"
+"O" = "view.compare_overlay"
 
 [model]
 "Right" = "model.turn right"
@@ -49,6 +63,23 @@ version = 1
 "Ctrl+WheelUp" = "model.closer"
 "Ctrl+WheelDown" = "model.farther"
 "DoubleClick" = "model.frame_part"
+# To come, from docs/research/09-viewer-gaps.md
+"D" = "model.measure"
+"X" = "model.section"
+"C" = "model.channel"
+"Shift+M" = "model.faces"
+"O" = "model.parts"
+"H" = "model.hide_part"
+"Alt+H" = "model.show_parts"
+"S" = "model.save_view"
+"Ctrl+Alt+C" = "model.copy_view"
+"R" = "model.turntable"
+"Alt+Up" = "model.light 1"
+"Alt+Down" = "model.light -1"
+"Ctrl+PageDown" = "model.next_clip"
+"Ctrl+PageUp" = "model.previous_clip"
+"J" = "model.check"
+"K" = "model.explode"
 
 [panorama]
 "Right" = "model.turn right"
@@ -126,6 +157,40 @@ version = 1
 "Shift+WheelDown" = "playback.seek -5"
 "WheelRight" = "playback.seek 5"
 "WheelLeft" = "playback.seek -5"
+# To come, from docs/research/09-viewer-gaps.md
+"W" = "playback.crop_bars"
+"Shift+S" = "playback.save_frame plain"
+"Ctrl+Alt+C" = "playback.copy_frame"
+"Ctrl+Shift+O" = "playback.load_subtitle"
+"Shift+G" = "playback.subtitle_scale 0.1"
+"Shift+F" = "playback.subtitle_scale -0.1"
+"R" = "playback.subtitle_position -1"
+"Shift+R" = "playback.subtitle_position 1"
+"Ctrl+Left" = "playback.subtitle_line -1"
+"Ctrl+Right" = "playback.subtitle_line 1"
+"Ctrl+Shift+Left" = "playback.subtitle_shift -1"
+"Ctrl+Shift+Right" = "playback.subtitle_shift 1"
+"Shift+V" = "playback.second_subtitle"
+"H" = "playback.shuffle"
+"B" = "playback.bookmark"
+"Alt+PageDown" = "playback.next_bookmark"
+"Alt+PageUp" = "playback.previous_bookmark"
+"K" = "playback.skip_intro"
+"Shift+Backspace" = "playback.seek_back"
+"Shift+I" = "playback.statistics"
+"E" = "playback.sound_panel"
+"A" = "playback.adjust"
+"Shift+A" = "playback.aspect"
+"D" = "playback.deinterlace"
+"Ctrl+H" = "playback.hardware_decoding"
+"Ctrl+R" = "playback.turn_right"
+"Ctrl+L" = "playback.turn_left"
+"Ctrl+Shift+S" = "playback.save_clip"
+
+[document]
+# To come, from docs/research/09-viewer-gaps.md
+"Ctrl+F" = "view.document_find"
+"Alt+Left" = "view.document_back"
 
 [image]
 "Space" = "nav.next"
@@ -180,6 +245,19 @@ version = 1
 "Shift+WheelDown" = "view.pan right"
 "WheelRight" = "view.pan right"
 "WheelLeft" = "view.pan left"
+# To come, from docs/research/09-viewer-gaps.md
+"[" = "image.slower"
+"]" = "image.faster"
+"Ctrl+Alt+C" = "image.copy_frame"
+"Ctrl+V" = "image.paste"
+"Ctrl+Alt+W" = "image.wallpaper"
+"J" = "image.warnings"
+"Alt+Up" = "image.exposure 1"
+"Alt+Down" = "image.exposure -1"
+"P" = "image.inspect"
+"Shift+J" = "image.raw_source"
+"W" = "image.last_seen"
+"D" = "edit.draw"
 
 [viewer]
 "PageDown" = "nav.next"
@@ -224,6 +302,14 @@ version = 1
 "Mouse3" = "view.browser"
 "Mouse4" = "nav.previous"
 "Mouse5" = "nav.next"
+# To come, from docs/research/09-viewer-gaps.md
+"Ctrl+J" = "nav.ask"
+"Ctrl+Alt+PageDown" = "nav.random"
+"Ctrl+Alt+PageUp" = "nav.random_back"
+"Ctrl+Shift+M" = "window.mini"
+"Mouse2" = "view.context_menu"
+"Shift+F10" = "view.context_menu"
+"Menu" = "view.context_menu"
 
 [browser]
 "Right" = "browse.move right"

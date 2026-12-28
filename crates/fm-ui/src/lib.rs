@@ -12,6 +12,7 @@ mod list;
 pub mod text;
 pub mod theme;
 pub mod timeline;
+mod waveform;
 pub mod widgets;
 
 pub use controller::ControllerModel;

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fm_config::{Motion, ThemeChoice};
+use fm_config::{Motion, Settings, ThemeChoice};
 use fm_core::{Demand, ItemId, SetId, SurfaceKey, ViewId};
 use fm_engine::{Engine, OpId};
 use fm_gpu::Rect;
@@ -29,9 +29,9 @@ use crate::present::{FrameLog, Screen};
 use crate::redraw::{Dirty, Timer, Timers};
 use crate::screen::{ScreenOut, StripEnds};
 use crate::startup::{Config, Layers, Mailbox, Message};
-use crate::state::{Mode, WindowState};
+use crate::state::{Layer, Mode, WindowState};
 use crate::transition::{self, Flying};
-use crate::viewer::{canvas_region, strip_layout};
+use crate::viewer::{self, canvas_region, strip_layout, tools};
 
 /// The first window in logical pixels, when the monitor has room for it.
 pub(crate) const SIZE: LogicalSize<f64> = LogicalSize::new(1200.0, 800.0);
@@ -211,6 +211,14 @@ impl AppWindow {
         }
     }
 
+    /// The file of the settings was changed while the program runs. Keys, theme and motion follow
+    /// at the next start.
+    pub fn settings_changed(&mut self, settings: &Settings) {
+        self.state.viewer.configure(settings);
+        self.state.settings = Arc::new(settings.clone());
+        self.state.dirty |= Dirty::CHROME | Dirty::MEDIA;
+    }
+
     /// Takes over the settings and the keys of the user.
     pub fn configure(&mut self, config: &Config) {
         let settings = &config.settings;
@@ -321,6 +329,7 @@ impl AppWindow {
             Mode::Viewer { .. } | Mode::Look => Contexts::IMAGE,
         };
         mode | Contexts::EVERYWHERE
+            | viewer::contexts(&self.state)
             | view
                 .filter(|_| self.state.mode != Mode::Browser)
                 .map_or(empty, |view| view.contexts())
@@ -490,20 +499,26 @@ impl AppWindow {
             let height = self.window.inner_size().height as f32;
             let is_flight =
                 transition::pointer(&mut self.state, engine, event, height, &mut commands);
-            let handled = match &mut self.state.viewer.view {
+            let mut cx = ViewCx {
+                engine,
+                viewport,
+                scale,
+                now,
+                dirty: &mut self.state.dirty,
+                commands: &mut commands,
+            };
+            let viewer = &mut self.state.viewer;
+            let is_tool = self.state.layers.contains(&Layer::Tool);
+            let handled = match &mut viewer.view {
                 _ if is_flight => Handled::Yes,
-                Some(view) if !in_browser => view.pointer(
-                    event,
-                    &mut ViewCx {
-                        engine,
-                        viewport,
-                        scale,
-                        now,
-                        dirty: &mut self.state.dirty,
-                        commands: &mut commands,
-                    },
-                ),
-                _ => Handled::No,
+                _ if in_browser => Handled::No,
+                _ if is_tool
+                    && tools::pointer(&mut viewer.parts.tools, event, &mut cx) == Handled::Yes =>
+                {
+                    Handled::Yes
+                }
+                Some(view) => view.pointer(event, &mut cx),
+                None => Handled::No,
             };
             let is_wheel = matches!(event.kind, PointerKind::Wheel { .. });
             let is_waiting = is_wheel && self.wheeled;

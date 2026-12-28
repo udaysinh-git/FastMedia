@@ -4,9 +4,12 @@
 //! and buffers beside it. Both check the [`Cancel`] often and return an error for a damaged file.
 //! What a loader leaves out is in [`Scene::warnings`] or in the log.
 
+mod anim;
 mod camera;
+mod check;
 mod files;
 mod gltf;
+mod measure;
 mod mesh;
 mod obj;
 mod ply;

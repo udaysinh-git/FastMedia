@@ -602,7 +602,9 @@ impl MediaView for ModelView {
     }
 
     fn controller(&self) -> ControllerModel {
-        ControllerModel::default()
+        let mut bar = ControllerModel::default();
+        super::model_clips::add(&mut bar);
+        bar
     }
 }
 

@@ -4,6 +4,7 @@
 //! file. Both are made on a worker thread. [`ModelSurface`] draws a model into a texture of its
 //! own, which the compositor and a flight use like any picture, and only when [`Look`] has changed.
 
+mod anim;
 mod light;
 mod mips;
 mod model;

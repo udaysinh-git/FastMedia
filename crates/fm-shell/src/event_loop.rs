@@ -31,6 +31,7 @@ use crate::redraw::{Dirty, Timer};
 use crate::script::{Script, ScriptStep};
 use crate::startup::{Config, FatalError, Gpu, Message, Startup, build_layers, leave, spawn};
 use crate::state::{Mode, Origin};
+use crate::system::System;
 use crate::viewer;
 use crate::window::AppWindow;
 
@@ -249,6 +250,7 @@ impl Shell {
             pending: self.waker.pending,
             fonts: None,
             config: None,
+            system: System::default(),
             losses: Losses::default(),
             pictured: false,
             finished: false,
@@ -258,6 +260,9 @@ impl Shell {
             result: Ok(()),
         };
         let ran = self.event_loop.run_app(&mut app);
+        for window in &mut app.windows {
+            viewer::remember::closing(&mut window.state.viewer);
+        }
         app.windows.clear();
         app.shared.gpu = None;
         app.threads.drain(..).for_each(leave);
@@ -282,6 +287,7 @@ struct App {
     fonts: Option<egui::Context>,
     /// `None` until the files are read.
     config: Option<Box<Config>>,
+    system: System,
     losses: Losses,
     /// A frame with a picture or its preview has been presented.
     pictured: bool,
@@ -320,7 +326,8 @@ impl App {
     }
 
     fn close_window(&mut self, event_loop: &ActiveEventLoop, index: usize) {
-        let window = self.windows.remove(index);
+        let mut window = self.windows.remove(index);
+        viewer::remember::closing(&mut window.state.viewer);
         // The rest can take a while.
         window.window.set_visible(false);
         if self.options.frame_log {
@@ -452,6 +459,19 @@ impl App {
                         }
                     }
                     self.config = Some(config);
+                }
+                Message::Settings(settings, problems) => {
+                    for window in &mut self.windows {
+                        window.settings_changed(&settings);
+                    }
+                    if let Some(window) = self.windows.first_mut() {
+                        for problem in problems {
+                            window.state.viewer.say(Notice::new(problem));
+                        }
+                    }
+                    if let Some(config) = &mut self.config {
+                        config.settings = *settings;
+                    }
                 }
                 Message::Repaint(id) => {
                     if let Some(window) = self.windows.iter_mut().find(|w| w.window.id() == id) {
@@ -750,6 +770,7 @@ impl App {
                 return Ok(());
             }
         }
+        self.system.follow(&self.windows);
         let now = Instant::now();
         let drawing = self.windows.iter().any(AppWindow::wants_frame);
         let mut next = self.windows.iter().filter_map(|w| w.timers.next()).min();
@@ -1099,6 +1120,9 @@ impl ApplicationHandler<Wake> for App {
             WindowEvent::Focused(true) => {
                 self.uses += 1;
                 window.last_used = self.uses;
+                if let Some(config) = &self.config {
+                    config.reload.look(&self.startup.mailbox);
+                }
             }
             _ => {}
         }

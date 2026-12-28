@@ -1,3 +1,12 @@
+tool       Enter              edit.apply
+slideshow  Space              view.slideshow_next
+slideshow  P                  view.slideshow_pause
+slideshow  Esc                view.slideshow
+compare    Tab                view.compare_switch
+compare    Right              view.compare_replace next
+compare    Left               view.compare_replace previous
+compare    Delete             view.compare_remove
+compare    O                  view.compare_overlay
 model      Right              model.turn right
 model      Left               model.turn left
 model      Up                 model.turn up
@@ -36,6 +45,22 @@ model      WheelDown          model.farther
 model      Ctrl+WheelUp       model.closer
 model      Ctrl+WheelDown     model.farther
 model      DoubleClick        model.frame_part
+model      D                  model.measure
+model      X                  model.section
+model      C                  model.channel
+model      Shift+M            model.faces
+model      O                  model.parts
+model      H                  model.hide_part
+model      Alt+H              model.show_parts
+model      S                  model.save_view
+model      Ctrl+Alt+C         model.copy_view
+model      R                  model.turntable
+model      Alt+Up             model.light 1
+model      Alt+Down           model.light -1
+model      Ctrl+PageDown      model.next_clip
+model      Ctrl+PageUp        model.previous_clip
+model      J                  model.check
+model      K                  model.explode
 panorama   Right              model.turn right
 panorama   Left               model.turn left
 panorama   Up                 model.turn up
@@ -109,6 +134,36 @@ playback   Shift+WheelUp      playback.seek 5
 playback   Shift+WheelDown    playback.seek -5
 playback   WheelRight         playback.seek 5
 playback   WheelLeft          playback.seek -5
+playback   W                  playback.crop_bars
+playback   Shift+S            playback.save_frame plain
+playback   Ctrl+Alt+C         playback.copy_frame
+playback   Ctrl+Shift+O       playback.load_subtitle
+playback   Shift+G            playback.subtitle_scale 0.1
+playback   Shift+F            playback.subtitle_scale -0.1
+playback   R                  playback.subtitle_position -1
+playback   Shift+R            playback.subtitle_position 1
+playback   Ctrl+Left          playback.subtitle_line -1
+playback   Ctrl+Right         playback.subtitle_line 1
+playback   Ctrl+Shift+Left    playback.subtitle_shift -1
+playback   Ctrl+Shift+Right   playback.subtitle_shift 1
+playback   Shift+V            playback.second_subtitle
+playback   H                  playback.shuffle
+playback   B                  playback.bookmark
+playback   Alt+PageDown       playback.next_bookmark
+playback   Alt+PageUp         playback.previous_bookmark
+playback   K                  playback.skip_intro
+playback   Shift+Backspace    playback.seek_back
+playback   Shift+I            playback.statistics
+playback   E                  playback.sound_panel
+playback   A                  playback.adjust
+playback   Shift+A            playback.aspect
+playback   D                  playback.deinterlace
+playback   Ctrl+H             playback.hardware_decoding
+playback   Ctrl+R             playback.turn_right
+playback   Ctrl+L             playback.turn_left
+playback   Ctrl+Shift+S       playback.save_clip
+document   Ctrl+F             view.document_find
+document   Alt+Left           view.document_back
 image      Space              nav.next
 image      Backspace          nav.previous
 image      Right              view.pan right, nav.next
@@ -161,6 +216,18 @@ image      Shift+WheelUp      view.pan left
 image      Shift+WheelDown    view.pan right
 image      WheelRight         view.pan right
 image      WheelLeft          view.pan left
+image      [                  image.slower
+image      ]                  image.faster
+image      Ctrl+Alt+C         image.copy_frame
+image      Ctrl+V             image.paste
+image      Ctrl+Alt+W         image.wallpaper
+image      J                  image.warnings
+image      Alt+Up             image.exposure 1
+image      Alt+Down           image.exposure -1
+image      P                  image.inspect
+image      Shift+J            image.raw_source
+image      W                  image.last_seen
+image      D                  edit.draw
 viewer     PageDown           nav.next
 viewer     PageUp             nav.previous
 viewer     Ctrl+Home          nav.first
@@ -203,6 +270,13 @@ viewer     DoubleClick        window.full_screen
 viewer     Mouse3             view.browser
 viewer     Mouse4             nav.previous
 viewer     Mouse5             nav.next
+viewer     Ctrl+J             nav.ask
+viewer     Ctrl+Alt+PageDown  nav.random
+viewer     Ctrl+Alt+PageUp    nav.random_back
+viewer     Ctrl+Shift+M       window.mini
+viewer     Mouse2             view.context_menu
+viewer     Shift+F10          view.context_menu
+viewer     Menu               view.context_menu
 browser    Right              browse.move right
 browser    Left               browse.move left
 browser    Down               browse.move down

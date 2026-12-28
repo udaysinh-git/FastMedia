@@ -6,6 +6,7 @@
 mod catalogue;
 mod core;
 mod details;
+mod edit;
 mod engine;
 #[cfg(test)]
 mod fake;
