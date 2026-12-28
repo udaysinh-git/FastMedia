@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use fm_3d::{GpuModel, Lighting, Look, ModelSurface, RenderError, Renderer, Shading};
+use fm_3d::{GpuModel, Lighting, Look, ModelSurface, Posed, RenderError, Renderer, Shading};
 use fm_config::Settings;
 use fm_core::{Cancel, DecodeError, FormatId, GridSource as _, ItemId, Location, MediaKind, VPath};
 use fm_engine::{Engine, ItemView, Servers};
@@ -26,7 +26,8 @@ use fm_ui::widgets::Notice;
 use fm_ui::{ControllerModel, t};
 use winit::event::MouseButton;
 
-use super::{SyncCx, ViewerState, model_tools, remember};
+use super::model_clips::Player;
+use super::{SyncCx, ViewerState, controls, model_clips, model_tools, remember};
 use crate::commands::{Command, Contexts};
 use crate::media::{Handled, MediaView, PointerEvent, PointerKind, ViewCx};
 use crate::redraw::Dirty;
@@ -100,6 +101,9 @@ struct Open {
     stage: Rc<RefCell<ModelStage>>,
 }
 
+/// How a model is seen, and the moment of its clip.
+pub(crate) type Seen = (Look, Option<Posed>);
+
 /// What the commands change and the view draws.
 pub(crate) struct ModelStage {
     pub look: Look,
@@ -111,6 +115,8 @@ pub(crate) struct ModelStage {
     /// The camera still stands where the window has put it, for a view of these proportions.
     fitted: Option<f32>,
     glide: Option<Glide>,
+    /// For a model that moves.
+    pub player: Option<Player>,
     /// It turns by itself until it is touched.
     pub turns: bool,
     /// The key of its folder. `None` when nothing may be kept about it.
@@ -178,6 +184,12 @@ impl Models {
     pub fn stage(&self) -> Option<std::cell::RefMut<'_, ModelStage>> {
         let stage = self.open.as_ref()?.stage.borrow_mut();
         stage.scene().is_some().then_some(stage)
+    }
+
+    /// The clip that plays, for the bar.
+    pub fn playing(&self) -> Option<controls::Playing> {
+        let stage = self.stage()?;
+        stage.player.as_ref().map(Player::playing)
     }
 
     pub fn is_open(&self) -> bool {
@@ -367,6 +379,7 @@ impl ModelStage {
             renderer: None,
             fitted: None,
             glide: None,
+            player: None,
             turns: false,
             folder,
             chosen: None,
@@ -389,12 +402,14 @@ impl ModelStage {
     }
 
     /// What a picture of the model needs, and the colour behind it.
-    pub fn shot(&self) -> Option<(GpuContext, Arc<GpuModel>, Look, [u8; 3])> {
+    pub fn shot(&self) -> Option<(GpuContext, Arc<GpuModel>, Seen, [u8; 3])> {
         let Phase::Ready(loaded) = &self.phase else {
             return None;
         };
         let model = Arc::clone(&loaded.model);
-        Some((self.gpu.clone()?, model, self.look, self.canvas))
+        let posed = self.player.as_ref().and_then(Player::posed);
+        let seen = (self.look, posed.cloned());
+        Some((self.gpu.clone()?, model, seen, self.canvas))
     }
 
     fn scene(&self) -> Option<&Arc<Scene>> {
@@ -544,8 +559,10 @@ impl ModelStage {
             origin: back.transform_point3(ray.origin),
             direction: back.transform_vector3(ray.direction),
         };
+        let posed = self.player.as_ref().and_then(Player::posed);
+        let pose = posed.map(|posed| &*posed.pose);
         (scene.triangles() <= MOST_PICKED)
-            .then(|| scene.hit(&ray))
+            .then(|| scene.hit(&ray, pose))
             .flatten()
     }
 
@@ -812,7 +829,10 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     stage.canvas = cx.canvas;
     if stage.receive(cx.viewport) {
         window.dirty |= Dirty::CHROME | Dirty::MEDIA;
-        stage.turns = window.settings.is_on("model.turntable") && cx.step.mode == MotionMode::On;
+        let may_move = cx.step.mode == MotionMode::On;
+        stage.turns = may_move && window.settings.is_on("model.turntable");
+        let plays = may_move && window.settings.is_on("model.autoplay");
+        stage.player = stage.scene().and_then(|scene| Player::new(scene, plays));
         let missing = stage.missing_textures();
         if missing > 0 {
             let text = t!("model-missing-textures", count = missing.to_string());
@@ -832,6 +852,10 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
         }
         let round = || window.settings.number("model.turntable_seconds");
         if stage.step(cx.step, round) {
+            window.dirty |= Dirty::MEDIA | Dirty::FLIGHT;
+        }
+        let player = stage.player.as_mut();
+        if player.is_some_and(|player| player.step(cx.now)) {
             window.dirty |= Dirty::MEDIA | Dirty::FLIGHT;
         }
         // The lengths go along with the model.
@@ -952,7 +976,7 @@ impl MediaView for ModelView {
             return ControllerModel::default();
         }
         let mut bar = model_tools::bar(&stage);
-        super::model_clips::add(&mut bar);
+        model_clips::add(&mut bar, stage.player.as_ref());
         bar
     }
 }
@@ -971,6 +995,8 @@ impl MediaSurface for ModelView {
             _ => None,
         };
         self.surface.show(model, stage.look);
+        let posed = stage.player.as_ref().and_then(Player::posed);
+        self.surface.pose(posed.cloned());
         self.surface.prepare(cx)
     }
 
