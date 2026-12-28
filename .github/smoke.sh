@@ -231,7 +231,7 @@ fi
 printf '[playback]\nframe_folder = "%s"\nresume = false\n' "$frames" >shapes-data/config/settings.toml
 limited 300 "$program" --script "$(dirname "$script")/film-picture.script" --data-dir shapes-data shapes/1.mp4
 # The third and the fourth number of a PNG are its sides.
-sides() { od -An -tu1 -j16 -N8 "$1" | awk '{ print $3 * 256 + $4 "x" $7 * 256 + $8 }'; }
+sides() { od -An -tu1 -j16 -N8 "$1" | awk 'NF == 8 { print $3 * 256 + $4 "x" $7 * 256 + $8 }'; }
 [ "$(sides frames/1\ *.png)" = 1920x1080 ]
 [ "$(sides frames/2\ *.png)" = 360x640 ]
 grep -q 'turn = 8' shapes-data/config/progress.toml
