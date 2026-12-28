@@ -65,6 +65,78 @@ def save(picture, name, **options):
     return path
 
 
+def tiled(picture, name):
+    """A HEIC file as phones write it: a grid of pictures of 512 x 512, each coded by itself."""
+    side, (width, height) = 512, picture.size
+    across, down = -(-width // side), -(-height // side)
+    canvas = Image.new("RGB", (across * side, down * side))
+    canvas.paste(picture)
+    rows = [canvas.crop((0, y, across * side, y + side)) for y in range(0, down * side, side)]
+    raw = b"".join(
+        row.crop((x, 0, x + side, side)).tobytes() for row in rows for x in range(0, across * side, side)
+    )
+    path, film = out / name, out / "tiles.mp4"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    source = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{side}x{side}", "-r", "1", "-i", "-"]
+    codec = ["-c:v", "libx265", "-preset", "fast", "-crf", "33", "-tag:v", "hvc1"]
+    color = ["-vf", "scale=out_color_matrix=smpte170m:out_range=pc", "-pix_fmt", "yuvj420p"]
+    options = ["-x265-params", "keyint=1:slices=1:info=0:log-level=error"]
+    command = ["ffmpeg", "-v", "error", "-y", *source, *codec, *color, *options, str(film)]
+    subprocess.run(command, input=raw, check=True)
+    data = film.read_bytes()
+    film.unlink()
+
+    def inside(box):
+        at = data.index(box)
+        return data[at + 4 : at + struct.unpack(">I", data[at - 4 : at])[0] - 4]
+
+    count = across * down
+    sizes = struct.unpack(f">{count}I", inside(b"stsz")[12:])
+    # Nothing but tiles is in the file, so they lie one after the other.
+    start = data.index(b"mdat") + 4
+    if struct.unpack(">I", inside(b"stco")[8:12])[0] != start:
+        start = struct.unpack(">I", inside(b"stco")[8:12])[0]
+    tiles = data[start : start + sum(sizes)]
+
+    box = lambda kind, *parts: struct.pack(">I", 8 + len(b"".join(parts))) + kind + b"".join(parts)
+    full = lambda kind, flags, *parts: box(kind, struct.pack(">I", flags), *parts)
+    numbers = lambda form, *values: struct.pack(">" + form, *values)
+    entry = lambda item, kind, flags: full(b"infe", 2 << 24 | flags, numbers("HH", item, 0), kind, b"\0")
+    entries = [entry(1, b"grid", 0)] + [entry(i + 2, b"hvc1", 1) for i in range(count)]
+    grid = numbers("BBBBHH", 0, 0, down - 1, across - 1, width, height)
+    properties = box(
+        b"ipco",
+        box(b"hvcC", inside(b"hvcC")),
+        full(b"ispe", 0, numbers("II", side, side)),
+        full(b"ispe", 0, numbers("II", width, height)),
+        box(b"colr", b"nclx", numbers("HHHB", 1, 13, 6, 0x80)),
+    )
+    used = [numbers("HBBB", 1, 2, 3, 4)]
+    used += [numbers("HBBBB", i + 2, 3, 0x81, 2, 4) for i in range(count)]
+    used = full(b"ipma", 0, numbers("I", len(used)), *used)
+
+    def head(first):
+        places = [numbers("HHHII", 1, 0, 1, first, len(grid))]
+        at = first + len(grid)
+        for i, size in enumerate(sizes):
+            places.append(numbers("HHHII", i + 2, 0, 1, at, size))
+            at += size
+        links = box(b"dimg", numbers(f"HH{count}H", 1, count, *range(2, count + 2)))
+        return box(b"ftyp", b"heic", numbers("I", 0), b"mif1heic") + full(
+            b"meta",
+            0,
+            full(b"hdlr", 0, bytes(4), b"pict", bytes(13)),
+            full(b"pitm", 0, numbers("H", 1)),
+            full(b"iloc", 0, numbers("BBH", 0x44, 0, len(places)), *places),
+            full(b"iinf", 0, numbers("H", len(entries)), *entries),
+            full(b"iref", 0, links),
+            box(b"iprp", properties, used),
+        )
+
+    first = len(head(0)) + 8
+    path.write_bytes(head(first) + box(b"mdat", grid, tiles))
+
+
 def run(*command):
     subprocess.run([str(part) for part in command], check=True, stdout=subprocess.DEVNULL)
 
@@ -79,6 +151,9 @@ p2 = huge.crop((0, 0, 1600, 1200))
 # Folders of one kind. bench.sh fills them with copies.
 save(p24, "jpg-24mp/a.jpg", quality=90, exif=exif(p24))
 save(p12, "jpg-12mp/a.jpg", quality=90, exif=exif(p12))
+# The same without the small picture that cameras add.
+save(p24, "jpg-24mp-plain/a.jpg", quality=90)
+save(p12, "jpg-12mp-plain/a.jpg", quality=90)
 save(p12, "jpg-12mp-progressive/a.jpg", quality=90, progressive=True)
 save(p2, "jpg-2mp/a.jpg", quality=85)
 save(p12, "png-12mp/a.png", compress_level=6)
@@ -88,6 +163,7 @@ save(p6, "tif-6mp/a.tif")
 save(p12, "avif-12mp/a.avif", quality=70, speed=8)
 pillow_heif.register_heif_opener()
 save(p12, "heic-12mp/a.heic", quality=70)
+tiled(p12, "heic-12mp-tiles/a.heic")
 source = save(p6, "source/6.png")
 (out / "jxl-6mp").mkdir()
 run("cjxl", source, out / "jxl-6mp/a.jxl", "-d", "1", "-e", "4")

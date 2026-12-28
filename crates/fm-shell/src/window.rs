@@ -1,17 +1,18 @@
 //! One window: its state, input, interface and the timers that wake it.
 
+use fm_core::tune;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fm_config::{Motion, Settings, ThemeChoice};
+use fm_config::{Settings, ThemeChoice};
 use fm_core::{Demand, ItemId, SetId, SurfaceKey, ViewId};
 use fm_engine::{Engine, OpId};
 use fm_gpu::Rect;
-use fm_motion::{MotionClock, MotionMode};
+use fm_motion::MotionClock;
 use fm_platform::{StripButton, WindowFrame};
 use fm_scene::{Compositor, ThumbPainter};
 use fm_ui::Theme;
-use fm_ui::theme::ThemeKind;
+use fm_ui::theme::{Density, ThemeKind};
 use fm_ui::widgets::Notice;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -84,7 +85,6 @@ pub(crate) struct AppWindow {
     /// Work for the event loop.
     pub requests: Vec<Request>,
     pub theme: Theme,
-    theme_choice: ThemeChoice,
     /// Points of the interface per logical pixel.
     ui_scale: f32,
     title: String,
@@ -169,8 +169,7 @@ impl AppWindow {
             wheeled: false,
             opening: None,
             requests: Vec::new(),
-            theme: theme(&window, ThemeChoice::default()),
-            theme_choice: ThemeChoice::default(),
+            theme: theme(&window, &Settings::default()),
             ui_scale: 1.0,
             title: String::new(),
             last_used: 0,
@@ -206,34 +205,32 @@ impl AppWindow {
     }
 
     pub fn canvas(&self) -> [u8; 3] {
-        if self.state.full_screen {
-            self.theme.color.canvas_full
-        } else {
-            self.state.viewer.options.canvas.color(&self.theme)
-        }
+        let options = &self.state.viewer.options;
+        options.canvas_color(self.state.full_screen, &self.theme)
     }
 
     /// The settings were changed on their page or in their file. Keys follow at the next start.
     pub fn settings_changed(&mut self, settings: &Settings) {
         let old = std::mem::replace(&mut self.state.settings, Arc::new(settings.clone()));
         let (looks, before) = (&settings.appearance, &old.appearance);
-        // What the user has changed in this window alone stays until its own setting changes.
-        if settings.viewer != old.viewer
-            || settings.image != old.image
-            || settings.playback != old.playback
-            || settings.subtitles != old.subtitles
-            || looks.canvas != before.canvas
-        {
-            self.state.viewer.configure(settings);
-        }
+        self.state.viewer.configure(settings, Some(&old));
+        self.set_clicks();
         if (looks.motion, looks.motion_speed) != (before.motion, before.motion_speed) {
             self.set_motion(settings);
         }
         if looks.ui_scale != before.ui_scale {
             self.set_ui_scale(looks.ui_scale);
         }
-        if looks.theme != before.theme {
-            self.theme_choice = looks.theme;
+        let is_same = |key| settings.text(key) == old.text(key);
+        if looks.theme != before.theme
+            || ![
+                "appearance.contrast",
+                "appearance.accent",
+                "appearance.density",
+            ]
+            .into_iter()
+            .all(is_same)
+        {
             self.set_theme();
         }
         self.state.dirty |= Dirty::UI | Dirty::MEDIA;
@@ -241,11 +238,22 @@ impl AppWindow {
 
     fn set_motion(&mut self, settings: &Settings) {
         self.clock.speed = settings.appearance.motion_speed;
-        self.clock.mode = match settings.appearance.motion {
-            Motion::System | Motion::On => MotionMode::On,
-            Motion::Reduced => MotionMode::Reduced,
-            Motion::Off => MotionMode::Off,
-        };
+        self.clock.mode = settings::motion(settings);
+    }
+
+    /// The grid takes its clicks from egui, which has a time of its own.
+    fn set_clicks(&self) {
+        const USUAL: f64 = 0.3;
+        if let Some(ui) = &self.ui {
+            let time = if tune::DOUBLE_CLICK.is_on() {
+                tune::DOUBLE_CLICK.get() / 1e3
+            } else {
+                USUAL
+            };
+            ui.host
+                .ctx()
+                .options_mut(|options| options.input_options.max_double_click_delay = time);
+        }
     }
 
     fn set_ui_scale(&mut self, scale: f32) {
@@ -258,19 +266,19 @@ impl AppWindow {
     /// Takes over the settings and the keys of the user.
     pub fn configure(&mut self, config: &Config) {
         let settings = &config.settings;
-        self.state.viewer.configure(settings);
+        self.state.viewer.configure(settings, None);
+        self.set_clicks();
         self.state.settings = Arc::new(settings.clone());
         browser::take_usual(&mut self.state);
         self.router.set_keymap(config.keymap.clone());
         self.set_motion(settings);
         self.set_ui_scale(settings.appearance.ui_scale);
-        self.theme_choice = settings.appearance.theme;
         self.set_theme();
         self.state.dirty |= Dirty::all() - Dirty::FLIGHT;
     }
 
     fn set_theme(&mut self) {
-        self.theme = theme(&self.window, self.theme_choice);
+        self.theme = theme(&self.window, &self.state.settings);
         self.set_frame_theme();
         if let Some(ui) = &self.ui {
             self.theme.apply(ui.host.ctx());
@@ -577,6 +585,7 @@ impl AppWindow {
                     PointerKind::Wheel { y, .. } if !moves_on(&command) => y.unsigned_abs(),
                     _ => 1,
                 };
+                let command = if is_wheel { turned(command) } else { command };
                 commands.extend(std::iter::repeat_n(command, notches.clamp(1, 8) as usize));
             }
             let focus = self.state.focus;
@@ -805,13 +814,37 @@ fn moves_on(command: &Command) -> bool {
     command.id.0.starts_with("nav.") || list.lines().any(|line| line.starts_with("nav."))
 }
 
-fn theme(window: &Window, choice: ThemeChoice) -> Theme {
-    Theme::new(match (choice, window.theme()) {
+fn theme(window: &Window, settings: &Settings) -> Theme {
+    let contrast = match settings.text("appearance.contrast").as_str() {
+        "on" => true,
+        "off" => false,
+        _ => fm_platform::high_contrast(),
+    };
+    let density = match settings.text("appearance.density").as_str() {
+        "touch" => Density::Touch,
+        _ => Density::Regular,
+    };
+    let kind = match (settings.appearance.theme, window.theme()) {
+        _ if contrast => ThemeKind::HighContrast,
         (ThemeChoice::Light, _) | (ThemeChoice::System, Some(winit::window::Theme::Light)) => {
             ThemeKind::Light
         }
         _ => ThemeKind::Dark,
-    })
+    };
+    let accent = settings.text("appearance.accent");
+    Theme::new(kind).with_accent(&accent).with_density(density)
+}
+
+/// What a notch of the wheel does when the settings turn it round.
+fn turned(command: Command) -> Command {
+    let name = match command.id.0 {
+        "nav.next" if tune::REVERSE_WHEEL.is_on() => "nav.previous",
+        "nav.previous" if tune::REVERSE_WHEEL.is_on() => "nav.next",
+        "view.zoom_in" if tune::REVERSE_ZOOM.is_on() => "view.zoom_out",
+        "view.zoom_out" if tune::REVERSE_ZOOM.is_on() => "view.zoom_in",
+        _ => return command,
+    };
+    Command::new(name)
 }
 
 /// The size of a new window on a monitor with `room` logical pixels.

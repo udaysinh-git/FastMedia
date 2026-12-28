@@ -66,7 +66,7 @@ pub struct Stream {
 
 /// One piece of a stream, for a picture as a rule.
 pub struct Packet {
-    library: &'static Library,
+    pub(crate) library: &'static Library,
     pub(crate) packet: *mut AVPacket,
 }
 

@@ -3,6 +3,7 @@
 //! [`Edges`] knows no input and no window. It gets the pointer and the time once per frame and says
 //! when it wants the next one, so a panel at rest costs nothing.
 
+use fm_core::tune;
 use std::time::{Duration, Instant};
 
 use egui::{Pos2, Rect, Response, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2};
@@ -21,7 +22,6 @@ pub const INFO: f32 = 320.0;
 
 /// The pointer calls a panel from this strip at the edge, in full screen and in a window.
 const ZONE: [f32; 2] = [24.0, 4.0];
-const DWELL: Duration = Duration::from_millis(80);
 const LEAVE: Duration = Duration::from_millis(300);
 /// A panel stays while the pointer is this near.
 const NEAR: f32 = space::S24;
@@ -73,7 +73,7 @@ impl Place {
     fn zone(&self, at: Pos2) -> Option<Side> {
         let zone = ZONE[usize::from(self.full_screen)];
         let below = at.y - self.top();
-        if below < 0.0 || at.y > self.size.y {
+        if !tune::EDGE_PANELS.is_on() || below < 0.0 || at.y > self.size.y {
             None
         } else if below < zone {
             Some(Side::Top)
@@ -417,11 +417,12 @@ impl Edges {
             _ => (side, cx.now),
         });
         if let Some((side, since)) = self.dwell {
-            if cx.now >= since + DWELL {
+            let due = since + tune::EDGE_DELAY.millis();
+            if cx.now >= due {
                 self.dwell = None;
                 self.open(side, Open::Pointer);
             } else {
-                wake_at(since + DWELL);
+                wake_at(due);
             }
         }
         let seen = self.look(at);
@@ -440,6 +441,10 @@ impl Edges {
             }
         }
 
+        let mut step = cx.step;
+        if !tune::MOVE_PANELS.is_on() {
+            step.mode = MotionMode::Off;
+        }
         let mut moving = false;
         for side in Side::ALL {
             let (open, pinned) = (self.is_open(side), self.is_pinned(side));
@@ -450,11 +455,11 @@ impl Edges {
                 panel.inset.snap(inset);
                 continue;
             }
-            panel.aim(open, cx.step.mode);
+            panel.aim(open, step.mode);
             panel.inset.set_target(inset);
-            moving |= panel.slide.step(cx.step.movement(), Rest::PX);
-            moving |= panel.opacity.step(cx.step.fade());
-            moving |= panel.inset.step(cx.step.movement(), Rest::PX);
+            moving |= panel.slide.step(step.movement(), Rest::PX);
+            moving |= panel.opacity.step(step.fade());
+            moving |= panel.inset.step(step.movement(), Rest::PX);
         }
         let after = state(self);
         EdgeStep {

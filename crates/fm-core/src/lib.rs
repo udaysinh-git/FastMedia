@@ -18,6 +18,7 @@ mod source;
 mod startup;
 mod timeline;
 pub mod trace;
+pub mod tune;
 mod upload;
 
 pub use anim::{FrameStream, NextFrame, ReadyFrame};

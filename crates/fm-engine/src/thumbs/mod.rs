@@ -15,6 +15,7 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
+use std::time::Duration;
 
 use fm_cache::ThumbStore;
 use fm_core::{
@@ -39,12 +40,48 @@ const SLOW_JOBS: usize = 2;
 
 type Wanted = (ItemId, ThumbBucket);
 
+/// Which files have a thumbnail. The others have an icon.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ThumbKinds {
+    pub pictures: bool,
+    pub films: bool,
+    pub songs: bool,
+    pub models: bool,
+    pub documents: bool,
+}
+
+impl Default for ThumbKinds {
+    fn default() -> Self {
+        Self {
+            pictures: true,
+            films: true,
+            songs: true,
+            models: true,
+            documents: true,
+        }
+    }
+}
+
+impl ThumbKinds {
+    fn has(self, kind: MediaKind) -> bool {
+        match kind {
+            MediaKind::Image => self.pictures,
+            MediaKind::Video => self.films,
+            MediaKind::Audio => self.songs,
+            MediaKind::Model | MediaKind::Splat => self.models,
+            MediaKind::Archive | MediaKind::Document => self.documents,
+            _ => true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Thumbs {
     pub store: Option<Arc<dyn ThumbStore>>,
     media: Option<Arc<dyn MediaThumbs>>,
     /// Off until the settings are there.
     folders: Folders,
+    kinds: ThumbKinds,
     known: HashMap<Wanted, Known>,
     running: Vec<Running>,
     answers: Arc<net_lane::Answers>,
@@ -59,6 +96,9 @@ pub(crate) struct Thumbs {
     /// The index of the store names them, but they could not be read.
     not_stored: HashSet<Wanted>,
     visible: HashSet<Wanted>,
+    /// Nothing is missing on screen and next to it, since this time.
+    is_calm: bool,
+    calm_since: Option<Duration>,
     /// Ready while no window showed them, so nobody was told.
     quiet: HashSet<Wanted>,
 }
@@ -243,9 +283,7 @@ impl Core {
             self.sharpen(&visible, &gpu);
             self.fetch_ahead(&gpu);
         }
-        if browses && is_calm {
-            self.read_nearby(&gpu);
-        }
+        self.thumbs.is_calm = browses && is_calm;
     }
 
     fn thumb_slots(&self, threads: usize) -> RangeInclusive<usize> {
@@ -301,6 +339,10 @@ impl Core {
         let Some(set) = self.sets.get(&item.set) else {
             return false;
         };
+        // The index of the store may name the very file that would be opened here.
+        if set.is_opening() && set.memory.waits_for_index() {
+            return false;
+        }
         let version = set.snapshot.store.version(item.slot);
         let is_listing = matches!(set.snapshot.state, ListState::Listing { .. });
         !is_listing || version.as_ref().is_some_and(is_exact)
@@ -319,7 +361,7 @@ impl Core {
             let store = &set.snapshot.store;
             // The others have a length too, or are named in another way.
             let kind = set.snapshot.row(item).map(|row| row.kind);
-            if kind.is_some_and(is_decoded)
+            if kind.is_some_and(|kind| is_decoded(kind) && self.thumbs.kinds.has(kind))
                 && let Some(version) = store.version(item.slot).filter(is_exact)
                 && let Some(location) = store.location(item.slot)
                 && let key = thumb_key(&location, &version, bucket)
@@ -347,8 +389,8 @@ impl Core {
                 continue;
             };
             let is_photo = |row: Row<'_>| {
-                let is_small = row.size.is_some_and(|size| size < net_lane::SMALL_JPEG);
-                row.kind == MediaKind::Image && !is_small && job::is_jpeg(Some(row.name))
+                let is_large = row.size.is_some_and(|size| size >= net_lane::SMALL_JPEG);
+                row.kind == MediaKind::Image && is_large && job::is_jpeg(Some(row.name))
             };
             if !set.snapshot.row(wanted.0).is_some_and(is_photo)
                 || !matches!(self.maker(&set.snapshot, wanted.0), Some(Maker::Decoder))
@@ -439,6 +481,9 @@ impl Core {
     /// Who can make the thumbnail of an item.
     fn maker(&self, set: &SetSnapshot, item: ItemId) -> Option<Maker> {
         let kind = set.row(item)?.kind;
+        if !self.thumbs.kinds.has(kind) {
+            return None;
+        }
         let location = set.store.location(item.slot)?;
         if let Some(job) = self.server_job(&location, kind) {
             return Some(Maker::Server(job));
@@ -459,15 +504,24 @@ impl Core {
             return;
         }
         self.thumbs.folders = folders;
-        let mut is_folder = HashSet::new();
+        self.forget_kinds(|kind| kind == MediaKind::Folder);
+    }
+
+    pub(crate) fn set_thumb_kinds(&mut self, kinds: ThumbKinds) {
+        let old = std::mem::replace(&mut self.thumbs.kinds, kinds);
+        self.forget_kinds(|kind| old.has(kind) != kinds.has(kind));
+    }
+
+    fn forget_kinds(&mut self, which: impl Fn(MediaKind) -> bool) {
+        let mut forgotten = HashSet::new();
         for (item, _) in self.thumbs.known.keys() {
             let set = self.sets.get(&item.set);
             let row = set.and_then(|set| set.snapshot.row(*item));
-            if row.is_some_and(|row| row.kind == MediaKind::Folder) {
-                is_folder.insert(*item);
+            if row.is_some_and(|row| which(row.kind)) {
+                forgotten.insert(*item);
             }
         }
-        self.forget_thumbs(|(item, _), _| is_folder.contains(item));
+        self.forget_thumbs(|(item, _), _| forgotten.contains(item));
     }
 
     pub(crate) fn set_media_thumbs(&mut self, media: Arc<dyn MediaThumbs>) {

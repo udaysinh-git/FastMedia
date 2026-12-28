@@ -21,4 +21,4 @@ pub use player::{
     About, Chapter, Command, OpenSource, Options, Playback, Player, Stage, StreamFacts, Track,
     TrackKind, Wake, file_name,
 };
-pub use port::{FramePort, MOST_PIXELS};
+pub use port::FramePort;
