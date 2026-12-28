@@ -7,8 +7,8 @@ wait 300
 shot settings-general.png
 run app.settings browser
 expect section "browser"
-move setting browser.names
-wait 100
+wait 300
+shot settings-browser.png
 run app.settings browser.names
 wait 300
 move setting browser.names
@@ -16,7 +16,7 @@ press
 release
 expect setting "browser.names = false"
 wait 300
-shot settings-browser.png
+shot settings-toggle.png
 
 # Takes back what a click has changed.
 run app.settings browser.ratings

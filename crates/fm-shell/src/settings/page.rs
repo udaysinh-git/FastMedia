@@ -638,10 +638,15 @@ fn show_row(
             Some(text) => text.bottom() + space::S8,
             None => middle - height / 2.0,
         };
+        // Only a list is higher than its line.
+        let align = match setting.kind {
+            Kind::List { .. } => Align::Min,
+            _ => Align::Center,
+        };
         let layout = if row.is_narrow {
-            Layout::left_to_right(Align::Min)
+            Layout::left_to_right(align)
         } else {
-            Layout::right_to_left(Align::Min)
+            Layout::right_to_left(align)
         };
         let room = if row.is_narrow {
             place.left()..=place.right() - RESET - space::S8

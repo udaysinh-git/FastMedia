@@ -366,7 +366,10 @@ pub(crate) fn show_file(paths: &Paths, mailbox: &Arc<Mailbox>) {
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod state_tests {
     use super::*;
     use crate::commands::tests::Bench;
     use crate::state::Mode;
