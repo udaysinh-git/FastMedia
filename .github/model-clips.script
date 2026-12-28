@@ -1,0 +1,50 @@
+# Replayed by smoke.sh in target/smoke: models that move, in moving/.
+expect name "1 box.glb"
+expect playback "playing"
+run model.play
+expect playback "paused"
+# Nothing moves any more, or this step would never end.
+wait idle
+run model.seek_to 1
+expect time "0:01"
+wait idle
+shot 90-box-moves.png
+
+run nav.next
+expect name "2 fox.glb"
+expect playback "playing"
+run view.controller
+expect controller "shown"
+run model.next_clip
+run model.play
+expect playback "paused"
+run model.seek_to 0.3
+wait 600
+shot 91-fox-walks.png
+move menu Animation
+press
+release
+wait 400
+shot 92-fox-clips.png
+move 40 400
+press
+release
+wait 300
+run model.next_clip
+run model.seek_to 1
+wait 2300
+shot 93-fox-runs.png
+run model.play
+expect playback "playing"
+wait 500
+run model.repeat_clip
+expect playback "paused"
+run model.repeat_clip
+
+run nav.next
+expect name "3 cube.glb"
+expect playback "playing"
+run model.play
+run model.seek_to 1
+wait idle
+shot 94-cube-changes.png

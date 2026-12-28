@@ -286,6 +286,13 @@ limited 300 "$program" --script "$(dirname "$script")/model-view.script" --data-
 [ "$(sides shots/cube\ view.png | cut -dx -f1)" = 3840 ]
 grep -q 'unit = "mm"' measure-data/config/progress.toml
 echo "The script measured a model and saved a view of it"
+rm -rf moving
+mkdir -p moving
+cp "$corpus/animated/BoxAnimated.glb" "moving/1 box.glb"
+cp "$corpus/animated/Fox.glb" "moving/2 fox.glb"
+cp "$corpus/animated/AnimatedMorphCube.glb" "moving/3 cube.glb"
+limited 300 "$program" --script "$(dirname "$script")/model-clips.script" --data-dir data "moving/1 box.glb"
+echo "The script played the animations of models"
 
 rm -rf documents
 mkdir -p documents
