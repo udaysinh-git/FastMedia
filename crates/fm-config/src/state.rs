@@ -338,6 +338,7 @@ mod tests {
             }),
             pins: Pins(Some(vec!["C:\\a".into(), "sftp://nas/b/".into()])),
             recent: Recent(Some(vec!["/c".into()])),
+            commands: LastCommands(Some(vec!["browse.sort size".into()])),
             last_folder: Some("/d".into()),
             targets: Targets(Some(Vec::new())),
             sound: Some(Sound {

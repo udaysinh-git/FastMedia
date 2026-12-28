@@ -14,3 +14,6 @@ cmd-image-slower = Slower animation
 cmd-image-faster = Faster animation
 cmd-image-set-speed = Set the speed of the animation
 cmd-image-show-frame = Go to a frame of the animation
+cmd-image-copy-frame = Copy the pixels
+cmd-image-paste = Show the picture from the clipboard
+cmd-image-wallpaper = Set as wallpaper

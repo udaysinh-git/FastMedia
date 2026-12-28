@@ -35,6 +35,7 @@ use crate::screen::{ScreenOut, StripEnds};
 use crate::settings;
 use crate::startup::{Config, Layers, Mailbox, Message, last_window};
 use crate::state::{Layer, Mode, WindowState};
+use crate::system;
 use crate::transition::{self, Flying};
 use crate::viewer::{self, canvas_region, strip_layout, tools};
 
@@ -512,6 +513,9 @@ impl AppWindow {
         if let Some(frame) = &mut self.frame
             && frame.event(&self.window, event)
         {
+            return;
+        }
+        if system::has_come(event) {
             return;
         }
         let now = Instant::now();
