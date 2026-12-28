@@ -135,6 +135,18 @@ fn many_threads_make_stills() {
     });
 }
 
+/// mpv has shown films for longer than we have.
+fn check_alike(name: &str, ours: &Still, theirs: &Still) {
+    let is_near = |a: u32, b: u32| a.abs_diff(b) <= 1;
+    let (a, b) = (ours.full_size, theirs.full_size);
+    let alike = is_near(a.width, b.width) && is_near(a.height, b.height);
+    assert!(alike, "{name}: {a:?}, mpv {b:?}");
+    assert_eq!(ours.orientation, theirs.orientation, "{name}");
+    let seconds = |still: &Still| still.duration.unwrap_or_default().as_secs_f64();
+    let (a, b) = (seconds(ours), seconds(theirs));
+    assert!((a - b).abs() < 0.2, "{name}: {a} s, mpv {b} s");
+}
+
 fn median(mut times: Vec<Duration>) -> f64 {
     times.sort_unstable();
     times[times.len() / 2].as_secs_f64() * 1000.0
@@ -177,10 +189,12 @@ fn ffmpeg_is_faster_than_mpv() {
                     stage.push(time);
                 }
                 let start = Instant::now();
-                if let Err(error) = mpv.still(clip, EDGE, &cancel) {
-                    eprintln!("mpv, {name}: {error}");
-                }
+                let other = mpv.still(clip, EDGE, &cancel);
                 others.push(start.elapsed());
+                match other {
+                    Ok(other) => check_alike(&name, &made.still, &other),
+                    Err(error) => eprintln!("mpv, {name}: {error}"),
+                }
             }
             let (all, other) = (median(all), median(others));
             let [open, seek, decode, scale] = stages.map(median);
