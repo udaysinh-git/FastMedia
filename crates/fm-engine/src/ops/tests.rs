@@ -10,7 +10,7 @@ use fm_core::{Location, Size, VfsErrorKind};
 use tempfile::TempDir;
 
 use super::rename::{at, is_valid_name};
-use super::{FileOp, FileReport};
+use super::{Answer, Choice, Conflict, FileOp, FileReport, Transfer};
 use crate::{Command, Engine, EngineConfig, Event};
 
 struct Desk {
@@ -64,15 +64,29 @@ impl Desk {
     }
 
     fn run(&self, op: FileOp) -> Arc<FileReport> {
+        self.ask(op, |conflict| panic!("asked about {conflict:?}"))
+    }
+
+    /// `reply` is asked for each name that exists. `None` stops the operation.
+    fn ask(
+        &self,
+        op: FileOp,
+        mut reply: impl FnMut(&Conflict) -> Option<Answer>,
+    ) -> Arc<FileReport> {
         let id = self.engine.send(Command::File(op));
         let mut events = Vec::new();
         loop {
             self.engine.drain(&mut events);
             for event in events.drain(..) {
-                if let Event::FilesDone { op, report } = event
-                    && op == id
-                {
-                    return report;
+                match event {
+                    Event::FilesDone { op, report } if op == id => return report,
+                    Event::FileConflict { op, conflict } if op == id => {
+                        self.engine.send(match reply(&conflict) {
+                            Some(answer) => Command::AnswerConflict { op, answer },
+                            None => Command::CancelOp(op),
+                        });
+                    }
+                    _ => {}
                 }
             }
             let woken = self.woken.recv_timeout(Duration::from_secs(60));
@@ -190,6 +204,192 @@ fn for_good_takes_folders_and_leaves_what_a_link_shows() {
     assert!(!report.can_undo);
     assert_eq!(desk.names(), ["kept"]);
     assert_eq!(text(&desk.path("kept").join("b.jpg")), "b");
+}
+
+/// All files below a folder with their text, sorted.
+fn tree(folder: &Path) -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    let mut waiting = vec![folder.to_owned()];
+    while let Some(next) = waiting.pop() {
+        for entry in fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                waiting.push(path);
+            } else {
+                let name = path.strip_prefix(folder).unwrap().to_string_lossy();
+                files.push((name.replace('\\', "/"), text(&path)));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+impl Desk {
+    /// Files and folders by their names. The text of a file is `text`.
+    fn fill(&self, names: &[&str], text: &str) {
+        for name in names {
+            let path = self.path(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+    }
+
+    fn to(&self, items: &[&str], to: &str, how: Transfer) -> FileOp {
+        let items = items.iter().map(|name| self.at(name)).collect();
+        let to = self.at(to);
+        FileOp::Transfer { items, to, how }
+    }
+
+    fn all(&self) -> Vec<(String, String)> {
+        tree(self.folder.path())
+    }
+}
+
+fn pairs(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    let owned = |(name, text): &(&str, &str)| (name.to_string(), text.to_string());
+    files.iter().map(owned).collect()
+}
+
+fn once(choice: Choice) -> Option<Answer> {
+    Some(Answer {
+        choice,
+        for_all: false,
+    })
+}
+
+#[test]
+fn nothing_is_replaced_without_an_answer() {
+    let desk = Desk::new();
+    let names = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"];
+    desk.fill(&names, "new");
+    desk.fill(&["to/a.jpg", "to/b.jpg", "to/c.jpg"], "old");
+    let before = desk.all();
+    let report = desk.ask(desk.to(&names, "to", Transfer::Copy), |conflict| {
+        let name = conflict.from.path.to_string_lossy();
+        once(match name.chars().rev().nth(4) {
+            Some('a') => Choice::KeepBoth,
+            Some('b') => Choice::Skip,
+            _ => Choice::Replace,
+        })
+    });
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert!(report.can_undo);
+    let expected = [
+        ("a (2).jpg", "new"),
+        ("a.jpg", "old"),
+        ("b.jpg", "old"),
+        ("c.jpg", "new"),
+        ("d.jpg", "new"),
+    ];
+    assert_eq!(tree(&desk.path("to")), pairs(&expected));
+    // The copies go, and the file that was replaced is back.
+    let report = desk.run(FileOp::Undo);
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(desk.all(), before);
+}
+
+#[test]
+fn one_answer_counts_for_all_that_follow() {
+    let desk = Desk::new();
+    desk.fill(&["x/a.jpg", "x/b/c.jpg", "x/d.jpg"], "new");
+    desk.fill(&["to/x/a.jpg", "to/x/b/c.jpg", "to/x/e.jpg"], "old");
+    let mut asked = 0;
+    let report = desk.ask(desk.to(&["x"], "to", Transfer::Move), |_| {
+        asked += 1;
+        Some(Answer {
+            choice: Choice::Skip,
+            for_all: true,
+        })
+    });
+    assert_eq!(asked, 1);
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    let expected = [
+        ("to/x/a.jpg", "old"),
+        ("to/x/b/c.jpg", "old"),
+        ("to/x/d.jpg", "new"),
+        ("to/x/e.jpg", "old"),
+        ("x/a.jpg", "new"),
+        ("x/b/c.jpg", "new"),
+    ];
+    assert_eq!(desk.all(), pairs(&expected));
+}
+
+#[test]
+fn a_folder_moves_to_another_drive_and_back() {
+    let desk = Desk::new();
+    desk.fill(&["x/a.jpg", "x/b/c.jpg", "x/b/d.jpg", "e.jpg"], "text");
+    fs::create_dir(desk.path("other drive")).unwrap();
+    let old = desk.file("dated.jpg");
+    let before = desk.all();
+    let items = ["x", "e.jpg", "dated.jpg"];
+    let report = desk.run(desk.to(&items, "other drive", Transfer::Move));
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(report.moved.len(), 3);
+    assert_eq!(desk.names(), ["other drive"]);
+    let moved = desk.path("other drive").join("dated.jpg");
+    assert_eq!(fs::metadata(moved).unwrap().modified().unwrap(), old);
+    assert_eq!(tree(&desk.path("other drive")), before);
+    let report = desk.run(FileOp::Undo);
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(desk.all(), before);
+    assert_eq!(fs::read_dir(desk.path("other drive")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_move_that_is_stopped_leaves_each_file_whole_in_one_folder() {
+    let desk = Desk::new();
+    let names: Vec<_> = (0..500).map(|number| format!("{number:03}.jpg")).collect();
+    for to in ["same", "other drive"] {
+        for name in &names {
+            desk.file(name);
+        }
+        // The question comes in the middle, and the answer is to stop.
+        desk.fill(&[&format!("{to}/250.jpg")], "old");
+        let items: Vec<_> = names.iter().map(String::as_str).collect();
+        let mut asked = 0;
+        let report = desk.ask(desk.to(&items, to, Transfer::Move), |_| {
+            asked += 1;
+            None
+        });
+        assert_eq!(asked, 1);
+        assert!(report.cancelled && report.failed.is_empty());
+        assert_eq!(report.moved.len(), 250);
+        let there = tree(&desk.path(to));
+        assert_eq!(there.len(), 251, "{to}");
+        for (index, name) in names.iter().enumerate() {
+            let (here, there) = (desk.path(name), desk.path(to).join(name));
+            if index < 250 {
+                assert!(!here.exists());
+                assert_eq!(text(&there), *name);
+            } else {
+                assert_eq!(text(&here), *name);
+                assert!(index == 250 || !there.exists());
+            }
+        }
+        assert_eq!(text(&desk.path(to).join("250.jpg")), "old");
+        // What was moved goes back.
+        assert!(desk.run(FileOp::Undo).failed.is_empty());
+        assert_eq!(tree(&desk.path(to)).len(), 1);
+    }
+}
+
+#[test]
+fn a_folder_does_not_go_into_itself_and_a_copy_gets_a_name() {
+    let desk = Desk::new();
+    desk.fill(&["x/y/a.jpg", "b.tar.gz"], "text");
+    let before = desk.all();
+    for how in [Transfer::Copy, Transfer::Move] {
+        let report = desk.run(desk.to(&["x"], "x/y", how));
+        assert_eq!(report.failed[0].1.kind, VfsErrorKind::NameNotAllowed);
+    }
+    let report = desk.run(desk.to(&["x", "b.tar.gz"], ".", Transfer::Move));
+    assert!(report.moved.is_empty() && report.failed.is_empty());
+    assert_eq!(desk.all(), before);
+    let report = desk.run(desk.to(&["x", "b.tar.gz"], ".", Transfer::Copy));
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(desk.names(), ["b.tar (2).gz", "b.tar.gz", "x", "x (2)"]);
+    assert_eq!(text(&desk.path("x (2)/y/a.jpg")), "text");
 }
 
 #[test]

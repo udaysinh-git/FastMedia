@@ -15,9 +15,9 @@ use crate::state::Mode;
 
 /// Also for the file in the viewer.
 const BOTH: Contexts = Contexts::BROWSER.union(Contexts::VIEWER);
-const NOT_HERE: TextId = text_id!("files-not-here");
+pub(super) const NOT_HERE: TextId = text_id!("files-not-here");
 
-const fn command(
+pub(super) const fn command(
     name: &'static str,
     contexts: Contexts,
     run: fn(&mut CommandCx<'_>) -> Outcome,
@@ -34,7 +34,7 @@ const fn command(
     }
 }
 
-fn enabled(_: &StateCx<'_>) -> CommandState {
+pub(super) fn enabled(_: &StateCx<'_>) -> CommandState {
     CommandState::Enabled
 }
 
@@ -72,7 +72,7 @@ pub const COMMANDS: &[CommandDef] = &[
 ];
 
 /// The selection of the grid, or the file in the viewer.
-fn chosen(cx: &CommandCx<'_>) -> Result<Vec<Location>, Outcome> {
+pub(super) fn chosen(cx: &CommandCx<'_>) -> Result<Vec<Location>, Outcome> {
     let set = done::shown(cx.window, cx.engine).ok_or(Outcome::Ignored)?;
     let items: Vec<ItemId> = if cx.window.mode == Mode::Browser {
         cx.window.browser.grid.selection.items().collect()
@@ -256,7 +256,7 @@ fn exists(set: &SetSnapshot, item: ItemId, at: &Location, name: &str) -> bool {
 }
 
 /// A folder on this computer is open.
-fn has_folder(cx: &StateCx<'_>) -> CommandState {
+pub(super) fn has_folder(cx: &StateCx<'_>) -> CommandState {
     match cx.window.browser.folder() {
         Some(folder) if remote_url(folder).is_none() => CommandState::Enabled,
         _ => CommandState::Disabled(NOT_HERE),

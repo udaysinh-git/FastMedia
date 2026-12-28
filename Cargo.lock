@@ -2072,6 +2072,7 @@ dependencies = [
 name = "fm-platform"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "block2 0.6.2",
  "fm-core",
  "libloading 0.9.1",

@@ -122,6 +122,23 @@ echo "The script saw a folder with files of every kind"
 limited 300 "$program" --script "$(dirname "$script")/filter.script" --data-dir data mixed
 echo "The script narrowed a folder down"
 
+rm -rf desk
+mkdir -p desk/to
+cp "$corpus/a.jpg" desk/a.jpg
+cp "$corpus/c.png" desk/b.png
+cp "$corpus/b.jpg" desk/to/a.jpg
+dd if=/dev/zero of=desk/large.bin bs=1 count=0 seek=3221225472 2>/dev/null
+limited 300 "$program" --script "$(dirname "$script")/transfer.script" --data-dir data desk
+rm desk/large.bin
+cmp "$corpus/a.jpg" desk/a.jpg
+cmp "$corpus/b.jpg" desk/to/a.jpg
+cmp "$corpus/c.png" desk/to/b.png
+if [ "$(ls -A desk/to | wc -l)" -ne 2 ] || [ -e desk/b.png ]; then
+  ls -AR desk
+  exit 1
+fi
+echo "The script copied and moved files"
+
 mkdir -p films
 cp "$corpus/a.jpg" films/1.jpg
 cp "$corpus/../crates/fm-video/tests/clip.mp4" films/2.mp4

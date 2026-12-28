@@ -7,8 +7,8 @@ use std::time::Duration;
 use fm_cache::{PackThumbs, budget_for};
 use fm_config::FolderThumbs;
 use fm_core::{
-    Cancel, Demand, ItemId, Location, MediaKind, PlaceId, SetId, SetSnapshot, Size, SurfaceKey,
-    ThumbBucket, Uploader, VPath, VfsError, ViewId,
+    Cancel, DecodeCtx, Demand, ItemId, Limits, Location, MediaKind, PixelBuf, PlaceId, SetId,
+    SetSnapshot, Size, SurfaceKey, ThumbBucket, Uploader, VPath, VfsError, ViewId,
 };
 use fm_decode::Animation;
 use fm_vfs::{FolderView, ListRequest, ListSource};
@@ -281,6 +281,22 @@ impl Engine {
             }
         });
         Ok(paths.collect())
+    }
+
+    /// A small picture of a file for a dialog, as `Rgba8`. `None` when no decoder reads it. Waits for
+    /// the disk and decodes, so it does not belong on the interface thread.
+    pub fn small_picture(&self, file: &Location, edge: u32) -> Option<Arc<PixelBuf>> {
+        let (cancel, limits) = (Cancel::default(), Limits::for_thumbnail());
+        let outside = &self.handle.shared.bench.outside;
+        let source = outside.open(file, limits.max_input_bytes, &cancel).ok()?;
+        let name = file.path.to_string_lossy();
+        let ctx = DecodeCtx::new(&cancel, &limits);
+        let reader = &mut *fm_decode::open(&source, Some(&name), &ctx).ok()?.reader;
+        let thumb = match fm_decode::embedded_thumb(reader, edge, edge, &ctx) {
+            Ok(Some(thumb)) => thumb,
+            _ => fm_decode::decode_thumb(reader, edge, &ctx).ok()?,
+        };
+        Some(thumb.pixels)
     }
 
     /// Reads the frames of an animated picture on a thread of its own, which ends when the result is
