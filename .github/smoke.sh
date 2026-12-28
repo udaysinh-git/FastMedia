@@ -92,6 +92,25 @@ cp "$corpus/c.png" pictures/3.png
 head -c "$(($(wc -c <"$corpus/a.jpg") / 2))" "$corpus/a.jpg" >pictures/5.jpg
 printf '\377\330\377\340 no picture follows' >broken/notes.jpg
 printf '8BPS\0\001 no decoder reads this' >broken/poster.psd
+rm -rf slides shows
+mkdir -p slides shows/config
+cp "$corpus/a.jpg" slides/1.jpg
+cp "$corpus/b.jpg" slides/2.jpg
+cp "$corpus/../crates/fm-video/tests/clip.mp4" slides/3.mp4
+cp "$corpus/c.png" slides/4.png
+printf '[slideshow]\nseconds = 1\nloop = false\nfade_ms = 200\n' >shows/config/settings.toml
+limited 300 "$program" --script "$(dirname "$script")/slideshow.script" --data-dir shows slides/1.jpg
+echo "The script watched a slideshow"
+
+rm -rf songs
+mkdir -p songs
+for number in 1 2 3; do
+  cp "$corpus/../crates/fm-video/tests/song.mp3" "songs/$number.mp3"
+done
+cp "$corpus/a.jpg" songs/4.jpg
+limited 300 "$program" --script "$(dirname "$script")/queue.script" --data-dir data songs/1.mp3
+echo "The script heard three songs"
+
 limited 300 "$program" --script "$script" --data-dir data pictures/1.jpg
 echo "The script went through the viewer"
 limited 300 "$program" --script "$(dirname "$script")/morph.script" --data-dir data pictures
@@ -220,25 +239,6 @@ cp "$corpus/models/spheres.glb" panels/19.glb
 cp "$corpus/../crates/fm-video/tests/clip.mp4" panels/20.mp4
 limited 300 "$program" --script "$(dirname "$script")/panels.script" --data-dir data panels/01.jpg
 echo "The script used the panels at the edges"
-
-rm -rf slides shows
-mkdir -p slides shows/config
-cp "$corpus/a.jpg" slides/1.jpg
-cp "$corpus/b.jpg" slides/2.jpg
-cp "$corpus/../crates/fm-video/tests/clip.mp4" slides/3.mp4
-cp "$corpus/c.png" slides/4.png
-printf '[slideshow]\nseconds = 1\nloop = false\nfade_ms = 200\n' >shows/config/settings.toml
-limited 300 "$program" --script "$(dirname "$script")/slideshow.script" --data-dir shows slides/1.jpg
-echo "The script watched a slideshow"
-
-rm -rf songs
-mkdir -p songs
-for number in 1 2 3; do
-  cp "$corpus/../crates/fm-video/tests/song.mp3" "songs/$number.mp3"
-done
-cp "$corpus/a.jpg" songs/4.jpg
-limited 300 "$program" --script "$(dirname "$script")/queue.script" --data-dir data songs/1.mp3
-echo "The script heard three songs"
 
 rm -rf models
 mkdir -p models
