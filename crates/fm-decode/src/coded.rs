@@ -225,7 +225,7 @@ fn canvas(info: &ImageInfo, size: Size, is_deep: bool) -> Option<PixelBuf> {
 }
 
 /// What turns the pixels of an item upright, in this order. `None` when a part is cut off.
-fn turns(file: &HeifFile, id: u32) -> Option<Vec<Orientation>> {
+pub(crate) fn turns(file: &HeifFile, id: u32) -> Option<Vec<Orientation>> {
     let mut turns = Vec::new();
     for property in file.item_properties(id).ok()? {
         turns.push(match property {

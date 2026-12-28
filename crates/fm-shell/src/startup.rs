@@ -1125,6 +1125,7 @@ fn upload(gpu: &GpuContext, pixels: &Prepared) -> Result<PictureTexture, Picture
         pixels: &pixels.rows,
         format: match pixels.format {
             UploadFormat::Rgba16Float => PictureFormat::Rgba16Float,
+            UploadFormat::Rgba16FloatHdr => PictureFormat::Rgba16FloatHdr,
             _ => PictureFormat::Rgba8Srgb,
         },
         alpha: match pixels.alpha {

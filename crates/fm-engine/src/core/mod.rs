@@ -63,6 +63,8 @@ pub(crate) enum Input {
     MediaThumbs(Arc<dyn MediaThumbs>),
     FolderThumbs(Folders),
     IndexRules(IndexRules),
+    /// See `Engine::decode_again`.
+    DecodeAgain,
     IndexHost(IndexHost),
     IndexDone(IndexDone),
     ThumbKinds(ThumbKinds),
@@ -287,6 +289,7 @@ impl Core {
             Input::Known(set, folder) => self.store_known(set, folder),
             Input::FolderThumbs(folders) => self.set_folder_thumbs(folders),
             Input::IndexRules(rules) => self.set_index_rules(rules),
+            Input::DecodeAgain => self.decode_again(),
             Input::IndexHost(host) => self.set_index_host(host),
             Input::IndexDone(done) => self.index_done(now, done),
             Input::ThumbKinds(kinds) => self.set_thumb_kinds(kinds),

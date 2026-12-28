@@ -42,6 +42,7 @@ impl Prepared {
         Ok(Self {
             format: match converter.output() {
                 Output::Srgb8 => UploadFormat::Rgba8Srgb,
+                Output::LinearF16 if converter.is_hdr() => UploadFormat::Rgba16FloatHdr,
                 Output::LinearF16 => UploadFormat::Rgba16Float,
             },
             alpha: if has_alpha {

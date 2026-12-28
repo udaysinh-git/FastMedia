@@ -1,5 +1,6 @@
 //! TIFF through `heifer-tiff`, which knows strips, tiles and all usual compressions.
 
+use std::io::Cursor;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -12,8 +13,8 @@ use heifer_tiff::{Error, Options, Photometric, SampleData};
 use crate::buffer::{fill, rgba8, rgba16};
 use crate::input;
 use crate::linear::{to_half, zeroed};
-use crate::profile::is_rgb;
-use crate::rows::{cut_off, decode_whole, no_regions, still};
+use crate::profile::{is_gray, is_rgb};
+use crate::rows::{cut_off, decode_whole, no_regions, spoiled, still};
 
 const FORMAT: FormatId = FormatId::Tiff;
 /// Several pictures are decoded at the same time, so one does not take all cores.
@@ -39,7 +40,7 @@ impl Decoder for Tiff {
     }
 
     fn caps(&self) -> DecoderCaps {
-        DecoderCaps::empty()
+        DecoderCaps::PAGES
     }
 
     fn open(
@@ -48,15 +49,32 @@ impl Decoder for Tiff {
         ctx: &DecodeCtx,
     ) -> Result<Box<dyn ImageReader>, DecodeError> {
         let bytes = input::read_whole(&*src, ctx)?;
+        Ok(Box::new(TiffReader::at_page(bytes, 0, ctx)?))
+    }
+}
+
+struct TiffReader {
+    bytes: Bytes,
+    page: usize,
+    info: ImageInfo,
+    is_float: bool,
+}
+
+impl TiffReader {
+    fn at_page(bytes: Bytes, page: usize, ctx: &DecodeCtx) -> Result<Self, DecodeError> {
         ctx.check()?;
-        let header = heifer_tiff::read_info_with_options(&bytes, &options(ctx));
-        let header = header.map_err(|e| map_error(e, ctx))?;
+        let failed = |e| map_error(e, ctx);
+        let header = if page == 0 {
+            heifer_tiff::read_info_with_options(&bytes, &options(ctx)).map_err(failed)?
+        } else {
+            open_page(&bytes, page, ctx)?.info().clone()
+        };
         let size = Size::new(header.width, header.height);
         if size.is_empty() {
             return Err(DecodeError::damaged("the picture has no pixels"));
         }
         ctx.limits.check_side(size)?;
-        let metadata = heifer_tiff::read_metadata(&bytes).unwrap_or_default();
+        let metadata = heifer_tiff::read_page_metadata(&bytes, page).unwrap_or_default();
         let orientation = match header.orientation {
             heifer_tiff::Orientation::TopRight => 2,
             heifer_tiff::Orientation::BottomRight => 3,
@@ -67,12 +85,12 @@ impl Decoder for Tiff {
             heifer_tiff::Orientation::LeftBottom => 8,
             _ => 1,
         };
-        // The pixels arrive as RGB, so a profile for ink or for gray is wrong for them.
-        let is_color = matches!(
-            header.photometric,
-            Photometric::Rgb | Photometric::Palette | Photometric::YCbCr
-        );
-        let profile = metadata.icc.filter(|profile| is_color && is_rgb(profile));
+        // The pixels arrive as RGB, so a profile for ink is wrong for them.
+        let profile = metadata.icc.filter(|profile| match header.photometric {
+            Photometric::Rgb | Photometric::Palette | Photometric::YCbCr => is_rgb(profile),
+            Photometric::WhiteIsZero | Photometric::BlackIsZero => is_gray(profile),
+            _ => false,
+        });
         let color = match profile {
             Some(profile) => Some(ColorInfo::icc(profile)),
             // Programs that write floats mean linear light.
@@ -97,18 +115,25 @@ impl Decoder for Tiff {
             pages: u32::try_from(header.page_count).unwrap_or(1).max(1),
             ..still(FORMAT, size, alpha)
         };
-        Ok(Box::new(TiffReader {
+        Ok(Self {
             bytes,
+            page,
             info,
             is_float: header.is_float,
-        }))
+        })
     }
 }
 
-struct TiffReader {
-    bytes: Bytes,
-    info: ImageInfo,
-    is_float: bool,
+fn open_page<'a>(
+    bytes: &'a [u8],
+    page: usize,
+    ctx: &DecodeCtx,
+) -> Result<heifer_tiff::Decoder<Cursor<&'a [u8]>>, DecodeError> {
+    let failed = |e| map_error(e, ctx);
+    let file = heifer_tiff::Decoder::with_options(Cursor::new(bytes), &options(ctx));
+    let mut file = file.map_err(failed)?;
+    file.set_page(page).map_err(failed)?;
+    Ok(file)
 }
 
 fn options(ctx: &DecodeCtx) -> Options {
@@ -127,17 +152,28 @@ impl TiffReader {
             return self.floats(ctx);
         }
         if self.info.bits_per_channel <= 8 {
-            let image = heifer_tiff::decode_rgba8_with_options(&self.bytes, &options);
+            let image =
+                heifer_tiff::decode_page_with_options::<u8>(&self.bytes, self.page, &options);
             return rgba8(&self.info, size, &image.map_err(failed)?.data);
         }
-        let image = heifer_tiff::decode_with_options(&self.bytes, &options);
+        let image = heifer_tiff::decode_page_with_options::<u16>(&self.bytes, self.page, &options);
         let mut image = image.map_err(failed)?;
         rgba16(&self.info, size, &mut image.data, image.bit_depth)
     }
 
     /// Values above white stay for the display.
     fn floats(&self, ctx: &DecodeCtx) -> Result<PixelBuf, DecodeError> {
-        let samples = heifer_tiff::decode_samples_with_options(&self.bytes, &options(ctx));
+        let samples = if self.page == 0 {
+            heifer_tiff::decode_samples_with_options(&self.bytes, &options(ctx))
+        } else {
+            let whole = heifer_tiff::Region {
+                x: 0,
+                y: 0,
+                width: self.info.size.width,
+                height: self.info.size.height,
+            };
+            open_page(&self.bytes, self.page, ctx)?.decode_samples(whole)
+        };
         let samples = samples.map_err(|e| map_error(e, ctx))?;
         let values = match samples.data {
             SampleData::F32(values) => values,
@@ -165,19 +201,26 @@ impl ImageReader for TiffReader {
         &self.info
     }
 
+    fn turn_to(&mut self, page: u32, ctx: &DecodeCtx) -> Result<(), DecodeError> {
+        if page >= self.info.pages {
+            return Err(DecodeError::damaged("the file has no such page"));
+        }
+        if page as usize != self.page {
+            *self = Self::at_page(self.bytes.clone(), page as usize, ctx)?;
+        }
+        Ok(())
+    }
+
     fn preview(&mut self, _: u32, _: &DecodeCtx) -> Result<Option<Decoded>, DecodeError> {
         Ok(None)
     }
 
-    /// Always gives the first page.
     fn decode(&mut self, req: &DecodeReq, ctx: &DecodeCtx) -> Result<Decoded, DecodeError> {
         ctx.check()?;
         if let Target::Region { .. } = req.target {
             return Err(no_regions(FORMAT));
         }
-        if req.page > 0 {
-            return Err(DecodeError::unsupported(FORMAT, "pages after the first"));
-        }
+        self.turn_to(req.page, ctx)?;
         // The crate holds its result while it is copied.
         let format = match self.info.bits_per_channel {
             _ if self.is_float => PixelFormat::Rgba16F,
@@ -208,6 +251,42 @@ fn map_error(error: Error, ctx: &DecodeCtx) -> DecodeError {
         | Error::UnsupportedPredictor(_)
         | Error::UnsupportedSampleFormat(_)
         | Error::UnsupportedSubSampling(..) => DecodeError::unsupported(FORMAT, error.to_string()),
-        other => DecodeError::damaged(other.to_string()),
+        other => spoiled(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fm_core::{Cancel, Limits, MemorySource};
+
+    use super::*;
+
+    #[test]
+    fn every_page_can_be_shown() {
+        let page = |side: u32| {
+            let data = vec![side as u8; (side * side * 4) as usize];
+            heifer_tiff::Image::new(side, side, 8, true, data)
+        };
+        let pages = [page(3), page(5)];
+        let file = heifer_tiff::encode_pages(&pages, &heifer_tiff::EncodeOptions::default());
+        let (cancel, limits) = (Cancel::new(), Limits::for_open());
+        let ctx = DecodeCtx::new(&cancel, &limits);
+        let source = Arc::new(MemorySource::new(file.unwrap()));
+        let mut reader = Tiff.open(source, &ctx).unwrap();
+        assert_eq!(reader.info().pages, 2);
+        for (page, side) in [(1, 5), (0, 3)] {
+            reader.turn_to(page, &ctx).unwrap();
+            assert_eq!(reader.info().full_size(), Size::new(side, side));
+            let req = DecodeReq {
+                page,
+                target: Target::Full,
+            };
+            let shown = reader.decode(&req, &ctx).unwrap().base;
+            assert_eq!(
+                (shown.size(), shown.bytes()[0]),
+                (Size::new(side, side), side as u8)
+            );
+        }
+        assert!(reader.turn_to(2, &ctx).is_err());
     }
 }

@@ -154,6 +154,9 @@ fn upload(
             SourceEncoding::SrgbHardware,
         ),
         UploadFormat::Rgba16Float => (wgpu::TextureFormat::Rgba16Float, SourceEncoding::Linear),
+        UploadFormat::Rgba16FloatHdr => {
+            (wgpu::TextureFormat::Rgba16Float, SourceEncoding::LinearHdr)
+        }
         other => return Err(format!("unknown format {other:?}")),
     };
     let pipeline = mips.pipeline(gpu, format)?;

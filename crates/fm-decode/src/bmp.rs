@@ -5,11 +5,13 @@ use std::sync::Arc;
 use bytes::Bytes;
 use fm_core::{
     Alpha, ByteSource, ColorInfo, DecodeCtx, DecodeError, Decoder, DecoderCaps, DecoderId,
-    FormatId, ImageInfo, ImageReader, PixelFormat, Size,
+    FormatId, ImageInfo, ImageReader, MemorySource, Orientation, PixelFormat, Size,
 };
 
 use crate::input::{self, u16_le, u32_le};
+use crate::jpeg;
 use crate::linear::zeroed;
+use crate::png::Png;
 use crate::profile::MAX_PROFILE;
 use crate::rows::{ReadRow, RowFile, RowReader, Shape, cut_off, part, still};
 
@@ -37,6 +39,16 @@ impl Decoder for Bmp {
     ) -> Result<Box<dyn ImageReader>, DecodeError> {
         let bytes = input::read_whole(&*src, ctx)?;
         let pixels = u32_le(&bytes, 10).ok_or_else(cut_off)?;
+        // A whole JPEG or PNG in place of the pixels. OS/2 uses the same numbers for other things.
+        let head = [14, 30].map(|at| u32_le(&bytes, at).unwrap_or(0));
+        let inner = bytes.slice(bytes.len().min(pixels as usize)..);
+        match head {
+            [40 | 108 | 124, 4] => {
+                return jpeg::embedded(inner, Vec::new(), FORMAT, Orientation::Normal, ctx);
+            }
+            [40 | 108 | 124, 5] => return Png.open(Arc::new(MemorySource::new(inner)), ctx),
+            _ => {}
+        }
         Ok(Box::new(parse(bytes, 14, Some(pixels), ctx)?))
     }
 }
@@ -61,6 +73,8 @@ enum Coding {
         four_bits: bool,
         palette: Palette,
     },
+    /// Runs of whole pixels, as OS/2 writes them.
+    Rle24,
     /// Blue, green, red and in some files a fourth byte.
     Bytes {
         per_pixel: usize,
@@ -185,6 +199,7 @@ pub fn parse(
             four_bits: true,
             palette: palette(),
         },
+        (4, 24) if bottom_up && header_len == 64 => Coding::Rle24,
         (0, 16) => Coding::masks(2, [0x7c00, 0x03e0, 0x001f, 0]),
         (0, 24) => Coding::Bytes {
             per_pixel: 3,
@@ -388,7 +403,7 @@ impl BmpFile {
                     *out = [red, green, blue, alpha].map(|channel| channel.get(pixel));
                 }
             }
-            Coding::Rle { .. } => {}
+            Coding::Rle { .. } | Coding::Rle24 => {}
         }
     }
 }
@@ -396,21 +411,31 @@ impl BmpFile {
 impl RowFile for BmpFile {
     fn rows(&self) -> Result<ReadRow<'_>, DecodeError> {
         let width = self.size.width as usize;
-        if let Coding::Rle { four_bits, palette } = &self.coding {
+        let packed = match &self.coding {
+            Coding::Rle { four_bits, palette } => {
+                Some((if *four_bits { 4 } else { 8 }, Some(palette)))
+            }
+            Coding::Rle24 => Some((24, None)),
+            _ => None,
+        };
+        if let Some((bits, palette)) = packed {
             let mut runs = Runs {
                 bytes: part(&self.bytes, self.pixels, self.bytes.len() - self.pixels)?,
                 at: 0,
-                four_bits: *four_bits,
+                bits,
                 x: 0,
                 skip: 0,
                 ended: false,
             };
-            let mut indexes = zeroed::<u8>(width)?;
+            let mut values = zeroed::<[u8; 3]>(width)?;
             return Ok(Box::new(move |y, out| {
-                indexes.fill(0);
-                runs.read_row(&mut indexes)?;
-                for (out, index) in out.as_chunks_mut().0.iter_mut().zip(&indexes) {
-                    *out = palette[usize::from(*index)];
+                values.fill([0; 3]);
+                runs.read_row(&mut values)?;
+                for (out, value) in out.as_chunks_mut().0.iter_mut().zip(&values) {
+                    *out = match palette {
+                        Some(palette) => palette[usize::from(value[0])],
+                        None => [value[2], value[1], value[0], 255],
+                    };
                 }
                 self.apply_mask(y, out);
                 Ok(())
@@ -419,7 +444,7 @@ impl RowFile for BmpFile {
         let bits = match &self.coding {
             Coding::Indexed(bits, _) => *bits,
             Coding::Bytes { per_pixel, .. } | Coding::Masks { per_pixel, .. } => per_pixel * 8,
-            Coding::Rle { .. } => 0,
+            Coding::Rle { .. } | Coding::Rle24 => 0,
         };
         let len = (width * bits).div_ceil(8);
         Ok(Box::new(move |y, out| {
@@ -431,11 +456,11 @@ impl RowFile for BmpFile {
     }
 }
 
-/// The run length coding of 4 and 8 bit pictures.
+/// The run length coding of pictures with 4, 8 and 24 bits.
 struct Runs<'a> {
     bytes: &'a [u8],
     at: usize,
-    four_bits: bool,
+    bits: u8,
     x: usize,
     /// Rows until the one in which the next pixels lie.
     skip: u8,
@@ -449,73 +474,68 @@ impl Runs<'_> {
         Ok(byte)
     }
 
+    /// An index or two of them in the first byte, or blue, green and red.
+    fn value(&mut self) -> Result<[u8; 3], DecodeError> {
+        let first = self.next()?;
+        Ok(if self.bits == 24 {
+            [first, self.next()?, self.next()?]
+        } else {
+            [first, 0, 0]
+        })
+    }
+
     /// Fills the pixels that the file sets.
-    fn read_row(&mut self, row: &mut [u8]) -> Result<(), DecodeError> {
+    fn read_row(&mut self, row: &mut [[u8; 3]]) -> Result<(), DecodeError> {
         self.skip = self.skip.saturating_sub(1);
         if self.ended || self.skip > 0 {
             return Ok(());
         }
         loop {
-            let (count, value) = (self.next()?, self.next()?);
-            match (count, value) {
-                (0, 0) => {
+            let count = self.next()?;
+            if count > 0 {
+                let value = self.value()?;
+                (0..count).for_each(|i| self.put(row, value, i));
+                continue;
+            }
+            match self.next()? {
+                0 => {
                     self.x = 0;
                     return Ok(());
                 }
-                (0, 1) => {
+                1 => {
                     self.ended = true;
                     return Ok(());
                 }
-                (0, 2) => {
+                2 => {
                     self.x += usize::from(self.next()?);
                     self.skip = self.next()?;
                     if self.skip > 0 {
                         return Ok(());
                     }
                 }
-                (0, count) => {
-                    let mut byte = 0;
+                count => {
+                    let start = self.at;
+                    let mut value = [0; 3];
                     for i in 0..count {
-                        if !self.four_bits || i % 2 == 0 {
-                            byte = self.next()?;
+                        if self.bits != 4 || i % 2 == 0 {
+                            value = self.value()?;
                         }
-                        self.put(
-                            row,
-                            if self.four_bits {
-                                nibble(byte, i)
-                            } else {
-                                byte
-                            },
-                        );
+                        self.put(row, value, i);
                     }
                     // Literal pixels fill whole words.
-                    let stored = if self.four_bits {
-                        count.div_ceil(2)
-                    } else {
-                        count
-                    };
-                    self.at += usize::from(stored % 2);
-                }
-                (count, value) => {
-                    for i in 0..count {
-                        self.put(
-                            row,
-                            if self.four_bits {
-                                nibble(value, i)
-                            } else {
-                                value
-                            },
-                        );
-                    }
+                    self.at += (self.at - start) % 2;
                 }
             }
         }
     }
 
-    /// Pixels behind the end of the row are dropped.
-    fn put(&mut self, row: &mut [u8], index: u8) {
+    /// Pixel `i` of a run. Those behind the end of the row are dropped.
+    fn put(&mut self, row: &mut [[u8; 3]], value: [u8; 3], i: u8) {
         if let Some(pixel) = row.get_mut(self.x) {
-            *pixel = index;
+            *pixel = match self.bits {
+                4 => [nibble(value[0], i), 0, 0],
+                _ => value,
+            };
         }
         self.x += 1;
     }
@@ -637,6 +657,32 @@ mod tests {
     }
 
     #[test]
+    fn runs_of_whole_pixels() {
+        #[rustfmt::skip]
+        let runs = [
+            2, 3, 2, 1,             // two pixels
+            0, 3, 6, 5, 4, 9, 8, 7, 12, 11, 10, 0,
+            0, 1,
+        ];
+        // The header of OS/2 has 24 bytes more.
+        let mut file = file([5, 1], 24, 4, &[0; 24], &runs);
+        file[14] = 64;
+        #[rustfmt::skip]
+        assert_eq!(open(file).unwrap().base.bytes(), [
+            1, 2, 3, 255, 1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255,
+        ]);
+    }
+
+    #[test]
+    fn a_picture_in_place_of_the_pixels() {
+        for (compression, name) in [(4, "a.jpg"), (5, "c.png")] {
+            let inner = fm_testkit::corpus_bytes(name);
+            let found = open(file([5, 5], 0, compression, b"", &inner)).unwrap();
+            assert!(found.base.width > 5, "{name}");
+        }
+    }
+
+    #[test]
     fn a_cut_file_keeps_the_lower_rows() {
         let whole = file([1, 2], 24, 0, b"", &[3, 2, 1, 0, 6, 5, 4, 0]);
         let result = open(whole[..whole.len() - 4].to_vec());
@@ -654,8 +700,8 @@ mod tests {
     fn unusual_headers_are_errors() {
         let empty = open(file([0, 5], 24, 0, b"", &[0; 8]));
         assert!(matches!(empty, Err(DecodeError::Damaged { .. })));
-        let jpeg = open(file([5, 5], 0, 4, b"", &[0; 8]));
-        assert!(matches!(jpeg, Err(DecodeError::Unsupported { .. })));
+        let huffman = open(file([5, 5], 1, 3, b"", &[0; 8]));
+        assert!(matches!(huffman, Err(DecodeError::Unsupported { .. })));
         let lowest = open(file([1, i32::MIN], 24, 0, b"", &[0; 8]));
         assert!(matches!(lowest, Err(DecodeError::TooLarge { .. })));
     }

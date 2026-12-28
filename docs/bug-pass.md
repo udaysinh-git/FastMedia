@@ -22,7 +22,6 @@ Files: `fm-decode`, `fm-isolate`, `fm-engine/src/runtime.rs`, `fm-engine/src/thu
 
 Files: `fm-engine/src/edit`, `fm-shell/src/viewer/tools/crop.rs`.
 
-- 409: The pointer does not change its shape over the handles of the crop frame, and `Ctrl+C` copies the whole picture while a crop is not saved.
 
 ### 1.4 Copies, trash and the watched folder
 
@@ -47,9 +46,7 @@ Files: `fm-shell`: `window.rs`, `input/`, `media.rs`, `present.rs`, `viewer/mod.
 
 - 178: `state.full_screen` in `fm-shell` follows our own command only.
 - 164: Full screen is not kept over a restart.
-- 40: When no picture is ready, `turn` in `crates/fm-shell/src/event_loop.rs` calls `set_visible(true)` before `paint_canvas`, so the system background can flash for a moment. 01 section 2.2 rule 5 wants the window to appear painted in the canvas colour.
 - 145: A touch does not move the pointer, so `Interface` in `crates/fm-shell/src/window.rs` does not know that a finger is over a panel.
-- 144: `PointerKind::Scroll` and `Pinch` in `crates/fm-shell/src/media.rs` do not tell when the fingers touch and leave.
 - 200: Dragging a video that fits the window does not move the window, as it does with a picture.
 - 142: The arrows move to the next picture while a button has the focus.
 - 389: A click beside the path opens the field only in the first 160 points after it.
@@ -65,14 +62,9 @@ Files: `fm-engine/src/thumbs`, `fm-engine/src/media_thumbs.rs`, `fm-cache`, `fm-
 
 Files: `fm-color`, `fm-canvas`, `fm-gpu`, `fm-scene`, `fm-platform`, `fm-decode/src/jpeg.rs`.
 
-- 21: CMYK JPEGs become RGB by the fixed rule of `zune-jpeg`, and their profile is dropped, so their colours are only approximate.
-- 128: HDR pictures reach the canvas in linear floats above 1.0, and `image.wgsl` cuts them off at the display white, since the roll-off of 02 section 5 (task C3) does not exist.
 - 129: The profile of the monitor is not read on Windows and X11 (task C2).
-- 373: `image.use_profiles` counts for files that are opened next.
 - 182: Thumbnails are always sRGB. Display P3 and other wide pictures lose their strongest colours in the grid, so a morph can show a small change of colour.
 - 113: `media.wgsl` draws neither the gain map, the eye layout nor the adjustments of a `MediaQuad`, and PQ pictures are cut off at the display white without tone mapping.
-- 130: The engine uploads the stage `Preview` without mips (`mips: key.stage != SurfaceStage::Preview` in `crates/fm-engine/src/job.rs`).
-- 131: `ColorSource::Cicp` with primaries 10 (XYZ) and the logarithmic transfers 9 and 10 is reported as unsupported, and the picture is drawn as sRGB. No such file is known.
 - 259: The histogram counts the values of the file without its colour profile, shows brightness only, and is missing for pictures with floating point values.
 - 267: The gain maps of HEIC, AVIF and JPEG XL files are ignored, so their HDR part is missing.
 
@@ -105,16 +97,9 @@ Files: `fm-video`, `fm-shell/src/viewer/video.rs`, `film_menus`, `fm-ui/src/cont
 Files: `fm-decode`: one file for each format. Rows 31 and 116 also touch `fm-core/src/error.rs`.
 
 - 121: A WebP file whose header announces alpha but which has no `ALPH` chunk is refused as damaged by `image-webp`.
-- 122: Not supported and reported as such: Radiance files in XYZ colours, and BMP files with an embedded JPEG or PNG or with the OS/2 compressions (Huffman and RLE24).
-- 263: HEIF and AVIF sequences always repeat, whatever the file says about loops.
-- 268: HEIF files whose thumbnail is a JPEG (some cameras) show no quick preview.
-- 269: TIFF shows the first page only.
-- 270: PSD files with a ZIP packed composite, and those saved without `Maximize compatibility`, are not shown correctly.
 - 272: OpenEXR shows one layer.
-- 273: SVG is drawn at the size of the window and once more with 3072 pixels on the long side.
 - 31: `Limits::check_side` in `crates/fm-core/src/decode.rs` puts pixel counts into `DecodeError::TooLarge`, whose message is "needs {needed} bytes, {allowed} are allowed" (`error.rs`).
 - 116: `DecodeError` has no kind for a GPU that refuses a picture.
-- 171: The page for a damaged picture shows the reason in the words of the decoder, for instance `I/O errors Not enough bytes, expected 4096 but found 17`.
 
 ### 2.7 Lists and names
 

@@ -58,6 +58,13 @@ info-fps = { $value } fps
 info-sample-rate = Sample rate
 info-khz = { $value } kHz
 info-channels = Channels
+# Who decodes a film and where its frames go
+info-decoder = Decoder
+info-decoder-cpu = Processor
+info-decoder-gpu = Graphics chip ({ $name })
+info-frames = Frames
+info-frames-gpu = Stay on the graphics chip
+info-frames-memory = Through main memory
 
 # 3D models
 info-triangles = Triangles

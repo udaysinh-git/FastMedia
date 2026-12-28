@@ -82,7 +82,14 @@ impl Command {
 }
 
 impl Control {
-    pub(super) fn command(&self, session: &Session, command: Command) {
+    pub(super) fn command(&self, session: &mut Session, command: Command) {
+        let is_decoder = session.way.follow(&command);
+        let changed = self.set_decoder(session);
+        if is_decoder {
+            self.answered(session, "hwdec".into(), &changed);
+            return report(changed, "hwdec");
+        }
+        let session = &*session;
         let handle = session.mpv.handle();
         let run = |args: &[&str]| {
             let args: Vec<&[u8]> = args.iter().map(|arg| arg.as_bytes()).collect();
