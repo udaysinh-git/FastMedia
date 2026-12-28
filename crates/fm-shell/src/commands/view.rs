@@ -1,6 +1,7 @@
 //! Zoom, pan, fit, status line and strip.
 
 use fm_canvas::FitMode;
+use fm_core::tune;
 use fm_engine::Command as EngineCommand;
 use fm_ui::edge::Side as Panel;
 
@@ -9,7 +10,7 @@ use super::{
 };
 use crate::redraw::Dirty;
 use crate::state::Mode;
-use crate::viewer::{Camera, NOTCH, PAN, Side, edges};
+use crate::viewer::{Camera, PAN, Side, edges, notch};
 
 /// Logical pixels of one press of an arrow key. A held key goes on evenly.
 const PAN_STEP: f32 = 80.0;
@@ -54,7 +55,7 @@ pub const COMMANDS: &[CommandDef] = &[
         Contexts::VIEWER,
         0,
         Repeat::Allowed,
-        |cx| zoom(cx, NOTCH),
+        |cx| zoom(cx, notch()),
         enabled,
     ),
     command(
@@ -62,7 +63,7 @@ pub const COMMANDS: &[CommandDef] = &[
         Contexts::VIEWER,
         0,
         Repeat::Allowed,
-        |cx| zoom(cx, 1.0 / NOTCH),
+        |cx| zoom(cx, 1.0 / notch()),
         enabled,
     ),
     fitting(
@@ -288,6 +289,7 @@ fn fit(cx: &mut CommandCx<'_>, mode: FitMode) -> Outcome {
 
 fn zoom(cx: &mut CommandCx<'_>, factor: f64) -> Outcome {
     let at = cx.window.viewer.anchor;
+    let at = at.filter(|_| tune::ZOOM_AT.choice() == 0);
     change(cx, |camera| camera.zoom_step(factor, at))
 }
 

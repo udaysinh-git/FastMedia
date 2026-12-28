@@ -1,0 +1,9 @@
+# Replayed by smoke.sh with the settings of start.script: films wait, begin at half the volume, and
+# one step is 7%.
+expect name "1.mp4"
+expect playback "paused"
+expect volume "50"
+run playback.volume -step
+expect volume "43"
+run playback.volume step
+expect volume "50"

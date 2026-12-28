@@ -7,3 +7,15 @@ wait idle
 expect name "1.jpg"
 wait 1000
 shot start-folder.png
+
+# A step of the zoom is 100%.
+run browse.open
+wait idle
+expect mode "viewer"
+run view.fit.actual
+wait idle
+expect zoom "100%"
+run view.zoom_in
+wait idle
+expect zoom "200%"
+shot start-zoom.png

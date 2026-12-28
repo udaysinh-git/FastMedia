@@ -55,6 +55,8 @@ pub struct ViewerLook {
     pub zoom_lock: bool,
     /// The pinned panels.
     pub pins: Vec<String>,
+    /// What the settings said about the rest then, as words.
+    pub usual: String,
 }
 
 /// Cell size, order and hidden files of the browser.
@@ -182,6 +184,7 @@ impl ViewerLook {
         Some(Self {
             canvas: word("canvas")?,
             usual_canvas: word("usual_canvas")?,
+            usual: word("usual").unwrap_or_default(),
             behind: word("behind")?,
             status: word("status")?,
             strip: is("strip")?,
@@ -194,6 +197,7 @@ impl ViewerLook {
         let mut set = |key, value: Value| file::set(root, "look", key, value);
         set("canvas", self.canvas.as_str().into());
         set("usual_canvas", self.usual_canvas.as_str().into());
+        set("usual", self.usual.as_str().into());
         set("behind", self.behind.as_str().into());
         set("status", self.status.as_str().into());
         set("strip", self.strip.into());
@@ -333,6 +337,7 @@ mod tests {
             look: Some(ViewerLook {
                 canvas: "dark".into(),
                 usual_canvas: "theme".into(),
+                usual: "black off true false".into(),
                 behind: "black".into(),
                 status: "name".into(),
                 strip: false,

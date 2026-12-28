@@ -68,14 +68,16 @@ pub(super) const ROWS: &[Setting] = &[
         Unit::Megabytes,
     )
     .group("servers-films")
-    .applies(Applies::NextFile),
+    .applies(Applies::NextFile)
+    .wired(),
     stops(
         "video.network_back_mb",
         50.0,
         &[0.0, 50.0, 120.0],
         Unit::Megabytes,
     )
-    .applies(Applies::NextFile),
+    .applies(Applies::NextFile)
+    .wired(),
     stops(
         "video.network_retry_minutes",
         2.0,

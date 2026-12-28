@@ -72,7 +72,7 @@ pub(super) const ROWS: &[Setting] = &[
     .applies(Applies::NewThumbnails)
     .wired(),
     toggle("browser.exact_thumbs", false).applies(Applies::NewThumbnails),
-    toggle("browser.names", true).group("browser-cells"),
+    toggle("browser.names", true).group("browser-cells").wired(),
     toggle("browser.extensions", true),
     choice(
         "browser.details",
@@ -86,7 +86,8 @@ pub(super) const ROWS: &[Setting] = &[
     choice("browser.hover_scrub", "local", &["local", "always", "off"]),
     choice("browser.open_with", "double", &["double", "single"])
         .look(Look::Segments)
-        .group("browser-behaviour"),
+        .group("browser-behaviour")
+        .wired(),
     toggle("browser.watch", true).wired(),
     toggle("browser.tree_follows", true),
     choice("browser.other_files", "system", &["system", "ignore"]).wired(),

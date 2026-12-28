@@ -1,3 +1,4 @@
+use fm_core::tune;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -370,7 +371,8 @@ fn play(
                 Found::Later => {}
                 Found::End => {
                     let loops = reel.frames.info().loops;
-                    if loops.is_none_or(|loops| round < loops) {
+                    let is_endless = tune::ANIMATION_LOOPS.choice() == 1;
+                    if is_endless || loops.is_none_or(|loops| round < loops) {
                         round = round.saturating_add(1);
                         next = 0;
                     } else {

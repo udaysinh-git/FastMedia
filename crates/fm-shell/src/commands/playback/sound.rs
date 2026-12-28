@@ -1,6 +1,7 @@
 //! Volume, sound tracks and devices.
 
 use fm_config::{SettingValue, Settings, ShowSubtitles, schema};
+use fm_core::tune;
 use fm_video::Command as Order;
 
 use super::{held, needs, once, order, say, with};
@@ -17,7 +18,15 @@ pub(super) fn properties(settings: &Settings) -> Vec<(&'static str, String)> {
     const MATCHING: &str = "subs-with-matching-audio";
     let (playback, subtitles) = (&settings.playback, &settings.subtitles);
     let mut all = vec![
-        ("volume-max", "130".to_owned()),
+        ("volume-max", tune::LARGEST_VOLUME.get().to_string()),
+        ("audio-exclusive", yes(settings.is_on("playback.exclusive"))),
+        (
+            "replaygain",
+            match settings.text("playback.loudness").as_str() {
+                "off" => "no".to_owned(),
+                mode => mode.to_owned(),
+            },
+        ),
         ("audio-device", playback.device.clone()),
         ("alang", playback.audio_languages.join(",")),
         ("slang", subtitles.languages.join(",")),
@@ -34,6 +43,10 @@ pub(super) fn properties(settings: &Settings) -> Vec<(&'static str, String)> {
     all.push(("subs-fallback", fallback.to_owned()));
     all.push(("subs-fallback-forced", forced.to_owned()));
     all
+}
+
+fn yes(on: bool) -> String {
+    if on { "yes" } else { "no" }.to_owned()
 }
 
 /// Something that plays sound.
@@ -99,7 +112,7 @@ fn set_device(cx: &mut CommandCx<'_>) -> Outcome {
 
 pub(super) const COMMANDS: &[CommandDef] = &[
     held("playback.volume", |cx| {
-        let done = with(cx, 2.0, Order::AddVolume);
+        let done = with(cx, tune::VOLUME_STEP.get(), Order::AddVolume);
         say(cx, done, Readout::Volume)
     }),
     once("playback.set_volume", |cx| needs(cx, Order::SetVolume)),

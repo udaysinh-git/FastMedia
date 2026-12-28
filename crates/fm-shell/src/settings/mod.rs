@@ -17,7 +17,8 @@ use std::time::Instant;
 
 use egui::Context;
 use fm_config::schema::{self, SECTIONS, Setting, Store};
-use fm_config::{Paths, SettingValue, Settings};
+use fm_config::{Motion, Paths, SettingValue, Settings};
+use fm_motion::MotionMode;
 use fm_ui::t;
 use fm_ui::widgets::Notice;
 use rfd::AsyncFileDialog;
@@ -296,6 +297,16 @@ fn values(settings: &Settings) -> Values {
     let mut values = settings.values();
     values.extend(usual::values());
     values
+}
+
+/// How things move, by the settings and the system.
+pub(crate) fn motion(settings: &Settings) -> MotionMode {
+    match settings.appearance.motion {
+        Motion::System if fm_platform::reduces_motion() => MotionMode::Reduced,
+        Motion::System | Motion::On => MotionMode::On,
+        Motion::Reduced => MotionMode::Reduced,
+        Motion::Off => MotionMode::Off,
+    }
 }
 
 /// Writes the numbers of [`fm_core::tune`], for the code that does not see the settings.
