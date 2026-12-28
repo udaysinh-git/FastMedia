@@ -1,9 +1,10 @@
 use egui::{
-    Frame, Id, Margin, Rect, Response, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
-    WidgetInfo, pos2, vec2,
+    Align, Frame, Id, Layout, Margin, Rect, Response, Role, Sense, StrokeKind, TextEdit, Ui,
+    UiBuilder, WidgetInfo, pos2, vec2,
 };
 
-use super::{Menu, MenuEntry, Preview, Text, accent, focus_ring, shows_focus, state};
+use super::line::{field_border, was_hovered};
+use super::{Menu, MenuEntry, Preview, Reply, Text, accent, focus_ring, shows_focus, state};
 use crate::theme::{
     ControlKind, ControlState, TextRole, TextStyle, Theme, icon, radius, size, space, surface,
 };
@@ -17,7 +18,13 @@ pub struct TextField<'a> {
     hint: &'a str,
     error: Option<&'a str>,
     password: bool,
+    label: bool,
+    width: f32,
+    preview: Preview,
 }
+
+/// Width of a choice without its label, as on the settings page.
+pub(super) const CHOICE: f32 = 220.0;
 
 impl<'a> TextField<'a> {
     /// `id` keeps the cursor and lets the caller give the field the focus.
@@ -29,6 +36,9 @@ impl<'a> TextField<'a> {
             hint: "",
             error: None,
             password: false,
+            label: true,
+            width: f32::INFINITY,
+            preview: Preview::Live,
         }
     }
 
@@ -49,26 +59,41 @@ impl<'a> TextField<'a> {
         self
     }
 
+    /// Without the name above, which only screen readers get then. For a row that has it already.
+    pub fn without_label(mut self) -> Self {
+        self.label = false;
+        self
+    }
+
+    /// Otherwise it takes the space there is.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn preview(mut self, preview: Preview) -> Self {
+        self.preview = preview;
+        self
+    }
+
     /// The response is that of the line. It loses the focus on Enter.
     pub fn show(self, ui: &mut Ui) -> Response {
         let theme = Theme::of(ui.ctx());
         let color = theme.on(surface(ui));
-        ui.scope(|ui| {
+        let room = vec2(self.width.min(ui.available_width()), theme.control_height());
+        // From top to bottom also where the controls of a row go from right to left.
+        ui.allocate_ui_with_layout(room, Layout::top_down(Align::Min), |ui| {
             ui.spacing_mut().item_spacing.y = space::S4;
-            let label = Text::new(self.name)
-                .style(TextStyle::Small)
-                .role(TextRole::Secondary);
-            let label = ui.add(label);
-            let border = match self.error {
-                Some(_) => color.danger,
-                None => color.line_strong,
-            };
+            let label = self.label.then(|| label(ui, self.name));
+            let hovered = self.preview == Preview::Hover || was_hovered(ui, self.id);
+            let border = field_border(&theme, &color, self.error.is_some(), hovered);
             // The line of text decides the height, so the rest of a control goes around it.
             let above = (theme.control_height() - TextStyle::Body.line_height()) / 2.0;
             let above = (above - theme.line_width()).round() as i8;
             let frame = Frame::NONE
                 .fill(color.window)
-                .stroke(Stroke::new(theme.line_width(), border))
+                .stroke(border)
                 .corner_radius(radius::CONTROL)
                 .inner_margin(Margin::symmetric(space::S8 as i8, above));
             let hint = egui::RichText::new(self.hint)
@@ -83,8 +108,12 @@ impl<'a> TextField<'a> {
                 .frame(frame)
                 .desired_width(f32::INFINITY)
                 .min_size(vec2(0.0, theme.control_height()));
-            let response = ui.add(edit).labelled_by(label.id);
-            if response.has_focus() {
+            let response = ui.add(edit);
+            let response = match label {
+                Some(label) => response.labelled_by(label.id),
+                None => response.accessible_name(self.name),
+            };
+            if response.has_focus() || self.preview == Preview::Focus {
                 focus_ring(ui, response.rect, accent(ui));
             }
             if let Some(error) = self.error {
@@ -105,7 +134,13 @@ pub struct Select<'a> {
     name: &'a str,
     choices: &'a [&'a str],
     chosen: usize,
+    label: bool,
+    width: Option<f32>,
+    preview: Preview,
 }
+
+/// With more choices than this, the menu has a field that narrows them down.
+const FILTER_FROM: usize = 8;
 
 impl<'a> Select<'a> {
     pub fn new(name: &'a str, choices: &'a [&'a str], chosen: usize) -> Self {
@@ -113,63 +148,108 @@ impl<'a> Select<'a> {
             name,
             choices,
             chosen,
+            label: true,
+            width: None,
+            preview: Preview::Live,
         }
+    }
+
+    /// Without the name above, which only screen readers get then. It is 220 wide.
+    pub fn without_label(mut self) -> Self {
+        self.label = false;
+        self
+    }
+
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn preview(mut self, preview: Preview) -> Self {
+        self.preview = preview;
+        self
     }
 
     /// Returns the index of another choice, once.
     pub fn show(self, ui: &mut Ui) -> Option<usize> {
-        let theme = Theme::of(ui.ctx());
+        self.pick(ui).value
+    }
+
+    /// Like [`Select::show`], with the response of the button.
+    pub fn pick(self, ui: &mut Ui) -> Reply<usize> {
+        if !self.label {
+            return self.button(ui, self.width.unwrap_or(CHOICE));
+        }
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = space::S4;
-            let label = Text::new(self.name)
-                .style(TextStyle::Small)
-                .role(TextRole::Secondary);
-            ui.add(label);
-            let size = vec2(ui.available_width(), theme.control_height());
-            let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-            let text = self.choices.get(self.chosen).copied().unwrap_or_default();
-            response.widget_info(|| {
-                let mut info = WidgetInfo::labeled(Role::ComboBox, ui.is_enabled(), self.name);
-                info.current_text_value = Some(text.to_owned());
-                info
-            });
-            let look = theme.control(
-                surface(ui),
-                ControlKind::Plain,
-                state(&response, Preview::Live),
-            );
-            let painter = ui.painter();
-            painter.rect(
-                rect,
-                radius::CONTROL,
-                look.fill,
-                look.border,
-                StrokeKind::Inside,
-            );
-            let room = rect.width() - space::S24 - size::ICON_ROW;
-            let galley = painter.layout_job(TextStyle::Body.line(text, look.text, room));
-            let at = pos2(
-                rect.left() + space::S8,
-                rect.center().y - galley.size().y / 2.0,
-            );
-            painter.galley(at, galley, look.text);
-            let caret = pos2(
-                rect.right() - space::S8 - size::ICON_ROW / 2.0,
-                rect.center().y,
-            );
-            icon::CARET_DOWN.paint(painter, caret, size::ICON_ROW, look.icon);
-            if shows_focus(&response, Preview::Live) {
-                focus_ring(ui, rect, accent(ui));
-            }
-            let entry = |(index, choice): (usize, &&str)| {
-                MenuEntry::item(index, *choice).checked(index == self.chosen)
-            };
-            let entries: Vec<_> = self.choices.iter().enumerate().map(entry).collect();
-            let picked = Menu::button(&response).name(self.name).show(&entries);
-            picked.copied().filter(|index| *index != self.chosen)
+            label(ui, self.name);
+            let width = self.width.unwrap_or(f32::INFINITY);
+            self.button(ui, width)
         })
         .inner
     }
+
+    fn button(&self, ui: &mut Ui, width: f32) -> Reply<usize> {
+        let text = self.choices.get(self.chosen).copied().unwrap_or_default();
+        let response = face(ui, self.name, text, width, self.preview);
+        let entry = |(index, choice): (usize, &&str)| {
+            MenuEntry::item(index, *choice).checked(index == self.chosen)
+        };
+        let entries: Vec<_> = self.choices.iter().enumerate().map(entry).collect();
+        let mut menu = Menu::button(&response).name(self.name);
+        if self.choices.len() > FILTER_FROM {
+            menu = menu.filter();
+        }
+        let picked = menu.show(&entries).copied();
+        let value = picked.filter(|index| *index != self.chosen);
+        Reply { response, value }
+    }
+}
+
+fn label(ui: &mut Ui, name: &str) -> Response {
+    let label = Text::new(name)
+        .style(TextStyle::Small)
+        .role(TextRole::Secondary);
+    ui.add(label)
+}
+
+/// The closed form of a choice: its value and a caret that says that a menu opens.
+pub(super) fn face(ui: &mut Ui, name: &str, text: &str, width: f32, preview: Preview) -> Response {
+    let theme = Theme::of(ui.ctx());
+    let size = vec2(width.min(ui.available_width()), theme.control_height());
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::ComboBox, ui.is_enabled(), name);
+        info.current_text_value = Some(text.to_owned());
+        info
+    });
+    let state = state(&response, preview);
+    let look = theme.control(surface(ui), ControlKind::Plain, state);
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        radius::CONTROL,
+        look.fill,
+        look.border,
+        StrokeKind::Inside,
+    );
+    let room = rect.width() - space::S24 - size::ICON_ROW;
+    let galley = painter.layout_job(TextStyle::Body.line(text, look.text, room));
+    let at = pos2(
+        rect.left() + space::S8,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    painter.galley(at, galley, look.text);
+    let caret = pos2(
+        rect.right() - space::S8 - size::ICON_ROW / 2.0,
+        rect.center().y,
+    );
+    icon::CARET_DOWN.paint(painter, caret, size::ICON_ROW, look.icon);
+    if shows_focus(&response, preview) {
+        focus_ring(ui, rect, accent(ui));
+    }
+    response
 }
 
 /// A box with a mark and a text behind it. A click changes `on`.
@@ -311,5 +391,71 @@ mod tests {
         harness.get_by_label("HTTPS").click();
         harness.run();
         assert!(harness.state().on);
+    }
+
+    fn bare(show: impl FnMut(&mut Ui, &mut State) + 'static) -> Harness<'static, State> {
+        let mut harness = Harness::builder()
+            .with_context_setup(|ctx| {
+                install_bundled_fonts(ctx);
+                Theme::default().apply(ctx);
+            })
+            .build_ui_state(show, State::default());
+        harness.run();
+        harness
+    }
+
+    #[test]
+    fn controls_without_a_label_keep_their_names() {
+        let mut harness = bare(|ui, state| {
+            // As in a row, where the control stands at the right.
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                let field = TextField::new(Id::unique("bare"), "Filter", &mut state.text);
+                field.without_label().width(200.0).show(ui);
+                let choices = ["Name", "Size"];
+                let select = Select::new("Sort by", &choices, state.chosen);
+                if let Some(index) = select.without_label().show(ui) {
+                    state.chosen = index;
+                }
+            });
+        });
+        let select = harness.get_by_label("Sort by");
+        assert_eq!(select.rect().width(), CHOICE);
+        assert_eq!(harness.get_by_label("Filter").rect().width(), 200.0);
+        select.click();
+        harness.run();
+        harness.get_by_label("Size").click();
+        harness.run();
+        assert_eq!(harness.state().chosen, 1);
+    }
+
+    #[test]
+    fn a_long_choice_is_narrowed_down_by_typing() {
+        let mut harness = bare(|ui, state| {
+            let choices = [
+                "Czech",
+                "Danish",
+                "Dutch",
+                "English",
+                "French",
+                "German",
+                "Greek",
+                "Swiss German",
+                "Polish",
+            ];
+            let select = Select::new("Language", &choices, state.chosen).without_label();
+            state.chosen = select.show(ui).unwrap_or(state.chosen);
+        });
+        harness.get_by_label("Language").click();
+        harness.run();
+        let field = harness.get_by_role(Role::TextInput);
+        assert!(field.is_focused());
+        field.type_text("ger");
+        harness.run();
+        assert!(harness.query_by_label("Czech").is_none());
+        assert!(harness.query_by_label("Swiss German").is_some());
+        harness.key_press(Key::Enter);
+        harness.run();
+        assert_eq!(harness.state().chosen, 5);
+        assert!(harness.query_by_label("Swiss German").is_none());
     }
 }

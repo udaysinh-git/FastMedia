@@ -1,32 +1,60 @@
-//! Buttons, fields, texts, tooltip, menu, notice, dialog and the page without media, one file per
-//! component.
+//! Buttons, fields, the controls of forms, texts, tooltip, menu, notice, dialog and the page
+//! without media, one file per component.
 //!
 //! Every component reads the theme of its context (see [`Theme::apply`]) and the surface it stands
 //! on (see [`on_surface`](crate::theme::on_surface)), so a screen names no colours and no sizes.
 //! States follow the pointer and the keys at once. Fades come from outside as an opacity.
 
 mod button;
+mod capture;
 mod dialog;
 mod field;
+mod keycap;
+mod line;
+mod list;
 mod menu;
 mod message;
 mod notice;
+mod number;
+mod path;
 mod plate;
+mod search;
+mod sections;
+mod segments;
+mod slider;
+mod swatches;
 mod text;
+mod ticks;
+mod toggle;
 mod tooltip;
 
-use egui::{Align, Context, CornerRadius, Id, Painter, Rect, Response, Stroke, StrokeKind, Ui};
+use egui::{
+    Align, Context, CornerRadius, Id, Key, Modifiers, Painter, Rect, Response, Stroke, StrokeKind,
+    Ui,
+};
 
 use crate::theme::{ControlState, RING, Theme, radius, surface};
 
 pub use button::{Button, IconButton};
+pub use capture::{Captured, KeyCapture};
 pub use dialog::{Dialog, DialogButton};
 pub use field::{Select, TextField, check, side_by_side};
+pub use keycap::{KeyCap, KeyCapAction, key_name};
+pub use list::{ListAction, ListReply, OrderedList};
 pub use menu::{ItemState, Menu, MenuEntry, MenuItem};
 pub use message::Message;
 pub use notice::{Notice, NoticeEvent, Notices};
+pub use number::NumberField;
+pub use path::{PathAction, PathField};
 pub use plate::{plate, text_plate};
+pub use search::SearchField;
+pub use sections::{Section, SectionList};
+pub use segments::Segments;
+pub use slider::{Slider, SliderReply};
+pub use swatches::{Swatch, Swatches};
 pub use text::{NameLabel, Text};
+pub use ticks::TickList;
+pub use toggle::Toggle;
 pub use tooltip::{tooltip, tooltip_now};
 
 /// Shows a control in a state that it is not in, for the pages of the gallery.
@@ -38,13 +66,24 @@ pub enum Preview {
     Hover,
     Pressed,
     Focus,
+    /// What is typed or set does not fit.
+    Error,
+}
+
+/// What a control of a form gives back in each pass.
+#[derive(Debug)]
+pub struct Reply<T> {
+    /// That of the part which takes the focus, so a row can hand it over with `request_focus`.
+    pub response: Response,
+    /// What the user wants, once. The caller keeps the present value and draws with it.
+    pub value: Option<T>,
 }
 
 fn state(response: &Response, preview: Preview) -> ControlState {
     match preview {
         Preview::Hover => ControlState::Hover,
         Preview::Pressed => ControlState::Pressed,
-        Preview::Focus => ControlState::Rest,
+        Preview::Focus | Preview::Error => ControlState::Rest,
         Preview::Live if response.is_pointer_button_down_on() => ControlState::Pressed,
         Preview::Live if response.hovered() => ControlState::Hover,
         Preview::Live => ControlState::Rest,
@@ -83,9 +122,20 @@ pub(crate) fn last_input_was_key(ctx: &Context) -> bool {
     last.key
 }
 
+/// How often a key was pressed in this pass. It is taken out of the input, so nothing around the
+/// control acts on it.
+fn presses(ui: &Ui, key: Key) -> usize {
+    ui.input_mut(|input| input.count_and_consume_key(Modifiers::NONE, key))
+}
+
 /// The ring outside a control, with corners that follow those of the control.
 fn focus_ring(ui: &Ui, rect: Rect, color: egui::Color32) {
-    let radius = CornerRadius::same((radius::CONTROL + RING) as u8);
+    ring(ui, rect, radius::CONTROL, color);
+}
+
+/// The same for a control with another radius.
+fn ring(ui: &Ui, rect: Rect, radius: f32, color: egui::Color32) {
+    let radius = CornerRadius::same((radius + RING) as u8);
     let stroke = Stroke::new(RING, color);
     let ring = rect.expand(RING);
     // The ring may reach over the edge of a tight container.

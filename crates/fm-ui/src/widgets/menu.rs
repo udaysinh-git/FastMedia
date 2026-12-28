@@ -1,12 +1,14 @@
 use egui::containers::menu::SubMenu;
 use egui::{
-    Align, CornerRadius, Id, Layout, Popup, PopupAnchor, PopupCloseBehavior, PopupKind, RectAlign,
-    Response, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    Align, CornerRadius, Id, Key, Layout, Popup, PopupAnchor, PopupCloseBehavior, PopupKind,
+    RectAlign, Response, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 
-use super::{Preview, separator, shows_focus, state, tooltip};
+use super::{Preview, SearchField, Text, separator, shows_focus, state, tooltip};
+use crate::t;
 use crate::theme::{
-    ControlKind, ControlState, Icon, RING, Surface, TextStyle, Theme, icon, radius, size, space,
+    ControlKind, ControlState, Icon, RING, Surface, TextRole, TextStyle, Theme, icon, radius, size,
+    space,
 };
 
 /// One line of a menu.
@@ -83,6 +85,8 @@ impl<T> MenuEntry<T> {
 pub struct Menu<'a> {
     popup: Popup<'a>,
     preview: Option<usize>,
+    stays_open: bool,
+    filter: bool,
 }
 
 impl<'a> Menu<'a> {
@@ -112,7 +116,21 @@ impl<'a> Menu<'a> {
                 // A click on a disabled row or between the rows does nothing.
                 .close_behavior(PopupCloseBehavior::CloseOnClickOutside),
             preview: None,
+            stays_open: false,
+            filter: false,
         }
+    }
+
+    /// A chosen item does not close it, for entries that are ticked one after the other.
+    pub fn stays_open(mut self) -> Self {
+        self.stays_open = true;
+        self
+    }
+
+    /// Has a field at the top that narrows the rows down. Enter takes the first one that is left.
+    pub fn filter(mut self) -> Self {
+        self.filter = true;
+        self
     }
 
     /// For screen readers.
@@ -131,11 +149,26 @@ impl<'a> Menu<'a> {
     /// Returns the action of the item that was chosen, once.
     pub fn show<T>(self, entries: &[MenuEntry<T>]) -> Option<&T> {
         let theme = Theme::of(self.popup.ctx());
-        let preview = self.preview;
-        self.popup
-            .frame(theme.raised(space::S4))
-            .show(|ui| rows(ui, &theme, entries, preview))
-            .and_then(|shown| shown.inner)
+        let list = List {
+            preview: self.preview,
+            stays_open: self.stays_open,
+            typed: String::new(),
+        };
+        let ctx = self.popup.ctx().clone();
+        let id = self.popup.get_id().with("filter");
+        let filter = self.filter;
+        let shown = self.popup.frame(theme.raised(space::S4)).show(|ui| {
+            if filter {
+                filtered(ui, &theme, entries, list, id)
+            } else {
+                rows(ui, &theme, entries, &list)
+            }
+        });
+        if filter && shown.is_none() {
+            // The next time it starts with all of them.
+            ctx.data_mut(|data| data.remove::<String>(id));
+        }
+        shown.and_then(|shown| shown.inner)
     }
 }
 
@@ -195,20 +228,96 @@ fn right_text<T>(item: &MenuItem<T>) -> Option<&str> {
     }
 }
 
+/// How the rows of a menu behave.
+struct List {
+    preview: Option<usize>,
+    stays_open: bool,
+    /// Only rows that have these words stay.
+    typed: String,
+}
+
+impl List {
+    /// Every typed word has to start a word of the title.
+    fn keeps<T>(&self, entry: &MenuEntry<T>) -> bool {
+        if self.typed.trim().is_empty() {
+            return true;
+        }
+        let MenuEntry::Item(item) = entry else {
+            return false;
+        };
+        let title = item.title.to_lowercase();
+        let typed = self.typed.to_lowercase();
+        let starts = |word: &str| {
+            title
+                .split_whitespace()
+                .any(|known| known.starts_with(word))
+        };
+        typed.split_whitespace().all(starts)
+    }
+}
+
+/// The field above the rows. Down goes from it to the first row.
+fn filtered<'e, T>(
+    ui: &mut Ui,
+    theme: &Theme,
+    entries: &'e [MenuEntry<T>],
+    mut list: List,
+    id: Id,
+) -> Option<&'e T> {
+    let known: Option<String> = ui.data(|data| data.get_temp(id));
+    let opened = known.is_none();
+    list.typed = known.unwrap_or_default();
+    ui.spacing_mut().item_spacing.y = space::S4;
+    ui.set_width(Columns::new(ui, entries).width);
+    let name = t!("kit-filter");
+    let field = SearchField::new(id.with("field"), &name, &mut list.typed).show(ui);
+    if opened {
+        field.request_focus();
+    }
+    ui.data_mut(|data| data.insert_temp(id, list.typed.clone()));
+    if field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+        let first = entries.iter().find_map(|entry| match entry {
+            MenuEntry::Item(item) if !matches!(item.state, ItemState::Disabled(_)) => {
+                list.keeps(entry).then_some(&item.action)
+            }
+            _ => None,
+        });
+        if first.is_some() {
+            ui.close();
+            return first;
+        }
+    }
+    if !entries.iter().any(|entry| list.keeps(entry)) {
+        let nothing = t!("kit-filter-nothing", text = list.typed.trim());
+        let nothing = Text::new(nothing).role(TextRole::Secondary);
+        ui.add_space(space::S4);
+        ui.horizontal(|ui| {
+            ui.add_space(space::S8);
+            ui.add(nothing);
+        });
+        return None;
+    }
+    rows(ui, theme, entries, &list)
+}
+
 fn rows<'e, T>(
     ui: &mut Ui,
     theme: &Theme,
     entries: &'e [MenuEntry<T>],
-    preview: Option<usize>,
+    list: &List,
 ) -> Option<&'e T> {
     let columns = Columns::new(ui, entries);
-    let height = ui.ctx().content_rect().height() - space::S32;
+    let above = ui.cursor().top() - ui.max_rect().top();
+    let height = ui.ctx().content_rect().height() - space::S32 - above;
     ui.spacing_mut().item_spacing.y = 0.0;
     ui.set_width(columns.width);
     let mut chosen = None;
     ScrollArea::vertical().max_height(height).show(ui, |ui| {
         for (index, entry) in entries.iter().enumerate() {
-            let preview = if preview == Some(index) {
+            if !list.keeps(entry) {
+                continue;
+            }
+            let preview = if list.preview == Some(index) {
                 Preview::Hover
             } else {
                 Preview::Live
@@ -222,12 +331,19 @@ fn rows<'e, T>(
                 MenuEntry::Item(item) => {
                     if item_row(ui, theme, &columns, item, preview).clicked() {
                         chosen = Some(&item.action);
-                        ui.close();
+                        if !list.stays_open {
+                            ui.close();
+                        }
                     }
                 }
                 MenuEntry::SubMenu { title, entries } => {
                     let row = submenu_row(ui, theme, &columns, title, preview);
-                    let shown = SubMenu::new().show(ui, &row, |ui| rows(ui, theme, entries, None));
+                    let all = List {
+                        preview: None,
+                        stays_open: list.stays_open,
+                        typed: String::new(),
+                    };
+                    let shown = SubMenu::new().show(ui, &row, |ui| rows(ui, theme, entries, &all));
                     if let Some(action) = shown.and_then(|shown| shown.inner) {
                         chosen = Some(action);
                     }
