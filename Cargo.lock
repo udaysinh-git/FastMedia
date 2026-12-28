@@ -2054,6 +2054,7 @@ dependencies = [
  "bytes",
  "fm-config",
  "fm-core",
+ "fm-testkit",
  "fm-vfs",
  "keyring-core",
  "reqwest",

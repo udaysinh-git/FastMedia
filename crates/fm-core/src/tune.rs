@@ -145,6 +145,10 @@ tunes! {
     CONNECT_SECONDS = "remote.connect_seconds", 10.0;
     ANSWER_SECONDS = "remote.answer_seconds", 20.0;
     KNOWN_HOSTS = "remote.known_hosts", 1.0;
+    SSH_AGENT = "remote.use_ssh_agent", 1.0;
+    SSH_CONFIG = "remote.use_ssh_config", 1.0;
+    /// In minutes. 0 keeps a connection for as long as the program runs.
+    IDLE = "remote.idle_disconnect_minutes", 5.0;
     ORIGINALS_MB = "cache.originals_limit_mb", 5120.0;
     KEEP_LISTINGS = "cache.keep_listings", 1.0;
     RECONNECT = "remote.reconnect", 1.0;

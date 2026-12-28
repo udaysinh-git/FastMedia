@@ -1,7 +1,10 @@
 //! SFTP on `russh` and `russh-sftp`. One SSH connection for each place, opened by the first
 //! request and opened again when it is lost.
 
+mod config;
 mod write;
+
+pub use config::user_of;
 
 use fm_core::tune;
 use std::borrow::Cow;
@@ -9,16 +12,20 @@ use std::env;
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
+use fm_config::{Connection, Protocol};
 use fm_core::{
     Cancel, Cause, Challenge, EntryFlags, MediaKind, PlaceId, VPath, Version, VfsError,
     VfsErrorKind,
 };
 use fm_vfs::{Caps, Entry, Name, Remote, RemoteWrite, Stat, Tuning};
+use russh::Disconnect;
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse};
+use russh::keys::agent::AgentIdentity;
+use russh::keys::agent::client::{AgentClient, AgentStream};
 use russh::keys::{
     Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
     known_hosts, load_secret_key,
@@ -26,6 +33,7 @@ use russh::keys::{
 use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, SftpHandle, StatusCode};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
 use tokio::task::JoinSet;
@@ -50,18 +58,72 @@ const PAGES: usize = 16;
 const LINKS: usize = 32;
 /// Rounds of questions that a server may ask during a login.
 const QUESTIONS: usize = 5;
+/// Keys that are tried. Many servers hang up after six failed logins, and the password is one.
+const KEYS: usize = 4;
+/// Servers on the way to another one.
+const JUMPS: usize = 4;
+/// Between two looks whether anybody still uses a connection, at most.
+const LOOK: Duration = Duration::from_secs(20);
 
 pub(crate) struct Sftp {
     place: PlaceId,
-    access: Access,
-    session: tokio::sync::Mutex<Option<Arc<Session>>>,
+    access: Arc<Access>,
+    session: Slot,
     /// A refused login or host key. Only the user can change that, by opening the place again.
     refused: Mutex<Option<VfsErrorKind>>,
+    /// The server whose key nobody has approved: this one, or one on the way to it.
+    unknown: Mutex<Option<Arc<Access>>>,
+    /// Held while the user is asked, so that several requests ask once.
+    asks: Mutex<()>,
 }
+
+type Slot = Arc<tokio::sync::Mutex<Option<Arc<Session>>>>;
 
 struct Session {
     ssh: client::Handle<Client>,
     raw: Arc<RawSftpSession>,
+    /// The connections that this one goes through.
+    jumps: Vec<client::Handle<Client>>,
+    used: Mutex<Instant>,
+}
+
+impl Session {
+    fn use_it(&self) {
+        *self.used.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    }
+
+    async fn end(&self) {
+        for ssh in [&self.ssh].into_iter().chain(&self.jumps) {
+            // The server may be gone already.
+            let _ = ssh.disconnect(Disconnect::ByApplication, "", "en").await;
+        }
+    }
+}
+
+/// Ends a connection that nobody has used for a while. The next request opens another one.
+async fn end_when_idle(slot: Weak<tokio::sync::Mutex<Option<Arc<Session>>>>) {
+    loop {
+        let limit = 60 * tune::IDLE.seconds();
+        tokio::time::sleep((limit / 4).clamp(Duration::from_secs(1), LOOK)).await;
+        let Some(slot) = slot.upgrade() else {
+            return;
+        };
+        let mut place = slot.lock().await;
+        let Some(session) = place.as_ref() else {
+            return;
+        };
+        let used = *session.used.lock().unwrap_or_else(PoisonError::into_inner);
+        // Whoever works with it holds it too.
+        let is_idle = Arc::strong_count(session) == 1 && used.elapsed() >= limit;
+        if limit.is_zero() || !is_idle {
+            continue;
+        }
+        if let Some(session) = place.take() {
+            tracing::debug!("a connection was not used for a while and ends");
+            session.end().await;
+        }
+        return;
+    }
 }
 
 /// Checks the host key and refuses what the user has not approved. The question comes after the
@@ -243,10 +305,54 @@ impl Sftp {
     pub fn new(place: PlaceId, access: Access) -> Self {
         Self {
             place,
-            access,
-            session: tokio::sync::Mutex::new(None),
+            access: Arc::new(access),
+            session: Slot::default(),
             refused: Mutex::new(None),
+            unknown: Mutex::new(None),
+            asks: Mutex::new(()),
         }
+    }
+
+    /// A connection. The time in which the user looks at a key does not count.
+    fn connected(&self, cancel: &Cancel) -> Result<Arc<Session>, VfsError> {
+        // A way over several servers can have a question for each of them.
+        let mut left = 2 * JUMPS;
+        loop {
+            let error = match run(cancel, limit(), self.session()) {
+                Err(error) if left > 0 => error,
+                result => return result,
+            };
+            left -= 1;
+            let (VfsErrorKind::TrustNeeded(challenge) | VfsErrorKind::TrustChanged(challenge)) =
+                &error.kind
+            else {
+                return Err(error);
+            };
+            let _one = self.asks.lock();
+            if self.refusal().is_some() {
+                return Err(error);
+            }
+            let access = {
+                let unknown = self.unknown.lock().unwrap_or_else(PoisonError::into_inner);
+                unknown.clone().unwrap_or_else(|| Arc::clone(&self.access))
+            };
+            // Another request may have asked in the meantime.
+            let is_known = access.fingerprint().as_ref() == Some(&challenge.fingerprint);
+            if !is_known && !access.approve(challenge) {
+                self.refuse(error.kind.clone());
+                return Err(error);
+            }
+        }
+    }
+
+    fn refusal(&self) -> Option<VfsErrorKind> {
+        let refused = self.refused.lock();
+        refused.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn refuse(&self, kind: VfsErrorKind) {
+        let refused = self.refused.lock();
+        *refused.unwrap_or_else(PoisonError::into_inner) = Some(kind);
     }
 
     /// Runs `work` with a connection. One that is lost is replaced by the next request.
@@ -256,9 +362,12 @@ impl Sftp {
         cancel: &Cancel,
         work: impl AsyncFnOnce(Arc<RawSftpSession>) -> Result<T, VfsError>,
     ) -> Result<T, VfsError> {
+        let session = self.connected(cancel);
+        let session = session.map_err(|error| about(self.place, path, error))?;
         let result = run(cancel, limit(), async {
-            let session = self.session().await?;
+            session.use_it();
             let result = work(Arc::clone(&session.raw)).await;
+            session.use_it();
             if let Err(error) = &result
                 && matches!(
                     error.kind,
@@ -282,41 +391,142 @@ impl Sftp {
             return Ok(Arc::clone(session));
         }
         *place = None;
-        let refused = self.refused.lock();
-        if let Some(kind) = refused.unwrap_or_else(PoisonError::into_inner).clone() {
+        if let Some(kind) = self.refusal() {
             return Err(kind.into());
         }
-        let result = match self.connect().await {
-            Err(VfsError {
-                kind: VfsErrorKind::TrustNeeded(challenge) | VfsErrorKind::TrustChanged(challenge),
-                ..
-            }) if self.approves(&challenge).await => self.connect().await,
-            result => result,
-        };
-        match result {
+        match self.connect().await {
             Ok(session) => {
                 let session = Arc::new(session);
                 *place = Some(Arc::clone(&session));
+                tokio::spawn(end_when_idle(Arc::downgrade(&self.session)));
                 Ok(session)
             }
             Err(error) => {
-                if error.kind.retry() == fm_core::Retry::AfterUser {
-                    let refused = self.refused.lock();
-                    *refused.unwrap_or_else(PoisonError::into_inner) = Some(error.kind.clone());
+                let asks = matches!(
+                    error.kind,
+                    VfsErrorKind::TrustNeeded(_) | VfsErrorKind::TrustChanged(_)
+                );
+                if !asks && error.kind.retry() == fm_core::Retry::AfterUser {
+                    self.refuse(error.kind.clone());
                 }
                 Err(error)
             }
         }
     }
 
-    async fn approves(&self, challenge: &Challenge) -> bool {
-        // Blocks this worker, and the other one goes on. The caller has a thread of its own.
-        tokio::task::block_in_place(|| self.access.approve(challenge))
+    /// The servers on the way, and this one at the end.
+    fn way(&self) -> Vec<Hop> {
+        let connection = &self.access.connection;
+        let about = config::find(&connection.host);
+        let jumps = about.jumps.iter().take(JUMPS).map(|text| {
+            let (user, host, port) = config::jump(text);
+            let mut jump = config::find(&host);
+            // The way to a server on the way is not followed.
+            jump.user = user.or(jump.user);
+            jump.port = port.or(jump.port);
+            let name = jump.name.clone().unwrap_or(host);
+            let mut connection = Connection::new(Protocol::Sftp, name);
+            connection.port = jump.port.unwrap_or(connection.port);
+            connection.user = jump.user.clone().unwrap_or_default();
+            let access = Access {
+                connection,
+                secret: None,
+                keeper: Arc::clone(&self.access.keeper),
+                // It is no place of its own.
+                is_trial: true,
+            };
+            Hop::new(Arc::new(access), jump)
+        });
+        let mut way: Vec<Hop> = jumps.collect();
+        way.push(Hop::new(Arc::clone(&self.access), about));
+        way
     }
 
     async fn connect(&self) -> Result<Session, VfsError> {
-        let connection = &self.access.connection;
-        let (host, port) = (connection.host.clone(), connection.port);
+        // Reads a few small files.
+        let way = tokio::task::block_in_place(|| self.way());
+        let mut open: Vec<client::Handle<Client>> = Vec::new();
+        for hop in &way {
+            let ssh = match open.last() {
+                None => {
+                    let stream = reach(&hop.host, hop.port).await?;
+                    let _ = stream.set_nodelay(true);
+                    hop.shake_hands(stream).await
+                }
+                Some(last) => {
+                    let port = u32::from(hop.port);
+                    let way = last.channel_open_direct_tcpip(&*hop.host, port, "127.0.0.1", 0);
+                    let channel = timeout(tune::CONNECT_SECONDS.seconds(), way).await;
+                    let channel =
+                        channel.map_err(|_| Cause::NoAnswer.error(VfsErrorKind::Offline))?;
+                    let channel = channel.map_err(|error| {
+                        tracing::debug!(%error, "a server on the way does not reach the next one");
+                        Cause::Unreachable.error(VfsErrorKind::Offline)
+                    })?;
+                    hop.shake_hands(channel.into_stream()).await
+                }
+            };
+            let mut ssh = ssh.inspect_err(|_| {
+                let unknown = self.unknown.lock();
+                *unknown.unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&hop.access));
+            })?;
+            hop.login(&mut ssh).await?;
+            open.push(ssh);
+        }
+        let ssh = open.pop().ok_or(VfsErrorKind::Other)?;
+        let channel = ssh.channel_open_session().await.map_err(ssh_error)?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(ssh_error)?;
+        let raw = RawSftpSession::new(channel.into_stream());
+        raw.init().await.map_err(sftp_error)?;
+        Ok(Session {
+            ssh,
+            raw: Arc::new(raw),
+            jumps: open,
+            used: Mutex::new(Instant::now()),
+        })
+    }
+}
+
+/// One server of the way.
+struct Hop {
+    access: Arc<Access>,
+    host: String,
+    port: u16,
+    user: String,
+    /// Of the configuration, for when the connection names none.
+    keys: Vec<PathBuf>,
+}
+
+impl Hop {
+    fn new(access: Arc<Access>, about: config::Host) -> Self {
+        let connection = &access.connection;
+        let port = match about.port {
+            Some(port) if connection.port == Protocol::Sftp.usual_port() => port,
+            _ => connection.port,
+        };
+        let user = Some(connection.user.clone()).filter(|user| !user.is_empty());
+        let own = || {
+            let mut names = ["USER", "USERNAME", "LOGNAME"].iter();
+            names.find_map(|name| env::var(name).ok())
+        };
+        let user = user.or(about.user).or_else(own).unwrap_or_default();
+        Self {
+            host: about.name.unwrap_or_else(|| connection.host.clone()),
+            port,
+            user,
+            keys: about.keys,
+            access,
+        }
+    }
+
+    async fn shake_hands(
+        &self,
+        stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    ) -> Result<client::Handle<Client>, VfsError> {
+        let (host, port) = (self.host.clone(), self.port);
         let approved = self.access.fingerprint();
         let mut config = client::Config::default();
         // Asks for the kind of key that the user knows already.
@@ -339,8 +549,6 @@ impl Sftp {
             approved,
             challenge: Arc::clone(&challenge),
         };
-        let stream = reach(&host, port).await?;
-        let _ = stream.set_nodelay(true);
         let ssh = client::connect_stream(Arc::new(config), stream, client);
         let ssh = timeout(tune::ANSWER_SECONDS.seconds(), ssh)
             .await
@@ -353,22 +561,42 @@ impl Sftp {
             return Err(problem.into());
         }
         // The other side has not even shown a key.
-        let mut ssh = ssh.map_err(|error| {
+        ssh.map_err(|error| {
             tracing::debug!(%error, "no SSH handshake");
             Cause::NotSsh.error(VfsErrorKind::Protocol)
-        })?;
-        self.login(&mut ssh).await?;
-        let channel = ssh.channel_open_session().await.map_err(ssh_error)?;
-        channel
-            .request_subsystem(true, "sftp")
-            .await
-            .map_err(ssh_error)?;
-        let raw = RawSftpSession::new(channel.into_stream());
-        raw.init().await.map_err(sftp_error)?;
-        Ok(Session {
-            ssh,
-            raw: Arc::new(raw),
         })
+    }
+
+    /// The keys that the agent of the user holds. `None` without an agent.
+    async fn agent(&self) -> Option<(Agent, Vec<PublicKey>)> {
+        if !tune::SSH_AGENT.is_on() {
+            return None;
+        }
+        let connect = async {
+            #[cfg(unix)]
+            let mut agent = AgentClient::connect_env().await?.dynamic();
+            #[cfg(windows)]
+            let mut agent = match AgentClient::connect_named_pipe(PIPE).await {
+                Ok(agent) => agent.dynamic(),
+                Err(_) => AgentClient::connect_pageant().await?.dynamic(),
+            };
+            let keys = agent.request_identities().await?;
+            Ok::<_, russh::keys::Error>((agent, keys))
+        };
+        match timeout(tune::ANSWER_SECONDS.seconds(), connect).await {
+            Ok(Ok((agent, keys))) => {
+                let keys = keys.into_iter().filter_map(|key| match key {
+                    AgentIdentity::PublicKey { key, .. } => Some(key),
+                    AgentIdentity::Certificate { .. } => None,
+                });
+                Some((agent, keys.collect()))
+            }
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "no agent with keys");
+                None
+            }
+            Err(_) => None,
+        }
     }
 
     /// Keys first, then the password.
@@ -381,32 +609,55 @@ impl Sftp {
         {
             return Err(Cause::KeyFile.error(VfsErrorKind::NotFound));
         }
-        let user = if connection.user.is_empty() {
-            ["USER", "USERNAME", "LOGNAME"]
-                .iter()
-                .find_map(|name| env::var(name).ok())
-                .unwrap_or_default()
-        } else {
-            connection.user.clone()
-        };
+        let user = self.user.clone();
         let secret = tokio::task::block_in_place(|| self.access.secret());
         let late = |_| VfsError::from(VfsErrorKind::TimedOut);
-        for key in self.keys(secret.as_ref()) {
-            let hash = if key.algorithm().is_rsa() {
-                ssh.best_supported_rsa_hash()
-                    .await
-                    .map_err(ssh_error)?
-                    .flatten()
-            } else {
-                None
-            };
-            let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
-            let answer = timeout(
-                tune::ANSWER_SECONDS.seconds(),
-                ssh.authenticate_publickey(user.clone(), key),
-            );
-            if let AuthResult::Success = answer.await.map_err(late)?.map_err(ssh_error)? {
-                return Ok(());
+        let mut tried: Vec<PublicKey> = Vec::new();
+        // A key that the user has named comes before those of the agent.
+        let mut keys = self.keys(secret.as_ref());
+        let is_named = connection.key_file.is_some();
+        for step in [is_named, !is_named] {
+            if !step {
+                let Some((mut agent, held)) = self.agent().await else {
+                    continue;
+                };
+                for key in held {
+                    if tried.len() >= KEYS {
+                        break;
+                    }
+                    if tried.iter().any(|old| old.key_data() == key.key_data()) {
+                        continue;
+                    }
+                    let hash = rsa_hash(ssh, key.algorithm()).await?;
+                    tried.push(key.clone());
+                    // The agent may ask its user, who gets as much time as the whole login.
+                    let answer =
+                        ssh.authenticate_publickey_with(user.clone(), key, hash, &mut agent);
+                    match answer.await {
+                        Ok(AuthResult::Success) => return Ok(()),
+                        Ok(_) => {}
+                        Err(error) => tracing::debug!(%error, "the agent does not sign"),
+                    }
+                }
+                continue;
+            }
+            for key in std::mem::take(&mut keys) {
+                let public = key.public_key().clone();
+                if tried.len() >= KEYS
+                    || tried.iter().any(|old| old.key_data() == public.key_data())
+                {
+                    continue;
+                }
+                tried.push(public);
+                let hash = rsa_hash(ssh, key.algorithm()).await?;
+                let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
+                let answer = timeout(
+                    tune::ANSWER_SECONDS.seconds(),
+                    ssh.authenticate_publickey(user.clone(), key),
+                );
+                if let AuthResult::Success = answer.await.map_err(late)?.map_err(ssh_error)? {
+                    return Ok(());
+                }
             }
         }
         let Some(secret) = secret else {
@@ -459,6 +710,11 @@ impl Sftp {
             let key = load(file.clone(), secret.map(Secret::expose));
             return key.into_iter().collect();
         }
+        let named = self.keys.iter().filter(|file| file.is_file());
+        let named: Vec<PrivateKey> = named.filter_map(|file| load(file.clone(), None)).collect();
+        if !named.is_empty() {
+            return named;
+        }
         let Some(folder) = env::home_dir().map(|home| home.join(".ssh")) else {
             return Vec::new();
         };
@@ -469,6 +725,23 @@ impl Sftp {
             .filter_map(|file| load(file, None))
             .collect()
     }
+}
+
+type Agent = AgentClient<Box<dyn AgentStream + Send + Unpin>>;
+
+/// Of the agent that comes with Windows.
+#[cfg(windows)]
+const PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+
+async fn rsa_hash(
+    ssh: &client::Handle<Client>,
+    algorithm: Algorithm,
+) -> Result<Option<HashAlg>, VfsError> {
+    if !algorithm.is_rsa() {
+        return Ok(None);
+    }
+    let best = ssh.best_supported_rsa_hash().await.map_err(ssh_error)?;
+    Ok(best.flatten())
 }
 
 /// The entries of a folder, with what its links lead to.

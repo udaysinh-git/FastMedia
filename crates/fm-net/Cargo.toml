@@ -60,6 +60,7 @@ apple-native-keyring-store = { workspace = true, features = ["keychain"] }
 zbus-secret-service-keyring-store = { workspace = true, features = ["crypto-rust"] }
 
 [dev-dependencies]
+fm-testkit.workspace = true
 tempfile.workspace = true
 
 [lints]

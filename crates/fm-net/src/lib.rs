@@ -25,3 +25,5 @@ mod x509;
 
 pub use access::{AskTrust, Secret};
 pub use net::{Net, SaveError};
+#[cfg(feature = "sftp")]
+pub use sftp::user_of;

@@ -216,7 +216,7 @@ impl Form {
         }
         connection.name = self.name.trim().to_owned();
         connection.user = self.user.trim().to_owned();
-        if self.is_sftp && connection.user.is_empty() {
+        if self.is_sftp && connection.user.is_empty() && !fm_engine::ssh_user(host) {
             return Err((Field::User, t!("places-needs-user")));
         }
         connection.folder = self.folder.trim().trim_matches('/').to_owned();

@@ -34,6 +34,27 @@ ssh-keygen -q -t ed25519 -N '' -f "$work/user_key"
 sudo install -d -m 700 -o viewer -g viewer /home/viewer/.ssh
 sudo install -m 600 -o viewer -g viewer "$work/user_key.pub" /home/viewer/.ssh/authorized_keys
 sudo install -d -m 777 "$work/shelf"
+# This user has no password, and only an agent holds the key. The configuration leads to it through
+# a second server.
+sudo useradd --create-home holder
+ssh-keygen -q -t ed25519 -N '' -f "$work/agent_key"
+sudo install -d -m 700 -o holder -g holder /home/holder/.ssh
+sudo install -m 600 -o holder -g holder "$work/agent_key.pub" /home/holder/.ssh/authorized_keys
+eval "$(ssh-agent -s)" >/dev/null
+ssh-add -q "$work/agent_key"
+rm "$work/agent_key"
+mkdir -p -m 700 ~/.ssh
+cat >>~/.ssh/config <<EOF
+Host fm-behind
+  HostName 127.0.0.1
+  Port 2222
+  User holder
+  ProxyJump fm-gate
+Host fm-gate
+  HostName 127.0.0.1
+  Port 2223
+  User holder
+EOF
 sudo mkdir -p /run/sshd
 cat >"$work/sshd_config" <<EOF
 ListenAddress 127.0.0.1
@@ -48,6 +69,9 @@ EOF
 sudo chown root "$work/host_key"
 sudo /usr/sbin/sshd -f "$work/sshd_config" -E "$work/sshd.log"
 wait_for 2222
+sed -e 's/^Port .*/Port 2223/' -e 's/sshd.pid/gate.pid/' "$work/sshd_config" >"$work/gate_config"
+sudo /usr/sbin/sshd -f "$work/gate_config" -E "$work/gate.log"
+wait_for 2223
 
 {
   echo "FM_TEST_SFTP=sftp://viewer@127.0.0.1:2222$work/corpus"
@@ -55,5 +79,7 @@ wait_for 2222
   echo "FM_TEST_SFTP_FOLDER=$work/photos"
   echo "FM_TEST_SFTP_DESK=$work/shelf"
   echo "FM_TEST_SFTP_KEY=$work/user_key"
+  echo "FM_TEST_SFTP_CORPUS=$work/corpus"
+  echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"
   echo "FM_TEST_SFTP_HOST_KEY=$(ssh-keygen -l -f "$work/host_key.pub" | cut -d' ' -f2)"
 } >>"$GITHUB_ENV"

@@ -11,7 +11,8 @@ pub(super) const ROWS: &[Setting] = &[
         5.0,
         &[0.0, 1.0, 5.0, 15.0],
         Unit::Minutes,
-    ),
+    )
+    .wired(),
     number(
         "remote.connect_seconds",
         10.0,
@@ -32,8 +33,12 @@ pub(super) const ROWS: &[Setting] = &[
     .wired(),
     toggle("remote.find_servers", true),
     toggle("remote.warn_plain_http", true),
-    toggle("remote.use_ssh_agent", true).applies(Applies::NewConnection),
-    toggle("remote.use_ssh_config", true).applies(Applies::NewConnection),
+    toggle("remote.use_ssh_agent", true)
+        .applies(Applies::NewConnection)
+        .wired(),
+    toggle("remote.use_ssh_config", true)
+        .applies(Applies::NewConnection)
+        .wired(),
     toggle("remote.known_hosts", true)
         .applies(Applies::NewConnection)
         .wired(),

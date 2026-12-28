@@ -35,6 +35,17 @@ const PASSWORD: &str = "FASTMEDIA_PASSWORD";
 #[cfg(feature = "net")]
 const HOST_KEY: &str = "FASTMEDIA_HOST_KEY";
 
+/// Whether the SSH configuration of the user has a user name for this host. Reads the disk.
+pub fn ssh_user(host: &str) -> bool {
+    #[cfg(feature = "sftp")]
+    return fm_net::user_of(host).is_some();
+    #[cfg(not(feature = "sftp"))]
+    {
+        let _ = host;
+        false
+    }
+}
+
 /// Whether a text is the address of a server, such as `sftp://user@host/path`.
 pub fn is_remote_url(text: &str) -> bool {
     RemoteUrl::is_one(text)
