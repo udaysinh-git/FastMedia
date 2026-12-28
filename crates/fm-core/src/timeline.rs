@@ -148,6 +148,11 @@ impl Timeline {
         );
     }
 
+    /// Time since `t0`.
+    pub fn elapsed(&self) -> Duration {
+        self.t0.elapsed()
+    }
+
     /// Time since `t0`, or `None` while the mark is not set.
     pub fn get(&self, mark: Mark) -> Option<Duration> {
         let nanos = self.marks[mark as usize].load(Ordering::Relaxed);

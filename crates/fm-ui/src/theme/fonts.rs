@@ -30,6 +30,8 @@ pub enum TextStyle {
 pub enum FontStage {
     /// The interface font at weight 400, which is all that the second frame needs.
     First,
+    /// Every font of the program, for a start without a picture.
+    Bundled,
     /// Also weight 600, the icons and the fallback fonts of the system. After the first picture.
     All,
 }
@@ -109,7 +111,7 @@ fn definitions(stage: FontStage) -> FontDefinitions {
         fonts.font_data.insert(name.to_owned(), Arc::new(data));
     };
     add(REGULAR, REGULAR_FILE, FontTweak::default());
-    if stage == FontStage::All {
+    if stage != FontStage::First {
         add(STRONG, STRONG_FILE, FontTweak::default());
         let unhinted = FontTweak {
             hinting: Some(false),
@@ -121,14 +123,14 @@ fn definitions(stage: FontStage) -> FontDefinitions {
     // Every family exists from the start, because egui panics at an unknown one.
     let strong = match stage {
         FontStage::First => vec![REGULAR],
-        FontStage::All => vec![STRONG, REGULAR],
+        FontStage::Bundled | FontStage::All => vec![STRONG, REGULAR],
     };
     let mut families = vec![
         (FontFamily::Proportional, vec![REGULAR]),
         (FontFamily::Monospace, vec![REGULAR]),
         (FontFamily::Name(STRONG.into()), strong),
     ];
-    if stage == FontStage::All {
+    if stage != FontStage::First {
         families.push((icon_family(false), vec![ICONS]));
         families.push((icon_family(true), vec![ICONS_FILL]));
     }
@@ -149,11 +151,13 @@ pub fn install_fonts(ctx: &Context, stage: FontStage) {
         ctx.set_fonts(definitions(stage));
         return;
     }
-    if !first_time(ctx) {
+    if first_time(ctx, "fm-ui bundled fonts") {
+        StartupGuard::global().started(Subsystem::IconFont);
+        install_bundled_fonts(ctx);
+    }
+    if stage == FontStage::Bundled || !first_time(ctx, "fm-ui all fonts") {
         return;
     }
-    StartupGuard::global().started(Subsystem::IconFont);
-    install_bundled_fonts(ctx);
     StartupGuard::global().started(Subsystem::SystemFonts);
     let ctx = ctx.clone();
     let reader = thread::Builder::new()
@@ -182,8 +186,8 @@ pub fn install_system_fonts(ctx: &Context) {
     ctx.set_font_providers(vec![Arc::new(provider)]);
 }
 
-fn first_time(ctx: &Context) -> bool {
-    let id = Id::unique("fm-ui all fonts");
+fn first_time(ctx: &Context, what: &str) -> bool {
+    let id = Id::unique(what);
     ctx.data_mut(|data| {
         let first = data.get_temp::<bool>(id).is_none();
         data.insert_temp(id, true);
@@ -222,6 +226,19 @@ mod tests {
         for style in [TextStyle::Title, TextStyle::BodyStrong, TextStyle::Body] {
             assert!(ctx.fonts_mut(|fonts| fonts.has_glyphs(&style.font(), "Größe")));
         }
+    }
+
+    #[test]
+    fn the_fonts_of_the_program_are_installed_once() {
+        let ctx = Context::default();
+        install_fonts(&ctx, FontStage::First);
+        assert!(first_time(&ctx, "other"));
+        install_fonts(&ctx, FontStage::Bundled);
+        assert!(!first_time(&ctx, "fm-ui bundled fonts"));
+        assert!(first_time(&ctx, "fm-ui all fonts"));
+        ctx.run_ui(Default::default(), |_| {})
+            .drop_without_applying_deltas();
+        assert!(has_icons(&ctx));
     }
 
     #[test]

@@ -12,6 +12,7 @@ use fm_engine::{Command as EngineCommand, Engine, Event, ThumbKinds};
 use fm_gpu::{Software, SurfaceError};
 use fm_platform::{EventSink, PlatformEvent};
 use fm_ui::t;
+use fm_ui::theme::{FontStage, install_fonts};
 use fm_ui::widgets::Notice;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -22,6 +23,7 @@ use winit::window::WindowId;
 
 use crate::ahead;
 use crate::args::remote_url;
+use crate::bench;
 use crate::browser::{self, Way};
 use crate::commands::{self, Request, StateCx};
 use crate::files;
@@ -37,7 +39,7 @@ use crate::script::{Script, ScriptStep};
 use crate::settings::{self, Change};
 use crate::shutdown;
 use crate::startup::{
-    Config, FatalError, Gpu, Message, Startup, build_layers, leave, spawn, was_full_screen,
+    Config, FatalError, Gpu, Layers, Message, Startup, build_layers, leave, spawn, was_full_screen,
 };
 use crate::state::{Mode, Origin, WindowState};
 use crate::system::System;
@@ -260,6 +262,11 @@ impl Shell {
         if let Err(error) = fm_platform::install(&sink) {
             tracing::warn!(%error, "files opened by the system do not arrive");
         }
+        let early = if startup.is_plain() {
+            Early::Expected
+        } else {
+            Early::None
+        };
         let mut app = App {
             options,
             shared: Shared {
@@ -277,6 +284,7 @@ impl Shell {
             uses: 0,
             pending: self.waker.pending,
             fonts: None,
+            early,
             config: None,
             system: System::default(),
             losses: Losses::default(),
@@ -315,6 +323,14 @@ impl Shell {
     }
 }
 
+/// The pipelines of the interface for a start without a picture, made before the window needs them.
+enum Early {
+    /// The window asks for its own, after the first frame.
+    None,
+    Expected,
+    Ready(Box<Layers>),
+}
+
 struct App {
     options: Options,
     shared: Shared,
@@ -329,6 +345,7 @@ struct App {
     pending: Arc<AtomicU32>,
     /// A context with fonts that no window has taken yet.
     fonts: Option<egui::Context>,
+    early: Early,
     /// `None` until the files are read.
     config: Option<Box<Config>>,
     system: System,
@@ -484,6 +501,7 @@ impl App {
             window.device_lost();
         }
         self.shared.uploads = false;
+        self.early = Early::None;
         let gpu = self.shared.gpu.take()?;
         self.shared.engine.gpu_lost();
         Some(gpu)
@@ -516,6 +534,7 @@ impl App {
     /// Takes in what other threads have finished.
     fn receive(&mut self, event_loop: &ActiveEventLoop) -> Result<(), ShellError> {
         for message in self.startup.mailbox.take() {
+            let _step = bench::start::step(message.name());
             match message {
                 Message::Picture(picture) => {
                     // One of the last device can still be on its way after a loss.
@@ -547,6 +566,12 @@ impl App {
                         for problem in &config.problems {
                             window.state.viewer.say(Notice::new(problem.as_str()));
                         }
+                    }
+                    if let Some(folder) = &config.first_folder
+                        && let Some(window) = self.windows.first_mut()
+                        && let Some(open) = browser::begin(&mut window.state, folder)
+                    {
+                        window.run(engine, vec![open], Instant::now());
                     }
                     self.config = Some(config);
                 }
@@ -600,6 +625,14 @@ impl App {
                         Timeline::global().mark(Mark::LayersReady);
                     }
                 }
+                Message::EarlyLayers(layers) => {
+                    // They can be faster than the message with their device.
+                    let now = self.shared.gpu.as_ref().map(|gpu| gpu.context.generation);
+                    let layers =
+                        layers.filter(|layers| now.is_none_or(|now| now == layers.generation));
+                    self.early = layers.map_or(Early::None, Early::Ready);
+                }
+                Message::Thread(thread) => self.threads.push(thread),
                 Message::LayersFailed(error) => {
                     let lost = self.shared.gpu.as_ref();
                     // Then the next device builds them again.
@@ -968,6 +1001,7 @@ impl App {
         if let Some(since) = self.engine_waits
             && (since.elapsed() >= ENGINE_WAITS || !self.windows.iter().any(AppWindow::wants_frame))
         {
+            let _step = bench::start::step("engine events");
             self.engine_events();
         }
         self.serve_requests(event_loop)?;
@@ -977,7 +1011,9 @@ impl App {
                 return Ok(());
             }
         }
+        let following = bench::start::step("system");
         self.system.follow(&mut self.windows, &self.shared.sink);
+        drop(following);
         let now = Instant::now();
         let drawing = self.windows.iter().any(AppWindow::wants_frame);
         let mut next = self.windows.iter().filter_map(|w| w.timers.next()).min();
@@ -1042,7 +1078,13 @@ impl App {
         if window.timers.take_due(Timer::Release, now) {
             window.release_layers();
         }
+        let taking = bench::start::step("take layers");
+        self.take_early_layers(index);
+        drop(taking);
+        let window = &mut self.windows[index];
+        window.waits = window.first && !matches!(self.early, Early::None);
         let ready = window.screen.is_some()
+            && !window.waits
             && (!window.first || self.startup.progress() != Presented::Canvas);
         if !window.shown && (window.timers.take_due(Timer::Show, now) || ready) {
             self.show(event_loop, index)?;
@@ -1083,7 +1125,9 @@ impl App {
         if fills_screen && !cfg!(target_os = "macos") {
             window.set_full_screen(true);
         }
+        let showing = bench::start::step("set_visible");
         window.window.set_visible(true);
+        drop(showing);
         if fills_screen && cfg!(target_os = "macos") {
             window.set_full_screen(true);
         }
@@ -1098,6 +1142,29 @@ impl App {
         Ok(())
     }
 
+    /// Gives the first window what was made before it had a surface.
+    fn take_early_layers(&mut self, index: usize) {
+        let window = &mut self.windows[index];
+        let Some(screen) = window.screen.as_ref().filter(|_| window.first) else {
+            return;
+        };
+        let Early::Ready(layers) = &self.early else {
+            return;
+        };
+        if layers.format != screen.surface.format() || window.compositor.is_some() {
+            self.early = Early::None;
+            return;
+        }
+        // They are on their way.
+        let Some(ctx) = self.fonts.take() else { return };
+        install_fonts(&ctx, FontStage::All);
+        if let Early::Ready(mut layers) = std::mem::replace(&mut self.early, Early::None) {
+            layers.ctx = Some(ctx);
+            window.attach_layers(&self.shared, &self.startup.mailbox, *layers);
+            Timeline::global().mark(Mark::LayersReady);
+        }
+    }
+
     /// Starts the later pipelines after the first picture, so that they do not delay it.
     fn build_layers(&mut self, index: usize) -> Result<(), ShellError> {
         let window = &mut self.windows[index];
@@ -1108,6 +1175,7 @@ impl App {
             || self.options.exit_after_first_frame
             || window.compositor.is_some()
             || window.layers_asked
+            || window.first && !matches!(self.early, Early::None)
         {
             return Ok(());
         }
@@ -1130,6 +1198,11 @@ impl App {
     fn draw(&mut self, event_loop: &ActiveEventLoop, index: usize) -> Result<bool, ShellError> {
         self.engine_events();
         let window = &mut self.windows[index];
+        if window.waits {
+            return Ok(false);
+        }
+        // A file that came while the program started is in the first frame, which then ends this.
+        let was_first = window.first;
         let presented = window.draw(&mut self.shared, &mut self.startup);
         match presented {
             Presented::Busy | Presented::Occluded => {
@@ -1156,7 +1229,7 @@ impl App {
                     .fetch_add(1, Ordering::Relaxed);
                 window.drawn = true;
                 window.finished |= presented == Presented::Picture;
-                if window.first {
+                if was_first {
                     self.pictured |= presented != Presented::Canvas;
                     self.after_picture(event_loop, presented == Presented::Picture)?;
                 }
@@ -1394,6 +1467,7 @@ impl ApplicationHandler<Wake> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if !event_loop.exiting() {
+            let _step = bench::start::step("turn");
             let result = self.turn(event_loop);
             self.check(event_loop, result);
             if event_loop.exiting() {
