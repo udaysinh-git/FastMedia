@@ -1,6 +1,7 @@
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 use crate::{Scene, Topology};
+use fm_core::tune;
 
 /// A camera that turns around a point. +Y is up, and at yaw and pitch 0 it looks along -Z.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,7 +29,10 @@ pub struct Ray {
 const MAX_PITCH: f32 = 89.0;
 /// Of the shorter side of the view.
 const FILLS: f32 = 0.8;
-const NOTCH: f32 = 0.9;
+/// What is left of the distance after one notch of the wheel.
+pub fn notch() -> f32 {
+    1.0 - tune::WHEEL_STEP.get() as f32 / 100.0
+}
 
 impl Default for Orbit {
     fn default() -> Self {
@@ -76,7 +80,7 @@ impl Orbit {
 
     /// Closer for positive notches. The point `toward` stays where it is on screen.
     pub fn dolly(&mut self, notches: f32, toward: Vec3) {
-        let wanted = self.distance * NOTCH.powf(notches);
+        let wanted = self.distance * notch().powf(notches);
         let distance = wanted.clamp(self.radius * 1e-3, self.radius * 1e2);
         let factor = distance / self.distance;
         self.pivot = toward + (self.pivot - toward) * factor;

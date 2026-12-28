@@ -182,7 +182,7 @@ impl Limits {
             max_output_bytes: 512 << 20,
             max_input_bytes: 1 << 30,
             max_frames: 100_000,
-            deadline: Instant::now() + Duration::from_secs(10),
+            deadline: Instant::now() + crate::tune::DECODE_SECONDS.seconds(),
             thumbnail: false,
         }
     }

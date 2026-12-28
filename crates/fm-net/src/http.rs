@@ -1,5 +1,6 @@
 //! What every protocol over HTTP shares: the client, and failures that name their cause.
 
+use fm_core::tune;
 use std::error::Error;
 use std::io;
 use std::sync::Arc;
@@ -15,9 +16,6 @@ use reqwest::{Client, Method, RequestBuilder, Response};
 
 use crate::tls::Trusted;
 
-const CONNECT: Duration = Duration::from_secs(10);
-/// Without a single byte.
-const SILENCE: Duration = Duration::from_secs(20);
 /// For the question whether a port speaks HTTPS or HTTP.
 const PROBE: Duration = Duration::from_secs(5);
 
@@ -47,8 +45,9 @@ impl Http {
         }
         let client = client
             .user_agent("FastMedia")
-            .connect_timeout(CONNECT)
-            .read_timeout(SILENCE)
+            .connect_timeout(tune::CONNECT_SECONDS.seconds())
+            // Without a single byte.
+            .read_timeout(tune::ANSWER_SECONDS.seconds())
             // The password must not follow to another server.
             .redirect(Policy::none())
             .tcp_nodelay(true)

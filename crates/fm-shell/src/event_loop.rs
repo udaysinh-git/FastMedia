@@ -354,6 +354,7 @@ impl App {
     /// Leaves the event loop. What the windows remember is kept first, in case a later step hangs.
     fn quit(&mut self, event_loop: &ActiveEventLoop) {
         for window in &mut self.windows {
+            window.keep_place();
             viewer::remember::closing(&mut window.state.viewer);
         }
         shutdown::begin(self.options.watchdog);
@@ -362,6 +363,7 @@ impl App {
 
     fn close_window(&mut self, event_loop: &ActiveEventLoop, index: usize) {
         let mut window = self.windows.remove(index);
+        window.keep_place();
         viewer::remember::closing(&mut window.state.viewer);
         // The rest can take a while.
         window.window.set_visible(false);
@@ -946,6 +948,9 @@ impl App {
         if !drawn {
             // Enough on macOS. Windows keeps nothing that is painted while hidden.
             paint(window);
+        }
+        if std::mem::take(&mut window.maximize) {
+            window.window.set_maximized(true);
         }
         window.window.set_visible(true);
         window.shown = true;

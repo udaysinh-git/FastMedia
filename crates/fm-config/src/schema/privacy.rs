@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) const ROWS: &[Setting] = &[
-    toggle("general.history", true),
+    toggle("general.history", true).wired(),
     stops(
         "privacy.history_days",
         0.0,

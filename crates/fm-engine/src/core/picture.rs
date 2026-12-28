@@ -1,5 +1,6 @@
 //! What is known about one picture: its stages, textures and errors.
 
+use fm_core::tune;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -22,7 +23,9 @@ const UPLOAD_TRIES: u32 = 6;
 /// How long a decoder may go on after its own limit or after a cancel.
 pub(super) const OVERRUN: Duration = Duration::from_secs(5);
 /// The deadline in `Limits::for_open`.
-const DECODE_LIMIT: Duration = Duration::from_secs(10);
+fn decode_limit() -> Duration {
+    tune::DECODE_SECONDS.seconds()
+}
 
 /// What a picture is needed for at this moment.
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
@@ -234,7 +237,7 @@ impl Core {
         let Some(job) = self.jobs.iter_mut().find(|j| j.id == job && j.is_live()) else {
             return;
         };
-        job.due = Some(now + DECODE_LIMIT + OVERRUN);
+        job.due = Some(now + decode_limit() + OVERRUN);
         let id = job.pic;
         let Some(picture) = self.pics.get(&id) else {
             return;

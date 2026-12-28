@@ -1371,6 +1371,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("set-performance-threads-about", &[]),
     ("set-performance-threads-words", &[]),
     ("set-performance-video-thumbs", &[]),
+    ("set-performance-video-thumbs-0", &[]),
     ("set-performance-video-thumbs-about", &[]),
     ("set-playback-adjust", &[]),
     ("set-playback-adjust-about", &[]),

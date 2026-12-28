@@ -117,6 +117,48 @@ tunes! {
     MOVE_ZOOM = "animation.zoom", 1.0;
     MOVE_PANELS = "animation.panels", 1.0;
     MOVE_SCROLL = "animation.scroll", 1.0;
+
+    /// As the system writes them, or 2025-03-14.
+    DATES = "general.dates", 1.0;
+    /// The colour profile inside a picture.
+    USE_PROFILES = "image.use_profiles", 1.0;
+    EXACT_THUMBS = "browser.exact_thumbs", 0.0;
+    /// Automatic, date, size, dimensions, nothing.
+    SECOND_LINE = "browser.details", 0.0;
+    EXTENSIONS = "browser.extensions", 1.0;
+
+    /// Off, few, automatic, many.
+    PRELOAD = "viewer.preload", 2.0;
+    REMOTE_AHEAD = "remote.read_ahead_pictures", 2.0;
+    /// Three with 0 for what fits the machine.
+    MEMORY_MB = "performance.memory_mb", 0.0;
+    GPU_MEMORY_MB = "performance.gpu_memory_mb", 0.0;
+    THREADS = "performance.threads", 0.0;
+    /// 0 for as many as the processor has threads.
+    VIDEO_THUMBS = "performance.video_thumbs", 0.0;
+    /// Megabytes count a million bytes here.
+    PRELOAD_MB = "advanced.preload_mb", 200.0;
+    FULL_MEGAPIXELS = "advanced.full_megapixels", 100.0;
+    DECODE_SECONDS = "advanced.decode_seconds", 10.0;
+    MODEL_MB = "advanced.model_mb", 1024.0;
+
+    CONNECT_SECONDS = "remote.connect_seconds", 10.0;
+    ANSWER_SECONDS = "remote.answer_seconds", 20.0;
+    KNOWN_HOSTS = "remote.known_hosts", 1.0;
+    ORIGINALS_MB = "cache.originals_limit_mb", 5120.0;
+    SERVER_PREVIEWS = "remote.server_previews", 1.0;
+    /// The preview in the file, that and small files, all files, nothing.
+    THUMBS_WITHOUT_SERVER = "remote.thumbs_without_server", 1.0;
+    THUMB_MB = "remote.thumb_mb", 8.0;
+
+    /// Z, Y.
+    UP_STL = "model.up_stl", 0.0;
+    /// Y, Z.
+    UP_OTHER = "model.up_other", 0.0;
+    /// 1 when a drag moves the camera and not the model.
+    MODEL_DRAG = "model.drag", 0.0;
+    /// In percent of the distance.
+    WHEEL_STEP = "model.wheel_step", 10.0;
 }
 
 #[cfg(test)]
