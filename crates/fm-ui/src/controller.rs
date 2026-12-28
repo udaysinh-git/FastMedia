@@ -330,6 +330,12 @@ fn show_slider(ui: &mut Ui, slider: &ControlSlider, out: &mut ControllerOutput) 
     painter.rect_filled(line, 0.0, color.line);
     let part = Rect::from_x_y_ranges(line.left()..=knob, line.y_range());
     painter.rect_filled(part, 0.0, filled);
+    // The volume of the file, when the slider goes further.
+    if high > 100.0 && low < 100.0 {
+        let at = line.left() + line.width() * (100.0 - low) / (high - low);
+        let mark = Rect::from_center_size(pos2(at, line.center().y), vec2(2.0, 10.0));
+        painter.rect_filled(mark, 0.0, color.text_muted);
+    }
     painter.circle_filled(pos2(knob, line.center().y), KNOB, ink);
     if response.has_focus() && last_input_was_key(ui.ctx()) {
         let ring = egui::Stroke::new(RING, accent(ui));
