@@ -7,15 +7,13 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use fm_config::OtherFiles;
-use fm_core::{ItemId, Location, MediaKind, SetSnapshot, ViewId};
+use fm_core::{GridSource as _, ItemId, Location, MediaKind, SetSnapshot, ViewId};
 use fm_engine::Engine;
 use fm_platform::open_with;
 use fm_ui::widgets::Notice;
 use fm_ui::{TextId, t, text_id};
 
-use super::{
-    Command, CommandCx, CommandDef, CommandState, Contexts, Outcome, Repeat, Request, StateCx,
-};
+use super::{CommandCx, CommandDef, CommandState, Contexts, Outcome, Repeat, Request, StateCx};
 use crate::args::remote_url;
 use crate::browser;
 use crate::places;
@@ -330,6 +328,7 @@ pub(crate) fn is_openable(kind: Option<MediaKind>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::Command;
     use crate::commands::tests::Bench;
 
     #[test]
