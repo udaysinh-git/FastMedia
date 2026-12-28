@@ -2,13 +2,16 @@
 //!
 //! In a narrow window it lies over the grid and goes away with the next choice.
 
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{
-    Area, CursorIcon, Id, Order, Rect, Response, Role, ScrollArea, Sense, Shape, Stroke,
-    StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    Align, Area, Context, CursorIcon, EventFilter, Id, Key, Order, Rect, Response, Role,
+    ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
-use fm_config::Sidebar;
+use fm_config::{Connection, Sidebar};
+use fm_core::{ListState, SetId};
 use fm_ui::t;
 use fm_ui::text::fit_name;
 use fm_ui::theme::{
@@ -18,7 +21,8 @@ use fm_ui::widgets::{Menu, MenuEntry, tooltip};
 
 use crate::browser::BrowserState;
 use crate::commands::Command;
-use crate::places::{self, PlaceState};
+use crate::places::tree::{self, Caret, Folder, Line};
+use crate::places::{self, PlaceState, pinned};
 use crate::screen::{ScreenCx, ScreenOut};
 
 /// Narrower windows have no room beside the grid.
@@ -30,6 +34,9 @@ const PATIENT: Duration = Duration::from_millis(400);
 /// One turn of the arc.
 const TURN: f32 = 1.0;
 const DOT: f32 = 3.0;
+const CARET: f32 = 18.0;
+/// The indent of the deepest folders leaves this for the icon and the name.
+const NAME: f32 = 140.0;
 
 /// The width that the grid gives up, in points.
 pub(crate) fn width(window: f32) -> f32 {
@@ -54,6 +61,15 @@ pub(crate) fn show(
     out: &mut ScreenOut,
 ) {
     places::read(cx.engine);
+    #[cfg(feature = "automation")]
+    cx.window.places.forget_rows();
+    let is_removed = browser.folder().is_some_and(places::is_removed);
+    let mut side = cx.window.places.side.borrow_mut();
+    if std::mem::replace(&mut side.was_removed, is_removed) && !is_removed {
+        // Its drive is back.
+        out.commands.push(Command::new("browse.reload"));
+    }
+    drop(side);
     let beside = width(room.width());
     if beside > 0.0 {
         let place = Rect::from_min_size(room.min, vec2(beside, room.height()));
@@ -140,13 +156,12 @@ fn contents(
     );
     let builder = UiBuilder::new().max_rect(rest).id_salt("sidebar foot");
     ui.scope_builder(builder, |ui| {
-        let row = Row {
-            icon: icon::GEAR,
-            name: &t!("cmd-app-settings"),
-            selected: false,
-            state: None,
-        };
-        if row.show(ui, cx).clicked() {
+        let size = vec2(ui.available_width(), theme.row_height());
+        let (_, rect) = ui.allocate_space(size);
+        let name = t!("cmd-app-settings");
+        let row = Row::new(icon::GEAR, &name);
+        let id = ui.scope_id().with("settings");
+        if row.show(ui, cx, id, rect).clicked() {
             out.commands.push(Command::new("app.settings"));
         }
     });
@@ -159,93 +174,485 @@ fn with(name: &'static str, arg: &str) -> Command {
     }
 }
 
-fn rows(ui: &mut Ui, cx: &ScreenCx<'_>, browser: &BrowserState, out: &mut ScreenOut) {
-    let folder = browser.target();
-    let server = folder.and_then(places::id_of);
-    let local = places::local();
-    // The deepest place that the folder is in.
-    let current = folder.filter(|_| server.is_none()).and_then(|folder| {
-        let above = local.iter().filter(|place| folder.starts_with(&place.path));
-        above.max_by_key(|place| place.path.components().count())
+/// What the sidebar of a window follows.
+#[derive(Default)]
+pub(crate) struct Side {
+    /// The folder in the browser whose way was opened, and its place.
+    followed: Option<(Arc<str>, Arc<str>)>,
+    /// Has to come on screen once it is in the list.
+    wanted: Option<Arc<str>>,
+    /// The place where the user has clicked last. A folder can be below several.
+    chosen: Option<Arc<str>>,
+    /// The set whose folders the tree knows.
+    seen: Option<(SetId, u64)>,
+    /// The drive of the open folder is gone.
+    was_removed: bool,
+}
+
+/// A row that has folders below it and nothing above.
+struct Place {
+    /// Of the place, not of the folder: a pin and a disk can be the same folder.
+    id: Arc<str>,
+    top: Folder,
+    kind: Kind,
+}
+
+enum Kind {
+    /// With its position.
+    Pin {
+        index: usize,
+        is_missing: bool,
+    },
+    Local(Icon),
+    Server(Box<Connection>, PlaceState),
+}
+
+enum Item {
+    Title(String),
+    /// With the index of its place.
+    Folder(usize, Line),
+    Add,
+}
+
+fn all_places() -> Vec<Place> {
+    let place = |kind: &str, path: PathBuf, name: &str, what| {
+        let top = Folder::new(path, name);
+        let id = format!("{kind} {}", top.key).into();
+        Place {
+            id,
+            top,
+            kind: what,
+        }
+    };
+    let pins = pinned::all().into_iter().enumerate().map(|(index, path)| {
+        let name = places::trail(&path).into_iter().next();
+        let name = name.map(|(name, _)| name).unwrap_or_default();
+        let is_missing = pinned::is_missing(&path);
+        let name = name.trim_end_matches('\\');
+        place("pin", path, name, Kind::Pin { index, is_missing })
     });
-    title(ui, cx, &t!("places-title"));
-    for place in &*local {
-        let row = Row {
-            icon: place.icon(),
-            name: &place.name(),
-            selected: current == Some(place),
-            state: None,
+    let mut all: Vec<Place> = pins.collect();
+    let local = places::local();
+    all.extend(local.iter().map(|known| {
+        let kind = Kind::Local(known.icon());
+        place("local", known.path.clone(), &known.name(), kind)
+    }));
+    all.extend(places::saved().iter().map(|connection| {
+        let kind = Kind::Server(
+            Box::new(connection.clone()),
+            places::state(&connection.id()),
+        );
+        let folder = places::first_folder(connection);
+        place("server", folder, &connection.to_string(), kind)
+    }));
+    all
+}
+
+/// The place that the folder is in: the one where the user was before, or the nearest.
+fn place_of(all: &[Place], way: &[Folder], chosen: Option<&str>) -> Option<usize> {
+    let depth = |place: &Place| way.iter().position(|step| step.key == place.top.key);
+    let is_chosen = |place: &&Place| Some(&*place.id) == chosen && depth(place).is_some();
+    if let Some(chosen) = all.iter().position(|place| is_chosen(&place)) {
+        return Some(chosen);
+    }
+    let deep = all.iter().enumerate();
+    let deep = deep.filter_map(|(index, place)| Some((depth(place)?, index)));
+    // The first of those that are the same folder.
+    let nearest = deep.max_by_key(|(depth, index)| (*depth, std::cmp::Reverse(*index)));
+    if let Some((_, index)) = nearest {
+        return Some(index);
+    }
+    // Above the folder where the connection begins.
+    let server = places::id_of(&way.last()?.path)?;
+    let is_same = |place: &Place| match &place.kind {
+        Kind::Server(connection, _) => connection.id() == server,
+        _ => false,
+    };
+    all.iter().position(is_same)
+}
+
+/// Opens the way to the folder in the browser, and lists again what has changed there.
+fn follow(cx: &ScreenCx<'_>, browser: &BrowserState, place: &Place, way: &[Folder]) {
+    let mut side = cx.window.places.side.borrow_mut();
+    let Some(target) = way.last() else { return };
+    let set = cx.window.set.and_then(|set| cx.engine.snapshot(set));
+    let set = set.filter(|set| !matches!(set.state, ListState::Listing { .. }));
+    let seen = set.map(|set| (set.id, set.rev));
+    if seen.is_some() && seen != side.seen {
+        side.seen = seen;
+        tree::refresh(cx.engine, target);
+    }
+    let now = Some((Arc::clone(&target.key), Arc::clone(&place.id)));
+    if side.followed == now || !cx.window.settings.browser.tree_follows {
+        return;
+    }
+    // One question to a server at a time, or it would ask for the password twice.
+    let is_there = match places::id_of(&target.path) {
+        Some(id) => places::state(&id) == PlaceState::Connected,
+        None => browser.folder() == browser.target(),
+    };
+    let start = way.iter().position(|step| step.key == place.top.key);
+    let Some(start) = start.filter(|_| is_there) else {
+        return;
+    };
+    side.followed = now;
+    side.wanted = Some(Arc::clone(&target.key));
+    drop(side);
+    for step in way.iter().take(way.len() - 1).skip(start) {
+        tree::open(cx.engine, &place.id, step, false);
+    }
+}
+
+fn rows(ui: &mut Ui, cx: &ScreenCx<'_>, browser: &BrowserState, out: &mut ScreenOut) {
+    let all = all_places();
+    let way = browser.target().map(tree::way).unwrap_or_default();
+    let chosen = cx.window.places.side.borrow().chosen.clone();
+    let current = place_of(&all, &way, chosen.as_deref());
+    if let Some(place) = current.and_then(|index| all.get(index)) {
+        follow(cx, browser, place, &way);
+    }
+    let mut items = Vec::new();
+    let mut title = None;
+    for (index, place) in all.iter().enumerate() {
+        let section = match place.kind {
+            Kind::Pin { .. } => t!("sidebar-pinned"),
+            Kind::Local(_) => t!("places-title"),
+            Kind::Server(..) => t!("places-connections"),
         };
-        let response = row.show(ui, cx);
-        let path = place.path.to_string_lossy();
+        if title.as_ref() != Some(&section) {
+            items.push(Item::Title(section.clone()));
+            title = Some(section);
+        }
+        let way = if current == Some(index) { &*way } else { &[] };
+        let lines = tree::lines(&place.id, &place.top, way);
+        items.extend(lines.into_iter().map(|line| Item::Folder(index, line)));
+    }
+    if title != Some(t!("places-connections")) {
+        items.push(Item::Title(t!("places-connections")));
+    }
+    items.push(Item::Add);
+
+    let height = cx.theme.row_height();
+    let size = vec2(ui.available_width(), height * items.len() as f32);
+    let (_, all_rows) = ui.allocate_space(size);
+    let list = List {
+        all: &all,
+        items: &items,
+        selected: selected(&items, current, &way),
+        rows: all_rows,
+        height,
+        scope: ui.scope_id(),
+    };
+    list.keys(ui, cx);
+    let wanted = cx.window.places.side.borrow().wanted.clone();
+    let clip = ui.clip_rect();
+    for (index, item) in items.iter().enumerate() {
+        let rect = list.rect(index);
+        if list.selected == Some(index)
+            && matches!(item, Item::Folder(_, line) if Some(&line.folder.key) == wanted.as_ref())
+        {
+            cx.window.places.side.borrow_mut().wanted = None;
+            // With the folders above it, when it was not on screen.
+            let align = (!clip.contains_rect(rect)).then_some(Align::Center);
+            ui.scroll_to_rect(rect, align);
+        }
+        let has_focus = ui.memory(|memory| memory.has_focus(list.id(index)));
+        if clip.intersects(rect) || has_focus {
+            list.show(ui, cx, index, out);
+        }
+    }
+    list.drag(ui, cx);
+}
+
+/// The deepest row on the way to the folder in the browser.
+fn selected(items: &[Item], place: Option<usize>, way: &[Folder]) -> Option<usize> {
+    let rows = items.iter().enumerate().filter_map(|(index, item)| {
+        let Item::Folder(of, line) = item else {
+            return None;
+        };
+        let is_top = line.depth == 0;
+        let is_on_way = is_top || way.iter().any(|step| step.key == line.folder.key);
+        (Some(*of) == place && is_on_way).then_some((line.depth, index))
+    });
+    rows.max_by_key(|(depth, _)| *depth).map(|(_, index)| index)
+}
+
+struct List<'a> {
+    all: &'a [Place],
+    items: &'a [Item],
+    selected: Option<usize>,
+    /// Of all rows together.
+    rows: Rect,
+    height: f32,
+    scope: Id,
+}
+
+/// The id of the row that has the focus, so that the window sends it the arrows.
+fn focus_note() -> Id {
+    Id::unique("sidebar focus")
+}
+
+/// Whether a row takes the arrows.
+pub(crate) fn takes_arrows(ctx: &Context) -> bool {
+    let row = ctx.data(|data| data.get_temp::<Id>(focus_note()));
+    row.is_some() && row == ctx.memory(|memory| memory.focused())
+}
+
+impl List<'_> {
+    fn rect(&self, index: usize) -> Rect {
+        let top = self.rows.top() + index as f32 * self.height;
+        let size = vec2(self.rows.width(), self.height);
+        Rect::from_min_size(pos2(self.rows.left(), top), size)
+    }
+
+    fn id(&self, index: usize) -> Id {
+        match self.items.get(index) {
+            Some(Item::Folder(place, line)) => {
+                let place = self.all.get(*place).map(|place| &place.id);
+                self.scope.with((place, &line.folder.key))
+            }
+            Some(Item::Title(text)) => self.scope.with(text),
+            _ => self.scope.with("add"),
+        }
+    }
+
+    /// Up and Down go from row to row. Right opens a branch and goes inside, Left closes it and goes
+    /// to the folder above.
+    fn keys(&self, ui: &Ui, cx: &ScreenCx<'_>) {
+        let focused = ui.memory(|memory| memory.focused());
+        let mut rows = (0..self.items.len()).filter(|index| {
+            let is_row = !matches!(self.items.get(*index), Some(Item::Title(_)));
+            is_row && Some(self.id(*index)) == focused
+        });
+        let Some((focused, at)) = focused.zip(rows.next_back()) else {
+            return;
+        };
+        ui.data_mut(|data| data.insert_temp(focus_note(), focused));
+        let filter = EventFilter {
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            ..EventFilter::default()
+        };
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(focused, filter));
+        let pressed = [
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+        ];
+        let pressed = ui.input(|input| pressed.into_iter().find(|key| input.key_pressed(*key)));
+        let Some(pressed) = pressed else { return };
+        let is_row = |index: &usize| !matches!(self.items.get(*index), Some(Item::Title(_)));
+        let next = || (at + 1..self.items.len()).find(is_row);
+        let to = match (pressed, self.items.get(at)) {
+            (Key::ArrowUp, _) => (0..at).rev().find(is_row),
+            (Key::ArrowDown, _) => next(),
+            (Key::ArrowRight, Some(Item::Folder(_, line))) if line.caret == Caret::Closed => {
+                self.toggle(cx, at);
+                None
+            }
+            (Key::ArrowRight, Some(Item::Folder(_, line))) if line.caret == Caret::Open => {
+                let is_inside = |index: &usize| match self.items.get(*index) {
+                    Some(Item::Folder(_, inside)) => inside.depth > line.depth,
+                    _ => false,
+                };
+                next().filter(is_inside)
+            }
+            (Key::ArrowLeft, Some(Item::Folder(_, line))) if line.caret == Caret::Open => {
+                self.toggle(cx, at);
+                None
+            }
+            (Key::ArrowLeft, Some(Item::Folder(_, line))) => {
+                let above = |index: &usize| match self.items.get(*index) {
+                    Some(Item::Folder(_, above)) => above.depth < line.depth,
+                    _ => false,
+                };
+                (0..at).rev().find(above).filter(|_| line.depth > 0)
+            }
+            _ => None,
+        };
+        if let Some(to) = to {
+            ui.memory_mut(|memory| memory.request_focus(self.id(to)));
+            ui.scroll_to_rect(self.rect(to), None);
+        }
+        ui.ctx().request_repaint();
+    }
+
+    fn toggle(&self, cx: &ScreenCx<'_>, index: usize) {
+        let Some(Item::Folder(place, line)) = self.items.get(index) else {
+            return;
+        };
+        let Some(place) = self.all.get(*place) else {
+            return;
+        };
+        match line.caret {
+            Caret::Open => tree::close(&place.id, &line.folder),
+            Caret::Closed => tree::open(cx.engine, &place.id, &line.folder, true),
+            Caret::None => {}
+        }
+    }
+
+    fn show(&self, ui: &mut Ui, cx: &ScreenCx<'_>, index: usize, out: &mut ScreenOut) {
+        let rect = self.rect(index);
+        let id = self.id(index);
+        let (place, line) = match self.items.get(index) {
+            Some(Item::Folder(place, line)) => (*place, line),
+            Some(Item::Title(text)) => return title(ui, cx, id, rect, text),
+            _ => {
+                let name = t!("cmd-places-add");
+                let row = Row::new(icon::PLUS, &name);
+                if row.show(ui, cx, id, rect).clicked() {
+                    out.commands.push(Command::new("places.add"));
+                }
+                return;
+            }
+        };
+        let Some(place) = self.all.get(place) else {
+            return;
+        };
+        if line.is_unknown {
+            tree::open(cx.engine, &place.id, &line.folder, false);
+        }
+        let mut row = Row {
+            selected: self.selected == Some(index),
+            depth: line.depth,
+            caret: line.caret,
+            ..Row::new(icon::FOLDER, &line.folder.name)
+        };
+        if line.depth == 0 {
+            match &place.kind {
+                Kind::Pin { is_missing, .. } => {
+                    row.is_missing = *is_missing;
+                    row.is_dragged = true;
+                }
+                Kind::Local(icon) => row.icon = *icon,
+                Kind::Server(_, state) => {
+                    row.icon = icon::CLOUD;
+                    row.state = Some(*state);
+                }
+            }
+        }
+        let response = row.show(ui, cx, id, rect);
+        let caret = row.caret_rect(rect);
+        #[cfg(feature = "automation")]
+        {
+            let note = |name: &str, at: egui::Pos2| {
+                cx.window.places.note_row(name, (at * cx.scale).into());
+            };
+            note(&line.folder.name, rect.center());
+            note(&format!("{} caret", line.folder.name), caret.center());
+        }
+        if line.caret != Caret::None {
+            let name = if line.caret == Caret::Open {
+                t!("sidebar-collapse")
+            } else {
+                t!("sidebar-expand")
+            };
+            // Not a stop for Tab: the arrows do the same on the row.
+            let caret = ui.interact(caret, id.with("caret"), Sense::CLICK);
+            caret.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+            if caret.clicked() {
+                self.toggle(cx, index);
+                response.request_focus();
+                ui.ctx().request_repaint();
+            }
+        }
+        let path = line.folder.path.to_string_lossy();
         if response.clicked() {
+            cx.window.places.side.borrow_mut().chosen = Some(Arc::clone(&place.id));
             out.commands.push(with("places.open", &path));
         } else if response.middle_clicked() {
             out.commands.push(with("browse.open_in_window", &path));
         }
+        if response.hovered() || response.context_menu_opened() {
+            let entries = menu(place, line, &path);
+            if let Some(chosen) = Menu::context(&response).show(&entries) {
+                out.commands.push(chosen.clone());
+            }
+        }
     }
-    ui.add_space(space::S8);
-    title(ui, cx, &t!("places-connections"));
-    for connection in &*places::saved() {
-        let id = connection.id();
-        let state = places::state(&id);
-        let row = Row {
-            icon: icon::CLOUD,
-            name: &connection.to_string(),
-            selected: server.as_ref() == Some(&id),
-            state: Some(state),
+
+    /// Shows where a pin would go and puts it there.
+    fn drag(&self, ui: &Ui, cx: &ScreenCx<'_>) {
+        // The rows of the pins, each with those of its folders.
+        let tops = self.items.iter().enumerate().filter_map(|(row, item)| {
+            let Item::Folder(place, line) = item else {
+                return None;
+            };
+            let place = self.all.get(*place).filter(|_| line.depth == 0)?;
+            match place.kind {
+                Kind::Pin { index, .. } => Some((index, row)),
+                _ => None,
+            }
+        });
+        let tops: Vec<(usize, usize)> = tops.collect();
+        let dragged = tops.iter().find_map(|(index, row)| {
+            let response = ui.ctx().read_response(self.id(*row))?;
+            (response.dragged() || response.drag_stopped()).then_some((*index, response))
+        });
+        let Some((from, response)) = dragged else {
+            return;
         };
-        let response = row.show(ui, cx);
-        #[cfg(feature = "automation")]
-        {
-            let middle = response.rect.center() * cx.scale;
-            let name = connection.to_string();
-            cx.window.places.note_row(&name, middle.into());
+        let Some(at) = response.interact_pointer_pos() else {
+            return;
+        };
+        let end = |row: usize| {
+            let after = self.items.iter().skip(row + 1);
+            let own =
+                after.take_while(|item| matches!(item, Item::Folder(_, line) if line.depth > 0));
+            self.rect(row + own.count()).bottom()
+        };
+        let before = tops.iter().find(|(_, row)| {
+            let middle = (self.rect(*row).top() + end(*row)) / 2.0;
+            at.y < middle
+        });
+        let last = tops.last().map_or(self.rows.top(), |(_, row)| end(*row));
+        let (to, y) = match before {
+            Some((index, row)) => (*index, self.rect(*row).top()),
+            None => (tops.len(), last),
+        };
+        if response.drag_stopped() {
+            pinned::put(from, to);
+            ui.ctx().request_repaint();
+            return;
         }
-        let open = with(
-            "places.open",
-            &places::first_folder(connection).to_string_lossy(),
-        );
-        if response.clicked() {
-            out.commands.push(open.clone());
-        } else if response.middle_clicked() {
-            let folder = open.arg.clone();
-            out.commands.push(Command {
-                arg: folder,
-                ..Command::new("browse.open_in_window")
-            });
-        }
-        let mut entries = vec![
-            MenuEntry::item(open, t!("places-open")),
-            MenuEntry::item(with("places.edit", &id), t!("cmd-places-edit")),
-        ];
-        if state != PlaceState::Idle {
+        let line = Stroke::new(space::S2, cx.theme.color.accent);
+        ui.painter()
+            .hline(self.rows.x_range().shrink(space::S8), y, line);
+    }
+}
+
+fn menu(place: &Place, line: &Line, path: &str) -> Vec<MenuEntry<Command>> {
+    let mut entries = vec![
+        MenuEntry::item(with("places.open", path), t!("places-open")),
+        MenuEntry::item(
+            with("browse.open_in_window", path),
+            t!("sidebar-open-in-window"),
+        ),
+    ];
+    let (pin, title) = pinned::offer(Some(&line.folder.path), Some(path));
+    entries.push(MenuEntry::item(pin, title));
+    if let (Kind::Server(connection, state), 0) = (&place.kind, line.depth) {
+        let id = connection.id();
+        entries.push(MenuEntry::Line);
+        entries.push(MenuEntry::item(
+            with("places.edit", &id),
+            t!("cmd-places-edit"),
+        ));
+        if *state != PlaceState::Idle {
             let title = t!("cmd-places-disconnect");
             entries.push(MenuEntry::item(with("places.disconnect", &id), title));
         }
-        entries.push(MenuEntry::Line);
         entries.push(MenuEntry::item(
             with("places.remove", &id),
             t!("cmd-places-remove"),
         ));
-        if let Some(chosen) = Menu::context(&response).show(&entries) {
-            out.commands.push(chosen.clone());
-        }
     }
-    let row = Row {
-        icon: icon::PLUS,
-        name: &t!("cmd-places-add"),
-        selected: false,
-        state: None,
-    };
-    if row.show(ui, cx).clicked() {
-        out.commands.push(Command::new("places.add"));
-    }
+    entries
 }
 
-fn title(ui: &mut Ui, cx: &ScreenCx<'_>, text: &str) {
-    let size = vec2(ui.available_width(), cx.theme.row_height());
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+fn title(ui: &Ui, cx: &ScreenCx<'_>, id: Id, rect: Rect, text: &str) {
+    let response = ui.interact(rect, id, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     let color = cx.theme.color.text_secondary;
     let line = TextStyle::Small.line(text, color, rect.width());
@@ -262,14 +669,49 @@ struct Row<'a> {
     name: &'a str,
     selected: bool,
     state: Option<PlaceState>,
+    depth: usize,
+    caret: Caret,
+    /// A pin whose folder is not there.
+    is_missing: bool,
+    /// Can be pulled to another place.
+    is_dragged: bool,
 }
 
-impl Row<'_> {
-    fn show(self, ui: &mut Ui, cx: &ScreenCx<'_>) -> Response {
+impl<'a> Row<'a> {
+    fn new(icon: Icon, name: &'a str) -> Self {
+        Self {
+            icon,
+            name,
+            selected: false,
+            state: None,
+            depth: 0,
+            caret: Caret::None,
+            is_missing: false,
+            is_dragged: false,
+        }
+    }
+
+    fn caret_rect(&self, rect: Rect) -> Rect {
+        // Deep folders keep some room for their names.
+        let most = (rect.width() - NAME).max(0.0);
+        let left = (self.depth as f32 * space::S12).min(most);
+        let at = pos2(rect.left() + space::S8 + left, rect.top());
+        Rect::from_min_size(at, vec2(CARET, rect.height()))
+    }
+
+    fn show(&self, ui: &Ui, cx: &ScreenCx<'_>, id: Id, rect: Rect) -> Response {
         let theme = cx.theme;
-        let size = vec2(ui.available_width(), theme.row_height());
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        let mark = self.state.and_then(label);
+        let sense = if self.is_dragged {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
+        let response = ui.interact(rect, id, sense);
+        let mark = if self.is_missing {
+            Some(t!("sidebar-missing"))
+        } else {
+            self.state.and_then(label)
+        };
         let spoken = match &mark {
             Some(mark) => format!("{}, {mark}", self.name),
             None => self.name.to_owned(),
@@ -284,26 +726,44 @@ impl Row<'_> {
             ControlState::Rest
         };
         let look = theme.control(Surface::Window, ControlKind::Quiet, state);
+        let muted = theme.color.text_muted;
+        let ink = |usual| if self.is_missing { muted } else { usual };
         let plate = rect.shrink2(vec2(space::S8, 0.0));
+        let border = if response.has_focus() {
+            Stroke::new(theme.line_width(), theme.color.line_strong)
+        } else {
+            look.border
+        };
         ui.painter().rect(
             plate,
             radius::CONTROL,
             look.fill,
-            look.border,
+            border,
             StrokeKind::Inside,
         );
-        let left = plate.left() + space::S8;
+        let caret = self.caret_rect(rect);
         let middle = rect.center().y;
+        let icon = match self.caret {
+            Caret::None => None,
+            Caret::Closed => Some(icon::CARET_RIGHT),
+            Caret::Open => Some(icon::CARET_DOWN),
+        };
+        if let Some(icon) = icon {
+            icon.paint(ui.painter(), caret.center(), space::S12, muted);
+        }
+        let left = caret.right();
         let at = pos2(left + size::ICON_ROW / 2.0, middle);
-        self.icon.paint(ui.painter(), at, size::ICON_ROW, look.icon);
+        self.icon
+            .paint(ui.painter(), at, size::ICON_ROW, ink(look.icon));
         let start = left + size::ICON_ROW + space::S8;
         let room = plate.right() - space::S8 - start;
         let room = room - self.state.map_or(0.0, |_| size::ICON_ROW + space::S8);
         let name = fit_name(ui.ctx(), self.name, TextStyle::Body, room);
-        let line = TextStyle::Body.line(&*name.text, look.text, f32::INFINITY);
+        let text = ink(look.text);
+        let line = TextStyle::Body.line(&*name.text, text, f32::INFINITY);
         let galley = ui.painter().layout_job(line);
         let at = pos2(start, middle - galley.size().y / 2.0);
-        ui.painter().galley(at, galley, look.text);
+        ui.painter().galley(at, galley, text);
         if let Some(state) = self.state {
             let at = pos2(plate.right() - space::S8 - size::ICON_ROW / 2.0, middle);
             paint_state(ui, cx, state, at);
@@ -360,3 +820,6 @@ fn arc(ui: &Ui, cx: &ScreenCx<'_>, since: Instant, at: egui::Pos2) {
     ui.painter().add(Shape::line(points.collect(), stroke));
     ui.ctx().request_repaint_after(Duration::from_millis(33));
 }
+
+#[cfg(all(test, feature = "automation"))]
+pub(crate) mod tests;

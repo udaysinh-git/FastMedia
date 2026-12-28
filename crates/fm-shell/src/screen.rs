@@ -6,6 +6,7 @@ use fm_core::{ItemId, SurfaceKey};
 use fm_engine::Engine;
 use fm_gpu::{GpuContext, Rect, ShaderLibrary, TexturePool, wgpu};
 use fm_platform::StripLayout;
+use fm_scene::ThumbFit;
 use fm_ui::Theme;
 use fm_ui::widgets::Notice;
 
@@ -56,7 +57,7 @@ pub struct ScreenOut {
     pub regions: Regions,
     pub strip: StripLayout,
     /// Thumbnails to draw below the browser, and the area that they stay inside of.
-    pub thumbs: Vec<(SurfaceKey, Rect)>,
+    pub thumbs: Vec<(SurfaceKey, Rect, ThumbFit)>,
     pub grid: Option<Rect>,
     /// Steps to larger cells of the grid, and the index of the one that keeps its place.
     pub resize: Option<(i32, Option<usize>)>,

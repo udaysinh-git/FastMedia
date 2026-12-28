@@ -10,7 +10,7 @@ mod form;
 mod local;
 mod pick;
 pub(crate) mod pinned;
-mod tree;
+pub(crate) mod tree;
 mod trouble;
 
 use std::cell::{Cell, RefCell};
@@ -33,8 +33,9 @@ use crate::startup::spawn;
 use dialog::Dialog;
 pub(crate) use dialog::{PICKED, show};
 use form::{Form, Login, Removal};
+#[cfg(test)]
+pub(crate) use local::LocalKind;
 pub use local::LocalPlace;
-pub(crate) use local::is_removed;
 #[cfg(feature = "video")]
 pub(crate) use pick::is_subtitle;
 pub(crate) use pick::{Picked, Picks};
@@ -65,6 +66,10 @@ struct Shared {
     contexts: Vec<Context>,
     is_read: bool,
     local: Arc<[LocalPlace]>,
+    /// Drives that were in the list in this run and are not any more.
+    gone: Vec<PathBuf>,
+    /// Pinned folders of this computer that are not there now.
+    missing: Arc<[PathBuf]>,
     saved: Arc<[Connection]>,
     /// By the id of the connection.
     states: HashMap<String, PlaceState>,
@@ -142,7 +147,7 @@ fn answer(number: u64, trust: Trust) {
     });
 }
 
-/// Reads both lists on a thread of its own, once.
+/// Reads both lists on a thread of its own, once. The thread then goes on looking at the disks.
 pub(crate) fn read(engine: &Engine) {
     if std::mem::replace(&mut shared().is_read, true) {
         return;
@@ -151,15 +156,39 @@ pub(crate) fn read(engine: &Engine) {
     let read = spawn("places", move || {
         // The disks can take long to answer, and the servers do not wait for them.
         list_servers(&servers);
-        let show = |places: &[LocalPlace]| {
-            shared().local = places.into();
-            wake();
-        };
-        show(&local::find(show));
+        local::follow(local::drives, local::EVERY, |places| {
+            set_local(places);
+            true
+        });
     });
     if let Err(error) = read {
         tracing::error!(%error, "cannot read the places");
     }
+}
+
+/// The disks are other ones than before. Not on the interface thread.
+fn set_local(places: Vec<LocalPlace>) {
+    let mut all = shared();
+    all.gone = local::gone(&all.local, &all.gone, &places);
+    all.local = places.into();
+    let gone = all.gone.clone();
+    drop(all);
+    tree::forget(&gone);
+    pinned::look();
+    wake();
+}
+
+/// In place of what is on this computer.
+#[cfg(all(test, feature = "automation"))]
+pub(crate) fn show_instead(places: Vec<LocalPlace>) {
+    shared().is_read = true;
+    set_local(places);
+}
+
+/// The drive of a folder of this computer is not there any more.
+pub(crate) fn is_removed(folder: &Path) -> bool {
+    let all = shared();
+    all.gone.iter().any(|drive| folder.starts_with(drive))
 }
 
 /// Not on the interface thread.
@@ -420,9 +449,11 @@ pub struct WindowPlaces {
     pub(crate) waits: Cell<bool>,
     /// A button that a script has pressed.
     pressed: RefCell<Option<String>>,
-    /// The middle of each server in the sidebar, in physical pixels, for scripts.
+    /// The middle of each row in the sidebar, in physical pixels, for scripts.
     #[cfg(feature = "automation")]
     rows: RefCell<HashMap<String, [f32; 2]>>,
+    /// What the sidebar of this window follows.
+    pub(crate) side: RefCell<crate::sidebar::Side>,
 }
 
 impl WindowPlaces {
@@ -491,6 +522,12 @@ impl WindowPlaces {
             shared().contexts.push(ctx.clone());
             *own = Some(ctx.clone());
         }
+    }
+
+    /// Rows that have scrolled away are not under the pointer any more.
+    #[cfg(feature = "automation")]
+    pub(crate) fn forget_rows(&self) {
+        self.rows.borrow_mut().clear();
     }
 
     #[cfg(feature = "automation")]
