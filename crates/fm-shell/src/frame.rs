@@ -7,8 +7,8 @@
 
 use std::time::{Duration, Instant};
 
-use fm_core::Size;
 use fm_core::trace::{self, Stage};
+use fm_core::{Mark, Size, Timeline};
 use fm_gpu::{Acquired, FirstPipeline, Rect, SkipReason, TexturePool, wgpu};
 use fm_scene::{FrameCx, Layer, Media, Next, Pane, Scene, ThumbFit, ThumbQuad};
 
@@ -311,6 +311,12 @@ impl AppWindow {
             cause: dirty,
         });
         self.send_demand(engine);
+        if layered {
+            Timeline::global().mark(Mark::InterfacePresent);
+            if bench::start::is_on() && self.shows_browser() {
+                bench::start::presented(engine, self.demand.as_ref(), &self.out);
+            }
+        }
         if trace::is_on() {
             let demand = self.demand.as_ref();
             let steps = [copied, laid_out, submitted, work.elapsed()];
