@@ -257,7 +257,8 @@ impl Frame {
                 to_width,
                 to_height,
                 format,
-                SWS_AREA,
+                // Without the other two green is a step too dark and colours are coarse.
+                SWS_AREA | SWS_FULL_CHR_H_INT | SWS_ACCURATE_RND,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 ptr::null(),

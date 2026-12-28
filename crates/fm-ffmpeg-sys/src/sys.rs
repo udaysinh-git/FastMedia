@@ -48,6 +48,8 @@ pub const AV_NOPTS_VALUE: i64 = i64::MIN;
 pub const AV_TIME_BASE: i64 = 1_000_000;
 pub const AV_LOG_QUIET: c_int = -8;
 pub const SWS_AREA: c_int = 0x20;
+pub const SWS_FULL_CHR_H_INT: c_int = 0x2000;
+pub const SWS_ACCURATE_RND: c_int = 0x4_0000;
 
 pub const AVERROR_EOF: c_int = tag(*b"EOF ");
 pub const AVERROR_EXIT: c_int = tag(*b"EXIT");

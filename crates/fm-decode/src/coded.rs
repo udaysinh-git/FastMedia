@@ -291,7 +291,7 @@ mod tests {
             let usual = crate::resize(&usual.unwrap().base, size, &ctx).unwrap();
             // The scaler averages the numbers of the file and not the light, which shows in tiny
             // pictures with much contrast.
-            for (part, allowed) in [(1, 2.0), (2, 6.0)] {
+            for (part, allowed) in [(1, 2.0), (2, 8.0)] {
                 let edge = info.size.long_edge() / part;
                 let found = if name.ends_with("webp") {
                     webp(&bytes, &info, edge, &ctx)
