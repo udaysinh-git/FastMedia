@@ -237,6 +237,7 @@ impl Film {
             is_sound: self.kind == Some(MediaKind::Audio),
             runs: now.is_playing(),
             position: now.position,
+            full_screen: false,
         }
     }
 

@@ -774,6 +774,7 @@ fn sync_controls(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
         any: (playing.any || has_controller(window))
             && window.mode != Mode::Browser
             && !window.flights.is_active(),
+        full_screen: window.full_screen,
         ..playing
     };
     let viewer = &mut window.viewer;

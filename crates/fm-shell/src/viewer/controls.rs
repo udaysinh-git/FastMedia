@@ -13,6 +13,7 @@ use fm_motion::{Curve, Eased, Step, tokens};
 use fm_ui::controller::{
     self, Control, ControlAction, ControlButton, ControllerModel, ControllerOutput,
 };
+use fm_ui::t;
 use fm_ui::theme::{Icon, icon, space};
 use fm_ui::widgets::text_plate;
 
@@ -30,6 +31,10 @@ const MARGIN: f32 = space::S12;
 /// The pointer calls the controller from this height above the lower edge: the bar with its margin
 /// and 24 more.
 const ZONE: f32 = 88.0 + MARGIN + space::S24;
+/// In full screen the pointer has to touch the edge, and to stay there for a moment. Then it is on
+/// its way to the bar and not to the picture.
+const EDGE: f32 = 4.0;
+const EDGE_REST: Duration = Duration::from_millis(80);
 
 /// What a key or the wheel has changed. The text has the present value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,6 +56,7 @@ pub(crate) struct Playing {
     pub is_sound: bool,
     pub runs: bool,
     pub position: Duration,
+    pub full_screen: bool,
 }
 
 pub(crate) struct Controls {
@@ -66,6 +72,10 @@ pub(crate) struct Controls {
     text: String,
     /// The upper edge of the zone, in physical pixels.
     zone: Option<f32>,
+    /// The same for the edge of a full screen.
+    edge: Option<f32>,
+    /// Since when the pointer is at that edge.
+    at_edge: Option<Instant>,
     /// From the last pass of egui, in physical pixels.
     area: Cell<Option<Rect>>,
     parts: Cell<Parts>,
@@ -91,6 +101,8 @@ impl Default for Controls {
             readout: None,
             text: String::new(),
             zone: None,
+            edge: None,
+            at_edge: None,
             area: Cell::default(),
             parts: Cell::default(),
             menus: RefCell::default(),
@@ -132,6 +144,12 @@ impl Controls {
 
     /// Returns true when it has to appear.
     pub fn pointer_moved(&mut self, at: [f32; 2], now: Instant) -> bool {
+        if let Some(edge) = self.edge.filter(|_| !self.shown) {
+            let was_there = self.at_edge.is_some();
+            let is_there = at[1] >= edge;
+            self.at_edge = is_there.then(|| self.at_edge.unwrap_or(now));
+            return is_there && !was_there;
+        }
         if self.zone.is_none_or(|zone| at[1] < zone) {
             return false;
         }
@@ -152,7 +170,7 @@ impl Controls {
 
     /// The pointer calls it below this line, in physical pixels.
     pub fn zone(&self) -> Option<f32> {
-        self.zone
+        self.edge.filter(|_| !self.shown).or(self.zone)
     }
 
     /// Points that notices have to leave free at the lower edge.
@@ -180,6 +198,17 @@ impl Controls {
         self.zone = playing
             .any
             .then_some(region.y + region.height - ZONE * scale);
+        self.edge =
+            (playing.any && playing.full_screen).then_some(region.y + region.height - EDGE * scale);
+        self.at_edge = self
+            .at_edge
+            .filter(|_| self.edge.is_some() && pointer.is_some());
+        if let Some(since) = self.at_edge
+            && wake.over(since, EDGE_REST, now)
+        {
+            self.called = Some(now);
+            self.at_edge = None;
+        }
         let had_readout = self.readout.is_some();
         let over = pointer
             .zip(self.area.get().filter(|_| self.shown))
@@ -284,8 +313,21 @@ pub fn show(ctx: &Context, cx: &ScreenCx<'_>, region: Rect, out: &mut ScreenOut)
         } else {
             icon::CORNERS_OUT
         };
-        let button = button("window.full_screen", icon);
-        model.controls.push(Control::Button(button));
+        let full_screen = button("window.full_screen", icon);
+        let icon = if controls.pinned {
+            icon::PUSH_PIN_FILL
+        } else {
+            icon::PUSH_PIN
+        };
+        let mut pin = button("view.controller", icon);
+        pin.title = if controls.pinned {
+            t!("kit-unpin")
+        } else {
+            t!("kit-pin")
+        };
+        pin.on = Some(controls.pinned);
+        model.controls.push(Control::Extra(pin));
+        model.controls.push(Control::Button(full_screen));
         let points = 1.0 / cx.scale;
         let width = (region.width * points - 2.0 * MARGIN).clamp(0.0, controller::WIDTH);
         let left = ((region.x + region.width / 2.0) * points - width / 2.0).round();
@@ -421,6 +463,30 @@ mod tests {
         }
         assert_eq!(bench.controls.opacity.value(), 0.0);
         assert_eq!(bench.at(5000), ((false, false), None));
+    }
+
+    #[test]
+    fn a_full_screen_calls_it_from_its_edge_only() {
+        let mut bench = Bench::new(false);
+        bench.playing.full_screen = true;
+        let mut at = |y: f32, ms: u64| {
+            let mut wake = Wake::default();
+            let now = bench.start + Duration::from_millis(ms);
+            bench.controls.pointer_moved([600.0, y], now);
+            let (pointer, cx) = (Some([600.0, y]), (now, FRAME));
+            bench
+                .controls
+                .step(bench.playing, pointer, REGION, 1.0, cx, &mut wake);
+            bench.controls.shown
+        };
+        assert!(!at(780.0, 0) && !at(780.0, 200), "above the edge");
+        assert!(
+            !at(799.0, 300) && !at(700.0, 350) && !at(799.0, 400),
+            "it passes by"
+        );
+        assert!(at(799.0, 480));
+        // On the way from the edge to the bar it stays.
+        assert!(at(780.0, 2000) && at(780.0, 3000));
     }
 
     #[test]
