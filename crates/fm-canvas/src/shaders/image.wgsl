@@ -26,6 +26,7 @@ struct Draw {
     grid: f32,               // strength of the lines between pixels
     has_alpha: u32,          // premultiplied
     dither: f32,             // one step of the target
+    is_hdr: u32,             // light above SDR white
 }
 
 @group(1) @binding(0) var<uniform> draw: Draw;
@@ -121,6 +122,9 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 
     let texel = sample_picture(at, size);
     var color = draw.to_working * texel.rgb;
+    if draw.is_hdr == 1u {
+        color = roll_off(color / max(texel.a, 0.00001)) * texel.a;
+    }
     if draw.has_alpha == 1u {
         let square = vec2<i32>(floor(from_corner / CHECKER_SIDE));
         let behind = select(draw.even, draw.odd, ((square.x + square.y) & 1) == 1);

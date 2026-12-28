@@ -79,6 +79,10 @@ pub enum Command {
         answer: Answer,
     },
     CloseSet(SetId),
+    /// Ends the listing of a set and keeps the files that it has found.
+    StopListing {
+        set: SetId,
+    },
     /// Stops a command that still runs. Unknown ids are ignored.
     CancelOp(OpId),
     /// Stops a transfer with a server, which can go on later. See [`crate::Servers::unfinished`].

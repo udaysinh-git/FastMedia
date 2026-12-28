@@ -5,6 +5,7 @@ mod args;
 pub mod bench;
 pub mod browser;
 pub mod commands;
+mod dialog;
 mod event_loop;
 pub mod files;
 mod frame;
@@ -12,6 +13,7 @@ pub mod host;
 mod info;
 pub mod input;
 mod keep;
+pub mod log;
 pub mod media;
 #[cfg(any(feature = "video", feature = "model3d"))]
 mod media_thumbs;
@@ -40,6 +42,7 @@ mod window;
 
 pub use args::{Args, ArgsError, remote_url};
 pub use event_loop::{Counters, Options, Shell, ShellError, Waker};
+pub use fm_platform::{process_age, show_error};
 pub use redraw::Dirty;
 pub use startup::{Startup, read_first};
 

@@ -12,10 +12,10 @@ use fm_core::{
     DecoderId, FormatId, ImageInfo, ImageReader, PixelBuf, PixelFormat, Size, Target,
 };
 
-use crate::input;
+use crate::input::{self, Checked};
 use crate::linear::to_half;
 use crate::profile::{self, Primaries};
-use crate::rows::{decode_whole, no_regions, still};
+use crate::rows::{decode_whole, no_regions, spoiled, still};
 
 const FORMAT: FormatId = FormatId::Exr;
 
@@ -149,9 +149,10 @@ impl ExrReader {
             .all_channels()
             .first_valid_layer()
             .all_attributes()
-            .from_buffered(Cursor::new(&self.bytes))
-            .map_err(map_error)?;
+            .from_buffered(Checked::new(&self.bytes, ctx));
+        // The error of the crate may only say that it was stopped.
         ctx.check()?;
+        let image = image.map_err(map_error)?;
         let layer = image.layer_data;
         let count = size.pixels() as usize;
         let channel = |index: usize| {
@@ -214,6 +215,26 @@ fn map_error(error: ::exr::error::Error) -> DecodeError {
     match error {
         Error::NotSupported(what) => DecodeError::unsupported(FORMAT, what),
         Error::Io(error) => error.into(),
-        other => DecodeError::damaged(other.to_string()),
+        other => spoiled(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fm_core::{Cancel, Limits};
+    use fm_testkit::corpus_bytes;
+
+    use super::*;
+
+    #[test]
+    fn the_crate_stops_in_the_middle_of_a_file() {
+        let (cancel, limits) = (Cancel::new(), Limits::for_open());
+        let bytes = Bytes::from(corpus_bytes("small.exr"));
+        let mut file = Checked::new(&bytes, &DecodeCtx::new(&cancel, &limits));
+        assert!(MetaData::read_from_buffered(&mut file, false).is_ok());
+        cancel.cancel();
+        let read = read().no_deep_data().largest_resolution_level();
+        let read = read.all_channels().first_valid_layer().all_attributes();
+        assert!(read.from_buffered(file).is_err());
     }
 }

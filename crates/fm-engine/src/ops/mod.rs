@@ -358,28 +358,19 @@ impl Ops {
 
     /// False when it is no operation of these, or has ended.
     pub fn cancel(&self, op: OpId) -> bool {
-        self.stop(op, true)
+        self.end(op, true)
     }
 
     /// Stops a transfer with a server so that it can go on later. Others are cancelled.
     pub fn pause(&self, op: OpId) -> bool {
-        self.stop(op, false)
-    }
-
-    /// The program ends. What goes on with a server goes on after the next start.
-    pub fn pause_remote(&self) {
-        for queue in [&self.remote, &self.handed] {
-            for known in &queue.state().known {
-                known.cancel.cancel();
-            }
-        }
+        self.end(op, false)
     }
 
     fn all(&self) -> [&Arc<Queue>; 3] {
         [&self.here, &self.remote, &self.handed]
     }
 
-    fn stop(&self, op: OpId, given_up: bool) -> bool {
+    fn end(&self, op: OpId, given_up: bool) -> bool {
         self.all().into_iter().any(|queue| {
             let state = queue.state();
             let known = state.known.iter().find(|known| known.id == op);
@@ -390,16 +381,21 @@ impl Ops {
             known.is_some()
         })
     }
-}
 
-impl Drop for Ops {
-    /// The engine is gone, so nobody can answer.
-    fn drop(&mut self) {
+    /// Those that wait end without a change. A transfer with a server can go on after the next start.
+    pub fn stop(&self) {
         for queue in self.all() {
             for known in &queue.state().known {
                 known.cancel.cancel();
             }
         }
+    }
+}
+
+impl Drop for Ops {
+    /// The engine is gone, so nobody can answer.
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 

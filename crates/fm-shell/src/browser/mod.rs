@@ -57,7 +57,9 @@ use crate::sidebar;
 use crate::state::{Mode, Origin, WindowState};
 
 pub(crate) use header::KEYS;
-pub(crate) use usual::{keep as keep_view, take as take_usual, take_again as take_usual_again};
+pub(crate) use usual::{
+    at_start, keep as keep_view, take as take_usual, take_again as take_usual_again,
+};
 
 /// Points.
 const HEADER: f32 = 40.0;
@@ -767,6 +769,21 @@ fn starts_empty(window: &WindowState) -> bool {
         && window.viewer.title.is_empty()
         && window.viewer.failed.is_none()
         && window.browser.pending.is_none()
+}
+
+/// Opens the first folder of a start without a file while the GPU still loads. Files from Finder can
+/// come a moment later, so macOS waits for [`sync`].
+pub(crate) fn begin(window: &mut WindowState, folder: &Path) -> Option<Command> {
+    if cfg!(target_os = "macos") || !starts_empty(window) {
+        return None;
+    }
+    window.mode = Mode::Browser;
+    window.browser.begun = true;
+    window.dirty = Dirty::all();
+    Some(Command {
+        arg: Some(folder.to_string_lossy().into()),
+        ..Command::new("places.open")
+    })
 }
 
 /// Takes from the set in the window how its server is doing.

@@ -1,7 +1,7 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use fm_core::{Cancel, UploadError};
+use fm_core::{Cancel, OnCancel, UploadError};
 
 use crate::GpuContext;
 
@@ -47,7 +47,7 @@ impl Staging {
 
     /// Waits while all buffers are in use.
     pub fn take(self: &Arc<Self>, cancel: &Cancel) -> Result<wgpu::Buffer, UploadError> {
-        let mut watched = false;
+        let mut watched = None;
         loop {
             if cancel.is_cancelled() {
                 return Err(UploadError::Cancelled);
@@ -67,9 +67,8 @@ impl Staging {
             }
             let mapping = state.mapping > 0;
             drop(state);
-            if !watched {
-                watched = true;
-                self.wake_on(cancel);
+            if watched.is_none() {
+                watched = Some(self.wake_on(cancel));
             }
             if mapping {
                 self.poll();
@@ -101,7 +100,7 @@ impl Staging {
         })
     }
 
-    fn wake_on(self: &Arc<Self>, cancel: &Cancel) {
+    fn wake_on(self: &Arc<Self>, cancel: &Cancel) -> OnCancel {
         let staging = Arc::downgrade(self);
         cancel.on_cancel(move || {
             if let Some(staging) = staging.upgrade() {
@@ -109,7 +108,7 @@ impl Staging {
                 drop(staging.lock());
                 staging.changed.notify_all();
             }
-        });
+        })
     }
 
     /// A buffer that is still mapped.

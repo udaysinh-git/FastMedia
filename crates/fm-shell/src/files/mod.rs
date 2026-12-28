@@ -12,6 +12,7 @@ pub(crate) mod confirm;
 mod conflict;
 pub(crate) mod done;
 pub(crate) mod handed;
+pub(crate) mod leave;
 pub(crate) mod progress;
 mod properties;
 pub(crate) mod share;
@@ -55,6 +56,7 @@ struct Parts {
     conflict: conflict::State,
     done: done::State,
     handed: handed::State,
+    leave: leave::State,
     progress: progress::State,
     share: share::State,
     size: size::State,
@@ -68,6 +70,7 @@ impl WindowFiles {
         parts.confirm.is_open()
             || parts.conflict.is_open()
             || parts.share.is_open()
+            || parts.leave.is_open()
             || parts.targets.is_open()
     }
 
@@ -165,6 +168,10 @@ pub(crate) fn send(window: &mut WindowState, engine: &Engine, op: FileOp) -> OpI
         can_pause,
         begun: Instant::now(),
     });
+    // The others go on after the next start.
+    if !can_pause {
+        leave::began(id);
+    }
     id
 }
 
@@ -177,6 +184,9 @@ pub(crate) fn event(window: &mut WindowState, event: &Event, engine: &Engine) {
     else {
         return;
     };
+    if let Event::FilesDone { op, .. } = event {
+        leave::ended(window, *op);
+    }
     if !window.files.ops.iter().any(|sent| sent.id == *op) {
         return;
     }
@@ -235,4 +245,5 @@ pub(crate) fn show(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     conflict::show(ui, cx, out);
     share::show(ui, cx, out);
     targets::show(ui, cx, out);
+    leave::show(ui, cx, out);
 }

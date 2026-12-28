@@ -53,6 +53,16 @@ impl Curve {
         }
     }
 
+    /// White is this many powers of ten brighter than the darkest value above black.
+    pub fn logarithm(decades: f32) -> Self {
+        const STEPS: usize = 4096;
+        let light = |i: usize| match i {
+            0 => 0.0,
+            _ => 10_f32.powf((i as f32 / STEPS as f32 - 1.0) * decades),
+        };
+        Self::Table((0..=STEPS).map(light).collect())
+    }
+
     /// Parameters in the order and number of the ICC type `para`.
     pub fn parametric(parameters: &[f32]) -> Option<Self> {
         let (g, a, b, c, d, e, f) = match *parameters {
@@ -165,6 +175,9 @@ mod tests {
             (Curve::SRGB, 0.04, 0.003_095_98),
             (Curve::BT709, 0.5, 0.259_719),
             (Curve::LINEAR, 0.25, 0.25),
+            (Curve::logarithm(2.0), 0.5, 0.1),
+            (Curve::logarithm(2.0), 1.0, 1.0),
+            (Curve::logarithm(2.0), 0.0, 0.0),
             // BT.2408: 58% PQ is 203 nits, and 100% is 10,000 nits.
             (Curve::Pq, 0.580_689, 1.0),
             (Curve::Pq, 1.0, 49.261_08),

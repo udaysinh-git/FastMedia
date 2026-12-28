@@ -67,7 +67,7 @@ impl Storage {
                 Act::Count => {}
                 Act::ClearThumbnails => {
                     if thumbs.as_ref().is_some_and(|thumbs| !thumbs.clear()) {
-                        errors.push("another FastMedia uses the thumbnails".to_owned());
+                        errors.push("the thumbnails are being cleaned up already".to_owned());
                     }
                 }
                 Act::ClearFiles(which) => {

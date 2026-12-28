@@ -16,7 +16,8 @@ mod watch;
 
 pub use archive::is_archive;
 pub use list::{
-    FolderView, ListRequest, ListSource, Lister, LocalLister, arrange, known_files, list_storage,
+    FolderView, ListRequest, ListSource, Lister, LocalLister, OnScreen, arrange, known_files,
+    list_storage,
 };
 pub use local::{LocalStorage, is_in_local_archive, is_local_folder};
 pub use open::{open_head, open_local};

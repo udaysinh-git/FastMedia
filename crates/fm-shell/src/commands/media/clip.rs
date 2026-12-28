@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, fs, io, process};
 
 use fm_core::{Alpha, Cancel, Location, Orientation, PixelBuf, PixelFormat, ReadyFrame, Size};
-use fm_engine::{Original, encode_png, frame_pixels};
+use fm_engine::{Edit, Original, encode_png, frame_pixels};
 use fm_platform::clipboard;
 use fm_platform::picture_clip::{self, Mark, Pasted, Picture};
 use fm_ui::widgets::Notice;
@@ -17,6 +17,8 @@ use crate::commands::{
 };
 use crate::startup::spawn;
 use crate::system::Reply;
+#[cfg(any(feature = "video", feature = "model3d"))]
+use crate::viewer::tools::save::Busy;
 
 pub(super) const NO_PICTURE: TextId = text_id!("clip-no-picture");
 #[cfg(any(feature = "video", feature = "model3d"))]
@@ -59,14 +61,14 @@ pub(super) fn has_picture(cx: &StateCx<'_>) -> CommandState {
 
 /// The picture on screen, to be read on another thread.
 pub(super) enum Shown {
-    File(Original, Orientation),
+    File(Original, Edit),
     Frame(Arc<ReadyFrame>, Orientation),
 }
 
 impl Shown {
     pub fn read(&self) -> io::Result<PixelBuf> {
         let pixels = match self {
-            Self::File(original, turn) => original.read(Some(*turn), &Cancel::new()),
+            Self::File(original, edit) => original.read_edited(edit, &Cancel::new()),
             Self::Frame(frame, turn) => frame_pixels(frame, *turn),
         };
         pixels.map_err(io::Error::other)
@@ -95,9 +97,15 @@ pub(super) fn shown(cx: &CommandCx<'_>) -> Option<Shown> {
     if let Some(frame) = moves.and_then(|frames| frames.current()) {
         return Some(Shown::Frame(frame, turn));
     }
-    let page = viewer.pages.page_of(cx.window.focus?);
-    let original = cx.engine.original(location(cx)?, page);
-    Some(Shown::File(original, turn))
+    let item = cx.window.focus?;
+    let original = cx
+        .engine
+        .original(location(cx)?, viewer.pages.page_of(item));
+    let edit = Edit {
+        orient: turn,
+        crop: viewer.parts.tools.part(item),
+    };
+    Some(Shown::File(original, edit))
 }
 
 /// Reads and encodes on another thread, and says when the picture is there. With `beside` it joins
@@ -140,8 +148,10 @@ pub(crate) fn join_files(cx: &mut CommandCx<'_>) {
     if picture_clip::CAN_ADD
         && let Some(shown) = shown(cx)
     {
-        let mark = picture_clip::mark();
-        copy(&Reply::to(cx.window), move || shown.read(), Some(mark));
+        // The file still has all of it, and it would win in most programs.
+        let is_part = matches!(&shown, Shown::File(_, edit) if edit.crop.is_some());
+        let mark = (!is_part).then(picture_clip::mark);
+        copy(&Reply::to(cx.window), move || shown.read(), mark);
     }
     cx.window.viewer.controls.tell(t!("clip-copied"), cx.now);
 }
@@ -287,6 +297,12 @@ fn moment(position: std::time::Duration) -> String {
     format!("{hours}-{minutes:02}-{:02}.{thousandths:03}", seconds % 60)
 }
 
+/// For scripts, which end the program after their last step.
+#[cfg(all(feature = "automation", any(feature = "video", feature = "model3d")))]
+pub(crate) fn is_saving() -> bool {
+    crate::viewer::tools::save::is_writing()
+}
+
 /// Writes a new picture on another thread, and offers to show it in its folder.
 #[cfg(any(feature = "video", feature = "model3d"))]
 pub(crate) fn save(
@@ -297,11 +313,13 @@ pub(crate) fn save(
     encode: impl FnOnce() -> io::Result<Vec<u8>> + Send + 'static,
 ) -> Outcome {
     let reply = reply.clone();
+    let busy = Busy::new();
     let work = move || {
         let written = encode().and_then(|bytes| {
             fs::create_dir_all(&folder)?;
             write_new(&folder, &name, extension, &bytes)
         });
+        drop(busy);
         match written {
             Ok(file) => reply.send(move |window| {
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
@@ -446,4 +464,28 @@ fn pasted() -> io::Result<Option<PathBuf>> {
     let file = folder()?.join(format!("{}.{extension}", t!("clip-pasted")));
     fs::write(&file, bytes)?;
     Ok(Some(file))
+}
+
+#[cfg(all(test, any(feature = "video", feature = "model3d")))]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn the_end_of_the_program_waits_for_a_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let encode = || {
+            std::thread::sleep(Duration::from_millis(300));
+            Ok(vec![1, 2, 3])
+        };
+        let (into, name) = (folder.path().to_owned(), "model".to_owned());
+        let outcome = save(&Reply::to_nobody(), into, name, "png", encode);
+        assert!(matches!(outcome, Outcome::Done));
+        crate::viewer::tools::save::finish(Duration::from_secs(30));
+        assert_eq!(
+            fs::read(folder.path().join("model.png")).unwrap(),
+            [1, 2, 3]
+        );
+    }
 }

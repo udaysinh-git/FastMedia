@@ -7,6 +7,7 @@ use super::{
 };
 use crate::redraw::Dirty;
 use crate::viewer::moves::{self, To};
+use crate::viewer::tools::save;
 
 const fn command(
     name: &'static str,
@@ -91,6 +92,7 @@ fn turn(cx: &mut CommandCx<'_>, turn: Orientation) -> Outcome {
     if !cx.window.viewer.turn(turn) {
         return Outcome::Ignored;
     }
+    save::turned(cx.window, cx.engine);
     cx.window.viewer.zoom_shown(cx.now);
     cx.window.dirty |= Dirty::MEDIA | Dirty::CHROME;
     Outcome::Done

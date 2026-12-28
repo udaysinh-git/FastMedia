@@ -6,6 +6,7 @@
 //! every window and to the file.
 
 mod control;
+mod gone;
 mod keys;
 mod page;
 mod search;
@@ -23,7 +24,6 @@ use fm_config::{Motion, Paths, SettingValue, Settings};
 use fm_motion::MotionMode;
 use fm_ui::t;
 use fm_ui::widgets::Notice;
-use rfd::AsyncFileDialog;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::commands::{self, Command, CommandCx, Outcome, Request};
@@ -77,6 +77,7 @@ pub struct SettingsPage {
     /// The disk was asked since the section was opened.
     is_counted: bool,
     picked: Picked,
+    gone: gone::Gone,
     index: Option<search::Index>,
     /// For the event loop, after the pass.
     pub(crate) requests: Vec<Request>,
@@ -402,7 +403,7 @@ impl Picked {
         } else {
             t!("settings-choose-file")
         };
-        let dialog = AsyncFileDialog::new().set_title(title);
+        let dialog = crate::dialog::file_dialog().set_title(title);
         // macOS wants the dialog to be made on this thread.
         let folders = folder.then(|| dialog.clone().pick_folder());
         let files = (!folder).then(|| dialog.pick_file());

@@ -231,9 +231,12 @@ impl Gestures {
     /// `at.position` is where the finger left the screen.
     pub fn touch_end(&mut self, id: u64, at: &At, out: &mut Vec<PointerEvent>) {
         self.tick(at, out);
+        let had_fingers = !self.fingers.is_empty();
         self.fingers.retain(|finger| finger.id != id);
         if let Some(since) = self.tap.take() {
             self.click(MouseButton::Left, since, 3.0 * TOUCH_SLOP, at, out);
+        } else if had_fingers && self.fingers.is_empty() {
+            out.push(at.event(PointerKind::FingersUp));
         }
     }
 
@@ -581,7 +584,8 @@ mod tests {
             ]
         );
         assert_eq!(touch(1130, 2, 2, [80.0, 0.0]), []);
-        assert_eq!(touch(1140, 3, 2, [160.0, 0.0]), []);
+        assert_eq!(touch(1140, 3, 2, [160.0, 0.0]), [PointerKind::FingersUp]);
+        assert_eq!(touch(1150, 3, 2, [160.0, 0.0]), [], "it is gone already");
     }
 
     #[test]
@@ -594,7 +598,13 @@ mod tests {
         assert_eq!(hand.out[0].position, [30.0, 0.0]);
         let at = hand.at(600, [30.0, 0.0]);
         hand.gestures.touch_end(1, &at, &mut hand.out);
-        assert_eq!(hand.kinds(), [PointerKind::Click(MouseButton::Right)]);
+        assert_eq!(
+            hand.kinds(),
+            [
+                PointerKind::Click(MouseButton::Right),
+                PointerKind::FingersUp
+            ]
+        );
         assert_eq!(hand.deadline(), None);
     }
 

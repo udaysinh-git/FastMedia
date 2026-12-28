@@ -76,7 +76,11 @@ tunes! {
     OPEN_WITH = "browser.open_with", 0.0;
     TYPE_TO_FIND = "input.type_to_find", 1.0;
 
-    /// 1080p, 1440p, 2160p, and no limit.
+    /// Films are drawn by the GPU and never come back to main memory, where the system can do that.
+    FILMS_ON_GPU = "playback.films_on_gpu", 1.0;
+    /// The same for HDR films.
+    HDR_ON_GPU = "playback.hdr_on_gpu", 1.0;
+    /// 1080p, 1440p, 2160p, and no limit. Only for frames through main memory.
     LARGEST_PICTURE = "playback.largest_picture", 0.0;
     SHORT_STEP = "playback.short_step", 5.0;
     LONG_STEP = "playback.long_step", 60.0;
