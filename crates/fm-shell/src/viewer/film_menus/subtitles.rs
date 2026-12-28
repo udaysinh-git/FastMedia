@@ -53,7 +53,7 @@ pub(super) fn menu(cx: &MenuCx<'_>) -> Option<ControlMenu> {
     })
 }
 
-fn with_key(action: ControlAction, title: String) -> MenuEntry<ControlAction> {
+pub(super) fn with_key(action: ControlAction, title: String) -> MenuEntry<ControlAction> {
     let command = Command {
         arg: action.arg.clone().map(Into::into),
         ..Command::new(action.command)

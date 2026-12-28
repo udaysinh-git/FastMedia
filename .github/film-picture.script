@@ -1,0 +1,85 @@
+# Replayed by smoke.sh in target/smoke: a film of 1920x1080 with black bars above and below, and one
+# from an upright phone with subtitles. Saved pictures go to frames/.
+expect name "1.mp4"
+expect playback "playing"
+run playback.loop_file
+expect size "1920 x 1080"
+wait 500
+shot 70-film-with-bars.png
+run playback.crop_bars
+expect size "1920 x 800"
+wait 600
+shot 71-film-without-bars.png
+run playback.crop_bars
+wait 700
+shot 72-film-fills-the-window.png
+run playback.crop_bars
+expect size "1920 x 1080"
+run playback.pause
+expect playback "paused"
+run playback.save_frame
+wait 1500
+shot 73-film-frame-saved.png
+
+# The same while it is paused.
+run playback.crop_bars
+expect size "1920 x 800"
+run playback.crop_bars
+run playback.crop_bars
+expect size "1920 x 1080"
+
+run view.controller
+expect controller "shown"
+move menu Picture
+press
+release
+wait 400
+shot 74-film-picture-menu.png
+move 40 400
+press
+release
+wait 300
+run playback.aspect 4:3
+expect size "1440 x 1080"
+run playback.aspect file
+expect size "1920 x 1080"
+run playback.adjust saturation -9
+wait 800
+shot 75-film-less-colour.png
+run playback.adjust usual
+run playback.deinterlace
+run playback.hardware_decoding
+wait 500
+run playback.hardware_decoding
+run playback.deinterlace off
+
+run nav.next
+expect name "2.mp4"
+expect subtitles "2.srt"
+expect size "360 x 640"
+wait 1500
+shot 76-upright-film-with-subtitles.png
+run view.controller
+run view.controller
+wait 700
+shot 77-subtitles-above-controller.png
+run playback.pause
+expect playback "paused"
+run playback.save_frame plain
+wait 1500
+run playback.mirror
+run playback.mirror
+run playback.turn_left
+expect size "640 x 360"
+wait 700
+run playback.turn_left
+run playback.turn_left
+expect size "640 x 360"
+wait 700
+shot 78-film-turned.png
+run playback.turn_left
+run playback.turn_left
+expect size "640 x 360"
+run nav.previous
+expect name "1.mp4"
+expect size "1920 x 1080"
