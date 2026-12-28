@@ -6,10 +6,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use fm_core::trace::{self, Stage};
 use fm_core::{Alpha, Cancel, MediaKind, Orientation, PixelBuf, PixelFormat, Size};
 use fm_mpv_sys::{Error, Event, Format, Handle, Library, Mpv, RenderContext, Value};
 
@@ -109,6 +110,7 @@ struct Request {
     edge: u32,
     cancel: Cancel,
     answer: Sender<Result<Still, ExtractError>>,
+    subject: Option<Arc<str>>,
 }
 
 impl Extractor {
@@ -137,6 +139,7 @@ impl Extractor {
                 edge,
                 cancel: cancel.clone(),
                 answer,
+                subject: trace::subject(),
             };
             let requests = worker.requests.as_ref();
             let sent = requests.is_some_and(|to| to.send(request).is_ok());
@@ -197,6 +200,7 @@ fn work(inbox: &Receiver<Request>) {
             Ok(request) => request,
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return,
         };
+        trace::set_subject(request.subject.clone());
         let start = Instant::now();
         let result = match &mut tool {
             Some(tool) => tool.still(&request),
@@ -247,6 +251,7 @@ impl Limit<'_> {
 
 impl Tool {
     fn open() -> Result<Self, ExtractError> {
+        let _span = trace::span(Stage::FilmStart);
         let failed = |reason: String| ExtractError::Failed(reason);
         let library = Library::get().map_err(|error| failed(error.to_string()))?;
         let mpv = Mpv::create(library).ok_or_else(|| failed("mpv does not start".into()))?;
@@ -323,6 +328,7 @@ impl Tool {
         track: &str,
         limit: &Limit<'_>,
     ) -> Result<(), ExtractError> {
+        let _span = trace::span(Stage::FilmOpen);
         let handle = self.mpv.handle();
         handle.set("start", start)?;
         handle.set("vid", track)?;
@@ -344,6 +350,7 @@ impl Tool {
 
     /// Closes the file, so that nothing of it can be taken for the next one.
     fn close(&mut self) {
+        let _span = trace::span(Stage::FilmClose);
         if self.mpv.handle().command(&[b"stop"]).is_err() {
             return;
         }
@@ -381,6 +388,7 @@ impl Tool {
     }
 
     fn wait_for_frame(&mut self, limit: &Limit<'_>) -> Result<(), ExtractError> {
+        let _span = trace::span(Stage::FilmDecode);
         let mut seen = String::new();
         loop {
             limit.check().map_err(|error| match error {
@@ -408,6 +416,7 @@ impl Tool {
     }
 
     fn draw(&mut self, edge: u32) -> Result<Still, ExtractError> {
+        let _span = trace::span(Stage::FilmScale);
         let handle = self.mpv.handle();
         let side = |name: &str| {
             let side = int(handle, name).and_then(|side| u32::try_from(side).ok());

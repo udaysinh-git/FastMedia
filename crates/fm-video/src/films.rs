@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
+use fm_core::trace::{self, Stage};
 use fm_core::{Cancel, MediaKind};
 
 use crate::extract::{ExtractError, Extractor, Still};
@@ -30,6 +31,10 @@ impl Films {
         match film_still(file, edge, cancel) {
             Ok(made) => {
                 let times = made.times;
+                trace::add(Stage::FilmOpen, times.open);
+                trace::add(Stage::FilmSeek, times.seek);
+                trace::add(Stage::FilmDecode, times.decode);
+                trace::add(Stage::FilmScale, times.scale);
                 tracing::debug!(?times, codec = made.codec, file = %file.display(), "a still");
                 Ok(made.still)
             }
