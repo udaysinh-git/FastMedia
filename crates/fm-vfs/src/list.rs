@@ -3,14 +3,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_core::{
-    Cancel, EntryFlags, ListState, Location, MediaKind, Row, SetId, SetSnapshot, Sort, SortKey,
-    StoreView, VPath, VfsError, VfsErrorKind,
+    ByteSource, Cancel, EntryFlags, ListState, Location, MediaKind, PlaceId, Row, SetId,
+    SetSnapshot, Sort, SortKey, StoreView, VPath, VfsError, VfsErrorKind,
 };
 
 use crate::local::LocalStorage;
 use crate::natural::{Keys, fold};
 use crate::sort::{Kinds, Order, order};
-use crate::storage::{Entry, ListOpts, ListPage, Name, Stat, Storage, is_below, is_plain, join};
+use crate::storage::{
+    Caps, Entry, ListOpts, ListPage, Name, Stat, Storage, is_below, is_plain, join,
+};
 use crate::store::{Builder, OPENED};
 
 /// Reads the entries of a set. The engine runs it on a listing thread of the volume, and tests put
@@ -99,10 +101,62 @@ pub fn list_storage(
     {
         known = Some(known_files(request.set, files));
     }
+    if let ListSource::Folder(folder) = &request.source
+        && known.as_ref().is_none_or(|known| known.rank.is_empty())
+        && storage.known_list(&folder.path).is_some()
+    {
+        // The last snapshot is what the answer of the server is compared with.
+        let mut keep = |snapshot: SetSnapshot| {
+            let found = snapshot.order.len() as u32;
+            let snapshot = SetSnapshot {
+                state: ListState::Listing { found },
+                ..snapshot
+            };
+            known = Some(snapshot.clone());
+            publish(snapshot);
+        };
+        let kept = Kept(storage);
+        Listing::new(&kept, request, None, cancel, &mut keep)?.folder(folder)?;
+    }
     let mut listing = Listing::new(storage, request, known, cancel, publish)?;
     match &request.source {
         ListSource::Folder(folder) => listing.folder(folder),
         ListSource::Files(_) => listing.files(),
+    }
+}
+
+/// The folders of a place as they were the last time.
+struct Kept<'a>(&'a dyn Storage);
+
+impl Storage for Kept<'_> {
+    fn place(&self) -> PlaceId {
+        self.0.place()
+    }
+
+    fn caps(&self) -> Caps {
+        Caps {
+            stats_in_list: true,
+            ..self.0.caps()
+        }
+    }
+
+    fn list(
+        &self,
+        folder: &VPath,
+        _: ListOpts,
+        _: &Cancel,
+        page: &mut dyn FnMut(ListPage) -> Result<(), VfsError>,
+    ) -> Result<(), VfsError> {
+        let entries = self.0.known_list(folder).unwrap_or_default();
+        page(ListPage { entries })
+    }
+
+    fn stat(&self, _: &VPath, _: &Cancel) -> Result<Stat, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    fn open(&self, _: &VPath, _: u64, _: &Cancel) -> Result<Arc<dyn ByteSource>, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
     }
 }
 

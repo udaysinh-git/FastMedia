@@ -146,6 +146,8 @@ tunes! {
     ANSWER_SECONDS = "remote.answer_seconds", 20.0;
     KNOWN_HOSTS = "remote.known_hosts", 1.0;
     ORIGINALS_MB = "cache.originals_limit_mb", 5120.0;
+    KEEP_LISTINGS = "cache.keep_listings", 1.0;
+    RECONNECT = "remote.reconnect", 1.0;
     SERVER_PREVIEWS = "remote.server_previews", 1.0;
     /// The preview in the file, that and small files, all files, nothing.
     THUMBS_WITHOUT_SERVER = "remote.thumbs_without_server", 1.0;

@@ -304,6 +304,31 @@ impl Servers {
         self.0.storage_of(location)?.fetching(&location.path)
     }
 
+    /// Whether the last request to an open place did not reach the server. Never blocks.
+    pub fn is_offline(&self, connection: &Connection) -> bool {
+        let open = self.0.open();
+        let place = open.get(&Net::place(connection));
+        place.is_some_and(|place| place.storage.is_offline())
+    }
+
+    /// When the server has told last what is in a folder. Never blocks.
+    pub fn checked(&self, folder: &Location) -> Option<std::time::SystemTime> {
+        self.0.storage_of(folder)?.checked(&folder.path)
+    }
+
+    /// Asks an open place whether it is there again, with one small request. `Unsupported` when
+    /// the place was closed. Blocks.
+    pub fn probe(&self, connection: &Connection, cancel: &Cancel) -> Result<(), VfsError> {
+        let place = Net::place(connection);
+        let storage = self
+            .0
+            .open()
+            .get(&place)
+            .map(|open| Arc::clone(&open.storage));
+        let storage = storage.ok_or(VfsErrorKind::Unsupported)?;
+        storage.probe(&first_folder(connection), cancel)
+    }
+
     /// The names of the files and folders in a folder of the same place. Blocks.
     pub fn names(
         &self,
@@ -412,6 +437,18 @@ impl Servers {
 
     pub fn fetching(&self, _: &Location) -> Option<(u64, u64)> {
         None
+    }
+
+    pub fn is_offline(&self, _: &Connection) -> bool {
+        false
+    }
+
+    pub fn checked(&self, _: &Location) -> Option<std::time::SystemTime> {
+        None
+    }
+
+    pub fn probe(&self, _: &Connection, _: &Cancel) -> Result<(), VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
     }
 
     pub fn read_whole(&self, _: &Location, _: u64, _: &Cancel) -> Result<Vec<u8>, VfsError> {

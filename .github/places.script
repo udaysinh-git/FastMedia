@@ -160,6 +160,44 @@ shot places-84-remove.png
 choose cancel
 expect dialog "none"
 
+# A server that is switched off. places.sh closes its door after picture 90 and opens it after 92.
+run places.open copyparty://127.0.0.1:3931/photos/Lisbon%202025/
+expect dialog "login"
+fill password $FM_TEST_COPYPARTY_PASSWORD
+choose login
+expect dialog "none"
+expect place "connected"
+wait idle
+run browse.move first
+run browse.open
+expect name "1.jpg"
+wait idle
+run window.back
+expect mode "browser"
+open local
+wait idle
+expect name "local"
+shot places-90-kept.png
+wait 2000
+run places.open copyparty://127.0.0.1:3931/photos/Lisbon%202025/
+expect name "Lisbon 2025"
+expect place "offline"
+wait 500
+shot places-91-offline-folder.png
+run browse.move first
+run browse.open
+expect mode "viewer"
+expect name "1.jpg"
+wait 1000
+expect size "640 x 480"
+run window.back
+expect mode "browser"
+wait 300
+shot places-92-cached.png
+expect place "connected"
+wait idle
+shot places-93-back.png
+
 # HTTPS with a certificate that nobody knows.
 run places.add
 expect dialog "form"

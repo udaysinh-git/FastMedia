@@ -13,6 +13,18 @@ mkdir -p local places-home/Pictures places-home/.config
 cp "$here/../corpus/a.jpg" local/a.jpg
 cp "$here"/../corpus/{a.jpg,b.jpg,c.png} places-home/Pictures/
 echo 'XDG_PICTURES_DIR="$HOME/Pictures"' >places-home/.config/user-dirs.dirs
+# The same server through a door, which is closed between two pictures of the script.
+rm -f closed places-90-kept.png places-92-cached.png
+python3 "$here/door.py" 3931 3923 closed &
+door=$!
+(
+  until [ -e places-90-kept.png ]; do sleep 0.2; done
+  touch closed
+  until [ -e places-92-cached.png ]; do sleep 0.2; done
+  rm closed
+) &
+keeper=$!
+trap 'kill $door $keeper 2>/dev/null || true' EXIT
 # No key store runs here, so the passwords stay in the memory of the program.
 HOME=$PWD/places-home XDG_CONFIG_HOME=$PWD/places-home/.config timeout 300 "$program" --script "$here/places.script" --data-dir places-data
 if grep -rlF -e "$FM_TEST_COPYPARTY_PASSWORD" -e "$FM_TEST_SFTP_PASSWORD" places-data; then
