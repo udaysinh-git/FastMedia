@@ -31,6 +31,7 @@ places-untrusted = Identity not approved
 places-status-connecting = Connecting to { $name }
 places-status-connected = { $name }: connected
 places-status-plain = { $name }: connected, not encrypted
+places-error-said = The server says: { $text }
 places-status-offline = { $name }: offline
 places-status-again = { $name }: offline, trying again in { $seconds } s
 places-status-asking = { $name }: offline, trying again

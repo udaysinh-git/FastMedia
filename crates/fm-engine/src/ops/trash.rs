@@ -59,7 +59,7 @@ fn each(
             cx.progress(FileProgress {
                 done: index as u32,
                 total: items.len() as u32,
-                bytes_left: 0,
+                ..FileProgress::default()
             });
         }
         let result = local(item).and_then(|path| {

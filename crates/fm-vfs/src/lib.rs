@@ -19,7 +19,9 @@ pub use list::{
 pub use local::LocalStorage;
 pub use open::{open_head, open_local};
 pub use peek::{Peeked, peek};
-pub use remote::{BlockFile, Listings, Originals, Places, Remote, RemoteStorage, Tuning};
+pub use remote::{
+    BlockFile, Listings, Originals, Places, Remote, RemoteStorage, RemoteWrite, Tuning, Upload,
+};
 pub use sort::Kinds;
-pub use storage::{Caps, Entry, ListOpts, ListPage, Name, Stat, Storage};
+pub use storage::{Caps, Entry, ListOpts, ListPage, Name, Stat, Storage, child};
 pub use watch::{Changes, Watched, Watcher};

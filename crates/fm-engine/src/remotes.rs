@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use fm_config::{Connection, RemoteUrl};
 #[cfg(feature = "net")]
-use fm_config::{Paths, Protocol, Settings};
+use fm_config::{KeptPlace, KeptTransfer, Paths, Protocol, Settings, Transfers};
 #[cfg(feature = "net")]
 use fm_core::Cause;
 use fm_core::{ByteSource, Cancel, Challenge, Location, MediaKind, PlaceId, Trust, VfsError};
@@ -17,8 +17,12 @@ use fm_core::{VPath, VfsErrorKind};
 #[cfg(feature = "net")]
 use fm_net::{Net, SaveError, Secret};
 #[cfg(feature = "net")]
-use fm_vfs::{ListOpts, RemoteStorage};
-use fm_vfs::{Places, Storage};
+use fm_vfs::ListOpts;
+use fm_vfs::{Places, RemoteStorage, Storage};
+
+use crate::FileOp;
+#[cfg(feature = "net")]
+use crate::Transfer;
 
 /// Shows the fingerprint of a server to the user and waits for the answer. Called on a worker
 /// thread.
@@ -63,6 +67,9 @@ pub(crate) struct Remotes {
     open: Mutex<HashMap<PlaceId, Open>>,
     #[cfg(feature = "net")]
     ask: OnceLock<AskTrust>,
+    /// Held while `transfers.toml` is read and written.
+    #[cfg(feature = "net")]
+    transfers: Mutex<()>,
 }
 
 #[cfg(feature = "net")]
@@ -83,8 +90,85 @@ impl Remotes {
     }
 }
 
+#[cfg(not(feature = "net"))]
+#[allow(clippy::unused_self)]
+impl Remotes {
+    pub fn storage_of(&self, _: &Location) -> Option<Arc<RemoteStorage>> {
+        None
+    }
+
+    pub fn keep_transfer(&self, _: &FileOp) -> bool {
+        false
+    }
+
+    pub fn drop_transfer(&self, _: &FileOp) {}
+}
+
 #[cfg(feature = "net")]
 impl Remotes {
+    fn kept_place(&self, at: &Location) -> Option<KeptPlace> {
+        if let Some(path) = at.path.as_local().filter(|_| at.place == PlaceId::LOCAL) {
+            return Some(KeptPlace::Path(path.to_owned()));
+        }
+        let open = self.open();
+        let connection = &open.get(&at.place)?.connection;
+        Some(KeptPlace::Url(connection.url(at.path.as_bytes())))
+    }
+
+    fn kept(&self, op: &FileOp) -> Option<KeptTransfer> {
+        let FileOp::Transfer { items, to, how } = op else {
+            return None;
+        };
+        let items = items.iter().map(|item| self.kept_place(item));
+        Some(KeptTransfer {
+            is_move: *how == Transfer::Move,
+            to: self.kept_place(to)?,
+            items: items.collect::<Option<_>>()?,
+        })
+    }
+
+    fn change_transfers<T>(&self, change: impl FnOnce(&mut Transfers) -> (bool, T)) -> Option<T> {
+        let _held = self.transfers.lock();
+        let paths = Paths::resolve(self.data_dir.get().cloned().flatten());
+        let failed = |error: String| tracing::warn!(error, "cannot keep the list of transfers");
+        let mut all = Transfers::load(&paths).map_err(failed).ok()?;
+        let (is_new, answer) = change(&mut all);
+        if is_new {
+            let saved = all.save(&paths).map_err(|error| error.to_string());
+            saved.map_err(failed).ok()?;
+        }
+        Some(answer)
+    }
+
+    /// Writes down what goes on. True when it was there already, from a run before.
+    pub fn keep_transfer(&self, op: &FileOp) -> bool {
+        let Some(new) = self.kept(op) else {
+            return false;
+        };
+        let known = self.change_transfers(|all| {
+            let is_known = all.list.contains(&new);
+            if !is_known {
+                all.list.push(new);
+            }
+            (!is_known, is_known)
+        });
+        known.unwrap_or(false)
+    }
+
+    pub fn drop_transfer(&self, op: &FileOp) {
+        if let Some(old) = self.kept(op) {
+            self.change_transfers(|all| {
+                all.list.retain(|known| *known != old);
+                (true, ())
+            });
+        }
+    }
+
+    pub fn storage_of(&self, location: &Location) -> Option<Arc<RemoteStorage>> {
+        let open = self.open();
+        Some(Arc::clone(&open.get(&location.place)?.storage))
+    }
+
     pub fn net(&self) -> &Arc<Net> {
         self.net.get_or_init(|| {
             let folder = self.data_dir.get().cloned().flatten();
@@ -101,11 +185,6 @@ impl Remotes {
 
     fn open(&self) -> MutexGuard<'_, HashMap<PlaceId, Open>> {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn storage_of(&self, location: &Location) -> Option<Arc<RemoteStorage>> {
-        let open = self.open();
-        Some(Arc::clone(&open.get(&location.place)?.storage))
     }
 
     /// Gives an open place another session with the server. The first request connects.
@@ -292,6 +371,57 @@ impl Servers {
         Some(connection.url(location.path.as_bytes()))
     }
 
+    /// The place of an address on a server that is open. Never blocks.
+    pub fn at(&self, url: &str) -> Option<Location> {
+        let url = RemoteUrl::parse(url).ok()?;
+        let id = url.connection.id();
+        let open = self.0.open();
+        let (place, _) = open.iter().find(|(_, open)| open.connection.id() == id)?;
+        Some(Location {
+            place: *place,
+            path: VPath::remote(url.path),
+            member: None,
+        })
+    }
+
+    /// Whether the user wants nothing changed in this place. Never blocks.
+    pub fn is_read_only(&self, location: &Location) -> bool {
+        let storage = self.0.storage_of(location);
+        storage.is_some_and(|storage| storage.is_read_only())
+    }
+
+    /// The transfers that were paused or cut off by the end of the program. They go on when they
+    /// are sent as [`crate::Command::File`]. Reads the disk.
+    pub fn unfinished(&self) -> Vec<FileOp> {
+        let all = self.0.change_transfers(|all| (false, all.list.clone()));
+        let place = |place: &KeptPlace| match place {
+            KeptPlace::Path(path) => Some(Location {
+                place: PlaceId::LOCAL,
+                path: VPath::local(path.clone()),
+                member: None,
+            }),
+            KeptPlace::Url(url) => self.0.resolve(url).ok(),
+        };
+        let all = all.unwrap_or_default().into_iter();
+        let ops = all.filter_map(|kept| {
+            Some(FileOp::Transfer {
+                items: kept.items.iter().map(place).collect::<Option<_>>()?,
+                to: place(&kept.to)?,
+                how: if kept.is_move {
+                    Transfer::Move
+                } else {
+                    Transfer::Copy
+                },
+            })
+        });
+        ops.collect()
+    }
+
+    /// Nobody wants to go on with this one. Writes to the disk.
+    pub fn forget_transfer(&self, op: &FileOp) {
+        self.0.drop_transfer(op);
+    }
+
     /// Whether something about the files of this place may stay on this computer. Never blocks.
     pub fn may_keep(&self, location: &Location) -> bool {
         let open = self.0.open();
@@ -438,6 +568,20 @@ impl Servers {
     pub fn fetching(&self, _: &Location) -> Option<(u64, u64)> {
         None
     }
+
+    pub fn at(&self, _: &str) -> Option<Location> {
+        None
+    }
+
+    pub fn is_read_only(&self, _: &Location) -> bool {
+        false
+    }
+
+    pub fn unfinished(&self) -> Vec<FileOp> {
+        Vec::new()
+    }
+
+    pub fn forget_transfer(&self, _: &FileOp) {}
 
     pub fn is_offline(&self, _: &Connection) -> bool {
         false

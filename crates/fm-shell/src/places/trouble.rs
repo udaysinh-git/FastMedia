@@ -22,6 +22,7 @@ pub(crate) fn explain(error: &VfsError) -> String {
             Cause::NothingToRead => t!("places-error-nothing"),
             Cause::KeyFile => t!("places-error-key-file"),
             Cause::SavedServers => t!("places-error-list"),
+            Cause::Said(text) => t!("places-error-said", text = text.as_str()),
             _ => t!("places-error-offline"),
         };
     }
@@ -51,6 +52,7 @@ pub(crate) fn explain(error: &VfsError) -> String {
 pub(crate) fn reason(error: &VfsError) -> Option<String> {
     if let Some(cause) = Cause::of(error) {
         return Some(match cause {
+            Cause::Said(_) => return None,
             Cause::NameNotFound => t!("places-try-name"),
             Cause::Refused => t!("places-try-refused"),
             Cause::NeedsHttps { port } => t!("places-try-https", port = port.to_string()),

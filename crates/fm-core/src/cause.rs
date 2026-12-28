@@ -42,6 +42,9 @@ pub enum Cause {
     KeyFile,
     #[error("the list of saved servers cannot be read")]
     SavedServers,
+    /// The server has given its own reason.
+    #[error("the server says: {0}")]
+    Said(String),
 }
 
 impl Cause {

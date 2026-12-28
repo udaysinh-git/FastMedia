@@ -1,6 +1,8 @@
 //! SFTP on `russh` and `russh-sftp`. One SSH connection for each place, opened by the first
 //! request and opened again when it is lost.
 
+mod write;
+
 use fm_core::tune;
 use std::borrow::Cow;
 use std::env;
@@ -15,7 +17,7 @@ use fm_core::{
     Cancel, Cause, Challenge, EntryFlags, MediaKind, PlaceId, VPath, Version, VfsError,
     VfsErrorKind,
 };
-use fm_vfs::{Caps, Entry, Name, Remote, Stat, Tuning};
+use fm_vfs::{Caps, Entry, Name, Remote, RemoteWrite, Stat, Tuning};
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse};
 use russh::keys::{
     Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
@@ -693,5 +695,9 @@ impl Remote for Sftp {
         self.with(path, cancel, async |raw| {
             range(raw, on_server(path), known, offset, len).await
         })
+    }
+
+    fn writer(&self) -> Option<&dyn RemoteWrite> {
+        Some(self)
     }
 }

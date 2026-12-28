@@ -81,6 +81,8 @@ pub enum Command {
     CloseSet(SetId),
     /// Stops a command that still runs. Unknown ids are ignored.
     CancelOp(OpId),
+    /// Stops a transfer with a server, which can go on later. See [`crate::Servers::unfinished`].
+    PauseOp(OpId),
 }
 
 /// Says that something has changed. The data itself is in `Engine::snapshot`, `Engine::view` and

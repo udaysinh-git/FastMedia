@@ -22,6 +22,8 @@ const PROBE: Duration = Duration::from_secs(5);
 /// One server.
 pub(crate) struct Http {
     client: Client,
+    /// Waits longer for an answer, for requests that take long.
+    patient: Client,
     /// `host:port`, with the brackets of an IPv6 address.
     server: String,
     /// Set for HTTPS.
@@ -36,26 +38,31 @@ impl Http {
         connection: &Connection,
         trusted: Option<Arc<Trusted>>,
     ) -> Result<Self, VfsErrorKind> {
-        let mut client = Client::builder();
-        if let Some(trusted) = &trusted {
-            client = client.tls_backend_preconfigured(trusted.config().map_err(|error| {
-                tracing::error!(%error, "cannot set up TLS");
-                VfsErrorKind::Other
-            })?);
-        }
-        let client = client
-            .user_agent("FastMedia")
-            .connect_timeout(tune::CONNECT_SECONDS.seconds())
-            // Without a single byte.
-            .read_timeout(tune::ANSWER_SECONDS.seconds())
-            // The password must not follow to another server.
-            .redirect(Policy::none())
-            .tcp_nodelay(true)
-            .build()
-            .map_err(|error| {
-                tracing::error!(%error, "cannot set up HTTP");
-                VfsErrorKind::Other
-            })?;
+        let build = |is_patient: bool| {
+            let mut client = Client::builder();
+            if let Some(trusted) = &trusted {
+                client = client.tls_backend_preconfigured(trusted.config().map_err(|error| {
+                    tracing::error!(%error, "cannot set up TLS");
+                    VfsErrorKind::Other
+                })?);
+            }
+            if !is_patient {
+                // Without a single byte.
+                client = client.read_timeout(tune::ANSWER_SECONDS.seconds());
+            }
+            client
+                .user_agent("FastMedia")
+                .connect_timeout(tune::CONNECT_SECONDS.seconds())
+                // The password must not follow to another server.
+                .redirect(Policy::none())
+                .tcp_nodelay(true)
+                .build()
+                .map_err(|error| {
+                    tracing::error!(%error, "cannot set up HTTP");
+                    VfsErrorKind::Other
+                })
+        };
+        let (client, patient) = (build(false)?, build(true)?);
         let (host, port) = (&connection.host, connection.port);
         let server = if host.contains(':') {
             format!("[{host}]:{port}")
@@ -64,6 +71,7 @@ impl Http {
         };
         Ok(Self {
             client,
+            patient,
             server,
             trusted,
             has_answered: AtomicBool::new(false),
@@ -72,13 +80,21 @@ impl Http {
 
     /// `path` starts with a slash and is encoded already.
     pub fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        self.client.request(method, self.url(path))
+    }
+
+    /// The same for a request that has much to send or to do. The caller sets its limit.
+    pub fn patient(&self, method: Method, path: &str) -> RequestBuilder {
+        self.patient.request(method, self.url(path))
+    }
+
+    fn url(&self, path: &str) -> String {
         let scheme = if self.trusted.is_some() {
             "https"
         } else {
             "http"
         };
-        let url = format!("{scheme}://{}{path}", self.server);
-        self.client.request(method, url)
+        format!("{scheme}://{}{path}", self.server)
     }
 
     /// Any answer of the server is good, except one that leads to another server or to HTTPS.

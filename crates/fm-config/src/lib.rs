@@ -16,6 +16,7 @@ pub mod schema;
 mod settings;
 mod state;
 mod targets;
+mod transfers;
 
 pub use connections::{
     Connection, Connections, PasteError, Pasted, Protocol, RemoteUrl, UrlError, percent_decode,
@@ -46,3 +47,4 @@ pub use settings::{
 };
 pub use state::{BrowserView, Sidebar, Sound, State, ViewerLook, WindowGeometry};
 pub use targets::Targets;
+pub use transfers::{KeptPlace, KeptTransfer, Transfers};

@@ -152,7 +152,9 @@ impl Net {
         let remote = self.remote(connection, secret, false)?;
         let originals = connection.cache_files.then(|| Arc::clone(&self.originals));
         let listings = connection.cache_files.then(|| Arc::clone(&self.listings));
-        Ok(RemoteStorage::new(remote, originals).with_listings(listings))
+        Ok(RemoteStorage::new(remote, originals)
+            .with_listings(listings)
+            .with_read_only(connection.read_only))
     }
 
     /// Connects and lists the first folder, without saving anything. Blocks.

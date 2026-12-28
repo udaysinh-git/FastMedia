@@ -196,7 +196,10 @@ impl Engine {
         let op = OpId(self.handle.last_op.fetch_add(1, Ordering::Relaxed) + 1);
         let ops = &self.handle.ops;
         match command {
-            Command::File(work) => ops.start(&self.handle.shared, op, work),
+            Command::File(work) => {
+                ops.start(&self.handle.shared, &self.handle.remotes, op, work);
+            }
+            Command::PauseOp(op) if ops.pause(op) => {}
             Command::AnswerConflict { op, answer } => ops.answer(op, answer),
             Command::CancelOp(op) if ops.cancel(op) => {}
             command => self.handle.shared.send(Input::Command(op, command)),

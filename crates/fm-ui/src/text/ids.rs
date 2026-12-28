@@ -790,6 +790,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("places-error-permission", &[]),
     ("places-error-protocol", &[]),
     ("places-error-refused", &[]),
+    ("places-error-said", &["text"]),
     ("places-error-server", &["status"]),
     ("places-error-time", &[]),
     ("places-error-tls", &[]),

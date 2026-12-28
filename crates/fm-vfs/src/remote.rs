@@ -6,6 +6,7 @@ mod listings;
 mod originals;
 #[cfg(test)]
 mod tests;
+mod write;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +23,7 @@ use fm_core::{
 pub use blocks::BlockFile;
 pub use listings::Listings;
 pub use originals::Originals;
+pub use write::{RemoteWrite, Upload};
 
 use crate::storage::{Caps, Entry, ListOpts, ListPage, Name, Stat, Storage, join};
 
@@ -85,6 +87,11 @@ pub trait Remote: Send + Sync {
         _each: &mut dyn FnMut(usize, Bytes),
     ) -> Result<(), VfsError> {
         Err(VfsErrorKind::Unsupported.into())
+    }
+
+    /// `None` when nothing can be changed over this protocol.
+    fn writer(&self) -> Option<&dyn RemoteWrite> {
+        None
     }
 }
 
@@ -171,6 +178,10 @@ impl Remote for Noted {
             result => self.note(result),
         }
     }
+
+    fn writer(&self) -> Option<&dyn RemoteWrite> {
+        self.remote.writer()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -186,6 +197,8 @@ pub struct RemoteStorage {
     remote: Arc<Noted>,
     originals: Option<Arc<Originals>>,
     listings: Option<Arc<Listings>>,
+    /// The user wants nothing changed in this place.
+    read_only: bool,
     /// When the server has told last what is in a folder.
     checked: Mutex<HashMap<VPath, SystemTime>>,
     /// From the last listings, so that opening a file costs no request of its own.
@@ -207,6 +220,7 @@ impl RemoteStorage {
             }),
             originals,
             listings: None,
+            read_only: false,
             checked: Mutex::default(),
             known: Mutex::default(),
             open: Mutex::default(),
@@ -217,6 +231,64 @@ impl RemoteStorage {
     #[must_use]
     pub fn with_listings(self, listings: Option<Arc<Listings>>) -> Self {
         Self { listings, ..self }
+    }
+
+    /// Refuses every change before anything is sent.
+    #[must_use]
+    pub fn with_read_only(self, read_only: bool) -> Self {
+        Self { read_only, ..self }
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// One change on the server. It is not repeated, since nobody knows whether it was done.
+    fn change<T>(
+        &self,
+        path: &VPath,
+        work: impl FnOnce(&dyn RemoteWrite) -> Result<T, VfsError>,
+    ) -> Result<T, VfsError> {
+        if self.read_only {
+            return Err(self.error(path, VfsErrorKind::ReadOnly));
+        }
+        let writer = self.remote.writer();
+        let writer = writer.ok_or_else(|| self.error(path, VfsErrorKind::Unsupported))?;
+        lock(&self.known).remove(path);
+        self.remote.note(work(writer))
+    }
+
+    pub fn make_folder(&self, path: &VPath, cancel: &Cancel) -> Result<(), VfsError> {
+        self.change(path, |writer| writer.make_folder(path, cancel))
+    }
+
+    pub fn rename(&self, from: &VPath, to: &VPath, cancel: &Cancel) -> Result<(), VfsError> {
+        self.change(from, |writer| writer.rename(from, to, cancel))
+    }
+
+    pub fn remove(&self, path: &VPath, is_folder: bool, cancel: &Cancel) -> Result<(), VfsError> {
+        self.change(path, |writer| writer.remove(path, is_folder, cancel))
+    }
+
+    pub fn copy(&self, from: &VPath, to: &VPath, cancel: &Cancel) -> Result<(), VfsError> {
+        self.change(to, |writer| writer.copy(from, to, cancel))
+    }
+
+    /// See [`RemoteWrite::upload`].
+    pub fn upload(
+        &self,
+        upload: &Upload<'_>,
+        cancel: &Cancel,
+        sent: &mut dyn FnMut(u64),
+    ) -> Result<VPath, VfsError> {
+        self.change(upload.to, |writer| writer.upload(upload, cancel, sent))
+    }
+
+    /// See [`RemoteWrite::abandon`].
+    pub fn abandon(&self, upload: &Upload<'_>) {
+        if let Some(writer) = self.remote.writer().filter(|_| !self.read_only) {
+            writer.abandon(upload);
+        }
     }
 
     /// Whether the last request did not reach the server.

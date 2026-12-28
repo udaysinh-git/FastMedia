@@ -1,11 +1,12 @@
 //! Our client for copyparty, checked against its `docs/devnotes.md` and version 1.20.
 
 mod thumbs;
+mod write;
 mod zip;
 
 use fm_core::tune;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -13,7 +14,7 @@ use fm_config::{Protocol, percent_decode};
 use fm_core::{
     Cancel, Cause, EntryFlags, MediaKind, PlaceId, VPath, Version, VfsError, VfsErrorKind,
 };
-use fm_vfs::{Caps, Entry, Name, Remote, Stat, Tuning};
+use fm_vfs::{Caps, Entry, Name, Remote, RemoteWrite, Stat, Tuning};
 use reqwest::header::{
     CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, DATE, HeaderMap, HeaderValue, LAST_MODIFIED,
     RANGE, RETRY_AFTER, SET_COOKIE,
@@ -41,6 +42,11 @@ pub(crate) struct Copyparty {
     /// copyparty bans an address after a few wrong passwords, so it is asked only once.
     rejected: AtomicBool,
     learned: thumbs::Learned,
+    hashed: Mutex<Option<write::Hashed>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct Session {
@@ -85,6 +91,7 @@ impl Copyparty {
             session: OnceLock::new(),
             rejected: AtomicBool::new(false),
             learned: thumbs::Learned::default(),
+            hashed: Mutex::default(),
         }
     }
 
@@ -205,15 +212,26 @@ impl Copyparty {
                 retry_after: number(reply.headers().get(RETRY_AFTER)).map(Duration::from_secs),
             }
             .into(),
-            // nginx, Apache and Go say this on a port for HTTPS.
-            StatusCode::BAD_REQUEST
-                if self.access.connection.protocol == Protocol::Copyparty
-                    && says(reply, &["HTTPS port", "SSL-enabled", "HTTPS server"]).await =>
-            {
-                let port = self.access.connection.port;
-                Cause::NeedsHttps { port }.error(VfsErrorKind::Protocol)
+            _ => {
+                let page = body(reply, 0, PAGE).await.unwrap_or_default();
+                let page = String::from_utf8_lossy(&page);
+                let has = |text: &&str| page.contains(*text);
+                // nginx, Apache and Go say this on a port for HTTPS.
+                let wants_https = ["HTTPS port", "SSL-enabled", "HTTPS server"];
+                if status == StatusCode::BAD_REQUEST
+                    && self.access.connection.protocol == Protocol::Copyparty
+                    && wants_https.iter().any(has)
+                {
+                    let port = self.access.connection.port;
+                    return Err(Cause::NeedsHttps { port }.error(VfsErrorKind::Protocol));
+                }
+                let kind = VfsErrorKind::ServerError(status.as_u16());
+                match refusal(&page) {
+                    Some(text) if text.contains("exists") => VfsErrorKind::AlreadyExists.into(),
+                    Some(text) => Cause::Said(text).error(kind),
+                    None => kind.into(),
+                }
             }
-            _ => VfsErrorKind::ServerError(status.as_u16()).into(),
         })
     }
 
@@ -284,6 +302,22 @@ impl Copyparty {
         let files = listing.files.iter().filter_map(|item| entry(item, false));
         Ok(folders.chain(files).collect())
     }
+}
+
+/// What a page of copyparty says about a request that it does not want: `<pre>`, a line, and then
+/// the address.
+fn refusal(page: &str) -> Option<String> {
+    const LONGEST: usize = 200;
+    let text = page.split_once("<pre>")?.1;
+    let text = text.split("</pre>").next()?.split("URL: ").next()?;
+    let text = text.lines().next()?.trim();
+    let text = text
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#x27;", "'")
+        .replace("&amp;", "&");
+    (!text.is_empty()).then(|| text.chars().take(LONGEST).collect())
 }
 
 /// Whether the page of an answer has one of the texts in it.
@@ -469,11 +503,22 @@ impl Remote for Copyparty {
     ) -> Result<(), VfsError> {
         self.many_thumbs(folder, names, edge, cancel, each)
     }
+
+    fn writer(&self) -> Option<&dyn RemoteWrite> {
+        Some(self)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_is_read_from_its_page() {
+        let page = "<html><pre>mv: cannot move &quot;a&quot;\r\nURL: /b?move=c</pre>";
+        assert_eq!(refusal(page).as_deref(), Some("mv: cannot move \"a\""));
+        assert_eq!(refusal("<h1>no</h1>"), None);
+    }
 
     #[test]
     fn dates_of_http_are_read() {
