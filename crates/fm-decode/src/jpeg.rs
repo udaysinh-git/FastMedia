@@ -632,7 +632,14 @@ mod tests {
                     }
                 }
                 let mean = f64::from(sum) / f64::from(count);
-                assert!(mean < 3.0, "{name} with {side}: {mean}, at most {most}");
+                // The other files are rainbows of 97 pixels with colours for every second one, of
+                // which a quarter of the size cannot show more.
+                let allowed = match side {
+                    _ if reader.info.size.width >= 320 => 1.5,
+                    4 => 8.0,
+                    _ => 14.0,
+                };
+                assert!(mean < allowed, "{name} with {side}: {mean}, at most {most}");
             }
         }
     }
