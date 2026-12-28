@@ -81,8 +81,7 @@ const NEW: Duration = Duration::from_millis(200);
 /// The folder before stays on screen for this long while a server answers.
 const KEEP: Duration = Duration::from_millis(400);
 
-/// The files of a double click on macOS belong in the first window. Until then it waits for the
-/// thread that looks at them.
+/// On macOS the files of a double click come after the start, and they belong in this window.
 const FILES_COME: Duration = Duration::from_millis(500);
 
 /// The part of [`WindowState`] that only the browser changes.
@@ -121,8 +120,6 @@ pub struct BrowserState {
     pub(crate) is_narrow: bool,
     /// The time of the first frame.
     empty: Option<Instant>,
-    /// macOS has handed over files at the start, which are on their way into this window.
-    pub(crate) files_come: bool,
     /// The window has shown a folder or has been sent to the first one.
     begun: bool,
     /// The last set that has told how its server is doing.
@@ -665,7 +662,7 @@ pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], sc
     external::tell(window);
     let is_empty = starts_empty(window);
     let since = *window.browser.empty.get_or_insert_with(Instant::now);
-    let waits = is_empty && window.browser.files_come && since.elapsed() < FILES_COME;
+    let waits = is_empty && cfg!(target_os = "macos") && since.elapsed() < FILES_COME;
     window.places.waits.set(waits);
     if is_empty && !waits {
         window.mode = Mode::Browser;
@@ -773,10 +770,10 @@ fn starts_empty(window: &WindowState) -> bool {
         && window.browser.pending.is_none()
 }
 
-/// Opens the first folder of a start without a file while the GPU still loads. With files from Finder
-/// it stays empty, and [`sync`] decides.
+/// Opens the first folder of a start without a file while the GPU still loads. Files from Finder can
+/// come a moment later, so macOS waits for [`sync`].
 pub(crate) fn begin(window: &mut WindowState, folder: &Path) -> Option<Command> {
-    if window.browser.files_come || !starts_empty(window) {
+    if cfg!(target_os = "macos") || !starts_empty(window) {
         return None;
     }
     window.mode = Mode::Browser;

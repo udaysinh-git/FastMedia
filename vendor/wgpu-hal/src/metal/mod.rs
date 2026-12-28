@@ -24,7 +24,6 @@ mod adapter;
 mod command;
 mod conv;
 mod device;
-pub mod fastmedia;
 mod library_from_metallib;
 mod surface;
 mod time;

@@ -51,15 +51,10 @@ impl Screen {
         })
     }
 
-    /// `hidden` for the first frame of a window, before it appears.
-    pub fn acquire(&mut self, gpu: &GpuContext, size: [u32; 2], hidden: bool) -> Acquired {
+    pub fn acquire(&mut self, gpu: &GpuContext, size: [u32; 2]) -> Acquired {
         let _step = crate::bench::start::step("acquire");
         self.surface.resize(gpu, size);
-        if hidden {
-            self.surface.acquire_hidden(gpu)
-        } else {
-            self.surface.acquire(gpu)
-        }
+        self.surface.acquire(gpu)
     }
 
     /// Gives the image back. It has to happen before the swapchain can change its size.

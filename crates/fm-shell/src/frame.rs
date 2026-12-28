@@ -70,7 +70,7 @@ impl AppWindow {
         let held = held.filter(|_| screen.surface.size() == size);
         let (texture, waited) = match held {
             Some(held) => held,
-            None => match screen.acquire(&gpu.context, size, !self.shown) {
+            None => match screen.acquire(&gpu.context, size) {
                 Acquired::Frame(texture) => {
                     let waited = begun.elapsed();
                     if self.shown && waited >= WORTH_HOLDING {
