@@ -352,7 +352,9 @@ fn rows(ui: &mut Ui, cx: &ScreenCx<'_>, browser: &BrowserState, out: &mut Screen
             && matches!(item, Item::Folder(_, line) if Some(&line.folder.key) == wanted.as_ref())
         {
             cx.window.places.side.borrow_mut().wanted = None;
-            ui.scroll_to_rect(rect, None);
+            // With the folders above it, when it was not on screen.
+            let align = (!clip.contains_rect(rect)).then_some(Align::Center);
+            ui.scroll_to_rect(rect, align);
         }
         let has_focus = ui.memory(|memory| memory.has_focus(list.id(index)));
         if clip.intersects(rect) || has_focus {
