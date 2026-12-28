@@ -356,9 +356,8 @@ fn physical(rect: egui::Rect, scale: f32) -> Rect {
 
 pub(crate) fn bucket(edge: f32) -> ThumbBucket {
     match edge {
-        ..=128.0 => ThumbBucket::Px128,
-        ..=256.0 => ThumbBucket::Px256,
-        ..=512.0 => ThumbBucket::Px512,
+        ..=160.0 => ThumbBucket::Px160,
+        ..=320.0 => ThumbBucket::Px320,
         _ => ThumbBucket::Px640,
     }
 }

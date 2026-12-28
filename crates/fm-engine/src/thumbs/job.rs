@@ -4,14 +4,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use fm_cache::{StoredThumb, ThumbStore, Tier};
+use fm_cache::{NewThumb, StoredThumb, ThumbStore, Tier};
 use fm_core::{
-    ByteSource, Cancel, DecodeCtx, DecodeError, Limits, Location, MediaKind, PixelBuf, Size,
-    SourceKey, SurfaceKey, SurfaceStage, TextureClass, ThumbBucket, UploadError, Version,
+    Alpha, ByteSource, Cancel, DecodeCtx, DecodeError, Limits, Location, MediaKind, PixelBuf, Size,
+    SourceKey, SurfaceKey, SurfaceStage, TextureAlpha, TextureClass, TextureDesc, ThumbBucket,
+    UploadError, UploadFormat, Version,
 };
-use fm_decode::{decode_thumb, embedded_thumb, pack_thumb, shrink_thumb, unpack_thumb};
+use fm_decode::{
+    decode_thumb, embedded_thumb, shrink_thumb, thumb_blocks, thumb_pixels, tiny_blocks,
+};
 
-use crate::job::{Bench, Gpu, JobId, Stage, Texture, output_bytes, scaled};
+use crate::job::{Bench, Gpu, JobId, Stage, output_bytes, scaled};
 use crate::policy::PREFETCH_INPUT;
 use crate::thumbs::folder::FolderJob;
 use crate::{MediaThumbs, media_thumbs};
@@ -52,12 +55,31 @@ pub(crate) enum ThumbOutcome {
     Failed,
 }
 
-/// As it is stored: with the long edge of a tier, unless the file has no more.
+/// Made from the file, with the long edge of a tier, unless the file has no more.
 pub(crate) struct Picture {
     pub pixels: Arc<PixelBuf>,
     pub full_size: Size,
     pub duration: Option<Duration>,
 }
+
+enum Found {
+    Stored(StoredThumb),
+    Made(Picture),
+}
+
+/// One tier in blocks, as the GPU and the store take it.
+struct Level {
+    tier: Tier,
+    size: Size,
+    blocks: Vec<u8>,
+}
+
+/// Linear light in sRGB to linear Rec.2020, column by column.
+const SRGB_TO_WORKING: [[f32; 3]; 3] = [
+    [0.6274039, 0.0690973, 0.0163914],
+    [0.329283, 0.9195404, 0.0880133],
+    [0.0433131, 0.0113623, 0.8955953],
+];
 
 pub(crate) fn run(job: &ThumbJob, bench: &Bench) -> ThumbDone {
     let (outcome, duration) = make(job, bench).unwrap_or_else(|error| match error {
@@ -84,15 +106,32 @@ fn make(job: &ThumbJob, bench: &Bench) -> Result<(ThumbOutcome, Option<Duration>
     {
         return Ok((ready(job.key(version)), None));
     }
-    let (version, picture) = job.picture(Tier::of(job.bucket), bench)?;
+    let tier = Tier::of(job.bucket);
+    let (version, found) = job.find(tier, bench)?;
     let key = job.key(&version);
-    if job.gpu.uploader.resident(&key) {
-        return Ok((ready(key), picture.duration));
+    let is_there = job.gpu.uploader.resident(&key);
+    match found {
+        Found::Stored(stored) => {
+            let outcome = if is_there {
+                ready(key)
+            } else {
+                job.upload(key, stored.size, stored.has_alpha, &stored.blocks)?
+            };
+            Ok((outcome, stored.duration))
+        }
+        Found::Made(picture) => {
+            let level = job.level(&picture, tier, &job.cancel)?;
+            let has_alpha = picture.pixels.alpha == Alpha::Straight;
+            let outcome = if is_there {
+                ready(key)
+            } else {
+                job.upload(key, level.size, has_alpha, &level.blocks)?
+            };
+            // It is on its way to the screen, and nobody waits for the rest.
+            job.store(&version, &picture, Some(level));
+            Ok((outcome, picture.duration))
+        }
     }
-    let limits = Limits::for_thumbnail();
-    let ctx = DecodeCtx::new(&job.cancel, &limits);
-    let small = shrink_thumb(&picture.pixels, job.bucket.edge(), &ctx)?;
-    Ok((job.upload(key, &small, bench)?, picture.duration))
 }
 
 /// Without size and date a changed file would keep its old thumbnail.
@@ -110,18 +149,40 @@ impl ThumbJob {
         }
     }
 
-    /// From the store or from the file, together with the version that it shows.
+    /// The pixels from the store or from the file, together with the version that they show. For a
+    /// picture that is made of several.
     pub fn picture(&self, tier: Tier, bench: &Bench) -> Result<(Version, Picture), DecodeError> {
+        let (version, found) = self.find(tier, bench)?;
+        let picture = match found {
+            Found::Made(picture) => {
+                self.store(&version, &picture, None);
+                picture
+            }
+            Found::Stored(stored) => Picture {
+                pixels: Arc::new(thumb_pixels(&stored.blocks, stored.size, stored.has_alpha)?),
+                full_size: stored.full_size,
+                duration: stored.duration,
+            },
+        };
+        Ok((version, picture))
+    }
+
+    fn find(&self, tier: Tier, bench: &Bench) -> Result<(Version, Found), DecodeError> {
         let listed = match &self.maker {
             Maker::Folder(folder) => folder.version(self),
             _ => self.version.clone(),
         };
         let listed = listed.filter(is_exact);
         if let Some(version) = &listed
-            && let Some(picture) = self.stored(version, tier)?
+            && let Some(stored) = self.stored(version, tier)
         {
-            return Ok((version.clone(), picture));
+            return Ok((version.clone(), Found::Stored(stored)));
         }
+        // One decode is enough for both of the small tiers.
+        let source_tier = match tier {
+            Tier::Px160 => Tier::Px320,
+            other => other,
+        };
         let (version, picture) = match &self.maker {
             Maker::Decoder => {
                 let most = PREFETCH_INPUT;
@@ -130,11 +191,11 @@ impl ThumbJob {
                     .open_thumb(&self.location, most, &self.cancel)?;
                 let version = source.version().clone();
                 if listed.as_ref() != Some(&version)
-                    && let Some(picture) = self.stored(&version, tier)?
+                    && let Some(stored) = self.stored(&version, tier)
                 {
-                    return Ok((version, picture));
+                    return Ok((version, Found::Stored(stored)));
                 }
-                (version, self.decoded(&source, tier, bench)?)
+                (version, self.decoded(&source, source_tier, bench)?)
             }
             Maker::Media(media, kind) => {
                 let version = match listed {
@@ -143,33 +204,79 @@ impl ThumbJob {
                         // Reads no more than the start of the file.
                         let source = bench.outside.open(&self.location, u64::MAX, &self.cancel)?;
                         let version = source.version().clone();
-                        if let Some(picture) = self.stored(&version, tier)? {
-                            return Ok((version, picture));
+                        if let Some(stored) = self.stored(&version, tier) {
+                            return Ok((version, Found::Stored(stored)));
                         }
                         version
                     }
                 };
-                let picture = media_thumbs::make(self, &**media, *kind, tier)?;
+                let picture = media_thumbs::make(self, &**media, *kind, source_tier)?;
                 (version, picture)
             }
             Maker::Folder(folder) => {
                 let version = folder.version(self).unwrap_or_default();
-                (version, folder.make(self, tier, bench)?)
+                (version, folder.make(self, source_tier, bench)?)
             }
         };
+        Ok((version, Found::Made(picture)))
+    }
+
+    fn stored(&self, version: &Version, tier: Tier) -> Option<StoredThumb> {
+        let store = self.store.as_ref().filter(|_| is_exact(version))?;
+        store.get(&self.location, version, tier)
+    }
+
+    fn level(&self, picture: &Picture, tier: Tier, cancel: &Cancel) -> Result<Level, DecodeError> {
+        let limits = Limits::for_thumbnail();
+        let ctx = DecodeCtx::new(cancel, &limits);
+        let pixels = shrink_thumb(&picture.pixels, tier.edge(), &ctx)?;
+        Ok(Level {
+            tier,
+            size: pixels.size(),
+            blocks: thumb_blocks(&pixels, cancel)?,
+        })
+    }
+
+    /// Keeps every tier for which the picture has enough pixels. `ready` is one of them.
+    fn store(&self, version: &Version, picture: &Picture, ready: Option<Level>) {
+        let Some(store) = self.store.as_ref().filter(|_| is_exact(version)) else {
+            return;
+        };
         let made = picture.pixels.size().long_edge();
-        let is_complete = made >= tier.edge().min(picture.full_size.long_edge());
-        if let Some(store) = &self.store
-            && is_complete
-            && is_exact(&version)
-        {
-            let mut data = pack_thumb(&picture.pixels);
-            media_thumbs::add_length(&mut data, picture.duration);
-            let full_size = picture.full_size;
-            let stored = StoredThumb { full_size, data };
-            store.put(&self.key(&version).source, tier, &stored);
+        let full = picture.full_size.long_edge();
+        // The work is nearly done, so the end of the job does not stop it.
+        let cancel = Cancel::new();
+        let mut levels: Vec<Level> = ready.into_iter().collect();
+        for tier in Tier::ALL {
+            let is_there = levels.iter().any(|level| level.tier == tier);
+            // A small picture has the same pixels in all tiers above it.
+            let is_enough = made >= tier.edge() || made >= full && tier != Tier::Px640;
+            if is_enough && !is_there {
+                match self.level(picture, tier, &cancel) {
+                    Ok(level) => levels.push(level),
+                    Err(error) => tracing::debug!(%error, "a tier is left out"),
+                }
+            }
         }
-        Ok((version, picture))
+        levels.retain(|level| made >= level.tier.edge().min(full));
+        let limits = Limits::for_thumbnail();
+        let tiny = tiny_blocks(&picture.pixels, &DecodeCtx::new(&cancel, &limits));
+        let (Ok(tiny), false) = (tiny, levels.is_empty()) else {
+            return;
+        };
+        let levels: Vec<_> = levels
+            .iter()
+            .map(|level| (level.tier, level.size, &*level.blocks))
+            .collect();
+        let thumb = NewThumb {
+            full_size: picture.full_size,
+            duration: picture.duration,
+            has_alpha: picture.pixels.alpha == Alpha::Straight,
+            average: tiny.average,
+            tiny: &tiny.blocks,
+            levels: &levels,
+        };
+        store.put(&self.location, version, &thumb);
     }
 
     fn decoded(
@@ -207,44 +314,31 @@ impl ThumbJob {
         })
     }
 
-    fn stored(&self, version: &Version, tier: Tier) -> Result<Option<Picture>, DecodeError> {
-        let Some(store) = self.store.as_ref().filter(|_| is_exact(version)) else {
-            return Ok(None);
-        };
-        let Some(mut stored) = store.get(&self.key(version).source, tier) else {
-            return Ok(None);
-        };
-        let duration = media_thumbs::split_length(&mut stored.data);
-        let limits = Limits::for_thumbnail();
-        let ctx = DecodeCtx::new(&self.cancel, &limits);
-        match unpack_thumb(stored.data, &ctx) {
-            Ok(pixels) => Ok(Some(Picture {
-                pixels,
-                full_size: stored.full_size,
-                duration,
-            })),
-            Err(DecodeError::Cancelled) => Err(DecodeError::Cancelled),
-            // A damaged file is replaced by the new thumbnail.
-            Err(_) => Ok(None),
-        }
-    }
-
     fn upload(
         &self,
         key: SurfaceKey,
-        pixels: &PixelBuf,
-        bench: &Bench,
+        size: Size,
+        has_alpha: bool,
+        blocks: &[u8],
     ) -> Result<ThumbOutcome, DecodeError> {
-        let texture = Texture {
+        let desc = TextureDesc {
             key,
-            pixels,
+            size,
+            format: UploadFormat::Bc7Srgb,
+            alpha: if has_alpha {
+                TextureAlpha::Premultiplied
+            } else {
+                TextureAlpha::Opaque
+            },
+            to_working: SRGB_TO_WORKING,
             mips: false,
             class: TextureClass::Thumb,
         };
-        let result = bench
-            .outside
-            .upload(&*self.gpu.uploader, texture, &self.cancel);
-        match result {
+        let uploaded = self.gpu.uploader.begin(&desc).and_then(|mut lease| {
+            lease.write(0, blocks, &self.cancel)?;
+            lease.finish()
+        });
+        match uploaded {
             Ok(()) => Ok(ThumbOutcome::Ready(key, self.gpu.generation)),
             Err(UploadError::Cancelled) => Err(DecodeError::Cancelled),
             Err(error) => {

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use fm_cache::{FileThumbs, budget_for};
+use fm_cache::{PackThumbs, budget_for};
 use fm_config::FolderThumbs;
 use fm_core::{
     Cancel, Demand, ItemId, Location, SetId, SetSnapshot, Size, SurfaceKey, ThumbBucket, Uploader,
@@ -123,9 +123,10 @@ impl Engine {
     }
 
     /// Where thumbnails are kept between two runs. Before this call they are made anew. The folder
-    /// belongs to the engine alone, which removes the oldest files above 1 GiB.
-    pub fn set_thumb_folder(&self, folder: impl Into<PathBuf>) {
-        let store = FileThumbs::new(folder, FileThumbs::USUAL_LIMIT);
+    /// belongs to the engine alone. Above `limit` bytes the thumbnails of the folders that were not
+    /// opened for the longest time go.
+    pub fn set_thumb_folder(&self, folder: impl Into<PathBuf>, limit: u64) {
+        let store = PackThumbs::new(folder, limit);
         self.handle.shared.send(Input::ThumbStore(Arc::new(store)));
     }
 

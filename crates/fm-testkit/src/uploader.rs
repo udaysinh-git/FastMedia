@@ -97,7 +97,7 @@ impl HeadlessUploader {
 }
 
 fn bytes(desc: &TextureDesc) -> u64 {
-    desc.format.row_bytes(desc.size.width) * u64::from(desc.size.height)
+    desc.format.row_bytes(desc.size.width) * u64::from(desc.format.rows(desc.size.height))
 }
 
 impl Uploader for HeadlessUploader {

@@ -14,9 +14,10 @@ use crate::compositor::{scissor, uniform_buffer};
 /// One cell with a picture. Plain data: the grid builds the visible ones anew for each frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThumbQuad {
-    /// From `ThumbState::Ready`. `None` draws the placeholder.
+    /// From `ThumbState::Ready`, or a tiny picture that waits for it. `None` draws the placeholder.
     pub key: Option<SurfaceKey>,
-    /// Area for the picture in physical pixels of the window.
+    /// Area for the picture in physical pixels of the window. A key of `SurfaceStage::Tiny` fills
+    /// all of it, so there it has to have the shape of the picture.
     pub cell: Rect,
     pub fit: ThumbFit,
     /// Of the corners, in physical pixels.
@@ -152,7 +153,6 @@ impl ThumbPainter {
             label: Some("thumb"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -373,11 +373,17 @@ impl Page {
 
 impl ThumbQuad {
     fn picture(&self, layer: &ThumbLayer) -> Instance {
-        let dst = thumb_rect(self.cell, layer.size, layer.edge, self.fit);
+        let dst = if layer.is_tiny {
+            self.cell
+        } else {
+            thumb_rect(self.cell, layer.size, layer.edge, self.fit)
+        };
         let [width, height] = layer.size.map(|side| side as f32);
         // The largest part of the picture with the shape of the area.
         let scale = (width / dst.width).min(height / dst.height);
         let shown = match self.fit {
+            // The grid has given it the shape of the picture.
+            _ if layer.is_tiny => [width, height],
             ThumbFit::Contain => [width, height],
             ThumbFit::Cover => [dst.width * scale, dst.height * scale],
         };

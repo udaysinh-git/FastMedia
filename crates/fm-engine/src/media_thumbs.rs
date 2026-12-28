@@ -12,10 +12,6 @@ use fm_decode::{shrink_thumb, turned};
 
 use crate::thumbs::{Picture, ThumbJob};
 
-/// Follows the picture in the store, with the length of the film in milliseconds. A picture without
-/// it has no length.
-const LENGTH: [u8; 4] = *b"FMLN";
-
 /// Makes one picture of a film. Called on the decode threads, for a few files at a time.
 pub trait MediaThumbs: Send + Sync {
     fn takes(&self, kind: MediaKind) -> bool;
@@ -57,26 +53,4 @@ pub(crate) fn make(
         full_size: made.full_size,
         duration: made.duration,
     })
-}
-
-pub(crate) fn add_length(data: &mut Vec<u8>, duration: Option<Duration>) {
-    if let Some(duration) = duration {
-        data.extend(LENGTH);
-        data.extend((duration.as_millis() as u64).to_le_bytes());
-    }
-}
-
-/// Leaves only the picture in `data`.
-pub(crate) fn split_length(data: &mut Vec<u8>) -> Option<Duration> {
-    let (rest, millis) = data.split_last_chunk::<8>()?;
-    let (rest, mark) = rest.split_last_chunk::<4>()?;
-    if *mark != LENGTH {
-        return None;
-    }
-    let (picture, duration) = (
-        rest.len(),
-        Duration::from_millis(u64::from_le_bytes(*millis)),
-    );
-    data.truncate(picture);
-    Some(duration)
 }

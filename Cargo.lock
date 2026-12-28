@@ -1966,6 +1966,7 @@ name = "fm-gpu"
 version = "0.1.0"
 dependencies = [
  "ash",
+ "bcdec_rs",
  "bytemuck",
  "fm-color",
  "fm-core",

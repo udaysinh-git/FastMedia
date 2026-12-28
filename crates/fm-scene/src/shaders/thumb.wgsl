@@ -53,6 +53,12 @@ fn rounded_coverage(at: vec2<f32>, area: vec4<f32>, radius: f32) -> f32 {
     return clamp(0.5 - outside, 0.0, 1.0);
 }
 
+// Never mixes in what lies beside the picture in its layer.
+fn sample_page(area: vec4<f32>, texel: vec2<f32>, layer: i32) -> vec4<f32> {
+    let uv = clamp(texel, area.xy + 0.5, area.zw - 0.5) / target_info.edge;
+    return textureSampleLevel(page, linear_clamp, uv, layer, 0.0);
+}
+
 // The layer blends encoded, premultiplied values, as egui does.
 @fragment
 fn fs_main(in: Varying) -> @location(0) vec4<f32> {
@@ -60,10 +66,15 @@ fn fs_main(in: Varying) -> @location(0) vec4<f32> {
     let coverage = rounded_coverage(at, in.dst, in.about.y) * in.about.z;
     let part = clamp((at - in.dst.xy) / (in.dst.zw - in.dst.xy), vec2(0.0), vec2(1.0));
     let texel = mix(in.uv.xy, in.uv.zw, part);
-    let uv = clamp(texel, in.uv.xy + 0.5, in.uv.zw - 0.5) / target_info.edge;
+    // A page has one level. Four samples between the texels take in up to 4 x 4 of them.
     let ratio = (in.uv.zw - in.uv.xy) / (in.dst.zw - in.dst.xy);
-    let lod = clamp(log2(max(max(ratio.x, ratio.y), 1.0)), 0.0, 1.0);
-    let color = textureSampleLevel(page, linear_clamp, uv, i32(in.about.x), lod);
+    let spread = clamp((ratio - 1.0) / 3.0, vec2(0.0), vec2(1.0));
+    let layer = i32(in.about.x);
+    var color = sample_page(in.uv, texel - spread, layer);
+    color += sample_page(in.uv, texel + spread, layer);
+    color += sample_page(in.uv, texel + vec2(spread.x, -spread.y), layer);
+    color += sample_page(in.uv, texel + vec2(-spread.x, spread.y), layer);
+    color *= 0.25;
     if u32(in.about.w) == KIND_PLATE {
         return vec4(in.color.rgb * in.color.a, in.color.a) * coverage;
     }

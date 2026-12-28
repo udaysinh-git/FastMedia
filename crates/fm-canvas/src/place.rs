@@ -202,7 +202,7 @@ mod tests {
     fn thumbnails_are_upright_already() {
         let texture = Size::new(384, 256);
         let picture = picture(
-            SurfaceStage::Thumb(ThumbBucket::Px512),
+            SurfaceStage::Thumb(ThumbBucket::Px640),
             Orientation::Rotate90,
         );
         let mut view = ViewTransform::fit(FitMode::All, picture.full_size, WINDOW);

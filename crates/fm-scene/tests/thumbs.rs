@@ -20,7 +20,7 @@ fn key(id: u8) -> SurfaceKey {
     SurfaceKey {
         source: SourceKey([id; 16]),
         page: 0,
-        stage: SurfaceStage::Thumb(ThumbBucket::Px128),
+        stage: SurfaceStage::Thumb(ThumbBucket::Px160),
     }
 }
 
@@ -38,6 +38,124 @@ fn upload(pool: &TexturePool, id: u8, size: Size, color: [u8; 4]) {
     let rows = color.repeat(size.pixels() as usize);
     lease.write(0, &rows, &Cancel::new()).unwrap();
     lease.finish().unwrap();
+}
+
+/// One colour of odd values in mode 6 of BC7: both ends are the same.
+fn bc7(color: [u8; 3], size: Size) -> Vec<u8> {
+    let [r, g, b] = color;
+    let mut bits = (1_u128 << 6) | (3 << 63);
+    for (n, value) in [r, r, g, g, b, b, 255, 255].into_iter().enumerate() {
+        assert_eq!(value % 2, 1);
+        bits |= u128::from(value / 2) << (7 + 7 * n);
+    }
+    let blocks = size.width.div_ceil(4) * size.height.div_ceil(4);
+    bits.to_le_bytes().repeat(blocks as usize)
+}
+
+/// The left half red, the right half blue, in BC1.
+fn tiny() -> Vec<u8> {
+    let block = |color: u16| [color.to_le_bytes(), color.to_le_bytes(), [0; 2], [0; 2]].concat();
+    let row = [block(0xf800).repeat(4), block(0x001f).repeat(4)].concat();
+    row.repeat(8)
+}
+
+fn upload_blocks(pool: &TexturePool, id: u8, size: Size, format: UploadFormat, blocks: &[u8]) {
+    let stage = match format {
+        UploadFormat::Bc1Srgb => SurfaceStage::Tiny,
+        _ => key(id).stage,
+    };
+    let desc = TextureDesc {
+        key: SurfaceKey { stage, ..key(id) },
+        size,
+        format,
+        alpha: TextureAlpha::Opaque,
+        to_working: SRGB_TO_REC2020,
+        mips: false,
+        class: TextureClass::Thumb,
+    };
+    let mut lease = pool.begin(&desc).unwrap();
+    lease.write(0, blocks, &Cancel::new()).unwrap();
+    lease.finish().unwrap();
+}
+
+/// Blocks as they come from the disk, on the adapter as it is and as one that cannot read them.
+#[test]
+fn compressed_thumbnails_look_the_same_on_every_adapter() {
+    let Some(mut gpu) = headless() else { return };
+    eprintln!("the adapter reads blocks: {}", gpu.caps.bc);
+    let mut library = ShaderLibrary::new();
+    fm_scene::add_shaders(&mut library);
+    let (red, blue) = ([201, 31, 21], [11, 41, 221]);
+    let supported = gpu.caps.bc;
+    for bc in [false, true] {
+        if bc && !supported {
+            continue;
+        }
+        gpu.caps.bc = bc;
+        let mut painter = ThumbPainter::new(&gpu, &library).unwrap();
+        let hooks = PoolHooks {
+            wake: Arc::new(|| {}),
+            evicted: Arc::new(|_| {}),
+        };
+        let pool = TexturePool::new(&gpu, hooks);
+        // Neither side of the second one is a multiple of 4.
+        let sizes = [Size::new(160, 80), Size::new(53, 107)];
+        for (id, color, size) in [(1, red, sizes[0]), (2, blue, sizes[1])] {
+            let blocks = bc7(color, size);
+            upload_blocks(&pool, id, size, UploadFormat::Bc7Srgb, &blocks);
+        }
+        let side = Size::new(32, 32);
+        upload_blocks(&pool, 3, side, UploadFormat::Bc1Srgb, &tiny());
+        copy(&gpu, &pool);
+        let quad = |id, stage, x, width| ThumbQuad {
+            key: Some(SurfaceKey { stage, ..key(id) }),
+            cell: Rect::new(x, 10.0, width, 80.0),
+            fit: ThumbFit::Contain,
+            radius: 0.0,
+            opacity: 1.0,
+            placeholder: PLATE,
+        };
+        let quads = [
+            quad(1, key(1).stage, 10.0, 80.0),
+            quad(2, key(2).stage, 110.0, 80.0),
+            // A wide picture in its own shape.
+            quad(3, SurfaceStage::Tiny, 200.0, 90.0),
+        ];
+        let mut missing = 0;
+        let image = render(&gpu, [300, 100], Compositor::LAYER_FORMAT, |target| {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            let clip = Rect::new(0.0, 0.0, 300.0, 100.0);
+            missing = painter.draw(&gpu, &mut encoder, target, &pool, Some(BACK), clip, &quads);
+            gpu.queue.submit([encoder.finish()]);
+        });
+        assert_eq!(missing, 0);
+        let near = |x, y, wanted: [u8; 3]| {
+            let found = image.pixel(x, y);
+            let far = found.iter().zip(wanted).any(|(a, b)| a.abs_diff(b) > 2);
+            assert!(
+                !far,
+                "{found:?} is not {wanted:?} at {x}, {y}, blocks: {bc}"
+            );
+        };
+        near(50, 50, red);
+        near(11, 31, red);
+        near(50, 25, BACK);
+        near(150, 11, blue);
+        near(150, 88, blue);
+        near(110, 50, BACK);
+        for y in [11, 88] {
+            near(201, y, [255, 0, 0]);
+            near(288, y, [0, 0, 255]);
+        }
+
+        let frame = pool.frame(&key(2)).unwrap();
+        let copied = read_back(&gpu, frame.view.texture());
+        assert_eq!((copied.width, copied.height), (53, 107));
+        for at in [copied.pixel(0, 0), copied.pixel(52, 106)] {
+            let far = at.iter().zip(blue).any(|(a, b)| a.abs_diff(b) > 1);
+            assert!(!far, "{at:?} is not {blue:?}, blocks: {bc}");
+        }
+    }
 }
 
 fn copy(gpu: &GpuContext, pool: &TexturePool) {

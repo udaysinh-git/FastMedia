@@ -431,7 +431,12 @@ impl App {
                     self.dirty_first(Dirty::MEDIA);
                 }
                 Message::Config(config) => {
-                    self.shared.engine.set_thumb_folder(&config.thumbs);
+                    let limit = match config.settings.storage.thumbnails_mb {
+                        0 => u64::MAX,
+                        megabytes => u64::from(megabytes) << 20,
+                    };
+                    let engine = &self.shared.engine;
+                    engine.set_thumb_folder(&config.thumbs, limit);
                     let folders = &config.settings.browser;
                     let (mode, remote) =
                         (folders.folder_thumbnails, folders.folder_thumbnails_remote);

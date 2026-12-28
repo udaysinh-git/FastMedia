@@ -30,6 +30,7 @@ impl ShaderLibrary {
         library.add("quad", include_str!("shaders/quad.wgsl"));
         library.add("first", include_str!("shaders/first.wgsl"));
         library.add("mips", include_str!("shaders/mips.wgsl"));
+        library.add("thumb_copy", include_str!("shaders/thumb_copy.wgsl"));
         library
     }
 

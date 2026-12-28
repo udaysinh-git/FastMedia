@@ -182,7 +182,7 @@ impl TexturePool {
     ///
     /// A thumbnail comes as a copy in a texture of its own, which stays when its page is needed.
     pub fn texture(&self, key: &SurfaceKey) -> Option<PoolTexture> {
-        if budget::bucket(key).is_some() {
+        if budget::is_thumb(key) {
             return self.shared.thumbs.single(key);
         }
         let mut state = self.shared.lock();
@@ -225,8 +225,8 @@ impl Uploader for TexturePool {
     /// A second upload of the same key replaces the first.
     fn begin(&self, desc: &TextureDesc) -> Result<Box<dyn UploadLease>, UploadError> {
         let shared = &self.shared;
-        if let Some(bucket) = budget::bucket(&desc.key) {
-            return shared.thumbs.begin(desc, bucket);
+        if budget::is_thumb(&desc.key) {
+            return shared.thumbs.begin(desc);
         }
         let gpu = &shared.gpu;
         let size = desc.size;
@@ -307,14 +307,14 @@ impl Uploader for TexturePool {
     }
 
     fn resident(&self, key: &SurfaceKey) -> bool {
-        if budget::bucket(key).is_some() {
+        if budget::is_thumb(key) {
             return self.shared.thumbs.contains(key);
         }
         self.shared.lock().entries.contains_key(key)
     }
 
     fn retire(&self, keys: &[SurfaceKey]) {
-        for key in keys.iter().filter(|key| budget::bucket(key).is_some()) {
+        for key in keys.iter().filter(|key| budget::is_thumb(key)) {
             self.shared.thumbs.retire(key);
         }
         let mut state = self.shared.lock();
@@ -623,7 +623,8 @@ fn texture_bytes(desc: &TextureDesc, mips: u32) -> u64 {
     (0..mips)
         .map(|level| {
             let side = |length: u32| (length >> level).max(1);
-            desc.format.row_bytes(side(desc.size.width)) * u64::from(side(desc.size.height))
+            desc.format.row_bytes(side(desc.size.width))
+                * u64::from(desc.format.rows(side(desc.size.height)))
         })
         .sum()
 }

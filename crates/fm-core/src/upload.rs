@@ -16,6 +16,9 @@ pub struct SurfaceKey {
 pub enum SurfaceStage {
     /// Oriented and in sRGB, unlike the other stages.
     Thumb(ThumbBucket),
+    /// The same in 32 x 32 texels, squeezed into the square. It is drawn into the shape of the
+    /// picture until something better is there.
+    Tiny,
     /// The version stored in the file.
     Preview,
     /// Reduced to this stored size.
@@ -57,8 +60,9 @@ pub trait Uploader: Send + Sync {
 /// Rows are copied in, since wgpu maps staging memory as write only and lends no `&mut [u8]`.
 /// Dropping the lease before [`UploadLease::finish`] discards the texture.
 pub trait UploadLease: Send {
-    /// Copies whole rows, starting at row `first`. `rows` holds them without padding, so its length
-    /// is a multiple of `UploadFormat::row_bytes`. The implementation adds the padding of the GPU.
+    /// Copies whole rows, or rows of blocks for a compressed format, starting at row `first`.
+    /// `rows` holds them without padding, so its length is a multiple of `UploadFormat::row_bytes`.
+    /// The implementation adds the padding of the GPU.
     ///
     /// Calls come from top to bottom without gaps, in bands of any height. Blocks while all staging
     /// buffers are in use and returns [`UploadError::Cancelled`] when `cancel` fires. Never call it
@@ -92,19 +96,37 @@ pub enum UploadFormat {
     Rgba8Srgb,
     /// Linear half floats in the byte order of the machine, 1.0 is SDR white.
     Rgba16Float,
+    /// Blocks of 4 x 4 pixels, only for thumbnails. An adapter that cannot read them gets the
+    /// pixels, which the lease takes care of.
+    Bc7Srgb,
+    /// The same for [`SurfaceStage::Tiny`]. A pixel is opaque or not there.
+    Bc1Srgb,
 }
 
 impl UploadFormat {
-    pub const fn bytes_per_pixel(self) -> u32 {
+    /// Side of the smallest unit that is stored on its own.
+    pub const fn block_side(self) -> u32 {
         match self {
-            Self::Rgba8Srgb => 4,
-            Self::Rgba16Float => 8,
+            Self::Rgba8Srgb | Self::Rgba16Float => 1,
+            Self::Bc7Srgb | Self::Bc1Srgb => 4,
         }
     }
 
-    /// Bytes of one row without padding.
+    pub const fn block_bytes(self) -> u32 {
+        match self {
+            Self::Rgba8Srgb => 4,
+            Self::Rgba16Float | Self::Bc1Srgb => 8,
+            Self::Bc7Srgb => 16,
+        }
+    }
+
+    /// Bytes of one row, or row of blocks, without padding.
     pub const fn row_bytes(self, width: u32) -> u64 {
-        width as u64 * self.bytes_per_pixel() as u64
+        width.div_ceil(self.block_side()) as u64 * self.block_bytes() as u64
+    }
+
+    pub const fn rows(self, height: u32) -> u32 {
+        height.div_ceil(self.block_side())
     }
 }
 

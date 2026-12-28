@@ -94,12 +94,12 @@ pub struct VisibleRange {
     pub bucket: ThumbBucket,
 }
 
-/// Long edge of a thumbnail texture.
+/// Long edge of a thumbnail texture. The store keeps the same sizes, so nothing is resized between
+/// the disk and the GPU.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum ThumbBucket {
-    Px128,
-    Px256,
-    Px512,
+    Px160,
+    Px320,
     Px640,
 }
 
@@ -107,9 +107,8 @@ impl ThumbBucket {
     /// In physical pixels.
     pub const fn edge(self) -> u32 {
         match self {
-            Self::Px128 => 128,
-            Self::Px256 => 256,
-            Self::Px512 => 512,
+            Self::Px160 => 160,
+            Self::Px320 => 320,
             Self::Px640 => 640,
         }
     }

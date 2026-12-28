@@ -54,9 +54,9 @@ impl Tier {
     /// The tier that a texture of this size is made of.
     pub const fn of(bucket: ThumbBucket) -> Self {
         match bucket {
-            ThumbBucket::Px128 => Self::Px160,
-            ThumbBucket::Px256 => Self::Px320,
-            ThumbBucket::Px512 | ThumbBucket::Px640 => Self::Px640,
+            ThumbBucket::Px160 => Self::Px160,
+            ThumbBucket::Px320 => Self::Px320,
+            ThumbBucket::Px640 => Self::Px640,
         }
     }
 

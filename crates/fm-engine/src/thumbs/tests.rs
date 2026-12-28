@@ -1,10 +1,12 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::mpsc::channel;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use fm_cache::{PackThumbs, Tier};
 use fm_core::{
-    Demand, ListState, Location, Nav, PlaceId, SetSnapshot, Size, VPath, ViewId, VisibleRange,
+    Demand, ListState, Location, Nav, PlaceId, SetSnapshot, Size, Uploader, VPath, ViewId,
+    VisibleRange,
 };
 use fm_testkit::corpus_bytes;
 use fm_testkit::uploader::HeadlessUploader;
@@ -33,6 +35,14 @@ fn demand(rev: u64, set: SetId, items: std::ops::Range<usize>, bucket: ThumbBuck
     }
 }
 
+fn location(path: &Path) -> Location {
+    Location {
+        place: PlaceId::LOCAL,
+        path: VPath::local(path),
+        member: None,
+    }
+}
+
 /// Opens `folder` and waits for the thumbnail of every file. Returns their sizes by name.
 fn make_all(folder: &Path, cache: &Path) -> Vec<(String, Option<Size>)> {
     let (wake, woken) = channel();
@@ -45,19 +55,15 @@ fn make_all(folder: &Path, cache: &Path) -> Vec<(String, Option<Size>)> {
         let _ = wake.send(());
     };
     let engine = Engine::start(config, Arc::new(wake));
-    engine.set_thumb_folder(cache);
+    engine.set_thumb_folder(cache, u64::MAX);
     engine.set_folder_thumbs(fm_config::FolderThumbs::Composed, false);
     let gpu = HeadlessUploader::new(4096, 1 << 30);
     engine.gpu_ready(Arc::new(gpu.clone()));
-    let at = Location {
-        place: PlaceId::LOCAL,
-        path: VPath::local(folder),
-        member: None,
-    };
+    let at = location(folder);
     let view = FolderView::default();
     engine.send(Command::OpenFolder { at, view });
 
-    let bucket = ThumbBucket::Px256;
+    let bucket = ThumbBucket::Px320;
     let mut events = Vec::new();
     let mut asked = 0;
     loop {
@@ -110,21 +116,114 @@ fn a_folder_of_pictures_yields_thumbnails() {
     let first = make_all(folder.path(), cache.path());
     let size = |name: &str| first.iter().find(|(n, _)| n == name).unwrap().1;
     assert_eq!(first.len(), 6, "{first:?}");
-    assert_eq!(size("a.jpg"), Some(Size::new(256, 192)));
-    assert_eq!(size("b.jpg"), Some(Size::new(192, 256)), "turned by EXIF");
-    assert_eq!(size("c.png"), Some(Size::new(256, 160)));
+    assert_eq!(size("a.jpg"), Some(Size::new(320, 240)));
+    assert_eq!(size("b.jpg"), Some(Size::new(240, 320)), "turned by EXIF");
+    assert_eq!(size("c.png"), Some(Size::new(320, 200)));
     assert!(size("rgb.qoi").is_some() && size("turned.webp").is_some());
     assert_eq!(size("broken.jpg"), None);
 
     let stored = || {
-        let folders = std::fs::read_dir(cache.path()).unwrap().flatten();
-        folders
-            .flat_map(|f| std::fs::read_dir(f.path()).unwrap())
-            .count()
+        let store = PackThumbs::new(cache.path(), u64::MAX);
+        let known = store.known(&location(folder.path())).unwrap();
+        for (name, thumb) in known.iter() {
+            assert!(thumb.tiny.is_some(), "{name:?}");
+        }
+        let shape = known.get(b"b.jpg").map(|thumb| thumb.full_size);
+        assert_eq!(shape, Some(Size::new(480, 640)));
+        known.len()
     };
     assert_eq!(stored(), 5);
     assert_eq!(make_all(folder.path(), cache.path()), first);
     assert_eq!(stored(), 5);
+}
+
+/// Loads a screen of thumbnails that are in the store, and does the same work in the way before
+/// it: one QOI file for each, decoded and made smaller. CI keeps the times.
+#[test]
+fn a_warm_screen_is_read_and_not_made() {
+    let (folder, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let path = |n: u32| folder.path().join(format!("{n:02}.jpg"));
+    for n in 0..54 {
+        std::fs::write(path(n), corpus_bytes("a.jpg")).unwrap();
+    }
+    let start = Instant::now();
+    assert_eq!(make_all(folder.path(), cache.path()).len(), 54);
+    let cold = start.elapsed();
+    let start = Instant::now();
+    make_all(folder.path(), cache.path());
+    let warm = start.elapsed();
+
+    let gpu = HeadlessUploader::new(4096, 1 << 30);
+    let store = PackThumbs::new(cache.path(), u64::MAX);
+    let files: Vec<(Location, Version)> = (0..54)
+        .map(|n| {
+            let source = fm_vfs::open_local(&location(&path(n)), u64::MAX, &Cancel::new());
+            (location(&path(n)), source.unwrap().version().clone())
+        })
+        .collect();
+    let before = store.disk_work();
+    let desc = |n: usize, size, format| fm_core::TextureDesc {
+        key: SurfaceKey {
+            source: fm_core::SourceKey([n as u8; 16]),
+            page: 0,
+            stage: fm_core::SurfaceStage::Thumb(ThumbBucket::Px320),
+        },
+        size,
+        format,
+        alpha: fm_core::TextureAlpha::Opaque,
+        to_working: [[0.0; 3]; 3],
+        mips: false,
+        class: fm_core::TextureClass::Thumb,
+    };
+    let start = Instant::now();
+    let known = store.known(&location(folder.path())).unwrap();
+    for (n, (file, version)) in files.iter().enumerate() {
+        let stored = store.get(file, version, Tier::Px320).unwrap();
+        let desc = desc(n, stored.size, fm_core::UploadFormat::Bc7Srgb);
+        let mut lease = gpu.begin(&desc).unwrap();
+        lease.write(0, &stored.blocks, &Cancel::new()).unwrap();
+        lease.finish().unwrap();
+    }
+    let new = start.elapsed();
+    assert_eq!(known.len(), 54);
+    let work = store.disk_work();
+    let (opens, reads) = (work.opens - before.opens, work.reads - before.reads);
+    // The lock, the index, the tiny pictures and one tier.
+    assert!(opens <= 4 && reads <= 12, "{work:?}");
+
+    let old = tempfile::tempdir().unwrap();
+    let limits = fm_core::Limits::for_thumbnail();
+    let cancel = Cancel::new();
+    let ctx = fm_core::DecodeCtx::new(&cancel, &limits);
+    let stored = store.get(&files[0].0, &files[0].1, Tier::Px320).unwrap();
+    let pixels = fm_decode::thumb_pixels(&stored.blocks, stored.size, false).unwrap();
+    for n in 0..54 {
+        let file = fm_decode::pack_thumb(&pixels);
+        std::fs::write(old.path().join(n.to_string()), file).unwrap();
+    }
+    let gpu = HeadlessUploader::new(4096, 1 << 30);
+    let start = Instant::now();
+    for n in 0..54 {
+        let file = std::fs::read(old.path().join(n.to_string())).unwrap();
+        let pixels = fm_decode::unpack_thumb(file, &ctx).unwrap();
+        let small = fm_decode::shrink_thumb(&pixels, 256, &ctx).unwrap();
+        let prepared = fm_decode::Prepared::new(&small).unwrap();
+        let mut lease = gpu.begin(&desc(n, small.size(), prepared.format)).unwrap();
+        prepared.write(&small, &mut *lease, &cancel).unwrap();
+        lease.finish().unwrap();
+    }
+    let before = start.elapsed();
+    let report = format!(
+        "54 thumbnails of 320, one thread\n\
+         one QOI file each, without the half size: {before:?}, 54 opens\n\
+         pack: {new:?}, {opens} opens, {reads} reads, {} KB\n\
+         the engine with a new store: {cold:?}, with a full one: {warm:?}\n",
+        work.bytes / 1024
+    );
+    let gallery = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/gallery");
+    std::fs::create_dir_all(&gallery).unwrap();
+    std::fs::write(gallery.join("warm-screen.txt"), &report).unwrap();
+    assert!(new < before, "{report}");
 }
 
 struct NoDisk;
@@ -151,7 +250,7 @@ fn rows_that_were_scrolled_past_are_cancelled() {
         Input::Gpu(Arc::new(gpu)),
     ]);
     let look = |rev, items| {
-        let demand = demand(rev, run.set, items, ThumbBucket::Px256);
+        let demand = demand(rev, run.set, items, ThumbBucket::Px320);
         Input::Demand(ViewId(1), Box::new(demand))
     };
     let started = |out: &Output| -> HashSet<String> {
@@ -228,7 +327,7 @@ fn films_that_were_scrolled_past_are_cancelled() {
         Input::Gpu(Arc::new(HeadlessUploader::new(4096, 1 << 30))),
     ]);
     let look = |rev, items| {
-        let demand = demand(rev, run.set, items, ThumbBucket::Px256);
+        let demand = demand(rev, run.set, items, ThumbBucket::Px320);
         Input::Demand(ViewId(1), Box::new(demand))
     };
     let first = step(vec![look(1, 100..120)]).thumbs;
@@ -269,5 +368,5 @@ fn folders_show_what_is_in_them() {
         "{cover:?}, the cover stands upright"
     );
     let many = size("many").expect("a tile");
-    assert!(many.width == 256 && many.height < many.width, "{many:?}");
+    assert!(many.width == 320 && many.height < many.width, "{many:?}");
 }

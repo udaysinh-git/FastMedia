@@ -115,7 +115,7 @@ pub fn thumb_pixels(blocks: &[u8], size: Size, has_alpha: bool) -> Result<PixelB
         let (left, top) = (index % across * 4, index / across * 4);
         bcdec_rs::bc7(block, &mut texels, 16);
         let part = (width - left).min(4) * 4;
-        for (y, row) in (top..height).zip(texels.chunks_exact(16)) {
+        for (y, row) in (top..height).zip(texels.as_chunks::<16>().0) {
             let at = (y * width + left) * 4;
             out.bytes_mut()[at..at + part].copy_from_slice(&row[..part]);
         }
