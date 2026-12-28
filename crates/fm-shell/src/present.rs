@@ -52,6 +52,7 @@ impl Screen {
     }
 
     pub fn acquire(&mut self, gpu: &GpuContext, size: [u32; 2]) -> Acquired {
+        let _step = crate::bench::start::step("acquire");
         self.surface.resize(gpu, size);
         self.surface.acquire(gpu)
     }
