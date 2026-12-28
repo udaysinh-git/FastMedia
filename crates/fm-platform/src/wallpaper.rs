@@ -268,7 +268,7 @@ mod system {
             clips: number(keys.1).is_none_or(|number| number.as_bool()),
         };
         let file = NSURL::fileURLWithPath(&NSString::from_str(&file.to_string_lossy()));
-        show(&screen, &file, scaling.0 as usize, clips)?;
+        show(&screen, &file, scaling.0, clips)?;
         Ok(previous)
     }
 
