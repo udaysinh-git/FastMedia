@@ -45,6 +45,7 @@ fn is_flat(still: &Still) -> bool {
 fn a_film_and_a_song_give_stills() {
     in_time(|| {
         let (extractor, cancel) = (Extractor::new(), Cancel::new());
+        let mut times = Vec::new();
         for (round, name) in ["clip.mp4", "clip.mp4", "song.mp3", "clip.mp4"]
             .into_iter()
             .enumerate()
@@ -53,7 +54,7 @@ fn a_film_and_a_song_give_stills() {
             let Some(still) = present(extractor.still(&file(name), 160, &cancel)) else {
                 return;
             };
-            println!("still {round} of {name}: {:?}", start.elapsed());
+            times.push(format!("still {round} of {name}: {:?}\n", start.elapsed()));
             assert!(!is_flat(&still), "{name}");
             if name == "clip.mp4" {
                 assert_eq!(still.full_size, Size::new(320, 180));
@@ -68,6 +69,11 @@ fn a_film_and_a_song_give_stills() {
                 assert_eq!(still.pixels.size(), Size::new(160, 160));
             }
         }
+
+        // CI keeps this folder. The first one includes the start of mpv.
+        let gallery = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/gallery");
+        fs::create_dir_all(&gallery).unwrap();
+        fs::write(gallery.join("still-times.txt"), times.concat()).unwrap();
 
         // The worker goes on after a file that is none, and after a cancelled one.
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
