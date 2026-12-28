@@ -228,7 +228,7 @@ pub struct RemoteStorage {
     listings: Option<Arc<Listings>>,
     offline: Option<Arc<Offline>>,
     /// The user wants nothing changed in this place.
-    read_only: bool,
+    read_only: AtomicBool,
     archives: Shelf,
     /// When the server has told last what is in a folder.
     checked: Mutex<HashMap<VPath, SystemTime>>,
@@ -252,7 +252,7 @@ impl RemoteStorage {
             originals,
             listings: None,
             offline: None,
-            read_only: false,
+            read_only: AtomicBool::new(false),
             archives: Shelf::default(),
             checked: Mutex::default(),
             known: Mutex::default(),
@@ -282,11 +282,17 @@ impl RemoteStorage {
     /// Refuses every change before anything is sent.
     #[must_use]
     pub fn with_read_only(self, read_only: bool) -> Self {
-        Self { read_only, ..self }
+        self.read_only.store(read_only, Ordering::Relaxed);
+        self
     }
 
     pub fn is_read_only(&self) -> bool {
-        self.read_only
+        self.read_only.load(Ordering::Relaxed)
+    }
+
+    /// From now on, also for a transfer that has begun with it.
+    pub fn refuse_changes(&self) {
+        self.read_only.store(true, Ordering::Relaxed);
     }
 
     /// One change on the server. It is not repeated, since nobody knows whether it was done.
@@ -295,7 +301,7 @@ impl RemoteStorage {
         path: &VPath,
         work: impl FnOnce(&dyn RemoteWrite) -> Result<T, VfsError>,
     ) -> Result<T, VfsError> {
-        if self.read_only {
+        if self.is_read_only() {
             return Err(self.error(path, VfsErrorKind::ReadOnly));
         }
         if self.archive(path, false, &Cancel::new())?.is_some() {
@@ -356,7 +362,7 @@ impl RemoteStorage {
 
     /// See [`RemoteWrite::abandon`].
     pub fn abandon(&self, upload: &Upload<'_>) {
-        if let Some(writer) = self.remote.writer().filter(|_| !self.read_only) {
+        if let Some(writer) = self.remote.writer().filter(|_| !self.is_read_only()) {
             writer.abandon(upload);
         }
     }

@@ -254,6 +254,9 @@ impl Remotes {
         let Some(open) = open.get_mut(&place) else {
             return;
         };
+        if connection.read_only {
+            open.storage.refuse_changes();
+        }
         match self.net().open(connection) {
             Ok(storage) => {
                 open.storage = Arc::new(storage);
