@@ -50,7 +50,8 @@ run view.info
 run model.wireframe
 run model.perspective
 run model.save_view
-wait 2000
+# A large picture takes a while without a graphics chip.
+wait 8000
 shot 86-model-saved.png
 run model.turntable
 wait 500
