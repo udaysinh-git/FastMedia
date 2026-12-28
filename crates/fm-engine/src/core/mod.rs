@@ -294,7 +294,7 @@ impl Core {
                 }
             }
             if moved {
-                self.publish(id);
+                self.came(id);
             }
         }
     }

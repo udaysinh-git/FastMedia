@@ -493,6 +493,20 @@ impl Core {
         }
     }
 
+    /// The picture is in focus now. A page may have been read ahead, and nothing else would tell
+    /// the window that it is there.
+    pub(super) fn came(&mut self, id: PicId) {
+        let Some(picture) = self.pics.get(&id) else {
+            return;
+        };
+        let has_pages = picture.header.as_ref().is_some_and(|h| h.pages > 1);
+        let shown = picture.layers.iter().filter(|l| l.texture.is_some());
+        match shown.map(|layer| layer.quality).max() {
+            Some(quality) if has_pages => self.ready(id, quality),
+            _ => self.publish(id),
+        }
+    }
+
     /// Writes the state of a picture to where the interface reads it.
     pub(super) fn publish(&mut self, id: PicId) {
         let Some(picture) = self.pics.get(&id) else {
