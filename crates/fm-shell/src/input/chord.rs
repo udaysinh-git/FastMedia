@@ -192,7 +192,67 @@ impl Chord {
     }
 }
 
+/// A press for the field that waits for a key.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Heard {
+    /// All that it can mean, the best first.
+    pub chords: Vec<Chord>,
+    /// The one to store: letters and signs by what they type, digits by their place.
+    pub best: Chord,
+    /// A letter by its place.
+    pub place: Option<Chord>,
+}
+
+impl Heard {
+    pub fn new(logical: &Key, place: PhysicalKey, mods: Mods) -> Option<Self> {
+        if let Key::Named(
+            NamedKey::Shift
+            | NamedKey::Control
+            | NamedKey::Alt
+            | NamedKey::AltGraph
+            | NamedKey::Super
+            | NamedKey::Meta
+            | NamedKey::Hyper
+            | NamedKey::Fn
+            | NamedKey::CapsLock
+            | NamedKey::NumLock,
+        ) = logical
+        {
+            return None;
+        }
+        // The rest has no name in `keys.toml`.
+        let is_known = |chord: &Chord| chord.to_string().parse() == Ok(*chord);
+        let mut chords = Chord::of_key(logical, place, mods);
+        chords.retain(is_known);
+        let mut places = chords.iter().copied();
+        let place = places.find(|chord| matches!(chord.trigger, Trigger::Place(_)));
+        let is_letter = |chord: &Chord| match chord.trigger {
+            Trigger::Place(code) => latin(code).is_some_and(|sign| sign.is_ascii_alphabetic()),
+            _ => false,
+        };
+        let digit = place.filter(|chord| !is_letter(chord) && matches!(logical, Key::Character(_)));
+        let best = digit.or_else(|| chords.first().copied())?;
+        Some(Self {
+            place: place.filter(|chord| is_letter(chord) && *chord != best),
+            best,
+            chords,
+        })
+    }
+
+    /// A mouse button in place of a key.
+    pub fn button(button: MouseButton, mods: Mods) -> Option<Self> {
+        let best = Chord::new(mods, Trigger::button(button)?);
+        Some(Self {
+            chords: vec![best],
+            best,
+            place: None,
+        })
+    }
+}
+
 impl Trigger {
+    pub const ESC: Self = Self::Named(NamedKey::Escape);
+
     pub fn is_wheel(self) -> bool {
         matches!(
             self,
@@ -315,6 +375,42 @@ mod tests {
     fn typed(text: &str, code: KeyCode, mods: Mods) -> Vec<String> {
         let chords = Chord::of_key(&Key::Character(text.into()), PhysicalKey::Code(code), mods);
         chords.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn a_press_is_heard_as_it_is_stored() {
+        let hear = |key: Key, code, mods| {
+            let heard = Heard::new(&key, PhysicalKey::Code(code), mods)?;
+            Some((
+                heard.best.to_string(),
+                heard.place.map(|place| place.to_string()),
+            ))
+        };
+        let sign = |sign: &str| Key::Character(sign.into());
+        let some = |best: &str, place: Option<&str>| Some((best.into(), place.map(Into::into)));
+        let none = Mods::empty();
+        assert_eq!(
+            hear(sign("l"), KeyCode::KeyL, Mods::CTRL),
+            some("Ctrl+L", Some("Ctrl+KeyL"))
+        );
+        assert_eq!(hear(sign("&"), KeyCode::Digit1, none), some("Digit1", None));
+        assert_eq!(
+            hear(sign("5"), KeyCode::Numpad5, none),
+            some("Numpad5", None)
+        );
+        let home = Key::Named(NamedKey::Home);
+        assert_eq!(hear(home, KeyCode::Numpad7, none), some("Home", None));
+        let play = Key::Named(NamedKey::MediaPlayPause);
+        assert_eq!(
+            hear(play, KeyCode::MediaPlayPause, none),
+            some("MediaPlayPause", None)
+        );
+        assert_eq!(
+            hear(sign("k"), KeyCode::KeyK, Mods::META),
+            some("Meta+K", Some("Meta+KeyK"))
+        );
+        let shift = Key::Named(NamedKey::Shift);
+        assert_eq!(hear(shift, KeyCode::ShiftLeft, Mods::SHIFT), None);
     }
 
     #[test]

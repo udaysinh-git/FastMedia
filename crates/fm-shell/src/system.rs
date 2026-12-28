@@ -66,8 +66,14 @@ impl Drop for System {
 
 fn needs(window: &WindowState) -> Awake {
     #[cfg(feature = "video")]
-    if window.viewer.film.is_playing() {
-        let is_sound = window.viewer.film.kind() == Some(fm_core::MediaKind::Audio);
+    if let Some((_, kind, _)) = window.viewer.film.open_file()
+        && window
+            .viewer
+            .film
+            .state()
+            .is_some_and(|now| now.is_playing())
+    {
+        let is_sound = kind == fm_core::MediaKind::Audio;
         if !is_sound {
             return Awake::Screen;
         }
@@ -224,22 +230,25 @@ mod panel {
         cover: Option<Receiver<Cover>>,
     }
 
-    fn open(window: &AppWindow) -> Option<Playback> {
-        let now = window.state.viewer.film.playback()?;
+    fn open_now(window: &AppWindow) -> Option<Playback> {
+        let now = window.state.viewer.film.state()?;
         (now.stage == Stage::Ready).then_some(now)
     }
 
     /// The window that the keys are for: one that plays before one that is paused, and then the one
     /// that was used last.
     pub(super) fn playing(windows: &mut [AppWindow]) -> Option<&mut AppWindow> {
-        let open = windows.iter_mut().filter(|window| open(window).is_some());
-        open.max_by_key(|window| (window.state.viewer.film.is_playing(), window.last_used))
+        let open = windows
+            .iter_mut()
+            .filter(|window| open_now(window).is_some());
+        let plays = |window: &AppWindow| open_now(window).is_some_and(|now| now.is_playing());
+        open.max_by_key(|window| (plays(window), window.last_used))
     }
 
     impl Follower {
         pub fn follow(&mut self, windows: &mut [AppWindow], sink: &EventSink) {
             let is_opening = |window: &AppWindow| {
-                let film = window.state.viewer.film.playback();
+                let film = window.state.viewer.film.state();
                 film.is_some_and(|film| film.stage == Stage::Opening)
             };
             let known = self.shown.as_ref().map(|shown| shown.view);
@@ -277,7 +286,7 @@ mod panel {
                     }
                 }
             }
-            if let (Some(shown), Some(now)) = (&mut self.shown, open(window)) {
+            if let (Some(shown), Some(now)) = (&mut self.shown, open_now(window)) {
                 shown.follow(window, &now);
             }
         }
@@ -289,17 +298,21 @@ mod panel {
             let about = &now.about;
             let text = |text: &Option<String>| text.clone().unwrap_or_default();
             let title = about.title.clone().filter(|title| !title.is_empty());
+            let open = viewer.film.open_file();
+            let file = open.map(|(_, _, file)| file);
+            // The title of a window with folders is the folder.
+            let music = crate::viewer::queue::music(viewer).map(|(_, name)| name);
+            let name = music.as_ref().unwrap_or(&viewer.title);
             self.panel.show(&NowPlaying {
-                title: title.unwrap_or_else(|| without_extension(&viewer.title)),
+                title: title.unwrap_or_else(|| without_extension(name)),
                 artist: text(&about.artist),
                 album: text(&about.album),
-                is_sound: viewer.film.kind() == Some(MediaKind::Audio),
+                is_sound: open.is_some_and(|(_, kind, _)| kind == MediaKind::Audio),
                 is_playing: now.is_playing(),
                 position: now.position,
                 length: now.duration.filter(|length| *length > Duration::ZERO),
                 speed: now.speed.into(),
             });
-            let file = viewer.film.file();
             if self.file.as_deref() != file {
                 self.file = file.map(Path::to_owned);
                 self.panel.set_cover(None);

@@ -429,7 +429,7 @@ fn tools(ui: &mut Ui, cx: &ScreenCx<'_>, shown: &Shown, out: &mut ScreenOut) {
                 let title = fm_ui::text::format(&commands::title_id(def.name), &[]);
                 let command = Command::new(def.name);
                 // A wheel is no key, and digits are named after their place on the keyboard.
-                let key = Keymap::standard()
+                let key = Keymap::current()
                     .keys_of(&command)
                     .map(|key| key.to_string())
                     .find(|key| !key.contains("Wheel"))
