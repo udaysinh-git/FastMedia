@@ -191,9 +191,12 @@ pub(super) fn head(generation: u32, folder: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The name of a file and what is known about it.
+pub(super) type Named = (Arc<[u8]>, Record);
+
 /// The number of the files that belong to the index, and all good records in their order. `None`
 /// for a file of another version or without a good head.
-pub(super) fn read(bytes: &[u8]) -> Option<(u32, Vec<(Arc<[u8]>, Record)>)> {
+pub(super) fn read(bytes: &[u8]) -> Option<(u32, Vec<Named>)> {
     let mut at = Reader(bytes);
     if at.take()? != MAGIC || at.number()? != VERSION {
         return None;

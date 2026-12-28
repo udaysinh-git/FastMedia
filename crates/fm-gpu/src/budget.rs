@@ -118,8 +118,8 @@ impl Kind {
     fn layers(self) -> u32 {
         let in_blocks = match self.edge {
             TINY => return 256,
-            ..=160 => 256,
-            ..=320 => 64,
+            33..=160 => 256,
+            161..=320 => 64,
             _ => 16,
         };
         if self.format.block_side() == 1 {
