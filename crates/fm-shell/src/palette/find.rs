@@ -10,7 +10,7 @@ const LOOSE: usize = 3;
 
 /// How one typed word was found, the best first.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum Rank {
+pub(crate) enum Rank {
     Whole,
     /// The title begins with it.
     Start,
@@ -26,7 +26,7 @@ pub(super) enum Rank {
 
 /// A text that is ready to be searched.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Folded {
+pub(crate) struct Folded {
     letters: Vec<char>,
     /// The bytes of the original that each letter stands for.
     bytes: Vec<(u32, u32)>,
@@ -36,7 +36,7 @@ pub(super) struct Folded {
 
 /// How a title was found, and the bytes of it that were.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Found {
+pub(crate) struct Found {
     /// That of the worst word, then the sum of all.
     pub rank: (Rank, u32),
     pub lit: Vec<Range<usize>>,
@@ -44,7 +44,7 @@ pub(super) struct Found {
 
 /// The typed text.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Typed {
+pub(crate) struct Typed {
     words: Vec<Vec<char>>,
     /// With single spaces.
     whole: Vec<char>,

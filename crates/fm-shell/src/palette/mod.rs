@@ -3,7 +3,7 @@
 //! and no server is asked while the user types.
 
 mod files;
-mod find;
+pub(crate) mod find;
 mod index;
 #[cfg(test)]
 mod tests;

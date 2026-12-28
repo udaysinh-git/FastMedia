@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use std::{fs, io};
 
 use fm_config::schema::Store;
-use fm_config::{OpenRule, Settings};
+use fm_config::{Keys, OpenRule, Settings};
 use fm_core::{Location, Mark, PlaceId, Timeline, VPath, ViewId};
 use fm_engine::{Command as EngineCommand, Engine, Event, ThumbKinds};
 use fm_gpu::{Software, SurfaceError};
@@ -23,6 +23,7 @@ use winit::window::WindowId;
 use crate::args::remote_url;
 use crate::browser::{self, Way};
 use crate::commands::{self, Request, StateCx};
+use crate::input::Keymap;
 use crate::keep;
 use crate::menu;
 use crate::open::{OpenRequest, Placement, WindowSummary, place_open};
@@ -479,6 +480,7 @@ impl App {
                         0 => u64::MAX,
                         megabytes => u64::from(megabytes) << 20,
                     };
+                    Keymap::set_current(Arc::clone(&config.keymap));
                     let engine = &self.shared.engine;
                     engine.set_thumb_folder(&config.thumbs, limit);
                     follow(engine, &config.settings);
@@ -494,6 +496,14 @@ impl App {
                 }
                 Message::Settings(problems) => {
                     self.settings_changed();
+                    if let Some(window) = self.windows.first_mut() {
+                        for problem in problems {
+                            window.state.viewer.say(Notice::new(problem));
+                        }
+                    }
+                }
+                Message::Keys(keys, problems) => {
+                    self.use_keys(&keys);
                     if let Some(window) = self.windows.first_mut() {
                         for problem in problems {
                             window.state.viewer.say(Notice::new(problem));
@@ -570,6 +580,22 @@ impl App {
             window.settings_changed(&new);
         }
         config.settings = new;
+    }
+
+    /// Every window, its buttons and its menus go by these keys from now on.
+    fn use_keys(&mut self, keys: &Keys) {
+        let (keymap, problems) = Keymap::with_user(keys);
+        for problem in problems {
+            tracing::warn!(?problem, "keys.toml");
+        }
+        let keymap = Arc::new(keymap);
+        Keymap::set_current(Arc::clone(&keymap));
+        for window in &mut self.windows {
+            window.set_keymap(Arc::clone(&keymap));
+        }
+        if let Some(config) = &mut self.config {
+            config.keymap = keymap;
+        }
     }
 
     /// From the settings page.
@@ -823,6 +849,12 @@ impl App {
                     Request::Open(request) => self.ask_to_open(request),
                     Request::OpenHere(files) => self.send_open(index, &files, false),
                     Request::CopyText(text) => self.windows[index].copy_text(text),
+                    Request::Keys(keys) => {
+                        self.use_keys(&keys);
+                        if let Some(config) = &self.config {
+                            config.reload.change_keys(keys, &self.startup.mailbox);
+                        }
+                    }
                     Request::Change(changes) => self.change_settings(&changes),
                     Request::ShowSettingsFile => {
                         if let Some(config) = &self.config {
@@ -1086,6 +1118,10 @@ impl App {
                 for event in &events {
                     window.event(&self.shared.engine, event);
                 }
+                window.timers.set(Timer::Script, now);
+            }
+            ScriptStep::Chord(chord) => {
+                window.press_chord(&self.shared.engine, chord, now);
                 window.timers.set(Timer::Script, now);
             }
             ScriptStep::Type(events) => {

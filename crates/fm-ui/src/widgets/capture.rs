@@ -55,6 +55,12 @@ impl<'a> KeyCapture<'a> {
         self
     }
 
+    /// Whether every key goes to the box with this id.
+    pub fn listens(ctx: &egui::Context, id: egui::Id) -> bool {
+        let listens = ctx.data(|data| data.get_temp(id.with("listens")));
+        listens.unwrap_or(false)
+    }
+
     /// A binding that the owner of the window made from its own events. It wins over what egui
     /// tells, which knows no media keys apart, no numeric pad and no Windows key.
     pub fn heard(mut self, heard: Option<&'a str>) -> Self {
