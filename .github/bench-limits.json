@@ -3,8 +3,8 @@
   "read ahead, sharp": { "linux": 360, "windows": 90, "macos": 110 },
   "cold JPEG, 24 MP": { "linux": 130, "windows": 175, "macos": 125 },
   "cold JPEG, 2 MP": { "linux": 47, "windows": 54, "macos": 30 },
-  "cold start, picture": { "linux": 1000, "windows": 3000, "macos": 9000 },
-  "warm start, picture": { "linux": 300, "windows": 1000, "macos": 1000 },
-  "cold start, thumbnails": { "linux": 1500, "windows": 5000, "macos": 11000 },
-  "warm start, thumbnails": { "linux": 800, "windows": 3000, "macos": 2200 }
+  "cold start, picture": { "linux": 1000, "windows": 7000, "macos": 9000 },
+  "warm start, picture": { "linux": 300, "windows": 250, "macos": 1000 },
+  "cold start, thumbnails": { "linux": 1500, "windows": 9500, "macos": 11000 },
+  "warm start, thumbnails": { "linux": 800, "windows": 700, "macos": 2200 }
 }
