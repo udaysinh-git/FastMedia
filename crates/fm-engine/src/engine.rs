@@ -15,6 +15,7 @@ use fm_decode::Animation;
 use fm_vfs::{FolderView, ListRequest, ListSource};
 
 use crate::core::{Core, Input, USUAL_MEMORY};
+use crate::edit::pixels::Original;
 use crate::folder_facts::{Facts, FolderFacts};
 use crate::job::{Bench, Outside, Rates, RealOutside};
 use crate::memory::{DecodeBudget, MemoryProbe, system_memory};
@@ -22,6 +23,7 @@ use crate::ops::Ops;
 use crate::remotes::{Remotes, Servers, is_remote_url};
 use crate::runtime::{self, Shared};
 use crate::thumbs::Folders;
+use crate::thumbs::index::{IndexHost, IndexRules, IndexStatus, Report};
 use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbHint, ThumbKinds, ThumbState};
 
 /// Called from any thread when events wait. It must not block, and it must work before the event
@@ -53,6 +55,7 @@ struct Handle {
     remotes: Arc<Remotes>,
     ops: Ops,
     facts: Facts,
+    index: Arc<Report>,
 }
 
 impl Drop for Handle {
@@ -104,6 +107,7 @@ impl Engine {
             outside,
         );
         core.thumb_threads = thumb_threads();
+        let index = Arc::clone(&core.index.report);
         runtime::start(&shared, core);
         let last_op = AtomicU64::new(0);
         Engine {
@@ -113,6 +117,7 @@ impl Engine {
                 remotes,
                 ops: Ops::default(),
                 facts: Facts::default(),
+                index,
             }),
         }
     }
@@ -240,6 +245,21 @@ impl Engine {
         self.handle.shared.send(Input::FolderThumbs(folders));
     }
 
+    /// Which thumbnails are made before anybody asks for them. Before this call and that of
+    /// [`Engine::set_index_host`] none are.
+    pub fn set_index_rules(&self, rules: IndexRules) {
+        self.handle.shared.send(Input::IndexRules(rules));
+    }
+
+    /// What this work has to ask the system.
+    pub fn set_index_host(&self, host: IndexHost) {
+        self.handle.shared.send(Input::IndexHost(host));
+    }
+
+    pub fn index_status(&self) -> IndexStatus {
+        self.handle.index.status()
+    }
+
     /// Which kinds of files have a thumbnail. Before this call all of them have one.
     pub fn set_thumb_kinds(&self, kinds: ThumbKinds) {
         self.handle.shared.send(Input::ThumbKinds(kinds));
@@ -314,6 +334,12 @@ impl Engine {
         let open =
             move |max_bytes, cancel: &Cancel| Ok(outside.open(&location, max_bytes, cancel)?);
         Animation::start(name, open, max_side, wake)
+    }
+
+    /// The picture of a file for other programs. `page` counts from 0.
+    pub fn original(&self, location: Location, page: u32) -> Original {
+        let outside = Arc::clone(&self.handle.shared.bench.outside);
+        Original::new(outside, location, page)
     }
 
     /// Appends all waiting events to `out`. The interface calls it once at the start of a frame.

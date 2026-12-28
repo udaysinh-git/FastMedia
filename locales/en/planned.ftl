@@ -3,9 +3,6 @@
 # Said in place of a command that is not built
 app-not-yet = This is not available yet
 
-cmd-image-copy-frame = Copy this frame
-cmd-image-paste = Show the picture from the clipboard
-cmd-image-wallpaper = Set as wallpaper
 cmd-edit-save = Save
 cmd-edit-crop = Crop
 cmd-edit-apply = Apply
@@ -69,7 +66,6 @@ cmd-model-stereo-layout = Layout of the two eyes
 cmd-playback-sound-panel = Sound
 cmd-playback-night-mode = Night mode
 cmd-playback-save-frame = Save this picture
-cmd-playback-copy-frame = Copy this picture
 cmd-playback-crop-bars = Cut black bars away
 cmd-playback-aspect = Next aspect ratio
 cmd-playback-deinterlace = Remove comb lines
@@ -86,8 +82,5 @@ cmd-playback-skip-intro = Skip the intro
 cmd-playback-seek-back = Back to where I was
 cmd-playback-statistics = Details of the playback
 cmd-playback-save-clip = Save the part between the loop points
-cmd-playback-repeat = Repeat
-cmd-playback-shuffle = Shuffle
 cmd-playback-lyrics = Lyrics
 cmd-playback-sleep-timer = Sleep timer
-cmd-playback-enqueue = Add to the queue

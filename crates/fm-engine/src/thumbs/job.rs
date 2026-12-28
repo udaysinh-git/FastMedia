@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use fm_cache::{NewThumb, StoredThumb, ThumbStore, Tier};
 use fm_core::trace::{self, Stage as Step};
+use fm_core::tune;
 use fm_core::{
     Alpha, ByteSource, Cancel, DecodeCtx, DecodeError, Limits, Location, MediaKind, PixelBuf, Size,
     SourceKey, SurfaceKey, SurfaceStage, TextureAlpha, TextureClass, TextureDesc, ThumbBucket,
@@ -225,6 +226,44 @@ impl ThumbJob {
         thumb_key(&self.location, version, self.bucket)
     }
 
+    /// Makes the wanted size for the store, when that does not have it. `false` when it does.
+    pub fn prepare(&self, bench: &Bench) -> Result<bool, DecodeError> {
+        let tier = Tier::of(self.bucket);
+        if matches!(self.maker, Maker::Decoder) && self.prepare_from_head(tier, bench)? {
+            return Ok(true);
+        }
+        let (version, found) = self.find_as(tier, tier, bench)?;
+        let Found::Made(picture) = found else {
+            return Ok(false);
+        };
+        self.store(&version, &picture, None);
+        Ok(true)
+    }
+
+    /// The preview of a camera is enough for small cells, and costs a few kilobytes of the file.
+    fn prepare_from_head(&self, tier: Tier, bench: &Bench) -> Result<bool, DecodeError> {
+        let path = self.location.path.to_string_lossy();
+        let name = path.rsplit(['/', '\\']).next();
+        let size = self.version.as_ref().and_then(|version| version.size);
+        if tune::EXACT_THUMBS.is_on()
+            || tier != Tier::Px160
+            || !is_jpeg(name)
+            || size.is_none_or(|size| size < net_lane::SMALL_JPEG)
+        {
+            return Ok(false);
+        }
+        let head = bench.outside.head(&self.location, HEAD, &self.cancel)?;
+        let Some(picture) = net_lane::preview_in(self, &head, name, tier)? else {
+            return Ok(false);
+        };
+        let made = picture.pixels.size().long_edge();
+        let is_sharp = made >= tier.edge().min(picture.full_size.long_edge());
+        if is_sharp {
+            self.store(head.version(), &picture, None);
+        }
+        Ok(is_sharp)
+    }
+
     /// The pixels from the store or from the file, together with the version that they show. For a
     /// picture that is made of several.
     pub fn picture(&self, tier: Tier, bench: &Bench) -> Result<(Version, Picture), DecodeError> {
@@ -286,6 +325,21 @@ impl ThumbJob {
     }
 
     fn find(&self, tier: Tier, bench: &Bench) -> Result<(Version, Found), DecodeError> {
+        // One decode is enough for both of the small tiers.
+        let source_tier = match tier {
+            Tier::Px160 => Tier::Px320,
+            other => other,
+        };
+        self.find_as(tier, source_tier, bench)
+    }
+
+    /// `tier` from the store, or a picture with the size of `source_tier` from the file.
+    fn find_as(
+        &self,
+        tier: Tier,
+        source_tier: Tier,
+        bench: &Bench,
+    ) -> Result<(Version, Found), DecodeError> {
         let listed = match &self.maker {
             Maker::Folder(folder) => folder.version(self),
             Maker::Server(server) => server.version(self),
@@ -297,11 +351,6 @@ impl ThumbJob {
         {
             return Ok((version.clone(), Found::Stored(stored)));
         }
-        // One decode is enough for both of the small tiers.
-        let source_tier = match tier {
-            Tier::Px160 => Tier::Px320,
-            other => other,
-        };
         let (version, picture) = match &self.maker {
             Maker::Decoder => {
                 let most = THUMB_INPUT;

@@ -1,5 +1,6 @@
 //! Event loop, app state, commands, screens and the egui host.
 
+mod ahead;
 mod args;
 pub mod bench;
 pub mod browser;

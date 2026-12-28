@@ -5,6 +5,7 @@
 //! a neighbour of the open picture waiting.
 
 mod folder;
+pub(crate) mod index;
 mod job;
 mod known;
 mod net_lane;
@@ -520,6 +521,9 @@ impl Core {
     pub(crate) fn set_thumb_kinds(&mut self, kinds: ThumbKinds) {
         let old = std::mem::replace(&mut self.thumbs.kinds, kinds);
         self.forget_kinds(|kind| old.has(kind) != kinds.has(kind));
+        if old != kinds {
+            self.index_all_again();
+        }
     }
 
     fn forget_kinds(&mut self, which: impl Fn(MediaKind) -> bool) {

@@ -322,6 +322,18 @@ fn the_oldest_folders_give_way_and_the_largest_tier_first() {
 }
 
 #[test]
+fn the_last_fifth_is_not_for_guesses() {
+    let root = tempfile::tempdir().unwrap();
+    let each = PixelFormat::Bc7.bytes(SMALL) + PixelFormat::Bc7.bytes(LARGE);
+    let store = PackThumbs::new(root.path(), 10 * each);
+    assert!(store.has_room());
+    for n in 0..9 {
+        put(&store, &file("/a", &format!("{n}.jpg")), n);
+    }
+    assert!(!store.has_room());
+}
+
+#[test]
 fn the_limit_counts_files_that_are_open() {
     let root = tempfile::tempdir().unwrap();
     let limit = 3 * (PixelFormat::Bc7.bytes(SMALL) + PixelFormat::Bc7.bytes(LARGE));

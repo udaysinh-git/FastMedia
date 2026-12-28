@@ -124,6 +124,7 @@ impl Core {
             }
         }
         self.folder_thumbs_changed(changed);
+        self.index_again(changed);
     }
 
     /// At the end of a listing.
@@ -626,6 +627,9 @@ mod tests {
             let mut items = items.filter(|item| set.row(*item).is_some_and(|row| row.name == name));
             items.next()
         };
+        // A listing for the changes before may still run. It would find the new name before the
+        // rename is reported, and then the file counts as a new one.
+        std::thread::sleep(Duration::from_secs(2));
         let before = item(&desk.engine.snapshot(desk.set).unwrap(), "first.txt");
         fs::rename(folder.join("first.txt"), folder.join("last.txt")).unwrap();
         desk.wait(|_, set| item(set, "last.txt").is_some());
