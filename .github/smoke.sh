@@ -218,7 +218,7 @@ case "${RUNNER_OS:-}" in
     ;;
   macOS)
     pgrep -l TextEdit
-    chosen=$(limited 30 osascript -e 'tell application "Finder" to get name of selection' || true)
+    chosen=$(limited 30 osascript -e 'tell application "Finder" to get POSIX path of (item 1 of (get selection) as alias)' || true)
     echo "Chosen in Finder: $chosen"
     pkill TextEdit || true
     ;;
