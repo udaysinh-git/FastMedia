@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 use fm_cache::decoded_bytes;
 use fm_core::{
     ByteSource, Cancel, DecodeCtx, DecodeError, DecodeReq, Decoded, DecoderCaps, DecoderId,
-    FormatId, ImageInfo, Limits, Location, Mark, MediaKind, PixelBuf, PixelFormat, PlaceId,
-    Quality, Size, SourceKey, SurfaceKey, SurfaceStage, Target, TextureClass, TextureDesc,
+    FormatId, ImageInfo, Limits, Location, Mark, MediaKind, MemorySource, PixelBuf, PixelFormat,
+    PlaceId, Quality, Size, SourceKey, SurfaceKey, SurfaceStage, Target, TextureClass, TextureDesc,
     Timeline, UploadError, Uploader, Version, VfsError, VfsErrorKind,
 };
 use fm_decode::{Opened, Prepared, decoders};
 use fm_vfs::{
-    FolderView, ListRequest, ListSource, Lister, LocalLister, LocalStorage, Peeked, list_storage,
+    FolderView, ListRequest, ListSource, Lister, LocalLister, LocalStorage, Name, Peeked,
+    list_storage,
 };
 
 use crate::memory::{DecodeBudget, Memory, MemoryProbe};
@@ -157,14 +158,37 @@ pub(crate) trait Outside: Send + Sync {
         fm_vfs::open_local(location, max_bytes, cancel)
     }
 
-    /// Like `open`, but the picture may be a small copy that a server has made.
-    fn open_thumb(
+    /// For a decoder that needs only parts of a large file. `known` is its version in the listing.
+    fn open_ranged(
         &self,
         location: &Location,
-        max_bytes: u64,
+        _known: Option<&Version>,
         cancel: &Cancel,
     ) -> Result<Arc<dyn ByteSource>, VfsError> {
-        self.open(location, max_bytes, cancel)
+        self.open(location, u64::MAX, cancel)
+    }
+
+    /// See [`fm_vfs::Storage::server_thumb`].
+    fn server_thumb(
+        &self,
+        _: &Location,
+        _: MediaKind,
+        _edge: u32,
+        _: &Cancel,
+    ) -> Result<MemorySource, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    /// See [`fm_vfs::Storage::server_thumbs`].
+    fn server_thumbs(
+        &self,
+        _folder: &Location,
+        _: &[Name],
+        _edge: u32,
+        _: &Cancel,
+        _each: &mut dyn FnMut(usize, MemorySource),
+    ) -> Result<(), VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
     }
 
     /// See [`fm_vfs::peek`].
@@ -280,17 +304,43 @@ impl Outside for RealOutside {
         storage.open(&location.path, max_bytes, cancel)
     }
 
-    fn open_thumb(
+    fn open_ranged(
         &self,
         location: &Location,
-        max_bytes: u64,
+        known: Option<&Version>,
         cancel: &Cancel,
     ) -> Result<Arc<dyn ByteSource>, VfsError> {
-        if location.place == PlaceId::LOCAL || is_archive(location) {
-            return self.open(location, max_bytes, cancel);
+        if location.place == PlaceId::LOCAL {
+            return self.open(location, u64::MAX, cancel);
         }
         let storage = self.0.storage(location.place)?;
-        storage.open_thumb(&location.path, max_bytes, cancel)
+        storage.open_ranged(&location.path, known, cancel)
+    }
+
+    fn server_thumb(
+        &self,
+        location: &Location,
+        kind: MediaKind,
+        edge: u32,
+        cancel: &Cancel,
+    ) -> Result<MemorySource, VfsError> {
+        let storage = self.0.storage(location.place)?;
+        let file = storage.server_thumb(&location.path, kind, edge, cancel)?;
+        Ok(MemorySource::new(file))
+    }
+
+    fn server_thumbs(
+        &self,
+        folder: &Location,
+        names: &[Name],
+        edge: u32,
+        cancel: &Cancel,
+        each: &mut dyn FnMut(usize, MemorySource),
+    ) -> Result<(), VfsError> {
+        let storage = self.0.storage(folder.place)?;
+        storage.server_thumbs(&folder.path, names, edge, cancel, &mut |at, file| {
+            each(at, MemorySource::new(file));
+        })
     }
 
     fn peek(
