@@ -116,7 +116,7 @@ playback   Ctrl+Plus          playback.audio_delay 0.1
 playback   Ctrl+=             playback.audio_delay 0.1
 playback   Ctrl+Minus         playback.audio_delay -0.1
 playback   L                  playback.loop_point
-playback   Shift+L            playback.loop_file
+playback   Shift+L            playback.repeat
 playback   S                  playback.save_frame
 playback   O                  playback.show_progress
 playback   Y                  playback.lyrics
@@ -376,6 +376,6 @@ everywhere Ctrl+T             window.on_top
 everywhere MediaPlayPause     playback.toggle
 everywhere MediaPlay          playback.play
 everywhere MediaPause         playback.pause
-everywhere MediaTrackNext     nav.next
-everywhere MediaTrackPrevious nav.previous
+everywhere MediaTrackNext     playback.next
+everywhere MediaTrackPrevious playback.previous
 everywhere Mouse2             window.context_menu

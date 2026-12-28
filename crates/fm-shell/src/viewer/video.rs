@@ -5,7 +5,7 @@
 //! so `controls.rs` asks for a pass while a timeline is visible. `audio.rs` draws what a song has
 //! instead of a picture.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -28,7 +28,7 @@ use fm_video::{
 use winit::event::MouseButton;
 
 use super::controls::{Playing, Readout};
-use super::film_menus::{self, MenuCx, speed_text, track_name};
+use super::film_menus::{self, MenuCx, Turns, speed_text, track_name};
 use super::film_picture::Shape;
 use super::image::{SWIPE, Swipe};
 use super::remember::Places;
@@ -61,6 +61,8 @@ pub(crate) struct Film {
     /// A song that gave way to a film, and its position.
     interrupted: Option<(File, Duration)>,
     keep_music: bool,
+    /// For the menu of a song.
+    turns: Rc<Cell<Turns>>,
     /// What is kept about them.
     places: Places,
     shape: Shape,
@@ -242,6 +244,10 @@ impl Film {
         }
         self.set = set;
         self.keep_music = settings.playback.keep_music;
+        self.turns.set(Turns {
+            repeat: settings.playback.repeat,
+            shuffle: settings.playback.shuffle,
+        });
         self.places.configured();
     }
 
@@ -461,6 +467,7 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
         let view = VideoView {
             player: Rc::clone(&player),
             shape: film.shape.clone(),
+            turns: Rc::clone(&film.turns),
             stage: Rc::clone(&viewer.stage),
             kind,
             quad: None,
@@ -535,6 +542,7 @@ fn start(film: &mut Film) -> Option<Rc<Player>> {
 struct VideoView {
     player: Rc<Player>,
     shape: Shape,
+    turns: Rc<Cell<Turns>>,
     stage: Rc<RefCell<Stage>>,
     kind: MediaKind,
     quad: Option<MediaQuad>,
@@ -660,6 +668,7 @@ impl MediaView for VideoView {
         let now = self.shape.read(&self.player);
         match now.stage {
             Phase::Opening | Phase::Ready => film_menus::model(&MenuCx {
+                turns: self.turns.get(),
                 now: &now,
                 kind: self.kind,
             }),

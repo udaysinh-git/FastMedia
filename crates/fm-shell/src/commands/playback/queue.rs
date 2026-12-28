@@ -89,6 +89,7 @@ fn repeat(cx: &mut CommandCx<'_>) -> Outcome {
         _ => return Outcome::Ignored,
     };
     playback.repeat = repeat;
+    configure(cx);
     keep::set(move |settings| settings.playback.repeat = repeat);
     let text = match repeat {
         Again::Off => t!("queue-repeat-off"),
@@ -106,6 +107,7 @@ fn shuffle(cx: &mut CommandCx<'_>) -> Outcome {
         _ => !playback.shuffle,
     };
     playback.shuffle = on;
+    configure(cx);
     queue::shuffle(cx.window);
     keep::set(move |settings| settings.playback.shuffle = on);
     let text = if on {
@@ -114,6 +116,11 @@ fn shuffle(cx: &mut CommandCx<'_>) -> Outcome {
         t!("queue-shuffle-off")
     };
     say(cx, text)
+}
+
+fn configure(cx: &mut CommandCx<'_>) {
+    let window = &mut *cx.window;
+    window.viewer.film.configure(&window.settings);
 }
 
 fn say(cx: &mut CommandCx<'_>, text: String) -> Outcome {

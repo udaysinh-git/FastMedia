@@ -4,6 +4,7 @@ queue-repeat-one = Repeat this file
 queue-repeat-folder = Repeat all
 queue-shuffle-on = Shuffle on
 queue-shuffle-off = Shuffle off
+queue-order = Repeat and shuffle
 queue-nothing = No song or film is chosen
 queue-added =
     { $count ->

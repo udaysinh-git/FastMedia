@@ -657,6 +657,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("queue-added", &["count"]),
     ("queue-close", &[]),
     ("queue-nothing", &[]),
+    ("queue-order", &[]),
     ("queue-pause", &[]),
     ("queue-play", &[]),
     ("queue-remove", &[]),
