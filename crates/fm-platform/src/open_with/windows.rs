@@ -1,9 +1,6 @@
-use std::ffi::OsString;
 use std::io;
-use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
-use std::os::windows::process::CommandExt as _;
+use std::os::windows::ffi::OsStrExt as _;
 use std::path::Path;
-use std::process::Command;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{
@@ -15,8 +12,8 @@ use windows_sys::Win32::System::Com::{
 use windows_sys::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows_sys::Win32::UI::Shell::{
     AssocIsDangerous, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO, SEE_MASK_FLAG_NO_UI,
-    SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHOpenWithDialog, SHParseDisplayName,
-    ShellExecuteExW,
+    SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHOpenFolderAndSelectItems,
+    SHOpenWithDialog, SHParseDisplayName, ShellExecuteExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -26,18 +23,11 @@ pub(super) fn reveal(path: &Path, inside: bool) -> io::Result<()> {
     if inside {
         return execute(&item);
     }
-    // `SHOpenFolderAndSelectItems` opened the folder in CI and chose nothing in it. This ends with 1
-    // also when all is well.
-    let folder = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let mut path = wide(path);
-    path.pop();
-    let mut chosen = OsString::from("/select,\"");
-    chosen.push(OsString::from_wide(&path));
-    chosen.push("\"");
-    Command::new(Path::new(&folder).join("explorer.exe"))
-        .raw_arg(chosen)
-        .status()
-        .map(drop)
+    // Explorer opens a folder that it has never shown before without choosing the file, also when it
+    // is asked with `explorer.exe /select`.
+    // SAFETY: the list of the item lives until the end of this function. Without children the call
+    // selects the item in the folder above it.
+    check(unsafe { SHOpenFolderAndSelectItems(item.0, 0, null(), 0) })
 }
 
 pub(super) fn open(path: &Path) -> io::Result<()> {

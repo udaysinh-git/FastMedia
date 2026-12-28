@@ -206,6 +206,10 @@ script=$(dirname "$script")/menu.script
 cp "$script" menu.script
 # macOS draws no frame for a window that others cover.
 [ "${RUNNER_OS:-}" = macOS ] || echo "shot 34-program.png" >>menu.script
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  explorer=$(cygpath -w "$(dirname "$script")/explorer.ps1")
+  powershell -NoProfile -ExecutionPolicy Bypass -File "$explorer" "$(cygpath -w "$PWD/outside")"
+fi
 PATH="$PWD/bin:$PATH" limited 300 "$program" --script menu.script --data-dir data outside
 if [ -e outside/ran.txt ]; then
   echo "A script in the folder was run"
@@ -220,7 +224,6 @@ case "${RUNNER_OS:-}" in
     ;;
   Windows)
     tasklist | grep -i notepad
-    explorer=$(cygpath -w "$(dirname "$script")/explorer.ps1")
     chosen=$(powershell -NoProfile -ExecutionPolicy Bypass -File "$explorer")
     echo "$chosen"
     grep -q 'Chosen: .*outside.run\.' <<<"$chosen"
