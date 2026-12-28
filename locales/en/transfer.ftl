@@ -17,6 +17,19 @@ transfer-failed =
 transfer-cancelled = Stopped
 transfer-progress = { $done } of { $total }, { $size } left
 transfer-cancel = Cancel
+transfer-pause = Pause
+transfer-paused = Paused
+transfer-waits = { $done } of { $total }, waiting for the server
+transfer-unfinished =
+    { $count ->
+        [one] { $count } transfer is not finished
+       *[other] { $count } transfers are not finished
+    }
+transfer-resume = Go on
+transfer-discard = Forget
+transfer-none-left = Every transfer is finished
+transfer-open-first = Open this server first
+transfer-no-downloads = Choose a folder for saved copies in the settings
 transfer-none = No files are being copied or moved
 transfer-nothing = There are no files on the clipboard
 transfer-same-folder = The files are already in this folder

@@ -9,6 +9,7 @@ use super::header::command;
 use super::{BrowserState, filter};
 use crate::args::remote_url;
 use crate::commands::Command;
+use crate::files;
 use crate::places;
 use crate::screen::ScreenCx;
 
@@ -22,6 +23,7 @@ fn nothing(
     browser: &BrowserState,
     set: Option<&SetSnapshot>,
     is_remote: bool,
+    can_change: bool,
     message: &mut Message,
 ) -> Vec<Command> {
     if filter::is_narrowed(browser) {
@@ -38,7 +40,7 @@ fn nothing(
         message.actions.push(t!("empty-show"));
         commands.push(Command::new("browse.hidden_files"));
     }
-    if is_remote {
+    if is_remote && !can_change {
         return commands;
     }
     // Two buttons are enough.
@@ -68,7 +70,10 @@ pub(super) fn message(
         (Some(trouble), _) => &trouble.error,
         (None, Some(ListState::Partial(error))) => error,
         (None, Some(_)) => {
-            let commands = nothing(browser, set, is_remote, &mut message);
+            let folder = files::done::folder(cx.window, cx.engine);
+            let servers = cx.engine.servers();
+            let can_change = folder.is_some_and(|folder| !servers.is_read_only(&folder));
+            let commands = nothing(browser, set, is_remote, can_change, &mut message);
             return (message, commands);
         }
         (None, None) => {

@@ -28,6 +28,8 @@ use crate::runtime::Shared;
 use crate::{Event, OpId};
 use journal::{Journal, Step};
 
+#[cfg(feature = "net")]
+pub(crate) use remote::remove_parts;
 pub use rename::is_valid_name;
 
 /// How often a waiting question looks whether the user has given up.

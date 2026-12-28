@@ -30,6 +30,8 @@ pub(super) struct Form {
     pub old: Option<Connection>,
     pub is_sftp: bool,
     pub https: bool,
+    /// Nothing on the server is changed from here.
+    pub read_only: bool,
     pub name: String,
     pub host: String,
     pub port: String,
@@ -130,6 +132,7 @@ impl Form {
         Self {
             is_sftp: shown.protocol == Protocol::Sftp,
             https: shown.protocol == Protocol::Copypartys,
+            read_only: shown.read_only,
             port,
             key_file: key_file.unwrap_or_default().into_owned(),
             name: shown.name,
@@ -228,8 +231,8 @@ impl Form {
         let old = self.old.as_ref().filter(is_same_server);
         if let Some(old) = &self.old {
             connection.cache_files = old.cache_files;
-            connection.read_only = old.read_only;
         }
+        connection.read_only = self.read_only;
         connection.approve(old.and_then(|old| old.approved().cloned()));
         if let Some(old) = &self.old {
             connection.replaces(old);
@@ -291,6 +294,10 @@ impl Form {
         let to = match field {
             "type" => {
                 self.is_sftp = text == "sftp";
+                return true;
+            }
+            "read_only" => {
+                self.read_only = text == "true";
                 return true;
             }
             "name" => &mut self.name,

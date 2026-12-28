@@ -1050,6 +1050,27 @@ fn part(storage: &RemoteStorage, path: &VPath, about: &Found, folder: &Path) -> 
     folder.join(format!(".fastmedia-{name}.part"))
 }
 
+/// Removes what cancelled downloads have left in a folder.
+#[cfg(feature = "net")]
+pub(crate) fn remove_parts(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let part = name.to_str().and_then(|name| {
+            let name = name.strip_prefix(".fastmedia-")?;
+            name.strip_suffix(".part")
+        });
+        let is_ours = |part: &str| part.len() == 16 && part.bytes().all(|c| c.is_ascii_hexdigit());
+        if part.is_some_and(is_ours)
+            && let Err(error) = fs::remove_file(entry.path())
+        {
+            tracing::debug!(%error, "a part of a download stays");
+        }
+    }
+}
+
 /// A local file that is sent piece by piece.
 struct Disk {
     file: Mutex<File>,

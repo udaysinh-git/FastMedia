@@ -13,9 +13,12 @@ use fm_ui::widgets::{
 
 use super::form::{Answer, Field, Form, Kind, Login, Removal, finished};
 use super::{answer, disconnect, find, list_servers, question, wake};
+use crate::args::remote_url;
 use crate::commands::Command;
+use crate::commands::transfer::DROPPED;
 use crate::screen::{ScreenCx, ScreenOut};
 use crate::startup::spawn;
+use crate::state::Mode;
 
 /// While an empty window waits for files.
 const LOOK_AGAIN: Duration = Duration::from_millis(100);
@@ -43,9 +46,20 @@ pub(crate) fn show(ui: &Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     if places.waits.get() {
         ui.ctx().request_repaint_after(LOOK_AGAIN);
     }
-    let dropped = places.dropped.take();
-    if !dropped.is_empty() {
-        places.picks.look(dropped);
+    let in_browser = cx.window.mode == Mode::Browser;
+    let folder = cx.window.browser.folder().filter(|_| in_browser);
+    if folder.is_some_and(|folder| remote_url(folder).is_some()) {
+        if !places.dropped.borrow().is_empty() {
+            out.commands.push(Command {
+                arg: Some(DROPPED.into()),
+                ..Command::new("files.paste")
+            });
+        }
+    } else {
+        let dropped = places.dropped.take();
+        if !dropped.is_empty() {
+            places.picks.look(dropped);
+        }
     }
     if places.picks.has_some() {
         out.commands.push(Command {
@@ -330,6 +344,7 @@ fn fields(ui: &mut Ui, form: &mut Form) -> bool {
             ui.add(text.role(TextRole::Muted).wrap());
         }
     }
+    check(ui, &mut form.read_only, &t!("places-read-only"));
     let name = t!("places-folder");
     let text = TextField::new(id("folder"), &name, &mut form.folder)
         .hint("/")

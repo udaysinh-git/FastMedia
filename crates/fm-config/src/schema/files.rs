@@ -17,9 +17,10 @@ pub(super) const ROWS: &[Setting] = &[
         "ask",
         &["ask", "keep_both", "replace", "skip"],
     )
-    .group("files-transfers"),
+    .group("files-transfers")
+    .wired(),
     number("transfers.max_concurrent", 2.0, [1.0, 4.0], 1.0, Unit::None),
-    folder("transfers.folder"),
+    folder("transfers.folder").wired(),
     toggle("transfers.keep_finished", true),
     toggle("transfers.notify", true),
 ];

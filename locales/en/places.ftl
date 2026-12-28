@@ -56,6 +56,7 @@ places-name = Name
 places-host = Host
 places-port = Port
 places-https = Use HTTPS
+places-read-only = Read only: change nothing on the server
 places-no-https = Not encrypted. Others in the same network can read the password and the files.
 places-folder = Folder
 places-user = User

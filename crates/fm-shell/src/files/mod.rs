@@ -13,8 +13,9 @@ pub(crate) mod done;
 pub(crate) mod progress;
 mod properties;
 pub(crate) mod targets;
+pub(crate) mod unfinished;
 
-use fm_core::Location;
+use fm_core::{Location, PlaceId};
 use fm_engine::{Command, Engine, Event, FileOp, OpId};
 use fm_platform::clipboard;
 
@@ -26,8 +27,14 @@ use crate::state::WindowState;
 #[derive(Default)]
 pub struct WindowFiles {
     /// Sent by this window and not at the end.
-    ops: Vec<OpId>,
+    ops: Vec<Sent>,
     parts: Parts,
+}
+
+struct Sent {
+    id: OpId,
+    /// With a server, so that it can stop and go on later.
+    can_pause: bool,
 }
 
 #[derive(Default)]
@@ -46,9 +53,35 @@ impl WindowFiles {
         parts.confirm.is_open() || parts.conflict.is_open() || parts.targets.is_open()
     }
 
-    /// The operation that this window has begun last, if it is not at its end.
+    /// The operation in the status bar, or else the last one that is not at its end.
     pub(crate) fn running(&self) -> Option<OpId> {
-        self.ops.last().copied()
+        let shown = self.parts.progress.shown();
+        shown.or_else(|| self.ops.last().map(|sent| sent.id))
+    }
+
+    /// The same one, when it can go on later.
+    pub(crate) fn pausable(&self) -> Option<OpId> {
+        let id = self.running()?;
+        let sent = self.ops.iter().find(|sent| sent.id == id)?;
+        sent.can_pause.then_some(id)
+    }
+}
+
+/// Files on servers that wait for a paste, and whether they were cut. The clipboard of the system
+/// only knows files of this computer.
+static FROM_SERVER: Mutex<(Vec<Location>, bool)> = Mutex::new((Vec::new(), false));
+
+pub(crate) fn set_from_server(files: Vec<Location>, cut: bool) {
+    *FROM_SERVER.lock().unwrap_or_else(PoisonError::into_inner) = (files, cut);
+}
+
+/// Files that were cut can be pasted once.
+pub(crate) fn from_server() -> (Vec<Location>, bool) {
+    let mut all = FROM_SERVER.lock().unwrap_or_else(PoisonError::into_inner);
+    if all.1 {
+        std::mem::take(&mut *all)
+    } else {
+        all.clone()
     }
 }
 
@@ -75,7 +108,20 @@ pub(crate) fn is_cut(file: &Location) -> bool {
 
 /// Another program can have used the clipboard while its window was in front.
 pub(crate) fn look_at_clipboard(window: &mut WindowState) {
-    if has_cut() && !matches!(clipboard::take(), Ok(Some(files)) if files.cut) {
+    if !has_cut() {
+        return;
+    }
+    let on_server = cut().iter().any(|file| file.place != PlaceId::LOCAL);
+    let now = clipboard::take();
+    let is_ours = if on_server {
+        !matches!(now, Ok(Some(_)))
+    } else {
+        matches!(now, Ok(Some(files)) if files.cut)
+    };
+    if !is_ours {
+        if on_server {
+            set_from_server(Vec::new(), false);
+        }
         set_cut(Vec::new());
         window.dirty |= Dirty::BROWSER;
     }
@@ -83,8 +129,14 @@ pub(crate) fn look_at_clipboard(window: &mut WindowState) {
 
 /// Starts an operation for this window.
 pub(crate) fn send(window: &mut WindowState, engine: &Engine, op: FileOp) -> OpId {
+    let can_pause = match &op {
+        FileOp::Transfer { items, to, .. } => {
+            to.place != PlaceId::LOCAL || items.iter().any(|item| item.place != PlaceId::LOCAL)
+        }
+        _ => false,
+    };
     let id = engine.send(Command::File(op));
-    window.files.ops.push(id);
+    window.files.ops.push(Sent { id, can_pause });
     id
 }
 
@@ -97,14 +149,17 @@ pub(crate) fn event(window: &mut WindowState, event: &Event, engine: &Engine) {
     else {
         return;
     };
-    if !window.files.ops.contains(op) {
+    if !window.files.ops.iter().any(|sent| sent.id == *op) {
         return;
     }
     match event {
         Event::FileProgress { op, progress } => progress::changed(window, *op, progress),
         Event::FileConflict { op, conflict } => conflict::asked(window, engine, *op, conflict),
         Event::FilesDone { op, report } => {
-            window.files.ops.retain(|open| open != op);
+            window.files.ops.retain(|open| open.id != *op);
+            if report.paused {
+                unfinished::add(report.op.clone());
+            }
             progress::ended(window, *op);
             conflict::ended(window, *op);
             done::done(window, engine, report);

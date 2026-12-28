@@ -2,17 +2,18 @@
 
 use std::path::{Path, PathBuf};
 
+use fm_config::UserFolder;
 use fm_core::{Location, PlaceId, VPath};
 use fm_engine::{Command as ToEngine, FileOp, Transfer};
 use fm_platform::clipboard::{self, Files};
 use fm_ui::widgets::Notice;
 use fm_ui::{TextId, t, text_id};
 
-use super::files::{NOT_HERE, chosen, command, enabled, has_folder};
+use super::files::{changeable, chosen, command, enabled, has_folder, is_remote};
 use super::media::clip;
 use super::{Command, CommandCx, CommandDef, CommandState, Contexts, Outcome, StateCx};
 use crate::args::remote_url;
-use crate::files::{self, done, targets};
+use crate::files::{self, done, targets, unfinished};
 use crate::redraw::Dirty;
 use crate::state::Mode;
 
@@ -21,6 +22,11 @@ const BOTH: Contexts = Contexts::BROWSER.union(Contexts::VIEWER);
 const NOTHING: TextId = text_id!("transfer-nothing");
 const NOTHING_RUNS: TextId = text_id!("transfer-none");
 const SAME_FOLDER: TextId = text_id!("transfer-same-folder");
+const NO_DOWNLOADS: TextId = text_id!("transfer-no-downloads");
+const OPEN_FIRST: TextId = text_id!("transfer-open-first");
+const NONE_LEFT: TextId = text_id!("transfer-none-left");
+/// For files that were dropped on a folder of a server.
+pub(crate) const DROPPED: &str = "dropped";
 
 pub const COMMANDS: &[CommandDef] = &[
     command("files.copy", BOTH, copy, enabled),
@@ -40,7 +46,12 @@ pub const COMMANDS: &[CommandDef] = &[
         |cx| to_folder(cx, Transfer::Move),
         enabled,
     ),
+    // Into the folder for downloads.
+    command("files.save_copy", BOTH, save_copy, enabled),
     command("files.cancel", BOTH, cancel, is_running),
+    command("files.pause", BOTH, pause, can_pause),
+    command("files.resume", BOTH, resume, has_unfinished),
+    command("files.discard", BOTH, discard, has_unfinished),
 ];
 
 fn at(path: impl Into<PathBuf>) -> Location {
@@ -52,10 +63,21 @@ fn at(path: impl Into<PathBuf>) -> Location {
 }
 
 fn put(cx: &mut CommandCx<'_>, cut: bool) -> Outcome {
-    let items = match chosen(cx) {
+    let items = match if cut { changeable(cx) } else { chosen(cx) } {
         Ok(items) => items,
         Err(outcome) => return outcome,
     };
+    if items.iter().any(is_remote) {
+        // Other programs cannot do anything with them.
+        if let Err(error) = clipboard::clear() {
+            tracing::debug!(%error, "cannot empty the clipboard");
+        }
+        files::set_cut(if cut { items.clone() } else { Vec::new() });
+        files::set_from_server(items, cut);
+        cx.window.dirty |= Dirty::BROWSER | Dirty::CHROME;
+        return Outcome::Done;
+    }
+    files::set_from_server(Vec::new(), false);
     let paths = items.iter().filter_map(|item| item.path.as_local());
     let paths = paths.map(Path::to_owned).collect();
     if let Err(error) = clipboard::put(&Files { paths, cut }) {
@@ -79,42 +101,81 @@ fn copy(cx: &mut CommandCx<'_>) -> Outcome {
 }
 
 fn paste(cx: &mut CommandCx<'_>) -> Outcome {
-    let Some(folder) = cx.window.browser.folder().map(Path::to_owned) else {
+    let Some(to) = done::folder(cx.window, cx.engine) else {
         return Outcome::Ignored;
     };
+    if cx.arg == Some(DROPPED) {
+        let items: Vec<_> = cx
+            .window
+            .places
+            .take_dropped()
+            .into_iter()
+            .map(at)
+            .collect();
+        if items.is_empty() {
+            return Outcome::Ignored;
+        }
+        let how = Transfer::Copy;
+        files::send(cx.window, cx.engine, FileOp::Transfer { items, to, how });
+        return Outcome::Done;
+    }
     let files = clipboard::take().unwrap_or_else(|error| {
         tracing::warn!(%error, "cannot read the clipboard");
         None
     });
-    let Some(Files { paths, cut }) = files else {
+    let (items, cut) = match files {
+        Some(Files { paths, cut }) => {
+            files::set_from_server(Vec::new(), false);
+            (paths.into_iter().map(at).collect(), cut)
+        }
+        None => files::from_server(),
+    };
+    if items.is_empty() {
         files::set_cut(Vec::new());
         cx.window.dirty |= Dirty::BROWSER;
         return Outcome::Refused(NOTHING);
-    };
-    let is_here = |path: &PathBuf| path.parent() == Some(&*folder);
-    if cut && paths.iter().all(is_here) {
+    }
+    if cut && items.iter().all(|item| done::is_right_in(item, &to)) {
         return Outcome::Refused(SAME_FOLDER);
     }
-    let items: Vec<_> = paths.into_iter().map(at).collect();
     // Also those that another program has cut: they can be pasted once.
     files::set_cut(if cut { items.clone() } else { Vec::new() });
     let how = if cut { Transfer::Move } else { Transfer::Copy };
-    let to = at(folder);
+    files::send(cx.window, cx.engine, FileOp::Transfer { items, to, how });
+    Outcome::Done
+}
+
+fn save_copy(cx: &mut CommandCx<'_>) -> Outcome {
+    let items = match chosen(cx) {
+        Ok(items) => items,
+        Err(outcome) => return outcome,
+    };
+    let folder = cx.window.settings.transfers.folder.clone().or_else(|| {
+        let folders = fm_config::user_folders().into_iter();
+        let mut downloads = folders.filter(|(kind, _)| *kind == UserFolder::Downloads);
+        downloads.next().map(|(_, path)| path)
+    });
+    let Some(folder) = folder else {
+        return Outcome::Refused(NO_DOWNLOADS);
+    };
+    let (to, how) = (at(folder), Transfer::Copy);
     files::send(cx.window, cx.engine, FileOp::Transfer { items, to, how });
     Outcome::Done
 }
 
 fn to_folder(cx: &mut CommandCx<'_>, how: Transfer) -> Outcome {
     let asked_for = targets::asked_for(cx.window);
-    let items = match asked_for.map_or_else(|| chosen(cx), Ok) {
+    let from_grid = || match how {
+        Transfer::Copy => chosen(cx),
+        Transfer::Move => changeable(cx),
+    };
+    let items = match asked_for.map_or_else(from_grid, Ok) {
         Ok(items) => items,
         Err(outcome) => return outcome,
     };
     let folder = match cx.arg {
         None => None,
-        Some(arg) if remote_url(Path::new(arg)).is_some() => {
-            return Outcome::Refused(NOT_HERE);
-        }
+        Some(arg) if remote_url(Path::new(arg)).is_some() => Some(PathBuf::from(arg)),
         Some(arg) => match arg.parse() {
             Ok(digit) => targets::behind(cx.window, digit),
             Err(_) => std::path::absolute(arg).ok(),
@@ -124,8 +185,15 @@ fn to_folder(cx: &mut CommandCx<'_>, how: Transfer) -> Outcome {
         targets::ask(cx.window, how, items);
         return Outcome::Done;
     };
+    let to = match remote_url(&folder) {
+        // Only a server that was opened before, since this may not wait for the network.
+        Some(url) => match cx.engine.servers().at(url) {
+            Some(to) => to,
+            None => return Outcome::Refused(OPEN_FIRST),
+        },
+        None => at(folder.clone()),
+    };
     targets::remember(&folder);
-    let to = at(folder);
     let op = FileOp::Transfer { items, to, how };
     if !done::remove(cx.window, cx.engine, op) {
         // It was the last one.
@@ -146,5 +214,41 @@ fn cancel(cx: &mut CommandCx<'_>) -> Outcome {
         return Outcome::Ignored;
     };
     cx.engine.send(ToEngine::CancelOp(op));
+    Outcome::Done
+}
+
+fn can_pause(cx: &StateCx<'_>) -> CommandState {
+    match cx.window.files.pausable() {
+        Some(_) => CommandState::Enabled,
+        None => CommandState::Disabled(NOTHING_RUNS),
+    }
+}
+
+fn pause(cx: &mut CommandCx<'_>) -> Outcome {
+    let Some(op) = cx.window.files.pausable() else {
+        return Outcome::Ignored;
+    };
+    cx.engine.send(ToEngine::PauseOp(op));
+    Outcome::Done
+}
+
+fn has_unfinished(_: &StateCx<'_>) -> CommandState {
+    match unfinished::count() {
+        0 => CommandState::Disabled(NONE_LEFT),
+        _ => CommandState::Enabled,
+    }
+}
+
+fn resume(cx: &mut CommandCx<'_>) -> Outcome {
+    for op in unfinished::take() {
+        files::send(cx.window, cx.engine, op);
+    }
+    cx.window.dirty |= Dirty::BROWSER | Dirty::CHROME;
+    Outcome::Done
+}
+
+fn discard(cx: &mut CommandCx<'_>) -> Outcome {
+    unfinished::forget(cx.engine);
+    cx.window.dirty |= Dirty::BROWSER | Dirty::CHROME;
     Outcome::Done
 }

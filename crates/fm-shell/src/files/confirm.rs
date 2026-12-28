@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 
 use egui::{Id, Key};
-use fm_core::Location;
+use fm_core::{Location, PlaceId};
 use fm_engine::{FileOp, is_valid_name};
 use fm_ui::t;
 use fm_ui::theme::{ControlKind, TextRole};
@@ -82,7 +82,13 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
             let title = t!("trash-delete-ask", count = items.len());
             let yes = t!("trash-delete");
             let warning = if *no_trash {
-                format!("{} {}", t!("trash-none"), t!("trash-delete-text"))
+                let on_server = items.iter().any(|item| item.place != PlaceId::LOCAL);
+                let none = if on_server {
+                    t!("trash-none-server")
+                } else {
+                    t!("trash-none")
+                };
+                format!("{none} {}", t!("trash-delete-text"))
             } else {
                 t!("trash-delete-text")
             };

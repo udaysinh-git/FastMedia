@@ -22,6 +22,7 @@ trash-delete-ask =
     }
 trash-delete-text = This can't be undone.
 trash-none = This drive has no trash.
+trash-none-server = The server has no trash.
 trash-delete = Delete
 trash-move = Move to the trash
 trash-cancel = Cancel
@@ -47,7 +48,8 @@ files-denied = You have no permission for it
 files-taken = Something else has its name now
 files-gone = It is not there any more
 files-no-space = There is no room left on the drive
-files-not-here = Files on a server or in an archive can't be changed here
+files-not-here = This doesn't work here
+files-read-only = This server is set to read only
 rename-title = New name
 rename-keep = Rename
 rename-exists = { $name } is already in this folder

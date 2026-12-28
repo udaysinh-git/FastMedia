@@ -246,6 +246,7 @@ const FILES: &[Line] = &[
             Rule,
             Do("files.rename"),
             Do("files.copy_to"),
+            Do("files.save_copy"),
             Do("files.move_to"),
             Rule,
             Do("files.print"),

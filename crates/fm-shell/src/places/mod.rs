@@ -27,6 +27,7 @@ use fm_engine::{Engine, Servers};
 use fm_ui::t;
 
 use crate::args::remote_url;
+use crate::files;
 use crate::keep;
 use crate::startup::spawn;
 
@@ -151,6 +152,7 @@ pub(crate) fn read(engine: &Engine) {
     let read = spawn("places", move || {
         // The disks can take long to answer, and the servers do not wait for them.
         list_servers(&servers);
+        files::unfinished::read(&servers);
         let show = |places: &[LocalPlace]| {
             shared().local = places.into();
             wake();
@@ -456,6 +458,10 @@ impl WindowPlaces {
 
     pub(crate) fn drop_file(&self, path: PathBuf) {
         self.dropped.borrow_mut().push(path);
+    }
+
+    pub(crate) fn take_dropped(&self) -> Vec<PathBuf> {
+        self.dropped.take()
     }
 
     /// Subtitles that were dropped on a film. When something else came with them, all of it opens

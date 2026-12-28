@@ -384,6 +384,15 @@ impl Servers {
         })
     }
 
+    /// The size of a file on a server and when it was changed, in seconds since 1970. Waits for
+    /// the server.
+    pub fn about(&self, file: &Location) -> Option<(Option<u64>, Option<i64>)> {
+        let storage = self.0.storage_of(file)?;
+        let stat = storage.stat(&file.path, &Cancel::new()).ok()?;
+        let changed = stat.mtime_ns.map(|ns| ns.div_euclid(1_000_000_000));
+        Some((stat.size, changed))
+    }
+
     /// Whether the user wants nothing changed in this place. Never blocks.
     pub fn is_read_only(&self, location: &Location) -> bool {
         let storage = self.0.storage_of(location);
@@ -420,6 +429,16 @@ impl Servers {
     /// Nobody wants to go on with this one. Writes to the disk.
     pub fn forget_transfer(&self, op: &FileOp) {
         self.0.drop_transfer(op);
+        let Some(KeptTransfer { to, .. }) = self.0.kept(op) else {
+            return;
+        };
+        let others = self.0.change_transfers(|all| {
+            let others = all.list.iter().any(|known| known.to == to);
+            (false, others)
+        });
+        if let (KeptPlace::Path(folder), Some(false)) = (&to, others) {
+            crate::ops::remove_parts(folder);
+        }
     }
 
     /// Whether something about the files of this place may stay on this computer. Never blocks.
@@ -570,6 +589,10 @@ impl Servers {
     }
 
     pub fn at(&self, _: &str) -> Option<Location> {
+        None
+    }
+
+    pub fn about(&self, _: &Location) -> Option<(Option<u64>, Option<i64>)> {
         None
     }
 
