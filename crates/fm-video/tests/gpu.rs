@@ -417,9 +417,9 @@ fn hdr_films_follow_their_setting() {
     assert_eq!(player.playback().frames, EXPECTED);
 }
 
-/// The clips of `.github/films.sh`. All hold the same numbers for red, green and blue. Main memory
-/// shows them as they are, which is right for BT.709. It knows nothing of the primaries of BT.601 and
-/// BT.2020, so what the GPU makes of those is compared with exact values.
+/// The clips of `.github/films.sh`. All hold the same numbers for red, green and blue. The GPU has to
+/// give exact colours for each. Main memory knows nothing of the primaries of BT.601 and BT.2020, and
+/// the fast options of swscale round, so it only has to come near for BT.709.
 #[test]
 fn the_colours_are_right() {
     /// From the light of BT.601 (525 lines) and of BT.2020 to that of BT.709.
@@ -434,6 +434,41 @@ fn the_colours_are_right() {
         [-0.0182, -0.1006, 1.1187],
     ];
 
+    /// What the bars hold, calculated from their codes, for the places below.
+    const BARS: [[u8; 3]; 31] = [
+        [101, 101, 101],
+        [190, 190, 190],
+        [189, 204, 6],
+        [15, 211, 188],
+        [13, 223, 4],
+        [175, 0, 186],
+        [174, 0, 1],
+        [0, 0, 183],
+        [101, 101, 101],
+        [19, 255, 252],
+        [0, 61, 103],
+        [190, 190, 190],
+        [190, 190, 190],
+        [190, 190, 190],
+        [190, 190, 190],
+        [190, 190, 190],
+        [190, 190, 190],
+        [1, 0, 244],
+        [252, 255, 9],
+        [61, 0, 118],
+        [5, 5, 5],
+        [55, 55, 55],
+        [104, 104, 104],
+        [155, 155, 155],
+        [204, 204, 204],
+        [254, 254, 254],
+        [232, 0, 1],
+        [37, 37, 37],
+        [0, 0, 0],
+        [254, 254, 254],
+        [37, 37, 37],
+    ];
+
     let Some(folder) = env::var_os("FM_FILM_CLIPS") else {
         eprintln!("skipped, FM_FILM_CLIPS is not set");
         return;
@@ -445,9 +480,6 @@ fn the_colours_are_right() {
         let image = bench.still(1.0);
         Some((image, bench.player.playback().frames))
     };
-    let Some((plain, _)) = shown("bt709-limited.mkv", Frames::Memory) else {
-        return;
-    };
     let mut wrong = Vec::new();
     for (name, matrix) in [
         ("bt601-limited.mkv", Some(FROM_601)),
@@ -458,7 +490,9 @@ fn the_colours_are_right() {
         ("bt2020-limited.mkv", Some(FROM_2020)),
     ] {
         for frames in [Frames::Memory, Frames::Gpu] {
-            let (image, path) = shown(name, frames).unwrap();
+            let Some((image, path)) = shown(name, frames) else {
+                return;
+            };
             let expected = match frames {
                 Frames::Gpu => EXPECTED,
                 _ => FramePath::Memory,
@@ -470,13 +504,13 @@ fn the_colours_are_right() {
             let upper = [100, 222, 252].map(|y| middles.map(|x| [x, y]));
             let lowest = [40, 130, 250, 600].map(|x| [x, 312]);
             let mut most = 0;
-            for at in upper.into_iter().flatten().chain(lowest) {
-                let before = around(&plain, at);
+            let limit = if path == FramePath::Gpu { 3 } else { 6 };
+            for (at, before) in upper.into_iter().flatten().chain(lowest).zip(BARS) {
                 let expected = matrix.map_or(before, |matrix| adapted(before, matrix));
                 let is = around(&image, at);
                 let far = (0..3).map(|c| is[c].abs_diff(expected[c])).max().unwrap();
                 most = most.max(far);
-                if far > 3 && (path == FramePath::Gpu || matrix.is_none()) {
+                if far > limit && (path == FramePath::Gpu || matrix.is_none()) {
                     wrong.push(format!("{name} {path:?} {at:?}: {is:?}, not {expected:?}"));
                 }
             }
@@ -505,6 +539,12 @@ fn adapted(color: [u8; 3], matrix: [[f64; 3]; 3]) -> [u8; 3] {
 /// there on the lights come closer together but do not end in one white.
 #[test]
 fn hdr_films_have_the_usual_levels() {
+    /// The way, and whether the clip has played for a while.
+    const STATES: [(Frames, bool); 3] = [
+        (Frames::Memory, false),
+        (Frames::Gpu, false),
+        (Frames::Gpu, true),
+    ];
     /// In cd/m2, and what the formulas of BT.2390 give for them with a peak of 1000 and of 300.
     const LEVELS: [(u32, [u8; 2]); 14] = [
         (1, [23, 23]),
@@ -534,26 +574,45 @@ fn hdr_films_have_the_usual_levels() {
     bars.push("-bars");
     let mut wrong = Vec::new();
     let mut table = String::from(
-        "\n| HDR clip | patch | GPU | main memory | BT.2390 |\n|---|---|---|---|---|\n",
+        "\n| HDR clip | patch | BT.2390 | GPU | GPU, after playing | main memory |\n|---|---|---|---|---|---|\n",
     );
     let files = ["hdr-1000.mkv", "hdr-300.mkv", "hdr-hlg-levels.mkv"];
     for (column, name) in files.into_iter().enumerate() {
         let file = Path::new(&bars).join(name);
-        let shown = [Frames::Memory, Frames::Gpu].map(|frames| {
+        let shown = STATES.map(|(frames, has_played)| {
             let bench = Bench::open(&file, frames, [640, 360])?;
-            let image = bench.still(1.0);
+            let image = if has_played {
+                bench.until("the end", |now| now.ended);
+                bench.picture(&bench.player.frame().unwrap())
+            } else {
+                // mpv makes bright scenes darker over time, which would hide the curve.
+                bench.player.command(Command::set("hdr-compute-peak", "no"));
+                bench.still(1.0)
+            };
             Some((image, bench.player.playback().frames))
         });
-        let [Some((memory, _)), Some((gpu, path))] = shown else {
+        let [Some((memory, _)), Some((gpu, path)), Some((later, _))] = shown else {
             return;
         };
         assert_eq!(path, EXPECTED);
         let mut check = |what: String, at, expected: [u8; 3]| {
-            let [old, new] = [&memory, &gpu].map(|image| around(image, at));
-            table += &format!("| {name} | {what} | {new:?} | {old:?} | {expected:?} |\n");
+            let [old, new, last] = [&memory, &gpu, &later].map(|image| around(image, at));
+            table +=
+                &format!("| {name} | {what} | {expected:?} | {new:?} | {last:?} | {old:?} |\n");
             let is_near = (0..3).all(|at| new[at].abs_diff(expected[at]) <= 6);
             if path == FramePath::Gpu && !is_near {
                 wrong.push(format!("{name} {what}: {new:?}, expected {expected:?}"));
+            }
+            // These clips are brighter on average than most scenes. That may cost some light, but
+            // nothing gets brighter, and no more goes than the average explains.
+            let is_sane = (0..3).all(|at| {
+                let (is, most) = (f64::from(last[at]), f64::from(expected[at]));
+                is <= most + 6.0 && is >= most * 0.8 - 6.0
+            });
+            if path == FramePath::Gpu && !is_sane && name != "hdr-hlg-levels.mkv" {
+                wrong.push(format!(
+                    "{name} {what} after playing: {last:?}, not {expected:?}"
+                ));
             }
         };
         if name == "hdr-hlg-levels.mkv" {
