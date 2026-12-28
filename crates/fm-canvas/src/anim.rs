@@ -12,6 +12,8 @@ use fm_scene::{EyeLayout, FrameCx, Next, SourceEncoding, SurfaceFrame, SurfaceSt
 const PAUSE: Duration = Duration::from_secs(1);
 /// An animation whose textures fit is uploaded once.
 const KEEP_BYTES: usize = 64 << 20;
+const SLOWEST: f64 = 0.1;
+const FASTEST: f64 = 4.0;
 
 /// The frames of one page of a file. Used on the interface thread.
 pub struct FramePlayer {
@@ -38,6 +40,39 @@ impl FramePlayer {
 
     pub fn belongs_to(&self, key: &SurfaceKey) -> bool {
         self.page == (key.source, key.page)
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.clock.paused || self.clock.ended
+    }
+
+    /// Pauses and goes on. After the last round it starts again.
+    pub fn toggle(&mut self) {
+        self.clock.toggle();
+    }
+
+    /// The frame on screen or on its way there, counted from 0, and how many there are.
+    pub fn position(&self) -> (u32, Option<u32>) {
+        (self.clock.index(), self.clock.frames.count())
+    }
+
+    /// Goes some frames forward or back and stays there.
+    pub fn step(&mut self, by: i64) {
+        self.clock.step(by);
+    }
+
+    /// Goes to a frame, counted from 0, and stays there.
+    pub fn show(&mut self, index: u32) {
+        self.clock.show(index);
+    }
+
+    /// 1 is the speed of the file.
+    pub fn speed(&self) -> f64 {
+        self.clock.speed
+    }
+
+    pub fn set_speed(&mut self, speed: f64) {
+        self.clock.speed = speed.clamp(SLOWEST, FASTEST);
     }
 
     /// Goes to the frame for `cx.time` and says when the next one is due.
@@ -175,6 +210,14 @@ struct FrameClock {
     next: Option<Arc<ReadyFrame>>,
     /// The decoder was behind, so the next frame comes late and stays as long as it should.
     has_waited: bool,
+    paused: bool,
+    /// The last frame of the last round is on screen.
+    ended: bool,
+    /// The frame on screen has its whole time from now on.
+    resumed: bool,
+    speed: f64,
+    /// It comes on screen as soon as it is there.
+    wanted: Option<u32>,
 }
 
 impl FrameClock {
@@ -185,7 +228,59 @@ impl FrameClock {
             start: Instant::now(),
             next: None,
             has_waited: false,
+            paused: false,
+            ended: false,
+            resumed: false,
+            speed: 1.0,
+            wanted: None,
         }
+    }
+
+    fn toggle(&mut self) {
+        if self.ended {
+            self.paused = false;
+            self.seek(0);
+            return;
+        }
+        self.paused = !self.paused;
+        self.resumed = !self.paused;
+    }
+
+    fn index(&self) -> u32 {
+        let shown = self.shown.as_ref().map(|shown| shown.index);
+        self.wanted.or(shown).unwrap_or(0)
+    }
+
+    fn step(&mut self, by: i64) {
+        self.paused = true;
+        let to = i64::from(self.index()) + by;
+        let to = match self.frames.count() {
+            Some(count) => to.rem_euclid(i64::from(count.max(1))),
+            None => to.max(0),
+        };
+        let to = u32::try_from(to).unwrap_or(0);
+        if by == 1 && self.wanted.is_none() && self.shown.is_some() {
+            // The stream has it already.
+            self.wanted = Some(to);
+        } else if to != self.index() {
+            self.seek(to);
+        }
+    }
+
+    fn show(&mut self, index: u32) {
+        self.paused = true;
+        let last = self.frames.count().map_or(index, |count| count.max(1) - 1);
+        let index = index.min(last);
+        if index != self.index() {
+            self.seek(index);
+        }
+    }
+
+    fn seek(&mut self, index: u32) {
+        self.frames.seek(index);
+        self.next = None;
+        self.ended = false;
+        self.wanted = Some(index);
     }
 
     fn shown(&self) -> Option<&Arc<ReadyFrame>> {
@@ -193,7 +288,14 @@ impl FrameClock {
     }
 
     fn go(&mut self, now: Instant) -> Next {
+        if std::mem::take(&mut self.resumed) {
+            self.start = now;
+        }
+        let mut has_sought = false;
         loop {
+            if self.paused && self.wanted.is_none() && self.shown.is_some() {
+                return Next::Idle;
+            }
             if self.next.is_none() {
                 self.next = match self.frames.next_frame() {
                     NextFrame::Ready(frame) => Some(frame),
@@ -201,10 +303,27 @@ impl FrameClock {
                         self.has_waited = true;
                         return Next::Idle;
                     }
-                    NextFrame::End => return Next::Idle,
+                    NextFrame::End => {
+                        // The frame after the last one is the first.
+                        if let Some(wanted) = self.wanted.filter(|_| !has_sought) {
+                            has_sought = true;
+                            self.seek(wanted);
+                            continue;
+                        }
+                        self.wanted = None;
+                        self.ended = self.shown.is_some();
+                        return Next::Idle;
+                    }
                 };
             }
-            let due = self.shown.as_ref().map(|shown| self.start + shown.delay);
+            if self.wanted.take().is_some() {
+                self.start = now;
+                self.has_waited = false;
+                self.shown = self.next.take();
+                continue;
+            }
+            let shown = self.shown.as_ref();
+            let due = shown.map(|shown| self.start + shown.delay.div_f64(self.speed));
             if let Some(due) = due.filter(|due| *due > now) {
                 self.has_waited = false;
                 return Next::At(due);
@@ -242,6 +361,7 @@ mod tests {
     /// The width tells the frames apart.
     fn frame(number: u32, delay: u64) -> NextFrame {
         NextFrame::Ready(Arc::new(ReadyFrame {
+            index: number,
             size: Size::new(number, 1),
             format: UploadFormat::Rgba8Srgb,
             alpha: TextureAlpha::Opaque,
@@ -281,5 +401,48 @@ mod tests {
         assert_eq!(go(9000), (Some(6), Next::At(at(9100))));
         assert_eq!(go(9100), (Some(7), Next::Idle), "the last one stays");
         assert_eq!(go(9900), (Some(7), Next::Idle));
+    }
+
+    /// Three frames without an end.
+    struct Round(u32);
+
+    impl FrameStream for Round {
+        fn next_frame(&mut self) -> NextFrame {
+            let next = frame(self.0, 100);
+            self.0 = (self.0 + 1) % 3;
+            next
+        }
+
+        fn seek(&mut self, index: u32) {
+            self.0 = index;
+        }
+
+        fn count(&self) -> Option<u32> {
+            Some(3)
+        }
+    }
+
+    #[test]
+    fn a_paused_animation_moves_by_single_frames() {
+        let mut clock = FrameClock::new(Box::new(Round(0)));
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        clock.go(at(0));
+        clock.toggle();
+        assert_eq!((clock.go(at(500)), clock.index()), (Next::Idle, 0));
+        for (by, wanted) in [(1, 1), (1, 2), (1, 0), (-1, 2), (-1, 1)] {
+            clock.step(by);
+            assert_eq!(clock.index(), wanted, "known at once");
+            assert_eq!(clock.go(at(600)), Next::Idle);
+            assert_eq!(clock.shown().map(|frame| frame.index), Some(wanted));
+        }
+        clock.show(9);
+        clock.go(at(700));
+        assert_eq!(clock.index(), 2);
+        clock.speed = 2.0;
+        clock.toggle();
+        assert_eq!(clock.go(at(1000)), Next::At(at(1050)), "at twice the speed");
+        clock.go(at(1050));
+        assert_eq!(clock.index(), 0);
     }
 }

@@ -14,7 +14,7 @@ use crate::{Prepared, open};
 const AHEAD: usize = 8;
 /// The same for large pictures.
 const AHEAD_BYTES: usize = 128 << 20;
-/// An animation that fits is decoded once.
+/// The first frames stay in memory up to this size. An animation that fits is decoded once.
 const KEEP_BYTES: usize = 128 << 20;
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -35,7 +35,13 @@ struct Shared {
 #[derive(Default)]
 struct State {
     frames: VecDeque<Arc<ReadyFrame>>,
+    /// All rounds are over. A seek starts again.
     ended: bool,
+    /// The thread has nothing more to give.
+    gone: bool,
+    /// Go on with this frame.
+    seek: Option<u32>,
+    count: Option<u32>,
     /// Somebody was told to wait for the next frame.
     is_awaited: bool,
 }
@@ -72,7 +78,7 @@ impl Animation {
         let thread = std::thread::Builder::new().name("animation".into());
         if let Err(error) = thread.spawn(run) {
             tracing::error!(%error, "no thread for an animation");
-            shared.lock().ended = true;
+            give_up(&shared);
         }
         Self { shared }
     }
@@ -100,6 +106,27 @@ impl FrameStream for Animation {
         state.is_awaited = true;
         NextFrame::Waiting
     }
+
+    fn seek(&mut self, index: u32) {
+        let mut state = self.shared.lock();
+        if state.gone {
+            return;
+        }
+        state.frames.clear();
+        state.seek = Some(index);
+        state.ended = false;
+        self.shared.room.notify_all();
+    }
+
+    fn count(&self) -> Option<u32> {
+        self.shared.lock().count
+    }
+}
+
+fn give_up(shared: &Shared) {
+    let mut state = shared.lock();
+    state.ended = true;
+    state.gone = true;
 }
 
 struct Output {
@@ -107,29 +134,69 @@ struct Output {
     wake: Wake,
 }
 
+/// What the thread does next.
+enum Want {
+    Seek(u32),
+    Frame,
+    /// There are enough of them.
+    Nothing,
+}
+
 impl Output {
-    /// Waits until there is room.
-    fn push(&self, frame: Arc<ReadyFrame>) -> Result<(), DecodeError> {
-        let ahead = (AHEAD_BYTES / frame.rows.len().max(1)).clamp(2, AHEAD);
+    fn wants(&self, ahead: usize) -> Result<Want, DecodeError> {
         let mut state = self.shared.lock();
-        loop {
-            if self.shared.cancel.is_cancelled() {
-                return Err(DecodeError::Cancelled);
-            }
-            if state.frames.len() < ahead {
-                break;
-            }
-            let woken = self.shared.room.wait(state);
-            state = woken.unwrap_or_else(PoisonError::into_inner);
+        if self.shared.cancel.is_cancelled() {
+            return Err(DecodeError::Cancelled);
+        }
+        Ok(match state.seek.take() {
+            Some(index) => Want::Seek(index),
+            None if state.ended || state.frames.len() >= ahead => Want::Nothing,
+            None => Want::Frame,
+        })
+    }
+
+    /// Returns false when another frame was asked for in the meantime.
+    fn push(&self, frame: Arc<ReadyFrame>) -> bool {
+        let mut state = self.shared.lock();
+        if state.seek.is_some() {
+            return false;
         }
         state.frames.push_back(frame);
         self.wake_if_awaited(state);
-        Ok(())
+        true
+    }
+
+    /// Waits until there is something to do.
+    fn wait(&self, ahead: usize) {
+        let mut state = self.shared.lock();
+        while !self.shared.cancel.is_cancelled()
+            && state.seek.is_none()
+            && (state.ended || state.frames.len() >= ahead)
+        {
+            let woken = self.shared.room.wait(state);
+            state = woken.unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// The interface shows the number, so it is told of it.
+    fn count(&self, count: Option<u32>) {
+        self.shared.lock().count = count;
+        (self.wake)();
+    }
+
+    /// The last round is over.
+    fn rest(&self) {
+        let mut state = self.shared.lock();
+        if state.seek.is_none() {
+            state.ended = true;
+            self.wake_if_awaited(state);
+        }
     }
 
     fn end(&self) {
         let mut state = self.shared.lock();
         state.ended = true;
+        state.gone = true;
         self.wake_if_awaited(state);
     }
 
@@ -142,92 +209,196 @@ impl Output {
     }
 }
 
+/// The frames of a file by their number. The first ones stay in memory, the others are decoded
+/// again in each round.
+struct Reel<'a> {
+    frames: Box<dyn FrameReader>,
+    cancel: &'a Cancel,
+    limits: &'a Limits,
+    kept: Vec<Arc<ReadyFrame>>,
+    bytes: usize,
+    /// There is no room for more in `kept`.
+    is_full: bool,
+    /// The frame that the reader gives next.
+    at: u32,
+    /// The first frame behind `kept`, which was decoded before its time.
+    spare: Option<Arc<ReadyFrame>>,
+    count: Option<u32>,
+}
+
+enum Found {
+    Frame(Arc<ReadyFrame>),
+    /// Others had to be decoded first. Ask again.
+    Later,
+    /// There is no such frame.
+    End,
+}
+
+impl Reel<'_> {
+    fn decode(&mut self) -> Result<Option<Arc<ReadyFrame>>, DecodeError> {
+        if self.at >= self.limits.max_frames {
+            self.count = Some(self.at);
+            return Ok(None);
+        }
+        // Each frame has the time that a whole picture has.
+        let ctx = DecodeCtx::new(self.cancel, self.limits);
+        let next = self.frames.next(&ctx);
+        let next = next.and_then(|frame| {
+            let frame = frame.map(|frame| ready(&frame, self.at, self.cancel));
+            frame.transpose()
+        });
+        let frame = match next {
+            // What was good is repeated, as browsers do it.
+            Err(error) if self.at >= 2 && !matches!(error, DecodeError::Cancelled) => {
+                tracing::warn!(%error, count = self.at, "an animation is damaged");
+                None
+            }
+            next => next?,
+        };
+        let Some(frame) = frame else {
+            self.count = Some(self.at);
+            return Ok(None);
+        };
+        if self.at as usize == self.kept.len() && !self.is_full {
+            let bytes = self.bytes + frame.rows.len();
+            if bytes > KEEP_BYTES && self.kept.len() >= 2 {
+                self.is_full = true;
+            } else {
+                self.bytes = bytes;
+                self.kept.push(Arc::clone(&frame));
+            }
+        }
+        self.at += 1;
+        Ok(Some(frame))
+    }
+
+    fn rewind(&mut self) -> Result<(), DecodeError> {
+        self.spare = None;
+        self.at = 0;
+        self.frames.rewind()
+    }
+
+    /// Decodes one frame at most.
+    fn find(&mut self, index: u32) -> Result<Found, DecodeError> {
+        if let Some(kept) = self.kept.get(index as usize) {
+            return Ok(Found::Frame(Arc::clone(kept)));
+        }
+        if self.count.is_some_and(|count| index >= count) {
+            return Ok(Found::End);
+        }
+        if let Some(spare) = self.spare.take_if(|spare| spare.index == index) {
+            return Ok(Found::Frame(spare));
+        }
+        if self.at > index {
+            self.rewind()?;
+        }
+        Ok(match self.decode()? {
+            Some(frame) if frame.index == index => Found::Frame(frame),
+            Some(_) => Found::Later,
+            None => Found::End,
+        })
+    }
+
+    /// Something for later while there is time: the rest of a short animation, whose length is
+    /// known then, or the way to the first frame that is not in memory. Returns false when nothing
+    /// is left to do.
+    fn prepare(&mut self, next: u32) -> Result<bool, DecodeError> {
+        let kept = self.kept.len() as u32;
+        if !self.is_full {
+            if self.count.is_some() {
+                return Ok(false);
+            }
+            let frame = self.decode()?;
+            self.spare = frame.filter(|_| self.is_full);
+            return Ok(true);
+        }
+        let first = self.spare.as_ref().map_or(self.at, |spare| spare.index);
+        if first > kept && next <= kept {
+            self.rewind()?;
+        } else if first < kept {
+            self.decode()?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+}
+
 fn play(
     name: &str,
     source: impl FnOnce(u64, &Cancel) -> Result<Arc<dyn ByteSource>, DecodeError>,
     max_side: u32,
     output: &Output,
 ) -> Result<(), DecodeError> {
-    let (cancel, limits) = (&output.shared.cancel, Limits::for_open());
+    let (cancel, limits) = (&output.shared.cancel, &Limits::for_open());
     let source = source(limits.max_input_bytes, cancel)?;
-    let opened = open(&source, Some(name), &DecodeCtx::new(cancel, &limits))?;
+    let opened = open(&source, Some(name), &DecodeCtx::new(cancel, limits))?;
     if opened.reader.info().size.long_edge() > max_side {
         return Ok(());
     }
-    let Some(mut frames) = opened.reader.frames() else {
+    let Some(frames) = opened.reader.frames() else {
         return Ok(());
     };
-    // Each frame has the time that a whole picture has.
-    let next = |frames: &mut dyn FrameReader| -> Result<_, DecodeError> {
-        let ctx = DecodeCtx::new(cancel, &limits);
-        let frame = frames.next(&ctx)?;
-        frame.map(|frame| ready(&frame, cancel)).transpose()
+    let promised = frames.info().frames;
+    let mut reel = Reel {
+        frames,
+        cancel,
+        limits,
+        kept: Vec::new(),
+        bytes: 0,
+        is_full: false,
+        at: 0,
+        spare: None,
+        count: None,
     };
-
-    let Some(first) = next(&mut *frames)? else {
-        return Ok(());
-    };
-    // A file with one frame is a still picture, which is on screen already.
-    let Some(second) = next(&mut *frames)? else {
-        return Ok(());
-    };
-    let mut kept = Some(Vec::new());
-    let mut bytes = 0;
-    let mut count = 0_u32;
-    let mut give = |frame: Arc<ReadyFrame>| {
-        bytes += frame.rows.len();
-        count += 1;
-        if bytes > KEEP_BYTES {
-            kept = None;
-        }
-        if let Some(kept) = &mut kept {
-            kept.push(Arc::clone(&frame));
-        }
-        output.push(frame).map(|()| count)
-    };
-    give(first)?;
-    let mut count = give(second)?;
-    while count < limits.max_frames {
-        match next(&mut *frames) {
-            Ok(Some(frame)) => count = give(frame)?,
-            Ok(None) => break,
-            Err(DecodeError::Cancelled) => return Err(DecodeError::Cancelled),
-            // What was good is repeated, as browsers do it.
-            Err(error) => {
-                tracing::warn!(%error, count, "an animation is damaged");
-                break;
-            }
+    while reel.kept.len() < 2 {
+        // A file with one frame is a still picture, which is on screen already.
+        if reel.decode()?.is_none() {
+            return Ok(());
         }
     }
-
-    let loops = frames.info().loops;
-    let more = |round: u32| loops.is_none_or(|loops| round < loops);
-    let mut round = 1;
-    while more(round) {
-        if let Some(kept) = &kept {
-            for frame in kept {
-                output.push(Arc::clone(frame))?;
-            }
-        } else {
-            frames.rewind()?;
-            for _ in 0..count {
-                let Some(frame) = next(&mut *frames)? else {
-                    break;
-                };
-                output.push(frame)?;
+    let large = reel.kept[0].rows.len().max(1);
+    let ahead = (AHEAD_BYTES / large).clamp(2, AHEAD);
+    let mut told = promised;
+    output.count(told);
+    let (mut next, mut round) = (0, 1_u32);
+    loop {
+        match output.wants(ahead)? {
+            Want::Seek(index) => (next, round) = (index, 1),
+            Want::Frame => match reel.find(next)? {
+                Found::Frame(frame) => next += u32::from(output.push(frame)),
+                Found::Later => {}
+                Found::End => {
+                    let loops = reel.frames.info().loops;
+                    if loops.is_none_or(|loops| round < loops) {
+                        round = round.saturating_add(1);
+                        next = 0;
+                    } else {
+                        output.rest();
+                    }
+                }
+            },
+            Want::Nothing => {
+                if !reel.prepare(next)? {
+                    output.wait(ahead);
+                }
             }
         }
-        round = round.saturating_add(1);
+        let count = reel.count.or(promised);
+        if count != told {
+            told = count;
+            output.count(count);
+        }
     }
-    Ok(())
 }
 
-fn ready(frame: &Frame, cancel: &Cancel) -> Result<Arc<ReadyFrame>, DecodeError> {
+fn ready(frame: &Frame, index: u32, cancel: &Cancel) -> Result<Arc<ReadyFrame>, DecodeError> {
     let pixels = &frame.pixels;
     let prepared = Prepared::new(pixels)?;
     let mut rows = Rows::default();
     prepared.write(pixels, &mut rows, cancel)?;
     Ok(Arc::new(ReadyFrame {
+        index,
         size: pixels.size(),
         format: prepared.format,
         alpha: prepared.alpha,
@@ -295,5 +466,17 @@ mod tests {
         assert_eq!(count, 4);
         let (mut stream, woken) = start("still.gif");
         assert!(take(&mut stream, &woken).is_none());
+    }
+
+    #[test]
+    fn a_seek_gives_any_frame_also_after_the_end() {
+        let (mut stream, woken) = start("animated.png");
+        while take(&mut stream, &woken).is_some() {}
+        assert_eq!(stream.count(), Some(2));
+        for wanted in [1, 0, 1] {
+            stream.seek(wanted);
+            let frame = take(&mut stream, &woken).unwrap();
+            assert_eq!(frame.index, wanted);
+        }
     }
 }

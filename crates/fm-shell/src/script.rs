@@ -23,7 +23,7 @@
 //! | `move edge <panel>` | where the pointer calls `filmstrip`, `tools` or `info` |
 //! | `move frame <n>` | the item with this position in the filmstrip, counted from 1 |
 //! | `wheel <notches> [ctrl]` | above zero is up |
-//! | `press`, `release` | the left button |
+//! | `press`, `release` | the left button, or with `right` the right one |
 //! | `move server <name>` | a row in the list of places |
 //! | `fill <field> <text>` | types into the open dialog about a server, `$NAME` is taken from the environment |
 //! | `choose <button>` | presses a button of that dialog, for instance `test` or `save` |
@@ -83,7 +83,7 @@ enum Step {
     Move(f64, f64),
     MoveTo(Place),
     Wheel(f32, bool),
-    Button(ElementState),
+    Button(ElementState, MouseButton),
     Fill(String, String),
     Choose(String),
     Expect(What, String),
@@ -121,6 +121,10 @@ enum What {
     Playback,
     /// The position as the timeline writes it: `0:03`.
     Time,
+    /// Of an animated picture: `2 / 6`.
+    Frame,
+    /// The right click menu of the viewer, `open` or `closed`.
+    Menu,
     /// `shown` or `hidden`.
     Controller,
     /// The name of the chosen track, or `off`.
@@ -262,11 +266,13 @@ impl Script {
                     Step::Speed(speed) => ScriptStep::Speed(speed),
                     Step::Move(x, y) => ScriptStep::Input(vec![pointer(x, y)]),
                     Step::Wheel(notches, ctrl) => ScriptStep::Input(wheel(notches, ctrl)),
-                    Step::Button(state) => ScriptStep::Input(vec![WindowEvent::MouseInput {
-                        device_id: DeviceId::dummy(),
-                        state,
-                        button: MouseButton::Left,
-                    }]),
+                    Step::Button(state, button) => {
+                        ScriptStep::Input(vec![WindowEvent::MouseInput {
+                            device_id: DeviceId::dummy(),
+                            state,
+                            button,
+                        }])
+                    }
                     _ => ScriptStep::Wait(Some(now)),
                 };
             }
@@ -373,10 +379,10 @@ fn step(line: &str) -> Option<Step> {
             Step::Fill(field.into(), text.trim().into())
         }
         "choose" if !rest.is_empty() => Step::Choose(rest.into()),
-        "press" => Step::Button(ElementState::Pressed),
+        "press" => Step::Button(ElementState::Pressed, mouse_button(rest)?),
         "keep" => Step::Keep,
         "kept" => Step::Kept,
-        "release" => Step::Button(ElementState::Released),
+        "release" => Step::Button(ElementState::Released, mouse_button(rest)?),
         "expect" => {
             let (what, text) = rest.split_once(' ')?;
             let what = match what {
@@ -390,6 +396,8 @@ fn step(line: &str) -> Option<Step> {
                 "selected" => What::Selected,
                 "playback" => What::Playback,
                 "time" => What::Time,
+                "frame" => What::Frame,
+                "menu" => What::Menu,
                 "controller" => What::Controller,
                 "subtitles" => What::Subtitles,
                 "stats" => What::Stats,
@@ -409,6 +417,14 @@ fn step(line: &str) -> Option<Step> {
         _ => return None,
     };
     Some(step)
+}
+
+fn mouse_button(name: &str) -> Option<MouseButton> {
+    Some(match name {
+        "" => MouseButton::Left,
+        "right" => MouseButton::Right,
+        _ => return None,
+    })
 }
 
 fn place(window: &WindowState) -> (f64, Option<ItemId>, Selection) {
@@ -434,6 +450,12 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         What::Mode => Some(match window.mode {
             Mode::Browser => "browser".into(),
             Mode::Viewer { .. } | Mode::Look => "viewer".into(),
+        }),
+        What::Frame => window.viewer.frame_text(),
+        What::Menu => Some(if window.viewer.parts.context.is_open() {
+            "open".into()
+        } else {
+            "closed".into()
         }),
         What::Controller => Some(if window.viewer.controls.is_shown() {
             "shown".into()

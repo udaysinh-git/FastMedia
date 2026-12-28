@@ -465,23 +465,23 @@ Read on 2026-12-28.
 
 `fastmedia --bench-window <folder>` opens a real window, opens the folder with the command that a double click uses, and looks at each frame until every visible cell has its picture. Then it leaves the folder, opens it again and scrolls 180 rows down and up. Cold means an empty store, warm a new process with the store of the cold one. The file cache of the system is not emptied.
 
-First numbers from [run 52200590677](https://github.com/udaysinh-git/FastMedia/actions/runs/52200590677) of `bench.yml`, 28 December 2026, with the packs of T1 in place: median of three passes, 2 thumbnails at a time. Times run from the command to the end of the frame that shows it, before the screen does. The window has 20 visible cells on Linux and 12 on the other two, not the 54 of section 1, so an open here has less to do. Linux and Windows draw with a software adapter, macOS with the virtual GPU of the runner.
+First numbers from four runs of `bench.yml` on 28 December 2026, with the packs of T1 in place: [52200590677](https://github.com/udaysinh-git/FastMedia/actions/runs/52200590677), [52202126593](https://github.com/udaysinh-git/FastMedia/actions/runs/52202126593), [52206644725](https://github.com/udaysinh-git/FastMedia/actions/runs/52206644725) and [52211628227](https://github.com/udaysinh-git/FastMedia/actions/runs/52211628227). Each run gives the median of three passes, and the table has the lowest and the highest of these medians. 2 thumbnails are made at a time. Times run from the command to the end of the frame that shows it, before the screen does. The window has 20 visible cells on Linux and 12 on the other two, not the 54 of section 1, so an open here has less to do. Linux and Windows draw with a software adapter, macOS with the virtual GPU of the runner.
 
 | Case | Target | Linux | Windows | macOS |
 | --- | --- | --- | --- | --- |
-| Warm, every cell shows something, 1,000 JPEGs of 2 MP | 33 ms | 182 ms | 106 ms | 52 ms |
-| Warm, every cell sharp, same folder | 50 ms | 182 ms | 106 ms | 52 ms |
-| Warm, every cell sharp, 60 JPEGs of 24 MP | 50 ms | 185 ms | no result | 69 ms |
-| Back to the folder before, 2 MP | 17 ms | 143 ms | 55 ms | 31 ms |
-| Never seen, plates, 2 MP | 17 to 33 ms | 20 ms | 41 ms | 23 ms |
-| Never seen, first picture, 24 MP | | 202 ms | no result | 237 ms |
-| Never seen, every cell shows something, 24 MP | 150 ms, embedded pictures | 2,192 ms | no result | 1,304 ms |
-| Never seen, every cell sharp, 24 MP | 600 ms | 2,192 ms | no result | 1,304 ms |
-| Never seen, every cell sharp, 2 MP | | 1,018 ms | 615 ms | 403 ms |
+| Warm, every cell shows something, 1,000 JPEGs of 2 MP | 33 ms | 182 to 273 ms | 106 to 309 ms | 52 to 62 ms |
+| Warm, every cell sharp, same folder | 50 ms | 182 to 273 ms | 106 to 309 ms | 52 to 62 ms |
+| Warm, every cell sharp, 60 JPEGs of 24 MP | 50 ms | 185 to 315 ms | 300 ms | 53 to 81 ms |
+| Back to the folder before, 2 MP | 17 ms | 143 to 226 ms | 55 to 118 ms | 31 to 38 ms |
+| Never seen, plates, 2 MP | 17 to 33 ms | 20 to 24 ms | 41 to 61 ms | 19 to 31 ms |
+| Never seen, first picture, 24 MP | | 202 to 311 ms | 310 ms | 227 to 246 ms |
+| Never seen, every cell shows something, 24 MP | 150 ms, embedded pictures | 2.2 to 3.4 s | 1.7 s | 1.1 to 1.3 s |
+| Never seen, every cell sharp, 24 MP | 600 ms | 2.2 to 3.4 s | 1.7 s | 1.1 to 1.3 s |
+| Never seen, every cell sharp, 2 MP | | 1.0 to 1.5 s | 0.6 to 0.9 s | 0.4 to 0.5 s |
 
 "Something" and "sharp" are the same moment in every row, because the tiny pictures are stored but not shown yet (bug 320). The generated files have no embedded picture either, so the target of 150 ms had no chance here.
 
-"No result" is a window that hung with the 24 MP folder on Windows, in two runs of two (bug 331). The bench now ends such a window after four minutes and says at which step it was.
+Windows has numbers for 24 MP from the last run only. In the three runs before it the program did not end after the 24 MP folder, and its results were lost (bug 331). The bench now writes them before it closes the window.
 
 What a warm open of the 2 MP folder costs:
 
@@ -490,18 +490,20 @@ What a warm open of the 2 MP folder costs:
 | Files of the store opened | at most 4 | 2 | 2 | 2 |
 | Bytes read from the store | | 1.1 MB | 1.1 MB | 1.2 MB |
 | Media files opened or decoded | 0 | 0 | 0 | 0 |
-| Work of the decode threads, all cells | | 4.5 ms | 18 ms | 9 ms |
-| Copy to the GPU in one frame, 95th percentile | | 1.8 ms | 1.0 ms | 2.5 ms |
+| Work of the decode threads, all cells | | 4 to 6 ms | 15 to 18 ms | 9 to 16 ms |
+| Copy to the GPU in one frame, 95th percentile | | 1.7 to 2.1 ms | 0.6 to 1.0 ms | 2.5 to 3.4 ms |
 | Passes of egui until all is sharp | at most 4 | 4 | 4 | 4 |
 | Frames | | 4 | 4 | 4 |
-| Wakes of the interface | at most 1 for each frame | 4 | 10 | 8 |
+| Wakes of the interface | at most 1 for each frame | 4 | 9 to 11 | 8 |
 
-These are medians. In one of its three warm passes macOS opened 2 media files whose thumbnails were in the store (bug 332).
+These are medians. In one of 36 warm passes on macOS 2 media files were opened although their thumbnails were in the store (bug 332).
 
-The store is no longer what a warm open waits for: 4 to 18 ms of work on two threads, from two files. What is left are the four frames. On Linux they add up to more than 140 ms even when the folder is opened again and nothing is read. Its scrolls have single frames of 130 to 180 ms, which the other two systems do not have, so the software adapter is the likely reason. On macOS a warm open of 12 cells took 52 to 69 ms, close to the target for sharp and well above the one for something. Fewer frames until the pictures are drawn is the next thing to gain.
+The store is no longer what a warm open waits for: 4 to 18 ms of work on two threads, from two files. What is left are the four frames. On Linux they add up to more than 140 ms even when the folder is opened again and nothing is read. Its scrolls have single frames of 130 to 180 ms, which the other two systems do not have, so the software adapter is the likely reason. On macOS a warm open of 12 cells took 52 to 81 ms, close to the target for sharp and well above the one for something. Fewer frames until the pictures are drawn is the next thing to gain.
 
-A cold open is bound by the decoders. Two threads spend 4.2 s on the 27 files of 24 MP that Linux opened before its 20 cells were full, so 7 files outside the screen were made too early.
+A cold open is bound by the decoders. In the first run two threads spent 4.2 s on the 27 files of 24 MP that Linux opened before its 20 cells were full, so up to 7 files outside the screen were made before it was full.
 
-Scrolling through 60 files with a full store on Linux, 5 of 320 frames came later than 1.5 refreshes, and 2 had a cell with a plate. In the folder of 1,000 files the scroll passes files that have never been seen, and 62 of 216 frames were late. On Windows and macOS most frames came late although the work of the interface took 4 ms or less at the 95th percentile, so the runners cannot show frames at their refresh rate and these counts say nothing about the app. At most 1 frame in 100 may be late by the target, which needs a machine with a GPU to check.
+Scrolling through 60 files with a full store on Linux, 5 of 320 frames came later than 1.5 refreshes, and 2 had a cell with a plate. In the folder of 1,000 files the scroll passes files that have never been seen, and 62 of 216 frames were late. On Windows and macOS most frames came late although the work of the interface took less than 5 ms at the 95th percentile, so the runners cannot show frames at their refresh rate and these counts say nothing about the app. At most 1 frame in 100 may be late by the target, which needs a machine with a GPU to check.
+
+`storage.thumbnails_mb` had no effect when section 7 was written. Since the packs it has one on Linux and macOS: after the same work the store has 21 to 24 MB and 70 MB with a limit of 1024 MB, and 1 MB or less with a limit of 1 MB. On Windows it has 25 MB with both (bug 334).
 
 Not measured: the first open after a restart, 10,000 and 100,000 items, a scale of 200%, and an opened picture while thumbnails are made.
