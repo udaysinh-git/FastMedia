@@ -207,6 +207,10 @@ fn text(head: &[u8]) -> Option<FormatId> {
             FormatId::Ply
         });
     }
+    // Some programs put a few lines in front.
+    if find(&head[..head.len().min(1024)], b"%PDF-") {
+        return Some(FormatId::Pdf);
+    }
     if head.starts_with(b"solid") && find(head, b"facet") {
         return Some(FormatId::Stl);
     }

@@ -29,6 +29,7 @@ pub fn status(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts, region: Rect) {
     let mut parts = Vec::new();
     if status != Status::Off || end.is_some() {
         parts.push(facts.name.clone());
+        parts.extend(facts.page.clone());
         parts.extend(end.or_else(|| facts.counter.clone()));
     }
     if status == Status::Full {

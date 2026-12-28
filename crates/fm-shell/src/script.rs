@@ -105,6 +105,7 @@ enum Place {
 enum What {
     Name,
     Counter,
+    Page,
     Zoom,
     Size,
     /// The kind of the error: `damaged`, `unsupported`, `source` or `other`.
@@ -368,6 +369,7 @@ fn step(line: &str) -> Option<Step> {
             let what = match what {
                 "name" => What::Name,
                 "counter" => What::Counter,
+                "page" => What::Page,
                 "zoom" => What::Zoom,
                 "size" => What::Size,
                 "error" => What::Error,
@@ -405,6 +407,7 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
     match what {
         What::Name => Some(facts.name),
         What::Counter => facts.counter,
+        What::Page => facts.page,
         What::Zoom => facts.percent(),
         What::Size => facts.dimensions(),
         What::Stats => Some(facts.stats.join(", ")).filter(|stats| !stats.is_empty()),
@@ -457,6 +460,7 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
                 DecodeError::Damaged { .. } => "damaged",
                 DecodeError::Unsupported { .. } => "unsupported",
                 DecodeError::Source(_) => "source",
+                DecodeError::NeedsPassword => "locked",
                 _ => "other",
             };
             kind.into()

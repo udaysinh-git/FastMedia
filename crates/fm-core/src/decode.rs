@@ -42,6 +42,13 @@ pub trait Decoder: Send + Sync {
 
 pub trait ImageReader: Send {
     fn info(&self) -> &ImageInfo;
+    /// Goes to a page, counted from 0. `info` tells its size from then on.
+    fn turn_to(&mut self, page: u32, _ctx: &DecodeCtx) -> Result<(), DecodeError> {
+        if page == 0 {
+            return Ok(());
+        }
+        Err(DecodeError::damaged("the file has no such page"))
+    }
     /// Best stored preview with a long edge of at least `min_edge`, or the largest there is.
     fn preview(&mut self, min_edge: u32, ctx: &DecodeCtx) -> Result<Option<Decoded>, DecodeError>;
     fn decode(&mut self, req: &DecodeReq, ctx: &DecodeCtx) -> Result<Decoded, DecodeError>;

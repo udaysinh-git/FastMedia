@@ -4,6 +4,7 @@
 mod audio;
 mod camera;
 pub(crate) mod controls;
+mod document;
 pub(crate) mod edges;
 mod fetch;
 mod image;
@@ -17,6 +18,41 @@ mod strip;
 #[cfg(feature = "video")]
 pub(crate) mod video;
 
+// Joined in parts.rs. docs/research/09-viewer-batches-ownership.md says who fills which.
+mod anim_bar;
+mod compare;
+mod document_look;
+mod document_outline;
+mod document_text;
+mod episodes;
+mod folder_walk;
+mod go_to;
+mod inspect;
+mod lyrics;
+mod mini;
+mod model_parts;
+mod model_shot;
+mod model_tools;
+mod parts;
+mod region;
+mod silence;
+mod sleep;
+mod slideshow;
+mod stats;
+pub(crate) mod context;
+#[cfg(feature = "video")]
+mod film_click;
+#[cfg(feature = "video")]
+mod film_menus;
+#[cfg(feature = "video")]
+mod film_picture;
+#[cfg(feature = "video")]
+pub(crate) mod queue;
+pub(crate) mod remember;
+#[cfg(feature = "video")]
+mod subtitle_room;
+pub(crate) mod tools;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -29,7 +65,7 @@ use fm_canvas::{
 use fm_config::{CanvasColor, DefaultFit, Settings};
 use fm_core::{
     DecodeError, Demand, DemandMode, FocusItem, FocusNeed, GridSource as _, ItemId, ListState,
-    Orientation, Size, Uploader as _, VfsErrorKind,
+    MediaKind, Orientation, Size, Uploader as _, VfsErrorKind,
 };
 use fm_engine::{Engine, Event, ItemView};
 use fm_gpu::{Rect, TexturePool};
@@ -47,6 +83,8 @@ use crate::places;
 use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
 use crate::state::{Mode, WindowState};
+
+pub(crate) use parts::contexts;
 
 pub(crate) use camera::{Camera, NOTCH, Side, fit_view};
 pub(crate) use strip::{height as strip_height, strip_layout, strip_layout_of, window_buttons};
@@ -82,7 +120,9 @@ pub struct ViewerState {
     #[cfg(feature = "model3d")]
     pub(crate) model: model::Models,
     pub(crate) moves: moves::Moves,
+    pub(crate) pages: document::Pages,
     pub(crate) controls: controls::Controls,
+    pub(crate) parts: parts::Parts,
     pub(crate) panels: edges::Panels,
     pub(crate) info: Info,
     pub(crate) options: ViewOptions,
@@ -258,6 +298,8 @@ impl ViewerState {
             CanvasColor::Light => Canvas::Light,
             CanvasColor::White => Canvas::White,
         };
+        #[cfg(feature = "video")]
+        self.film.configure(settings);
         let mut stage = self.stage.borrow_mut();
         stage.options.pixel_grid = settings.image.pixel_grid;
         stage.camera.start_with(match settings.viewer.fit {
@@ -349,6 +391,18 @@ impl ViewerState {
         self.zoomed = Some(now);
     }
 
+    /// Goes to another page of the item in focus. Returns false when it has no such page.
+    pub(crate) fn turn_page(&mut self, item: ItemId, to: moves::To, now: Instant) -> bool {
+        if !self.pages.turn(item, to) {
+            return false;
+        }
+        // Like another picture, but the last page stays on screen until this one is there.
+        self.focused = None;
+        self.shown = None;
+        self.name_shown(now);
+        true
+    }
+
     /// Whether the camera shows the item in focus.
     pub(crate) fn has_picture(&self) -> bool {
         self.shown.is_some() && self.shown == self.focused.map(|(item, _)| item)
@@ -409,6 +463,7 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
         page::show(&ctx, cx, &item, &facts, region, out);
         controls::readout(&ctx, cx, region);
         controls::show(&ctx, cx, region, out);
+        parts::show(ui, cx, out);
     }
     let has_title = cx.window.mode != Mode::Browser && edges::show(&ctx, cx, &item, &facts, out);
     if cx.window.full_screen {
@@ -434,6 +489,8 @@ pub(crate) struct Facts {
     pub name: String,
     pub folder: String,
     pub counter: Option<String>,
+    /// `Page 3 of 12`
+    pub page: Option<String>,
     /// As it is on screen, after a turn of the user.
     pub size: Option<Size>,
     zoom: Option<f64>,
@@ -493,6 +550,7 @@ impl Facts {
             name: row.map(|row| row.name.to_owned()).unwrap_or_default(),
             folder: folder.or(remote).unwrap_or_default(),
             counter,
+            page: window.viewer.pages.text(focus),
             size: if shown {
                 Some(stage.camera.picture())
             } else {
@@ -588,6 +646,7 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
         video::leave(&mut window.viewer);
     }
     sync_controls(window, cx, &mut wake);
+    parts::follow(window, cx, &mut wake);
     sync_info(window, cx, &mut wake);
     let old = window.viewer.look;
     let look = look(window, cx, &mut wake);
@@ -619,13 +678,22 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
     wake.0
 }
 
+/// Whether something without a playback has buttons for the lower edge.
+fn has_controller(window: &WindowState) -> bool {
+    let view = window.viewer.view.as_ref();
+    view.is_some_and(|view| {
+        !matches!(view.kind(), MediaKind::Video | MediaKind::Audio)
+            && !view.controller().controls.is_empty()
+    })
+}
+
 fn sync_controls(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
     #[cfg(feature = "video")]
     let playing = window.viewer.film.playing();
     #[cfg(not(feature = "video"))]
     let playing = controls::Playing::default();
     let playing = controls::Playing {
-        any: playing.any && window.mode != Mode::Browser && !window.flights.is_active(),
+        any: (playing.any || has_controller(window)) && window.mode != Mode::Browser && !window.flights.is_active(),
         ..playing
     };
     let viewer = &mut window.viewer;
@@ -700,7 +768,16 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
         return;
     }
     let viewer = &mut window.viewer;
-    let item = window.focus.map(|item| cx.engine.view(item));
+    let mut item = window.focus.map(|item| cx.engine.view(item));
+    if let (Some(id), Some(view)) = (window.focus, &item) {
+        viewer.pages.follow(id, view, || {
+            let set = window.set.and_then(|set| cx.engine.snapshot(set))?;
+            set.store.location(id.slot)
+        });
+        // The engine has not heard of the turned page yet.
+        let page = viewer.pages.page_of(id);
+        item = item.filter(|view| view.surface.is_none_or(|key| key.page == page));
+    }
     let item = item.unwrap_or_default();
     let mut stage = viewer.stage.borrow_mut();
     stage.camera.set_viewport(cx.viewport);
@@ -856,7 +933,7 @@ pub fn demand(window: &WindowState, canvas: Size) -> Option<Demand> {
         mode: DemandMode::Viewer,
         focus: [FocusItem {
             item,
-            page: 0,
+            page: viewer.pages.page_of(item),
             need,
         }]
         .into_iter()

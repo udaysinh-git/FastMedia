@@ -123,7 +123,10 @@ seccompiler = "0.5.0"
 resvg = "0.51.0"
 rawler = "0.8.0"
 ufbx = "0.11.8"
-sevenz-rust2 = "0.30.0"
+sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["aes256", "bzip2", "ppmd"] }
+unrar-rs = { version = "0.16.15", default-features = false, features = ["crypto-rust"] }
+flate2 = "1.1.11"
+hayro = "0.10.0"
 chacha20poly1305 = "0.11.0"
 nom-exif = "3.8.2"
 quick-xml = "0.43.0"
@@ -205,6 +208,14 @@ moxcms = { opt-level = 3 }
 exr = { opt-level = 3 }
 tiny-skia = { opt-level = 3 }
 resvg = { opt-level = 3 }
+hayro = { opt-level = 3 }
+hayro-interpret = { opt-level = 3 }
+hayro-syntax = { opt-level = 3 }
+vello_common = { opt-level = 3 }
+vello_cpu = { opt-level = 3 }
+unrar-rs = { opt-level = 3 }
+sevenz-rust2 = { opt-level = 3 }
+lzma-rust2 = { opt-level = 3 }
 jxl_transforms = { opt-level = 3 }
 jxl_simd = { opt-level = 3 }
 jxl = { opt-level = 3 }

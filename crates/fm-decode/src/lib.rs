@@ -8,6 +8,8 @@ mod anim;
 mod bmp;
 mod buffer;
 mod convert;
+#[cfg(feature = "documents")]
+mod document;
 mod exif;
 mod exr;
 mod gif;

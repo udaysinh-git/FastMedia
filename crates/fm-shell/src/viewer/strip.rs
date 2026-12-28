@@ -254,7 +254,14 @@ fn texts(
     right.extend(facts.stats.iter().rev().map(|text| (text.clone(), second)));
     match end {
         Some(end) => right.push((end, first)),
-        None => right.extend(facts.counter.clone().map(|text| (text, second))),
+        None => {
+            // Together, so that the page stays when the others leave.
+            let parts = [facts.page.as_deref(), facts.counter.as_deref()];
+            let parts: Vec<&str> = parts.into_iter().flatten().collect();
+            if !parts.is_empty() {
+                right.push((parts.join("    "), second));
+            }
+        }
     }
     let measure = |text: &str, style: TextStyle| {
         let job = style.line(text, Color32::PLACEHOLDER, f32::INFINITY);

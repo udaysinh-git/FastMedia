@@ -110,10 +110,33 @@ impl Core {
             let (item, page) = (focus.item, focus.page);
             match self.kind_of(item) {
                 None | Some(MediaKind::Folder) => continue,
-                Some(MediaKind::Image | MediaKind::Other) => {}
+                Some(
+                    MediaKind::Image | MediaKind::Other | MediaKind::Archive | MediaKind::Document,
+                ) => {}
                 Some(_) => {
                     not_pictures.push((item, page));
                     continue;
+                }
+            }
+            // The next page of the same file, then the one before.
+            let pages = self.pages_of(item, page);
+            let around = [
+                (page.checked_add(1), lanes.ahead),
+                (page.checked_sub(1), lanes.behind),
+            ];
+            for (page, lane) in around {
+                if let (Some(page), Some(stage), true) = (page, fit, calm)
+                    && page < pages
+                {
+                    asks.push(Ask {
+                        item,
+                        page,
+                        stage,
+                        lane,
+                        distance: 1,
+                        focus: false,
+                        ahead_of_time: false,
+                    });
                 }
             }
             let mut ask = |stage, lane, ahead_of_time| {
@@ -182,6 +205,13 @@ impl Core {
                 self.reject(id, format);
             }
         }
+    }
+
+    /// How many pages a file has, once one of them was opened.
+    fn pages_of(&self, item: ItemId, page: u32) -> u32 {
+        let picture = self.items.get(&(item, page));
+        let header = picture.and_then(|id| self.pics.get(id)?.header.as_ref());
+        header.map_or(1, |header| header.pages)
     }
 
     fn kind_of(&self, item: ItemId) -> Option<MediaKind> {

@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use fm_cache::decoded_bytes;
 use fm_core::{
     ByteSource, Cancel, DecodeCtx, DecodeError, DecodeReq, Decoded, DecoderCaps, DecoderId,
-    FormatId, ImageInfo, Limits, Location, Mark, PixelBuf, PixelFormat, PlaceId, Quality, Size,
-    SourceKey, SurfaceKey, SurfaceStage, Target, TextureClass, TextureDesc, Timeline, UploadError,
-    Uploader, Version, VfsError, VfsErrorKind,
+    FormatId, ImageInfo, Limits, Location, Mark, MediaKind, PixelBuf, PixelFormat, PlaceId,
+    Quality, Size, SourceKey, SurfaceKey, SurfaceStage, Target, TextureClass, TextureDesc,
+    Timeline, UploadError, Uploader, Version, VfsError, VfsErrorKind,
 };
 use fm_decode::{Opened, Prepared, decoders};
 use fm_vfs::{
@@ -84,6 +84,7 @@ pub(crate) struct Header {
     pub full_size: Size,
     pub format: FormatId,
     pub is_animated: bool,
+    pub pages: u32,
     pub memory: Option<Memory>,
 }
 
@@ -233,6 +234,13 @@ pub(crate) struct Texture<'a> {
     pub class: TextureClass,
 }
 
+/// Only parts of an archive are read, so its size does not matter.
+fn is_archive(location: &Location) -> bool {
+    let path = location.path.to_string_lossy();
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    MediaKind::from_name(name) == MediaKind::Archive
+}
+
 pub(crate) struct RealOutside(pub Arc<Remotes>);
 
 impl Outside for RealOutside {
@@ -260,10 +268,15 @@ impl Outside for RealOutside {
         max_bytes: u64,
         cancel: &Cancel,
     ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        let is_archive = is_archive(location);
         if location.place == PlaceId::LOCAL {
+            let max_bytes = if is_archive { u64::MAX } else { max_bytes };
             return fm_vfs::open_local(location, max_bytes, cancel);
         }
         let storage = self.0.storage(location.place)?;
+        if is_archive {
+            return storage.open_ranged(&location.path, None, cancel);
+        }
         storage.open(&location.path, max_bytes, cancel)
     }
 
@@ -273,8 +286,8 @@ impl Outside for RealOutside {
         max_bytes: u64,
         cancel: &Cancel,
     ) -> Result<Arc<dyn ByteSource>, VfsError> {
-        if location.place == PlaceId::LOCAL {
-            return fm_vfs::open_local(location, max_bytes, cancel);
+        if location.place == PlaceId::LOCAL || is_archive(location) {
+            return self.open(location, max_bytes, cancel);
         }
         let storage = self.0.storage(location.place)?;
         storage.open_thumb(&location.path, max_bytes, cancel)
@@ -470,7 +483,8 @@ fn open_file(
     // The time for reading does not count against the decoder.
     limits.deadline = Limits::for_open().deadline;
     let ctx = DecodeCtx::new(&job.cancel, &limits);
-    let opened = fm_decode::open(&source, name, &ctx)?;
+    let mut opened = fm_decode::open(&source, name, &ctx)?;
+    opened.reader.turn_to(job.page, &ctx)?;
     let version = source.version().clone();
     let key = SourceKey::new(&location.place.0.to_le_bytes(), location, &version);
     let info = opened.reader.info();
@@ -481,6 +495,7 @@ fn open_file(
         format: info.format,
         // GIF files do not say it before the end.
         is_animated: info.frames != Some(1),
+        pages: info.pages,
         memory: bench.probe(),
     }));
     Ok(Box::new(Session { key, opened }))

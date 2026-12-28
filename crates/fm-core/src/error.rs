@@ -26,6 +26,8 @@ pub enum DecodeError {
         /// What could be read, the rest is filled.
         partial: Option<Box<Decoded>>,
     },
+    #[error("protected by a password")]
+    NeedsPassword,
     #[error("needs {needed} bytes, {allowed} are allowed")]
     TooLarge { needed: u64, allowed: u64 },
     #[error(transparent)]

@@ -234,6 +234,7 @@ impl Sim {
                     full_size: Size::new(6000, 4000),
                     format: FormatId::Jpeg,
                     is_animated: false,
+                    pages: 1,
                     memory: None,
                 };
                 self.step([Input::Opened(id, Box::new(header))]);

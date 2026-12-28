@@ -10,3 +10,9 @@
 *.glb binary
 *.stl binary
 *.ply -text
+*.cb7 binary
+*.cbr binary
+*.cbt binary
+*.cbz binary
+*.pdf binary
+*.rar binary

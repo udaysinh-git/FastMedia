@@ -209,6 +209,10 @@ fn page(error: &DecodeError, item: &ItemView, facts: &Facts) -> Page {
                 )
             }
         },
+        DecodeError::NeedsPassword => {
+            let title = t!("view-needs-password", name = name);
+            page(icon::LOCK, title, about(Some(t!("view-no-password"))), &[])
+        }
         DecodeError::Unsupported { detail, .. } => {
             let title = match extension(name) {
                 Some(extension) => t!("view-unsupported", extension = extension),
@@ -296,6 +300,10 @@ mod tests {
         assert_eq!(
             title(&damaged, "a.jpg", false),
             ("This picture is damaged".into(), 2)
+        );
+        assert_eq!(
+            title(&DecodeError::NeedsPassword, "a.pdf", false),
+            ("a.pdf is protected by a password".into(), 0)
         );
         let gone = ("a.jpg was moved or deleted".into(), 1);
         assert_eq!(title(&source(VfsErrorKind::NotFound), "a.jpg", false), gone);

@@ -28,6 +28,8 @@ view-tools = Tools
 view-percent = { $value }%
 # Position among several files that were opened together
 view-selection = { $position } / { $total } selected
+# Of a comic or a document
+view-page = Page { $page } of { $total }
 view-first-item = First item
 view-last-item = Last item
 view-menu = More
@@ -43,6 +45,8 @@ view-empty = This folder is empty
 view-unsupported = FastMedia can't open { $extension } files
 view-unknown-file = FastMedia can't open this file
 view-needs-codec = This picture needs a codec that is not installed
+view-needs-password = { $name } is protected by a password
+view-no-password = FastMedia can't ask for passwords of files yet.
 view-damaged = This picture is damaged
 view-too-large = This picture is too large for the free memory
 view-needs-memory = This picture needs { $needed }. { $free } is free.

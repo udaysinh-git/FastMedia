@@ -7,6 +7,8 @@ use fm_core::{
 };
 
 use crate::bmp::Bmp;
+#[cfg(feature = "documents")]
+use crate::document::{Comic, PdfPages};
 use crate::exr::Exr;
 use crate::gif::Gif;
 use crate::hdr::Hdr;
@@ -28,8 +30,29 @@ use crate::webp::WebP;
 
 /// All decoders. Where two know the same format, the first one is tried first.
 static DECODERS: &[&dyn Decoder] = &[
-    &ZuneJpeg, &Png, &WebP, &Gif, &Bmp, &Ico, &Tga, &Pnm, &Qoi, &Hdr, &Heif, &Jxl, &Raw, &Tiff,
-    &Psd, &Exr, &Svg, &Dds, &Ktx2,
+    &ZuneJpeg,
+    &Png,
+    &WebP,
+    &Gif,
+    &Bmp,
+    &Ico,
+    &Tga,
+    &Pnm,
+    &Qoi,
+    &Hdr,
+    &Heif,
+    &Jxl,
+    &Raw,
+    &Tiff,
+    &Psd,
+    &Exr,
+    &Svg,
+    &Dds,
+    &Ktx2,
+    #[cfg(feature = "documents")]
+    &Comic,
+    #[cfg(feature = "documents")]
+    &PdfPages,
 ];
 
 /// Decoders for a format, in the order to try them.
@@ -109,6 +132,14 @@ impl Guarded {
 impl ImageReader for Guarded {
     fn info(&self) -> &ImageInfo {
         &self.info
+    }
+
+    fn turn_to(&mut self, page: u32, ctx: &DecodeCtx) -> Result<(), DecodeError> {
+        self.info = self.run(|reader| {
+            reader.turn_to(page, ctx)?;
+            Ok(reader.info().clone())
+        })?;
+        Ok(())
     }
 
     fn preview(&mut self, min_edge: u32, ctx: &DecodeCtx) -> Result<Option<Decoded>, DecodeError> {

@@ -97,6 +97,9 @@ pub fn go(
     if window.mode == Mode::Browser {
         return Outcome::Ignored;
     }
+    if turn_page(window, to, now) {
+        return Outcome::Done;
+    }
     let set = window.set.and_then(|set| engine.snapshot(set));
     let Some(set) = set.filter(|set| !is_too_early(window, set, now)) else {
         if !is_repeat {
@@ -105,6 +108,19 @@ pub fn go(
         return Outcome::Done;
     };
     step(window, &set, to, now, is_repeat)
+}
+
+/// Goes to another page of a comic or a document. Returns false when it has no such page.
+pub fn turn_page(window: &mut WindowState, to: To, now: Instant) -> bool {
+    let Some(item) = window.focus.filter(|_| window.mode != Mode::Browser) else {
+        return false;
+    };
+    let is_turned = window.viewer.turn_page(item, to, now);
+    if is_turned {
+        window.viewer.moves.end = None;
+        window.dirty |= Dirty::CHROME | Dirty::MEDIA;
+    }
+    is_turned
 }
 
 /// Goes to the item at this position of the set, for instance after a click on it.

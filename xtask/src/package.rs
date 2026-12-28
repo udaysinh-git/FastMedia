@@ -12,7 +12,7 @@ use crate::native;
 /// All crates share the workspace version.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MIN_MACOS: &str = "13.0";
-const TEXTS: &[&str] = &["README.md", "LICENSE-APACHE", "LICENSE-MIT"];
+const TEXTS: &[&str] = &["README.md", "LICENSE-APACHE", "LICENSE-MIT", "LICENSE-unrar-rs"];
 
 pub fn run() -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))

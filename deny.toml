@@ -28,12 +28,14 @@ allow = [
     "GPL-3.0-only",
     "GPL-3.0-or-later",
     "IJG",
+    "bzip2-1.0.6",
     "ISC",
     "LGPL-2.1",
     "LGPL-2.1-only",
     "LGPL-2.1-or-later",
     "LGPL-3.0-only",
     "LGPL-3.0-or-later",
+    "LicenseRef-unRAR",
     "MIT",
     "MPL-2.0",
     "Unicode-3.0",
@@ -41,6 +43,11 @@ allow = [
 ]
 # The list covers the crates of the whole plan, most of which are not in use yet.
 unused-allowed-license = "allow"
+
+[[licenses.clarify]]
+crate = "unrar-rs"
+expression = "Apache-2.0 AND LicenseRef-unRAR"
+license-files = [{ path = "LICENSE", hash = 0x6036cc4e }]
 
 [bans]
 multiple-versions = "warn"

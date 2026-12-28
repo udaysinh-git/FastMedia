@@ -6,6 +6,7 @@ use super::{
     CommandCx, CommandDef, CommandState, Contexts, MenuPath, Outcome, Repeat, StateCx, menus,
 };
 use crate::redraw::Dirty;
+use crate::viewer::moves::{self, To};
 
 const fn command(
     name: &'static str,
@@ -36,6 +37,24 @@ pub const COMMANDS: &[CommandDef] = &[
     turning("image.rotate_right", |cx| turn(cx, Orientation::Rotate90)),
     turning("image.flip_horizontal", |cx| turn(cx, Orientation::FlipH)),
     turning("image.flip_vertical", |cx| turn(cx, Orientation::FlipV)),
+    CommandDef {
+        repeat: Repeat::Allowed,
+        ..command(
+            "image.next_page",
+            2,
+            |cx| page(cx, To::Next),
+            |_| CommandState::Enabled,
+        )
+    },
+    CommandDef {
+        repeat: Repeat::Allowed,
+        ..command(
+            "image.previous_page",
+            2,
+            |cx| page(cx, To::Previous),
+            |_| CommandState::Enabled,
+        )
+    },
     command(
         "image.pixel_grid",
         1,
@@ -59,6 +78,14 @@ pub const COMMANDS: &[CommandDef] = &[
         |_| CommandState::Enabled,
     ),
 ];
+
+fn page(cx: &mut CommandCx<'_>, to: To) -> Outcome {
+    if moves::turn_page(cx.window, to, cx.now) {
+        Outcome::Done
+    } else {
+        Outcome::Ignored
+    }
+}
 
 fn turn(cx: &mut CommandCx<'_>, turn: Orientation) -> Outcome {
     if !cx.window.viewer.turn(turn) {

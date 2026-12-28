@@ -1,0 +1,64 @@
+# Replayed by smoke.sh in target/smoke, where documents/ holds the same comic of three pages as
+# 1.cbz, 2.cbr (RAR 5), 3.cb7, 4.cbt and 5.rar (RAR 4), then 6.pdf with two pages and 7.pdf, which
+# has a password. The comic has pages of 160 x 240, 180 x 120 and 60 x 90 pixels.
+wait idle
+run browse.sidebar off
+wait idle
+expect mode "browser"
+expect name "documents"
+wait 15000
+wait idle
+shot 95-documents.png
+
+run browse.move first
+run browse.open
+wait idle
+expect mode "viewer"
+expect name "1.cbz"
+expect page "Page 1 of 3"
+expect counter "1 / 7"
+expect size "160 x 240"
+run nav.next
+wait idle
+expect page "Page 2 of 3"
+expect size "180 x 120"
+move 600 400
+shot 96-comic.png
+wheel -1
+wait idle
+expect page "Page 3 of 3"
+expect size "60 x 90"
+wheel -1
+wait idle
+expect name "2.cbr"
+expect page "Page 1 of 3"
+# The first comic is open where it was left.
+run nav.previous
+wait idle
+expect name "1.cbz"
+expect page "Page 3 of 3"
+run image.previous_page
+wait idle
+expect page "Page 2 of 3"
+run nav.last
+wait idle
+expect page "Page 3 of 3"
+run nav.last
+wait idle
+expect name "7.pdf"
+expect error "locked"
+shot 97-password.png
+run nav.previous
+wait idle
+expect name "6.pdf"
+expect page "Page 1 of 2"
+expect size "1200 x 1600"
+run nav.next
+wait idle
+expect page "Page 2 of 2"
+expect size "1600 x 1200"
+shot 98-pdf.png
+wheel 5 ctrl
+wait idle
+wait 1500
+shot 99-pdf-zoomed.png

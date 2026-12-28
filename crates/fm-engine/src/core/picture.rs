@@ -514,6 +514,7 @@ impl Core {
                 full_size: picture.full_size(),
                 format: picture.header.as_ref().map(|header| header.format),
                 is_animated: picture.header.as_ref().is_some_and(|h| h.is_animated),
+                pages: picture.header.as_ref().map(|header| header.pages),
                 progress: None,
                 error: picture.error.clone(),
             },

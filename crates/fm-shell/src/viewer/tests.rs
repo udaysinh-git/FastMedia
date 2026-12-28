@@ -45,6 +45,7 @@ fn shown(kind: ThemeKind) -> Shown {
             name: "DSC_0412.jpg".into(),
             folder: "Lisbon 2025".into(),
             counter: Some("37 / 412".into()),
+            page: None,
             size: Some(Size::new(6000, 4000)),
             zoom: Some(0.213),
             bytes: Some(12_400_000),

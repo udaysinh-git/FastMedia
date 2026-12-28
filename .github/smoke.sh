@@ -109,6 +109,12 @@ cp "$corpus/a.jpg" mixed/picture.jpg
 cp "$corpus/../crates/fm-video/tests/clip.mp4" mixed/film.mp4
 cp "$corpus/../crates/fm-video/tests/song.mp3" mixed/song.mp3
 cp "$corpus/models/spheres.glb" mixed/model.glb
+mkdir -p mixed/album mixed/empty mixed/holiday
+cp "$corpus/a.jpg" mixed/album/1.jpg
+cp "$corpus/c.png" mixed/album/Cover.png
+cp "$corpus/a.jpg" mixed/holiday/1.jpg
+cp "$corpus/c.png" mixed/holiday/2.png
+cp "$corpus/../crates/fm-video/tests/clip.mp4" mixed/holiday/3.mp4
 limited 300 "$program" --script "$(dirname "$script")/thumbs.script" --data-dir data mixed
 echo "The script saw a folder with files of every kind"
 
@@ -150,3 +156,15 @@ cp "$corpus/c.png" models/z.png
 printf 'glTF\002\000\000\000 cut off' >models/broken.glb
 limited 300 "$program" --script "$(dirname "$script")/model.script" --data-dir data models/a.jpg
 echo "The script looked at 3D models"
+
+rm -rf documents
+mkdir -p documents
+cp "$corpus/documents/comic.cbz" documents/1.cbz
+cp "$corpus/documents/comic.cbr" documents/2.cbr
+cp "$corpus/documents/comic.cb7" documents/3.cb7
+cp "$corpus/documents/comic.cbt" documents/4.cbt
+cp "$corpus/documents/comic4.rar" documents/5.rar
+cp "$corpus/documents/pages.pdf" documents/6.pdf
+cp "$corpus/documents/locked.pdf" documents/7.pdf
+limited 300 "$program" --script "$(dirname "$script")/documents.script" --data-dir data documents
+echo "The script read comics and a PDF"

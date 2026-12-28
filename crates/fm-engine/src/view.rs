@@ -23,6 +23,8 @@ pub struct ItemView {
     pub format: Option<FormatId>,
     /// There may be more than one frame, see [`crate::Engine::animate`].
     pub is_animated: bool,
+    /// More than 1 for comic archives and documents. Known from the header on.
+    pub pages: Option<u32>,
     /// 0 to 1 while a remote file arrives.
     pub progress: Option<f32>,
     /// Why there will be nothing better.
