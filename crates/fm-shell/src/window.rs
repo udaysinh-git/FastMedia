@@ -25,7 +25,9 @@ use crate::commands::{self, Command, CommandCx, Contexts, Outcome, Request};
 use crate::event_loop::{Shared, ShellError};
 use crate::files;
 use crate::host::EguiHost;
-use crate::input::{RouteCx, Routed, Router};
+#[cfg(feature = "automation")]
+use crate::input::Chord;
+use crate::input::{Heard, Keymap, Mods, RouteCx, Routed, Router};
 use crate::media::{Handled, PointerKind, ViewCx};
 use crate::present::{FrameLog, Screen};
 use crate::redraw::{Dirty, Timer, Timers};
@@ -283,7 +285,7 @@ impl AppWindow {
         }
     }
 
-    /// The settings were changed on their page or in their file. Keys follow at the next start.
+    /// The settings were changed on their page or in their file. The keys have a file of their own.
     pub fn settings_changed(&mut self, settings: &Settings) {
         let old = std::mem::replace(&mut self.state.settings, Arc::new(settings.clone()));
         let (looks, before) = (&settings.appearance, &old.appearance);
@@ -570,11 +572,15 @@ impl AppWindow {
             }
             _ => {}
         }
+        if self.listen(event) {
+            return;
+        }
         let is_key = matches!(event, WindowEvent::KeyboardInput { .. });
         let asks = is_key && (self.state.places.asks() || self.state.files.asks());
         let on_page = self.is_covered();
         let held = self.router.modifiers();
         let wants_keys = asks
+            || self.state.page.listens()
             || self
                 .ui
                 .as_ref()
@@ -593,6 +599,49 @@ impl AppWindow {
             self.feed(event);
         }
         self.serve(engine, routed, now);
+    }
+
+    /// Hands a key to the field that waits for one, which knows media keys, the number pad and the
+    /// Windows key only from here. Returns whether nobody else may have the event.
+    fn listen(&mut self, event: &WindowEvent) -> bool {
+        if !self.state.page.listens() {
+            return false;
+        }
+        let heard = match event {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => self.router.hear(event),
+            // In the dialog they have to be pressed inside the box, which egui knows.
+            WindowEvent::MouseInput { state, button, .. }
+                if state.is_pressed()
+                    && *button != MouseButton::Left
+                    && self.state.page.hears_mouse() =>
+            {
+                Heard::button(*button, Mods::new(self.router.modifiers()))
+            }
+            _ => return false,
+        };
+        if let Some(heard) = heard {
+            self.state.page.hear(heard);
+            self.state.dirty |= Dirty::CHROME;
+        }
+        true
+    }
+
+    /// The user has other keys now.
+    pub fn set_keymap(&mut self, keymap: Arc<Keymap>) {
+        self.router.set_keymap(keymap);
+        self.state.dirty |= Dirty::CHROME | Dirty::MEDIA;
+    }
+
+    /// Runs what a key means, for a script.
+    #[cfg(feature = "automation")]
+    pub fn press_chord(&mut self, engine: &Engine, chord: Chord, now: Instant) {
+        let contexts = self.contexts();
+        let command = self.router.meaning(chord, contexts);
+        self.run(engine, command.into_iter().collect(), now);
     }
 
     /// The time the router has asked for has come.

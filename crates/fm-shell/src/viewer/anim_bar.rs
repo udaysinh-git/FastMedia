@@ -174,7 +174,7 @@ fn fit_menu(fit: FitMode) -> ControlMenu {
     let entry = |(command, mode): (&'static str, FitMode)| {
         let title = text::format(&title_id(command), &[]);
         let entry = MenuEntry::item(ControlAction::new(command), title).checked(mode == fit);
-        match Keymap::standard().keys_of(&Command::new(command)).next() {
+        match Keymap::current().keys_of(&Command::new(command)).next() {
             Some(key) => entry.key(key.to_string()),
             None => entry,
         }

@@ -29,6 +29,9 @@
 //! | `move setting <key>` | the control of a setting on screen |
 //! | `type <text>` | into the field that has the focus |
 //! | `key <name>` | a key for the interface, such as `Enter` or `ctrl+Enter` |
+//! | `chord <key>` | runs what the key means now, as `keys.toml` writes it |
+//! | `move binding <command>` | the button for another key of a command, in the list of keys |
+//! | `expect keys "<text>"` | the first row of that list as `title: keys`, or in the dialog `waits`, `free`, `conflict` or `elsewhere` |
 //! | `expect palette "<text>"` | the chosen row as `title, key`, or `closed` |
 //! | `fill search <text>` | types into the search of the settings page |
 //! | `expect section\|settings\|setting "<text>"` | what the settings page shows, how many rows it lists, a setting as `key = value` |
@@ -58,6 +61,7 @@ use winit::event::{
 use winit::keyboard::ModifiersState;
 
 use crate::commands::{self, Command, Outcome};
+use crate::input::Chord;
 use crate::places::{self, PlaceState};
 use crate::state::{Mode, WindowState};
 use crate::viewer::{Facts, edges, remember, slideshow};
@@ -97,6 +101,7 @@ enum Step {
     Button(ElementState, MouseButton),
     /// Text and keys for the interface.
     Type(Vec<egui::Event>),
+    Chord(Chord),
     Fill(String, String),
     Choose(String),
     Expect(What, String),
@@ -113,6 +118,7 @@ enum Step {
 enum Place {
     Server(String),
     Setting(String),
+    Binding(String),
     Bottom,
     Timeline(f32),
     Play,
@@ -155,6 +161,8 @@ enum What {
     Place,
     /// The names from the disk or the server to the folder, with ` / ` between them.
     Folder,
+    /// The list of keys on the settings page.
+    Keys,
     /// The chosen row of the palette, or `closed`.
     Palette,
     /// The open section of the settings page, `search` or `closed`.
@@ -186,6 +194,7 @@ pub enum ScriptStep {
     Input(Vec<WindowEvent>),
     /// The same for the interface alone.
     Type(Vec<egui::Event>),
+    Chord(Chord),
     Shot(PathBuf),
     /// Of all movements.
     Speed(f32),
@@ -275,7 +284,9 @@ impl Script {
                 return ScriptStep::Input(vec![pointer(1.0, 1.0)]);
             }
             Step::Choose(button) => {
-                window.places.press(&button);
+                if !window.page.press(&button) {
+                    window.places.press(&button);
+                }
                 self.advance();
                 return ScriptStep::Input(vec![pointer(2.0, 2.0)]);
             }
@@ -302,6 +313,7 @@ impl Script {
                     Step::Open(path) => ScriptStep::Open(path),
                     Step::Drop(path) => ScriptStep::Input(vec![WindowEvent::DroppedFile(path)]),
                     Step::Shot(path) => ScriptStep::Shot(path),
+                    Step::Chord(chord) => ScriptStep::Chord(chord),
                     Step::Type(events) => ScriptStep::Type(events),
                     Step::Speed(speed) => ScriptStep::Speed(speed),
                     Step::Move(x, y) => ScriptStep::Input(vec![pointer(x, y)]),
@@ -353,6 +365,7 @@ fn find_place(place: Place, window: &WindowState, engine: &Engine) -> Option<[f3
         // A little above the bar, so that nothing is under the pointer.
         Place::Bottom => return controls.zone().map(|zone| [300.0, zone + 4.0]),
         Place::Server(name) => return window.places.row(&name),
+        Place::Binding(command) => return window.page.key_button(&command),
         Place::Setting(key) => return window.page.control(&key),
         Place::Timeline(part) => (controls.parts().timeline?, part),
         Place::Play => (controls.parts().play?, 0.5),
@@ -405,6 +418,9 @@ fn step(line: &str) -> Option<Step> {
         "move" if let Some(name) = rest.strip_prefix("server ") => {
             Step::MoveTo(Place::Server(name.trim().into()))
         }
+        "move" if let Some(command) = rest.strip_prefix("binding ") => {
+            Step::MoveTo(Place::Binding(command.trim().into()))
+        }
         "move" if let Some(key) = rest.strip_prefix("setting ") => {
             Step::MoveTo(Place::Setting(key.trim().into()))
         }
@@ -427,6 +443,7 @@ fn step(line: &str) -> Option<Step> {
             Step::Fill(field.into(), text.trim().into())
         }
         "type" if !rest.is_empty() => Step::Type(vec![egui::Event::Text(rest.into())]),
+        "chord" => Step::Chord(rest.parse().ok()?),
         "key" => Step::Type(key_events(rest)?),
         "choose" if !rest.is_empty() => Step::Choose(rest.into()),
         "press" => Step::Button(ElementState::Pressed, mouse_button(rest)?),
@@ -461,6 +478,7 @@ fn step(line: &str) -> Option<Step> {
                 "place" => What::Place,
                 "folder" => What::Folder,
                 "panels" => What::Panels,
+                "keys" => What::Keys,
                 "palette" => What::Palette,
                 "section" => What::Section,
                 "settings" => What::Settings,
@@ -532,6 +550,7 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         What::Size => facts.dimensions(),
         What::Stats => Some(facts.stats.join(", ")).filter(|stats| !stats.is_empty()),
         What::Panels => Some(window.viewer.panels.names()),
+        What::Keys => Some(window.page.key_shown()),
         What::Palette => Some(window.palette.shown()),
         What::Section => Some(window.page.name().into()),
         What::Settings => Some(window.page.rows().to_string()),
