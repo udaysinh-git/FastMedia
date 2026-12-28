@@ -283,7 +283,13 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     if let Some(crop) = tools.crops.get(&item) {
         let [r, g, b] = viewer.options.canvas_color(window.full_screen, cx.theme);
         let view = viewer.stage.borrow().camera.view();
-        crop::cover(&painter, crop, &view, cx.scale, Color32::from_rgb(r, g, b));
+        crop::cover(
+            &painter,
+            crop,
+            &view,
+            cx.scale,
+            Color32::from_rgba_premultiplied(r, g, b, 255),
+        );
     }
     if !(window.full_screen && viewer.look.calm) {
         save::show(ui, area, viewer, out);

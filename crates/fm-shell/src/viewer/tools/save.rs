@@ -443,8 +443,8 @@ pub(super) fn show(ui: &Ui, area: Rect, viewer: &ViewerState, out: &mut ScreenOu
         .show(ui.ctx(), |ui| {
             plate(ui, space::S8, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::S8;
                     ui.add(Text::new(&text));
+                    ui.add_space(space::S8);
                     let save = t!("cmd-edit-save");
                     if ui
                         .add(Button::new(&save).kind(ControlKind::Primary))

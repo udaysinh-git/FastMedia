@@ -387,22 +387,24 @@ pub(super) fn show(
         .show(ui.ctx(), |ui| {
             plate(ui, space::S8, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::S12;
                     let (free, own) = (t!("edit-ratio-free"), t!("edit-ratio-original"));
                     let names = [&*free, &*own, "1:1", "4:3", "3:2", "16:9"];
                     let shape = t!("edit-ratio");
                     if let Some(ratio) = Segments::new(&shape, &names, tool.ratio).show(ui).value {
                         out.commands.push(command(format!("ratio {ratio}")));
                     }
+                    ui.add_space(space::S8);
                     let name = t!("edit-angle");
                     let angle = (tool.crop.angle.to_degrees() * 10.0).round() / 10.0;
                     let slider = Slider::new(&name, angle, -MOST_ANGLE..=MOST_ANGLE, 0.1);
                     if let Some(angle) = slider.unit("\u{B0}").show(ui).value {
                         out.commands.push(command(format!("angle {angle}")));
                     }
+                    ui.add_space(space::S8);
                     let size = tool.crop.size();
                     let size = format!("{} \u{D7} {}", size.width, size.height);
                     ui.add(Text::new(&size).style(TextStyle::Figure));
+                    ui.add_space(space::S8);
                     if ui.add(Button::new(&t!("edit-cancel"))).clicked() {
                         out.commands.push(Command::new("edit.crop"));
                     }
