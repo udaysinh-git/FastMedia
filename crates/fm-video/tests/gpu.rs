@@ -44,7 +44,7 @@ impl Bench {
         let (sender, woken) = channel();
         let options = Options {
             mpv: vec![("ao".into(), "null".into())],
-            watch: vec!["hwdec", "vf", "video-params/pixelformat"],
+            watch: vec!["hwdec", "vf", "video-params/gamma"],
         };
         let wake = Arc::new(move || {
             let _ = sender.send(());
@@ -581,6 +581,11 @@ fn hdr_films_have_the_usual_levels() {
         let file = Path::new(&bars).join(name);
         let shown = STATES.map(|(frames, has_played)| {
             let bench = Bench::open(&file, frames, [640, 360])?;
+            let curve = if name.contains("hlg") { "hlg" } else { "pq" };
+            bench.until("the curve of the film", |now| {
+                let is = now.watched.get("video-params/gamma");
+                is.is_some_and(|is| is == curve)
+            });
             let image = if has_played {
                 bench.until("the end", |now| now.ended);
                 bench.picture(&bench.player.frame().unwrap())

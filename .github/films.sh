@@ -81,7 +81,7 @@ patches hdr-1000 1023 1000
 patches hdr-300 609 300
 # The grey card, white and the brightest light in HLG.
 "$ffmpeg" -hide_banner -loglevel error -nostdin -y \
-  -f lavfi -i "color=size=640x360:rate=24:duration=2,format=yuv420p10le,geq=lum='if(lt(X,213),397,if(lt(X,426),721,940))':cb=512:cr=512" \
+  -f lavfi -i "color=size=640x360:rate=24:duration=2,format=yuv420p10le,geq=lum='if(lt(X,213),397,if(lt(X,426),721,940))':cb=512:cr=512,setparams=colorspace=bt2020nc:color_primaries=bt2020:color_trc=arib-std-b67:range=tv" \
   -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc -color_range tv \
   -c:v libx264 -preset ultrafast -qp 4 "$out-bars/hdr-hlg-levels.mkv"
 ls -l "$out" "$out-bars"
