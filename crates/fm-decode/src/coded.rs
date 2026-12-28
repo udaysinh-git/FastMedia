@@ -192,7 +192,7 @@ pub fn webp(bytes: &[u8], info: &ImageInfo, edge: u32, ctx: &DecodeCtx) -> Optio
 }
 
 /// The data of the only frame. `None` for animations, and for files without a loss.
-fn webp_frame(bytes: &[u8]) -> Option<&[u8]> {
+pub(crate) fn webp_frame(bytes: &[u8]) -> Option<&[u8]> {
     if !bytes.starts_with(b"RIFF") || bytes.get(8..12)? != b"WEBP" {
         return None;
     }
@@ -225,7 +225,7 @@ fn canvas(info: &ImageInfo, size: Size, is_deep: bool) -> Option<PixelBuf> {
 }
 
 /// What turns the pixels of an item upright, in this order. `None` when a part is cut off.
-fn turns(file: &HeifFile, id: u32) -> Option<Vec<Orientation>> {
+pub(crate) fn turns(file: &HeifFile, id: u32) -> Option<Vec<Orientation>> {
     let mut turns = Vec::new();
     for property in file.item_properties(id).ok()? {
         turns.push(match property {

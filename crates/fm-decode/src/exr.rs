@@ -15,7 +15,7 @@ use fm_core::{
 use crate::input;
 use crate::linear::to_half;
 use crate::profile::{self, Primaries};
-use crate::rows::{decode_whole, no_regions, still};
+use crate::rows::{decode_whole, no_regions, spoiled, still};
 
 const FORMAT: FormatId = FormatId::Exr;
 
@@ -214,6 +214,6 @@ fn map_error(error: ::exr::error::Error) -> DecodeError {
     match error {
         Error::NotSupported(what) => DecodeError::unsupported(FORMAT, what),
         Error::Io(error) => error.into(),
-        other => DecodeError::damaged(other.to_string()),
+        other => spoiled(other),
     }
 }
