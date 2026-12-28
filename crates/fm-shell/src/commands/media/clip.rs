@@ -17,6 +17,8 @@ use crate::commands::{
 };
 use crate::startup::spawn;
 use crate::system::Reply;
+#[cfg(any(feature = "video", feature = "model3d"))]
+use crate::viewer::tools::save::Busy;
 
 pub(super) const NO_PICTURE: TextId = text_id!("clip-no-picture");
 #[cfg(any(feature = "video", feature = "model3d"))]
@@ -297,11 +299,13 @@ pub(crate) fn save(
     encode: impl FnOnce() -> io::Result<Vec<u8>> + Send + 'static,
 ) -> Outcome {
     let reply = reply.clone();
+    let busy = Busy::new();
     let work = move || {
         let written = encode().and_then(|bytes| {
             fs::create_dir_all(&folder)?;
             write_new(&folder, &name, extension, &bytes)
         });
+        drop(busy);
         match written {
             Ok(file) => reply.send(move |window| {
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
@@ -446,4 +450,28 @@ fn pasted() -> io::Result<Option<PathBuf>> {
     let file = folder()?.join(format!("{}.{extension}", t!("clip-pasted")));
     fs::write(&file, bytes)?;
     Ok(Some(file))
+}
+
+#[cfg(all(test, any(feature = "video", feature = "model3d")))]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn the_end_of_the_program_waits_for_a_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let encode = || {
+            std::thread::sleep(Duration::from_millis(300));
+            Ok(vec![1, 2, 3])
+        };
+        let (into, name) = (folder.path().to_owned(), "model".to_owned());
+        let outcome = save(&Reply::to_nobody(), into, name, "png", encode);
+        assert!(matches!(outcome, Outcome::Done));
+        crate::viewer::tools::save::finish(Duration::from_secs(30));
+        assert_eq!(
+            fs::read(folder.path().join("model.png")).unwrap(),
+            [1, 2, 3]
+        );
+    }
 }
