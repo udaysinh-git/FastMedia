@@ -443,6 +443,7 @@ impl<'a> Writer<'a> {
             DecodeError::NoPicture => WireError::NoPicture,
             DecodeError::NeedsPassword => WireError::NeedsPassword,
             DecodeError::TooLarge { needed, allowed } => WireError::TooLarge(needed, allowed),
+            DecodeError::TooWide { side, allowed } => WireError::TooWide(side, allowed),
             DecodeError::OutOfMemory(error) => WireError::OutOfMemory(error.bytes),
             DecodeError::Source(_) => WireError::Source,
             DecodeError::Crashed => WireError::Crashed,
@@ -611,6 +612,7 @@ pub enum WireError {
     NoPicture,
     NeedsPassword,
     TooLarge(u64, u64),
+    TooWide(u32, u32),
     OutOfMemory(u64),
     /// The host knows what went wrong with the file.
     Source,
@@ -633,6 +635,7 @@ impl WireError {
             Self::NoPicture => DecodeError::NoPicture,
             Self::NeedsPassword => DecodeError::NeedsPassword,
             Self::TooLarge(needed, allowed) => DecodeError::TooLarge { needed, allowed },
+            Self::TooWide(side, allowed) => DecodeError::TooWide { side, allowed },
             Self::OutOfMemory(bytes) => AllocError { bytes }.into(),
             Self::Source => DecodeError::Source(VfsErrorKind::Other.into()),
             Self::Crashed => DecodeError::Crashed,
