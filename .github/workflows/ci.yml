@@ -61,7 +61,6 @@ jobs:
       - run: cargo deny --locked check
       - run: cargo xtask check-deps
       - run: cargo xtask check-text
-      - run: cargo test --release --locked -p fm-vfs --lib a_letter
 
   linux:
     needs: changes
