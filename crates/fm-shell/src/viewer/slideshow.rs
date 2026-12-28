@@ -452,7 +452,7 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
         } else {
             window.viewer.options.canvas.color(cx.theme)
         };
-        let color = egui::Color32::from_rgb(r, g, b).gamma_multiply(hidden);
+        let color = egui::Color32::from_rgba_premultiplied(r, g, b, 255).gamma_multiply(hidden);
         let layer = LayerId::new(Order::Middle, Id::unique("slideshow"));
         ctx.layer_painter(layer).rect_filled(rect, 0.0, color);
     }
