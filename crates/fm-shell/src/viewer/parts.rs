@@ -6,7 +6,7 @@ use egui::Ui;
 use super::{SyncCx, Wake};
 use super::{
     compare, context, document_outline, document_text, episodes, go_to, inspect, lyrics,
-    model_parts, model_tools, slideshow, stats, tools,
+    model_parts, model_tools, remember, slideshow, stats, tools,
 };
 use crate::commands::Contexts;
 use crate::screen::{ScreenCx, ScreenOut};
@@ -29,6 +29,7 @@ pub(crate) struct Parts {
     pub document_outline: document_outline::State,
     pub document_text: document_text::State,
     pub tools: tools::State,
+    pub remember: remember::State,
 }
 
 /// The later one is drawn over the one before.
@@ -56,6 +57,7 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
 
 /// Once per frame, after picture, film and controller are up to date.
 pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
+    remember::follow(window, cx);
     #[cfg(feature = "video")]
     super::subtitle_room::follow(window, cx, wake);
     #[cfg(feature = "video")]

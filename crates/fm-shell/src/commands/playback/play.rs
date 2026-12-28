@@ -9,7 +9,9 @@ use crate::viewer::controls::Readout;
 pub(super) const COMMANDS: &[CommandDef] = &[
     CommandDef {
         state: |cx| CommandState::Checked(cx.window.viewer.film.is_playing()),
-        ..once("playback.toggle", |cx| order(cx, Order::TogglePause))
+        ..once("playback.toggle", |cx| {
+            cx.window.viewer.film.play_or_pause()
+        })
     },
     once("playback.play", |cx| order(cx, Order::Pause(false))),
     once("playback.pause", |cx| order(cx, Order::Pause(true))),

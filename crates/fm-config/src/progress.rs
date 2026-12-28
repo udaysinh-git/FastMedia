@@ -1,2 +1,150 @@
-//! Where films, long recordings and documents were left, across restarts. Batch 2 of
-//! docs/research/09-viewer-gaps.md fills it: the newest 500 files, by path, size and date.
+//! Where films, long recordings and documents were left, across restarts, and the tracks that were
+//! chosen in a folder: `progress.toml`. The keys are digests, so that the file names no path, no
+//! server and no account.
+
+use std::io;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Paths, file};
+
+const FILE: &str = "progress.toml";
+const MOST_FILES: usize = 500;
+const MOST_FOLDERS: usize = 200;
+
+/// The newest first.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Progress {
+    files: Vec<FilePlace>,
+    folders: Vec<FolderTracks>,
+}
+
+/// Where one file was left.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct FilePlace {
+    /// Of its path or address.
+    pub key: String,
+    /// Size and date of the file that was left. Another one under the same name starts anew.
+    pub size: Option<u64>,
+    /// Nanoseconds since 1970.
+    pub date: Option<i64>,
+    pub seconds: Option<f64>,
+    pub speed: Option<f32>,
+}
+
+/// What the user has chosen for a film of a folder.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct FolderTracks {
+    pub key: String,
+    pub audio: Option<TrackChoice>,
+    pub subtitles: Option<TrackChoice>,
+}
+
+/// A track, described so that it is found in the next film.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct TrackChoice {
+    /// From 1. Zero is for no subtitles.
+    pub number: i64,
+    pub language: Option<String>,
+    pub title: Option<String>,
+}
+
+impl FilePlace {
+    /// Whether it can be the same file. What is not known yet does not count.
+    pub fn is_of(&self, size: Option<u64>, date: Option<i64>) -> bool {
+        fn agree<T: PartialEq>(one: Option<T>, other: Option<T>) -> bool {
+            one.zip(other).is_none_or(|(one, other)| one == other)
+        }
+        agree(self.size, size) && agree(self.date, date)
+    }
+}
+
+impl Progress {
+    /// A missing or damaged file gives an empty list.
+    pub(crate) fn load(paths: &Paths) -> Self {
+        let text = file::read(&paths.config.join(FILE)).ok().flatten();
+        text.and_then(|text| toml::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn save(&self, paths: &Paths) -> io::Result<()> {
+        let path = paths.config.join(FILE);
+        let text = toml::to_string(self).map_err(io::Error::other)?;
+        let old = file::read(&path).ok().flatten();
+        if old.as_ref().is_some_and(|old| *old == text) || old.is_none() && *self == Self::default()
+        {
+            return Ok(());
+        }
+        file::write(&path, &text)
+    }
+
+    pub fn file(&self, key: &str) -> Option<&FilePlace> {
+        self.files.iter().find(|file| file.key == key)
+    }
+
+    /// Takes the place of what was known of the file. One without a position and a speed is
+    /// forgotten.
+    pub fn note(&mut self, place: FilePlace) {
+        self.files.retain(|file| file.key != place.key);
+        if place.seconds.is_some() || place.speed.is_some() {
+            self.files.insert(0, place);
+            self.files.truncate(MOST_FILES);
+        }
+    }
+
+    pub fn folder(&self, key: &str) -> Option<&FolderTracks> {
+        self.folders.iter().find(|folder| folder.key == key)
+    }
+
+    pub fn choose(&mut self, tracks: FolderTracks) {
+        self.folders.retain(|folder| folder.key != tracks.key);
+        self.folders.insert(0, tracks);
+        self.folders.truncate(MOST_FOLDERS);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_survive_and_the_oldest_go() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config: folder.path().to_owned(),
+            ..Paths::default()
+        };
+        let place = |number: usize| FilePlace {
+            key: number.to_string(),
+            size: Some(5),
+            seconds: Some(90.25),
+            ..FilePlace::default()
+        };
+        let mut progress = Progress::load(&paths);
+        (0..=MOST_FILES).for_each(|number| progress.note(place(number)));
+        progress.choose(FolderTracks {
+            key: "a".into(),
+            audio: Some(TrackChoice {
+                number: 2,
+                language: Some("ja".into()),
+                title: None,
+            }),
+            subtitles: Some(TrackChoice::default()),
+        });
+        progress.save(&paths).unwrap();
+        let mut read = Progress::load(&paths);
+        assert_eq!(read, progress);
+        assert_eq!(read.file("0"), None);
+        assert_eq!(read.file("1"), Some(&place(1)));
+        assert!(place(1).is_of(Some(5), Some(7)) && !place(1).is_of(Some(6), None));
+        read.note(FilePlace {
+            seconds: None,
+            ..place(1)
+        });
+        assert_eq!(read.file("1"), None);
+    }
+}
