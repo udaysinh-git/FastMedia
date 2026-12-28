@@ -22,6 +22,11 @@ pub struct Settings {
     pub history: History,
     pub audio_open: AudioOpen,
     pub storage: StorageSettings,
+    pub playback: PlaybackSettings,
+    pub subtitles: SubtitleSettings,
+    pub slideshow: SlideshowSettings,
+    pub model: ModelSettings,
+    pub documents: DocumentSettings,
 }
 
 /// A value as the file writes it.
@@ -95,6 +100,7 @@ impl Settings {
             history,
             audio_open,
             storage,
+            ..
         } = self;
         see("general", "open_files_in", open);
         see("general", "history", &mut history.0);
@@ -143,6 +149,7 @@ impl Settings {
         see("files", "drop", &mut files.drop);
         see("audio", "open_in", audio_open);
         see("storage", "thumbnails_mb", &mut storage.thumbnails_mb);
+        media::fields(self, see);
     }
 }
 
@@ -244,6 +251,16 @@ macro_rules! choice {
         }
     };
 }
+
+// Behind the macro, which it uses.
+mod media;
+
+pub use media::{
+    Adjust, AtEnd, AtFolderEnd, ColorFormat, CropBars, Deinterlace, DocumentSettings, FilmClick,
+    FrameFormat, Loudness, ModelBackground, ModelSettings, ModelUnit, PlaybackSettings, Previews,
+    RawDetail, RememberSpeed, Repeat, ShotSize, ShowSubtitles, SlideshowOrder, SlideshowSettings,
+    SubtitleSearch, SubtitleSettings, ToneMapping, WhenPaging,
+};
 
 choice!(OpenRule {
     Automatic = "automatic",
@@ -380,6 +397,7 @@ pub struct ViewerSettings {
     pub wrap_at_end: bool,
     /// A picture that fits the window can be thrown down to go back to the grid.
     pub drag_to_close: bool,
+    pub at_folder_end: AtFolderEnd,
 }
 
 impl Default for ViewerSettings {
@@ -388,6 +406,7 @@ impl Default for ViewerSettings {
             fit: DefaultFit::default(),
             wrap_at_end: true,
             drag_to_close: false,
+            at_folder_end: AtFolderEnd::default(),
         }
     }
 }
@@ -408,11 +427,28 @@ pub enum DefaultFit {
 pub struct ImageSettings {
     /// From 800% on.
     pub pixel_grid: bool,
+    /// A turned picture is written to its file without a question.
+    pub auto_save_rotation: bool,
+    pub play_animations: bool,
+    pub color_format: ColorFormat,
+    pub raw: RawDetail,
+    /// 1 to 100.
+    pub jpeg_quality: u32,
+    /// Saved copies have no camera and no place.
+    pub strip_private_data: bool,
 }
 
 impl Default for ImageSettings {
     fn default() -> Self {
-        Self { pixel_grid: true }
+        Self {
+            pixel_grid: true,
+            auto_save_rotation: false,
+            play_animations: true,
+            color_format: ColorFormat::default(),
+            raw: RawDetail::default(),
+            jpeg_quality: 92,
+            strip_private_data: false,
+        }
     }
 }
 
