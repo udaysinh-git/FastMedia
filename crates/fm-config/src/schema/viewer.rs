@@ -9,26 +9,28 @@ pub(super) const ROWS: &[Setting] = &[
         &["actual", "shrink", "all", "fill", "width", "height"],
     )
     .wired(),
-    toggle("viewer.keep_zoom", false),
-    choice("viewer.zoom_at", "pointer", &["pointer", "middle"]).look(Look::Segments),
-    slider("viewer.zoom_step", 25.0, [5.0, 100.0], 5.0, Unit::Percent),
-    choice("viewer.click", "nothing", &["nothing", "actual"]),
-    toggle("viewer.hold_to_zoom", true),
+    toggle("viewer.keep_zoom", false).wired(),
+    choice("viewer.zoom_at", "pointer", &["pointer", "middle"])
+        .look(Look::Segments)
+        .wired(),
+    slider("viewer.zoom_step", 25.0, [5.0, 100.0], 5.0, Unit::Percent).wired(),
+    choice("viewer.click", "nothing", &["nothing", "actual"]).wired(),
+    toggle("viewer.hold_to_zoom", true).wired(),
     toggle("viewer.wrap_at_end", true).wired(),
     choice(
         "viewer.at_folder_end",
         "wrap",
         &["wrap", "hint", "next_folder"],
     ),
-    toggle("viewer.wheel_always_moves", false),
+    toggle("viewer.wheel_always_moves", false).wired(),
     choice(
         "viewer.preload",
         "automatic",
         &["off", "few", "automatic", "many"],
     ),
-    choice("viewer.status", "off", &["off", "name", "full"]),
-    toggle("viewer.name_on_change", true),
-    toggle("viewer.edge_panels", true),
+    choice("viewer.status", "off", &["off", "name", "full"]).wired(),
+    toggle("viewer.name_on_change", true).wired(),
+    toggle("viewer.edge_panels", true).wired(),
     slider(
         "viewer.edge_delay",
         80.0,
@@ -36,9 +38,10 @@ pub(super) const ROWS: &[Setting] = &[
         20.0,
         Unit::Milliseconds,
     )
-    .needs("viewer.edge_panels"),
-    toggle("viewer.remember_pins", true),
-    slider("viewer.hide_pointer", 2.0, [1.0, 11.0], 1.0, Unit::Seconds),
+    .needs("viewer.edge_panels")
+    .wired(),
+    toggle("viewer.remember_pins", true).wired(),
+    slider("viewer.hide_pointer", 2.0, [1.0, 11.0], 1.0, Unit::Seconds).wired(),
     toggle("viewer.full_screen", false),
     toggle("viewer.resize_window", false),
     number("slideshow.seconds", 5.0, [1.0, 3600.0], 1.0, Unit::Seconds)

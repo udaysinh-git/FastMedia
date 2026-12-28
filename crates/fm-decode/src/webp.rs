@@ -11,9 +11,9 @@ use image_webp::{DecodingError, WebPDecoder};
 
 use crate::anim::WebPFrames;
 use crate::exif::ExifData;
-use crate::input;
 use crate::profile::{self, MAX_PROFILE};
-use crate::rows::{decode_whole, no_regions, still};
+use crate::rows::{decode_whole, decoded, no_regions, still};
+use crate::{coded, input};
 
 const FORMAT: FormatId = FormatId::WebP;
 
@@ -137,6 +137,15 @@ impl ImageReader for WebPReader {
     fn decode(&mut self, req: &DecodeReq, ctx: &DecodeCtx) -> Result<Decoded, DecodeError> {
         if let Target::Region { .. } = req.target {
             return Err(no_regions(FORMAT));
+        }
+        if let Target::Fit { width, height } = req.target
+            && ctx.limits.thumbnail
+        {
+            let small = coded::webp(&self.bytes, &self.info, width.max(height), ctx);
+            ctx.check()?;
+            if let Some(small) = small {
+                return Ok(decoded(small, &self.info, true));
+            }
         }
         let size = self.info.size;
         let mut decoder = start(&self.bytes, ctx)?;

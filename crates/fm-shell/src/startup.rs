@@ -209,6 +209,7 @@ impl Config {
         for problem in &problems {
             tracing::warn!(problem, "settings");
         }
+        crate::settings::tune(&settings);
         crate::keep::load(&paths);
         let (keys, wrong) = Keys::load(&paths);
         problems.extend(wrong);
@@ -216,12 +217,13 @@ impl Config {
         for problem in wrong {
             tracing::warn!(?problem, "keys.toml");
         }
+        let thumbs = settings.cache_folder(&paths).join("thumbs");
         Self {
             settings,
             keymap: Arc::new(keymap),
             problems,
             reload,
-            thumbs: paths.cache.join("thumbs"),
+            thumbs,
         }
     }
 }

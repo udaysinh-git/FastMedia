@@ -1910,6 +1910,7 @@ dependencies = [
  "flate2",
  "fm-color",
  "fm-core",
+ "fm-ffmpeg-sys",
  "fm-testkit",
  "gif",
  "hayro",
@@ -2072,6 +2073,7 @@ dependencies = [
 name = "fm-platform"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "block2 0.6.2",
  "fm-core",
  "libloading 0.9.1",

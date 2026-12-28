@@ -65,8 +65,8 @@ panorama   Right              model.turn right
 panorama   Left               model.turn left
 panorama   Up                 model.turn up
 panorama   Down               model.turn down
-panorama   Shift+Right        playback.seek 5
-panorama   Shift+Left         playback.seek -5
+panorama   Shift+Right        playback.seek short
+panorama   Shift+Left         playback.seek -short
 panorama   Plus               model.closer
 panorama   =                  model.closer
 panorama   Minus              model.farther
@@ -81,10 +81,10 @@ panorama   WheelRight         model.turn right
 panorama   WheelLeft          model.turn left
 playback   Space              playback.toggle
 playback   P                  playback.toggle
-playback   Right              playback.seek 5
-playback   Left               playback.seek -5
-playback   Up                 playback.seek 60
-playback   Down               playback.seek -60
+playback   Right              playback.seek short
+playback   Left               playback.seek -short
+playback   Up                 playback.seek long
+playback   Down               playback.seek -long
 playback   Shift+Right        playback.seek_exact 1
 playback   Shift+Left         playback.seek_exact -1
 playback   Shift+Up           playback.seek_exact 5
@@ -101,10 +101,10 @@ playback   ]                  playback.faster
 playback   {                  playback.half_speed
 playback   }                  playback.double_speed
 playback   Backspace          playback.normal_speed
-playback   Digit9             playback.volume -2
-playback   Digit0             playback.volume 2
-playback   /                  playback.volume -2
-playback   *                  playback.volume 2
+playback   Digit9             playback.volume -step
+playback   Digit0             playback.volume step
+playback   /                  playback.volume -step
+playback   *                  playback.volume step
 playback   M                  playback.mute
 playback   J                  playback.next_subtitle
 playback   Shift+J            playback.previous_subtitle
@@ -126,14 +126,14 @@ playback   Digit3             view.fit.all
 playback   Digit4             view.fit.fill
 playback   Digit5             view.fit.width
 playback   Digit6             view.fit.height
-playback   WheelUp            playback.volume 2
-playback   WheelDown          playback.volume -2
+playback   WheelUp            playback.volume step
+playback   WheelDown          playback.volume -step
 playback   Ctrl+WheelUp       view.zoom_in
 playback   Ctrl+WheelDown     view.zoom_out
-playback   Shift+WheelUp      playback.seek 5
-playback   Shift+WheelDown    playback.seek -5
-playback   WheelRight         playback.seek 5
-playback   WheelLeft          playback.seek -5
+playback   Shift+WheelUp      playback.seek short
+playback   Shift+WheelDown    playback.seek -short
+playback   WheelRight         playback.seek short
+playback   WheelLeft          playback.seek -short
 playback   W                  playback.crop_bars
 playback   Shift+S            playback.save_frame plain
 playback   Ctrl+Alt+C         playback.copy_frame

@@ -46,6 +46,7 @@ files-in-use = Another program is using it
 files-denied = You have no permission for it
 files-taken = Something else has its name now
 files-gone = It is not there any more
+files-no-space = There is no room left on the drive
 files-not-here = Files on a server or in an archive can't be changed here
 rename-title = New name
 rename-keep = Rename

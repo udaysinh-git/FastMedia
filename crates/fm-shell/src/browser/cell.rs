@@ -6,6 +6,7 @@ use fm_ui::grid::{CellFill, CellLook, Marks, kind_icon};
 use fm_ui::theme::size;
 
 use super::BrowserState;
+use crate::files;
 use crate::screen::ScreenCx;
 
 /// Of the icon that stands for a folder.
@@ -59,8 +60,14 @@ pub(super) fn look(
 
 /// Adds what the engine knows about the file. Called for each cell on screen in each pass, so it
 /// only looks things up.
-pub(super) fn finish(cx: &ScreenCx<'_>, _set: &SetSnapshot, item: ItemId, look: &mut CellLook) {
+pub(super) fn finish(cx: &ScreenCx<'_>, set: &SetSnapshot, item: ItemId, look: &mut CellLook) {
     look.length = cx.engine.duration(item).map(fm_ui::text::duration);
+    if files::has_cut() {
+        look.dim |= set
+            .store
+            .location(item.slot)
+            .is_some_and(|at| files::is_cut(&at));
+    }
 }
 
 /// The pointer is over this cell, whose picture is at `frame`.

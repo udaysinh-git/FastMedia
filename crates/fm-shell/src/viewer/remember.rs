@@ -1,7 +1,7 @@
 //! What the viewer keeps over restarts: how it looks, how loud it is, where films were left and
 //! which tracks were chosen. `keep` has it in memory for all windows and writes it.
 
-use fm_config::ViewerLook;
+use fm_config::{Settings, ViewerLook};
 use fm_ui::theme::Canvas;
 
 use super::{Behind, Status, SyncCx, ViewerState};
@@ -103,6 +103,7 @@ impl Chosen {
             strip: self.strip,
             zoom_lock: self.zoom_lock,
             pins: names.map(|(name, _)| (*name).to_owned()).collect(),
+            usual: String::new(),
         }
     }
 }
@@ -112,14 +113,49 @@ impl Chosen {
 pub(crate) struct State {
     /// What was noted last, and the canvas of the settings. `None` until the state is read.
     noted: Option<(Chosen, Canvas)>,
+    /// What the settings said about the rest of the look.
+    usual: Usual,
+}
+
+/// The settings that a key changes for a window: transparency, status, strip and zoom lock.
+type Usual = [String; 4];
+
+fn usual_words(settings: &Settings) -> Usual {
+    [
+        settings.text("image.transparency"),
+        settings.text("viewer.status"),
+        settings.is_on("viewer.strip").to_string(),
+        settings.is_on("viewer.keep_zoom").to_string(),
+    ]
+}
+
+/// `None` for "window", the colour that the window has.
+pub(super) fn canvas_named(name: &str) -> Option<Canvas> {
+    let found = CANVASES.iter().find(|(_, one)| *one == name);
+    found.map(|(canvas, _)| *canvas)
 }
 
 /// The settings were read, for the first time or again, and the canvas is that of the settings.
-pub(super) fn configured(viewer: &mut ViewerState) {
+pub(super) fn configured(viewer: &mut ViewerState, settings: &Settings) {
     if !keep::is_loaded() {
         return;
     }
     let usual = viewer.options.canvas;
+    let words = usual_words(settings);
+    let before = match viewer.parts.remember.noted {
+        Some(_) => Some(std::mem::take(&mut viewer.parts.remember.usual)),
+        // A file of an earlier version does not have them, and there were only the usual ones.
+        None => keep::read(|state| {
+            let kept = &state.look.as_ref()?.usual;
+            let mut kept = kept.split_whitespace().map(str::to_owned);
+            let all = [kept.next(), kept.next(), kept.next(), kept.next()];
+            let usual = usual_words(&Settings::default());
+            Some(match all {
+                [Some(a), Some(b), Some(c), Some(d)] => [a, b, c, d],
+                _ => usual,
+            })
+        }),
+    };
     let known = match viewer.parts.remember.noted {
         Some(noted) => Some(noted),
         None => keep::read(|state| {
@@ -129,6 +165,10 @@ pub(super) fn configured(viewer: &mut ViewerState) {
     };
     if let Some((chosen, before)) = known {
         if viewer.parts.remember.noted.is_none() {
+            let mut chosen = chosen;
+            if !settings.is_on("viewer.remember_pins") {
+                chosen.pins = viewer.panels.edges.pins();
+            }
             chosen.apply(viewer);
         }
         // Another colour in the settings is the newer choice.
@@ -136,17 +176,42 @@ pub(super) fn configured(viewer: &mut ViewerState) {
             viewer.options.canvas = chosen.canvas;
         }
     }
-    viewer.parts.remember.noted = Some((Chosen::of(viewer), usual));
+    let is_new = |at: usize| before.as_ref().is_none_or(|before| before[at] != words[at]);
+    if is_new(0) {
+        viewer.options.behind = value(BEHIND, &words[0]);
+    }
+    if is_new(1) {
+        viewer.options.status = value(STATUS, &words[1]);
+    }
+    if is_new(2) {
+        viewer.options.strip = words[2] == "true";
+    }
+    if is_new(3) {
+        viewer.stage.borrow_mut().camera.lock = words[3] == "true";
+    }
+    // The first look at the settings changes nothing that has to be written.
+    let changed = viewer.parts.remember.noted.is_some() && (0..4).any(is_new);
+    let noted = Chosen::of(viewer);
+    viewer.parts.remember.noted = Some((noted, usual));
+    viewer.parts.remember.usual = words;
+    if changed {
+        keep_look(viewer, noted, usual);
+    }
+}
+
+fn keep_look(viewer: &ViewerState, chosen: Chosen, usual: Canvas) {
+    let mut look = chosen.kept(usual);
+    look.usual = viewer.parts.remember.usual.join(" ");
+    keep::change(|state| state.look = Some(look));
 }
 
 fn note_look(viewer: &mut ViewerState) {
     let now = Chosen::of(viewer);
-    if let Some((noted, usual)) = &mut viewer.parts.remember.noted
-        && *noted != now
+    if let Some((noted, usual)) = viewer.parts.remember.noted
+        && noted != now
     {
-        *noted = now;
-        let look = now.kept(*usual);
-        keep::change(|state| state.look = Some(look));
+        viewer.parts.remember.noted = Some((now, usual));
+        keep_look(viewer, now, usual);
     }
 }
 
@@ -184,6 +249,7 @@ mod films {
     };
     use fm_core::{
         GridSource as _, ItemId, Location, MediaKind, PlaceId, SetId, SourceKey, VPath, Version,
+        tune,
     };
     use fm_engine::Engine;
     use fm_ui::t;
@@ -196,8 +262,6 @@ mod films {
     use crate::redraw::Dirty;
     use crate::state::{Mode, WindowState};
 
-    /// A film goes on where it was left when it was watched for longer than this, and not to its end.
-    const WORTH_RESUMING: Duration = Duration::from_secs(60);
     const NEARLY_OVER: f64 = 0.95;
     /// A shorter sound is a song, which starts at the beginning.
     const LONG_SOUND: Duration = Duration::from_secs(600);
@@ -311,6 +375,10 @@ mod films {
             self.going_on = true;
         }
 
+        pub fn is_going_on(&self) -> bool {
+            self.going_on
+        }
+
         /// The settings were read. Files that were opened before that did not know their place.
         pub fn configured(&mut self) {
             if self.early && keep::is_loaded() {
@@ -375,11 +443,14 @@ mod films {
         pub fn opened(&mut self, player: &Player, settings: &Settings) {
             let Some(open) = &self.open else { return };
             let sound = keep::read(|state| state.sound);
-            if let Some(sound) = sound
-                && !std::mem::replace(&mut self.has_volume, true)
-            {
-                player.command(Order::SetVolume(sound.volume.into()));
-                if sound.muted {
+            if !std::mem::replace(&mut self.has_volume, true) {
+                let kept = sound.filter(|_| settings.is_on("playback.remember_volume"));
+                let volume = match kept {
+                    Some(sound) => sound.volume.into(),
+                    None => settings.number("playback.start_volume"),
+                };
+                player.command(Order::SetVolume(volume));
+                if kept.is_some_and(|sound| sound.muted) {
                     player.command(Order::set("mute", "yes"));
                 }
             }
@@ -438,7 +509,8 @@ mod films {
             let is_long = open.kind == MediaKind::Video
                 || now.duration.is_some_and(|length| length >= LONG_SOUND);
             let is_worth = |length: Duration| {
-                now.position > WORTH_RESUMING && now.position < length.mul_f64(NEARLY_OVER)
+                now.position > tune::RESUME_SECONDS.seconds()
+                    && now.position < length.mul_f64(NEARLY_OVER)
             };
             let old = open.kept.as_ref();
             let seconds = if !open.resumes || !open.has_begun {

@@ -5,6 +5,7 @@
 //! so `controls.rs` asks for a pass while a timeline is visible. `audio.rs` draws what a song has
 //! instead of a picture.
 
+use fm_core::tune;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -68,6 +69,8 @@ pub(crate) struct Film {
     shape: Shape,
     /// The properties of mpv that the settings ask for, as they were sent last.
     set: Vec<(&'static str, String)>,
+    /// Those that the user has written.
+    extra: Vec<String>,
     /// The picture view, which comes back after the film.
     parked: Option<Box<dyn MediaView>>,
     /// What the interface knows.
@@ -249,6 +252,13 @@ impl Film {
             shuffle: settings.playback.shuffle,
         });
         self.places.configured();
+        let extra = settings.list("advanced.mpv_options");
+        if let Some(player) = &self.player {
+            for option in extra.iter().filter(|one| !self.extra.contains(one)) {
+                follow(player, option);
+            }
+        }
+        self.extra = extra;
     }
 
     pub(super) fn places(&mut self) -> &mut Places {
@@ -424,6 +434,7 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     let File {
         item, kind, path, ..
     } = file.clone();
+    let is_slideshow = viewer.parts.slideshow.is_on();
     let film = &mut viewer.film;
     let Some(player) = film.player.clone().or_else(|| start(film)) else {
         return false;
@@ -449,7 +460,12 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     }
     let is_new = film.places.again() || film.item.as_ref().is_none_or(|(_, old)| *old != path);
     if is_new {
-        if let Some(start) = film.open(&player, cx.engine, &window.settings, &file) {
+        let comes_by_itself = is_slideshow || film.places.is_going_on();
+        let start = film.open(&player, cx.engine, &window.settings, &file);
+        if !comes_by_itself && !window.settings.is_on("playback.autoplay") {
+            player.command(Order::Pause(true));
+        }
+        if let Some(start) = start {
             let text = t!("playback-resumed", time = text::duration(start));
             let notice = Notice::new(text).action(t!("playback-start-over"));
             window.offers.say(notice, Command::new("playback.start"));
@@ -516,6 +532,12 @@ fn load(player: &Player, engine: &Engine, at: &Location, path: &Path, start: Opt
     player.load_source(Arc::new(open), &extension, start);
 }
 
+/// An option from the settings, such as `deband=yes`. mpv reports a wrong one and goes on.
+fn follow(player: &Player, option: &str) {
+    let (name, value) = option.split_once('=').unwrap_or((option, "yes"));
+    player.command(Order::run(&["set", name.trim(), value.trim()]));
+}
+
 fn start(film: &mut Film) -> Option<Rc<Player>> {
     let wake = film.wake.clone()?;
     let set = film.set.iter();
@@ -528,6 +550,9 @@ fn start(film: &mut Film) -> Option<Rc<Player>> {
     match Player::new(options, wake) {
         Ok(player) => {
             let player = Rc::new(player);
+            for option in &film.extra {
+                follow(&player, option);
+            }
             film.player = Some(Rc::clone(&player));
             Some(player)
         }
@@ -618,16 +643,21 @@ impl MediaView for VideoView {
         let overflows = camera.overflows() != [false; 2];
         match event.kind {
             PointerKind::Wheel { x: 0, y } if event.modifiers.is_empty() => {
-                let carried = self
+                let mut carried = self
                     .wheel
                     .is_some_and(|last| event.time.saturating_duration_since(last) < WHEEL_CARRIES);
+                if tune::WHEEL_ALWAYS_MOVES.is_on() {
+                    self.moved_on &= carried;
+                    carried = true;
+                }
                 if !carried {
                     self.wheel = None;
                     return Handled::No;
                 }
                 self.wheel = Some(event.time);
                 if !std::mem::replace(&mut self.moved_on, true) {
-                    let way = if y < 0 { "nav.next" } else { "nav.previous" };
+                    let forward = (y < 0) != tune::REVERSE_WHEEL.is_on();
+                    let way = if forward { "nav.next" } else { "nav.previous" };
                     cx.commands.push(Command::new(way));
                 }
                 return Handled::Yes;
