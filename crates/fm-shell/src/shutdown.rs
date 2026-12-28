@@ -35,6 +35,7 @@ struct Progress {
     /// Why the program ends, if that is an error.
     problem: Option<String>,
     rescue: Option<Rescue>,
+    gpu_is_left: bool,
 }
 
 static PROGRESS: Mutex<Progress> = Mutex::new(Progress {
@@ -42,6 +43,7 @@ static PROGRESS: Mutex<Progress> = Mutex::new(Progress {
     stage: "not begun",
     problem: None,
     rescue: None,
+    gpu_is_left: false,
 });
 
 fn progress() -> MutexGuard<'static, Progress> {
@@ -93,6 +95,19 @@ pub(crate) fn reached() -> &'static str {
 /// `work` runs before the watchdog ends the process, and only then.
 pub(crate) fn before_the_watchdog(work: impl FnOnce() + Send + 'static) {
     progress().rescue = Some(Box::new(work));
+}
+
+/// The GPU still has work, and nothing may wait for it any more.
+pub(crate) fn leave_gpu() {
+    progress().gpu_is_left = true;
+}
+
+/// The last call of the program. Ends the process here if the GPU was left with work, since the usual
+/// way out runs parts of the driver.
+pub fn finish(code: u8) {
+    if progress().gpu_is_left {
+        fm_platform::end_process(code.into());
+    }
 }
 
 /// Unlike `eprintln`, it does not panic when nobody reads.
