@@ -77,7 +77,7 @@ shot places-76-picture.png
 run nav.last
 expect playback "playing"
 expect name "4.mp4"
-expect subtitles "4.srt"
+expect subtitles "4.de.srt"
 wait 1000
 shot places-77-video.png
 run window.back
