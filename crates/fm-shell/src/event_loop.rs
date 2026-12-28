@@ -1201,6 +1201,8 @@ impl App {
         if window.waits {
             return Ok(false);
         }
+        // A file that came while the program started is in the first frame, which then ends this.
+        let was_first = window.first;
         let presented = window.draw(&mut self.shared, &mut self.startup);
         match presented {
             Presented::Busy | Presented::Occluded => {
@@ -1227,7 +1229,7 @@ impl App {
                     .fetch_add(1, Ordering::Relaxed);
                 window.drawn = true;
                 window.finished |= presented == Presented::Picture;
-                if window.first {
+                if was_first {
                     self.pictured |= presented != Presented::Canvas;
                     self.after_picture(event_loop, presented == Presented::Picture)?;
                 }
