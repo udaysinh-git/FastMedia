@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use fm_core::{
-    Cancel, GpuLimits, SurfaceKey, TextureAlpha, TextureClass, TextureDesc, UploadError,
-    UploadFormat, UploadLease, Uploader,
+    Cancel, GpuLimits, SurfaceKey, SurfaceStage, TextureAlpha, TextureClass, TextureDesc,
+    UploadError, UploadFormat, UploadLease, Uploader,
 };
 
 use crate::budget::{self, ThumbLayer, Thumbs};
@@ -151,13 +151,32 @@ impl TexturePool {
         if gpu.generation != self.shared.gpu.generation {
             return false;
         }
-        let thumbs_wait = self.shared.thumbs.record(max_bytes);
+        let thumbs_wait = self.record_thumbs(gpu, max_bytes);
+        self.record_pictures(gpu, encoder, max_bytes) || thumbs_wait
+    }
+
+    /// The part of [`TexturePool::record`] for thumbnails. It submits its copies itself, so a grid
+    /// that is laid out afterwards can draw them in the same frame.
+    pub fn record_thumbs(&self, gpu: &GpuContext, max_bytes: u64) -> bool {
+        gpu.generation == self.shared.gpu.generation && self.shared.thumbs.record(max_bytes)
+    }
+
+    /// The part of [`TexturePool::record`] for all other pictures.
+    pub fn record_pictures(
+        &self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        max_bytes: u64,
+    ) -> bool {
+        if gpu.generation != self.shared.gpu.generation {
+            return false;
+        }
         let mut copied = 0;
         while let Some(transfer) = self.shared.next_transfer(copied, max_bytes) {
             copied += transfer.bytes();
             self.shared.record(encoder, transfer);
         }
-        thumbs_wait || !self.shared.lock().transfers.is_empty()
+        !self.shared.lock().transfers.is_empty()
     }
 
     /// Call it right after the submit of the encoder that `record` was given. It gives the staging
@@ -304,6 +323,30 @@ impl Uploader for TexturePool {
             band: None,
             finished: false,
         }))
+    }
+
+    fn upload_all(&self, pictures: &[(TextureDesc, &[u8])]) -> Result<(), UploadError> {
+        let (thumbs, others): (Vec<_>, Vec<_>) = pictures
+            .iter()
+            .partition(|(desc, _)| budget::is_thumb(&desc.key));
+        let result = self.shared.thumbs.insert_all(&thumbs);
+        // It takes a while and the first thumbnails do not wait for it. Tiny pictures do not fly.
+        if thumbs
+            .iter()
+            .any(|(desc, _)| desc.key.stage != SurfaceStage::Tiny)
+        {
+            self.shared.thumbs.make_copier();
+        }
+        result?;
+        let cancel = Cancel::new();
+        for (desc, rows) in others {
+            if !self.resident(&desc.key) {
+                let mut lease = self.begin(desc)?;
+                lease.write(0, rows, &cancel)?;
+                lease.finish()?;
+            }
+        }
+        Ok(())
     }
 
     fn resident(&self, key: &SurfaceKey) -> bool {
