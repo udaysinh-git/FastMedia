@@ -17,6 +17,8 @@ pub struct State {
     /// The last viewer window that a file from the system has opened.
     pub viewer: Option<WindowGeometry>,
     pub browser: Option<WindowGeometry>,
+    /// The last window filled the screen when it closed.
+    pub full_screen: Option<bool>,
     /// Name of the GPU backend of the last run, so that only one is tried.
     pub gpu_backend: Option<String>,
     pub sidebar: Option<Sidebar>,
@@ -82,11 +84,18 @@ pub struct Sidebar {
 }
 
 impl State {
-    /// Only the place of the last window, which is needed before everything else.
-    pub fn last_window(paths: &Paths) -> Option<WindowGeometry> {
-        let text = file::read(&paths.config.join(FILE)).ok().flatten()?;
-        let document = file::parse(FILE, &text).ok()?;
-        WindowGeometry::read(&document, "viewer")
+    /// Only the place of the last window and whether it filled the screen, which are needed before
+    /// everything else.
+    pub fn last_window(paths: &Paths) -> (Option<WindowGeometry>, bool) {
+        let text = file::read(&paths.config.join(FILE)).ok().flatten();
+        let text = text.unwrap_or_default();
+        let Ok(document) = file::parse(FILE, &text) else {
+            return (None, false);
+        };
+        (
+            WindowGeometry::read(&document, "viewer"),
+            full_screen(&document).unwrap_or_default(),
+        )
     }
 
     /// A missing or damaged file gives the defaults without a message.
@@ -103,6 +112,7 @@ impl State {
         Self {
             viewer: WindowGeometry::read(&document, "viewer"),
             browser: WindowGeometry::read(&document, "browser"),
+            full_screen: full_screen(&document),
             gpu_backend: backend.map(ToOwned::to_owned),
             sidebar: Sidebar::read(&document),
             view: BrowserView::read(&document),
@@ -128,6 +138,9 @@ impl State {
                 if let Some(geometry) = geometry {
                     geometry.write(root, section);
                 }
+            }
+            if let Some(on) = self.full_screen {
+                file::set(root, "viewer", "full_screen", on.into());
             }
             if let Some(backend) = &self.gpu_backend {
                 file::set(root, "gpu", "backend", backend.into());
@@ -165,6 +178,10 @@ impl State {
         };
         state.and(progress)
     }
+}
+
+fn full_screen(root: &Table) -> Option<bool> {
+    file::get(root, "viewer", "full_screen").and_then(Item::as_bool)
 }
 
 impl Sound {
@@ -324,6 +341,7 @@ mod tests {
                 scale: 1.25,
             }),
             browser: None,
+            full_screen: Some(true),
             gpu_backend: Some("vulkan".into()),
             sidebar: Some(Sidebar {
                 shown: false,
@@ -360,6 +378,7 @@ mod tests {
         };
         state.save(&paths).unwrap();
         assert_eq!(State::load(&paths), state);
+        assert_eq!(State::last_window(&paths), (state.viewer, true));
 
         state.viewer.as_mut().unwrap().position = None;
         state.save(&paths).unwrap();

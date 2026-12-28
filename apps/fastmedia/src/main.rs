@@ -60,6 +60,10 @@ fn run(args: Args) -> Result<(), ShellError> {
         None => std::path::absolute(&file).unwrap_or(file),
     };
     let files: Vec<_> = args.files.iter().cloned().map(absolute).collect();
+    let is_private = args.is_private();
+    if args.data_dir.is_none() && !is_private {
+        leave_folder();
+    }
     let joins = read_first(args.data_dir.clone());
     Timeline::global().mark(Mark::SettingsRead);
     let mut owner = None;
@@ -68,7 +72,7 @@ fn run(args: Args) -> Result<(), ShellError> {
         Some(_) => Some(env::temp_dir().join(format!("start-{}", process::id()))),
         None => args.data_dir.clone(),
     };
-    if joins && (!args.is_private() || args.measure.is_some()) {
+    if joins && (!is_private || args.measure.is_some()) {
         // Before everything that costs time, since the running process is much faster.
         let request = Request::new(files.clone(), args.new_window);
         match claim(channel, &request) {
@@ -105,6 +109,20 @@ fn run(args: Args) -> Result<(), ShellError> {
     start_all(&left, args.data_dir.as_deref());
     shutdown::stage("end of the process");
     Ok(())
+}
+
+/// The file manager of Windows starts the program in the folder of the file. Windows lets nobody
+/// rename a folder in which a program works, or eject its disk.
+fn leave_folder() {
+    let program = env::current_exe().ok();
+    if let Some(folder) = program
+        .as_deref()
+        .and_then(Path::parent)
+        .filter(|_| cfg!(windows))
+        && let Err(error) = env::set_current_dir(folder)
+    {
+        tracing::debug!(%error, "the folder of the file stays the working folder");
+    }
 }
 
 fn start_all(requests: &[OpenRequest], data_dir: Option<&Path>) {
