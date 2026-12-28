@@ -307,6 +307,9 @@ impl Engine {
 
 /// One less than the physical cores. The standard library knows only the logical ones.
 fn general_threads() -> usize {
+    if let Some(workers) = fm_core::trace::workers() {
+        return workers;
+    }
     let logical = thread::available_parallelism().map_or(4, usize::from);
     (logical / 2).saturating_sub(1).clamp(2, 6)
 }
