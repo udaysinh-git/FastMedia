@@ -15,7 +15,8 @@ use fm_model::Orbit;
 const SIZE: [u32; 2] = [160, 120];
 const BACKGROUND: [u8; 3] = [20, 20, 20];
 
-fn check(name: &str, clip: usize, seconds: f32) {
+/// `room` is how many times the size of the resting model the picture shows.
+fn check(name: &str, clip: usize, seconds: f32, room: f32) {
     let Some(gpu) = headless() else { return };
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/animated");
     let path = folder.join(format!("{name}.glb"));
@@ -24,7 +25,7 @@ fn check(name: &str, clip: usize, seconds: f32) {
     let renderer = Arc::new(Renderer::new(&gpu).unwrap());
     let model = Arc::new(GpuModel::new(&gpu, &renderer, &scene, &cancel).unwrap());
     let mut camera = Orbit::default();
-    camera.frame(scene.bounds.middle(), scene.radius, 4.0 / 3.0);
+    camera.frame(scene.bounds.middle(), scene.radius * room, 4.0 / 3.0);
     let look = Look {
         camera,
         bounds: scene.bounds,
@@ -50,15 +51,16 @@ fn check(name: &str, clip: usize, seconds: f32) {
 
 #[test]
 fn a_box_moves() {
-    check("BoxAnimated", 0, 1.0);
+    // The inner box is above the other one and turns.
+    check("BoxAnimated", 0, 1.9, 3.0);
 }
 
 #[test]
 fn a_fox_walks() {
-    check("Fox", 1, 0.3);
+    check("Fox", 1, 0.3, 1.0);
 }
 
 #[test]
 fn a_cube_changes_its_shape() {
-    check("AnimatedMorphCube", 0, 1.0);
+    check("AnimatedMorphCube", 0, 1.0, 1.0);
 }

@@ -8,6 +8,9 @@ wait idle
 run model.seek_to 1
 expect time "0:01"
 wait idle
+# Later the inner box is above the window.
+run model.seek_to 0.4
+wait idle
 shot 90-box-moves.png
 
 run nav.next
