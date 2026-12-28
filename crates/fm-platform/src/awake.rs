@@ -227,10 +227,8 @@ mod tests {
             keep.set(Awake::Computer);
             keep.set(Awake::No);
             // SAFETY: as above.
-            assert_eq!(
-                unsafe { SetThreadExecutionState(ES_CONTINUOUS) },
-                ES_CONTINUOUS
-            );
+            let after = unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+            assert_eq!(after, ES_CONTINUOUS);
         }
         drop(keep);
     }
