@@ -1,0 +1,43 @@
+# Replayed by smoke.sh in target/smoke: a clip with a subtitle file beside it, and two files from
+# somewhere else.
+expect name "1.mp4"
+run playback.loop_file
+expect subtitles "1.srt"
+run playback.pause
+run playback.seek_to 1
+expect time "0:01"
+wait 500
+shot 60-subtitles-beside.png
+
+# With the controller, and with a film that fills the window.
+run view.controller
+expect controller "shown"
+run view.fit.fill
+wait 700
+shot 61-subtitles-above-controller.png
+run playback.subtitle_scale 0.5
+run playback.subtitle_look box
+wait 500
+shot 62-subtitles-larger-with-box.png
+run view.controller
+
+run playback.load_subtitle loose/other.srt
+expect subtitles "other.srt"
+run playback.second_subtitle
+wait 500
+shot 63-two-subtitles.png
+run playback.play
+expect playback "playing"
+drop loose/dropped.srt
+expect subtitles "dropped.srt"
+expect name "1.mp4"
+expect playback "playing"
+wait 300
+shot 64-subtitles-dropped.png
+run playback.subtitle_delay -0.1
+run playback.subtitles
+expect subtitles "off"
+wait 500
+shot 65-subtitles-off.png
+run playback.subtitles
+expect subtitles "dropped.srt"

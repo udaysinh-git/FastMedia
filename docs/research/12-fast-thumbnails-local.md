@@ -387,45 +387,45 @@ Further source files read: [ffmpegthumbnailer](https://raw.githubusercontent.com
 
 ## Measured
 
-The command `fastmedia --bench-thumbs <folder>` runs the engine of the app without a window. These are its first numbers, from the release build in [run 52200590677](https://github.com/udaysinh-git/FastMedia/actions/runs/52200590677) of `bench.yml` on 28 December 2026. They were taken after films went to FFmpeg and thumbnails were stored as BC7 in packs, so they describe that state and not the one in section 1.
+The command `fastmedia --bench-thumbs <folder>` runs the engine of the app without a window. These are its first numbers, from release builds in four runs of `bench.yml` on 28 December 2026: [52200590677](https://github.com/udaysinh-git/FastMedia/actions/runs/52200590677), [52202126593](https://github.com/udaysinh-git/FastMedia/actions/runs/52202126593), [52206644725](https://github.com/udaysinh-git/FastMedia/actions/runs/52206644725) and [52211628227](https://github.com/udaysinh-git/FastMedia/actions/runs/52211628227). The first two were stopped on Windows after this part was done. They were taken after films went to FFmpeg and thumbnails were stored as BC7 in packs, so they describe that state and not the one in section 1.
 
-Conditions: hosted runners with 4 logical cores (macOS: 3), 2 thumbnails at a time, long edge 320, empty store. The pictures are generated noise with the grain of a camera, 0.4 bytes for each pixel as JPEG and without previews. Each file is copied many times, so the files were probably in the cache of the system. The same job on the same system differed by up to about 40% between two runs. The machine of the estimates is faster than these, so an estimate that is missed by a third says little.
+Conditions: hosted runners with 4 logical cores (macOS: 3), 2 thumbnails at a time, long edge 320, empty store. The pictures are generated noise with the grain of a camera, 0.4 bytes for each pixel as JPEG and without previews. Each file is copied many times, so the files were probably in the cache of the system. The runners are not equal: most medians differ by up to 1.8 times between two runs, and those of short work on macOS by more. The machine of the estimates is faster than these, so an estimate that is missed by a third says little.
 
-Each cell has the median in ms, and thumbnails per second.
+Each cell has the median in ms and the thumbnails per second, both as the middle of the four runs.
 
 | Files | Estimate, ms | Linux | Windows | macOS | Most of the time on Linux, ms |
 |---|---|---|---|---|---|
-| JPEG 24 MP | 60 to 110 | 110, 17.9/s | 153, 13.0/s | 157, 12.6/s | decode 82, blocks 13, resize 12 |
-| JPEG 12 MP | | 85, 23.7/s | 115, 17.2/s | 117, 16.6/s | decode 47, resize 21, blocks 11 |
-| JPEG 12 MP, progressive | | 168, 11.5/s | 248, 8.0/s | 237, 8.4/s | decode 132, resize 21, blocks 11 |
-| JPEG 2 MP | | 35, 56.9/s | 47, 41.0/s | 49, 40.3/s | resize 15, decode 9, blocks 7 |
-| PNG 12 MP | 150 to 300 | 298, 6.7/s | 383, 5.2/s | 369, 5.4/s | resize 192, decode 90 |
-| PNG 2 MP | | 77, 25.7/s | 101, 19.5/s | 109, 18.1/s | resize 51, decode 14 |
-| WebP 8 MP | 100 to 200 for 12 MP | 403, 4.9/s | 545, 3.7/s | 537, 3.7/s | decode 256, resize 134 |
-| TIFF 6 MP | 50 to 300 | 130, 15.1/s | 174, 11.3/s | 162, 11.9/s | resize 103, decode 15 |
-| HEIC 12 MP, tiles | 85 to 211 | 401, 5.0/s | 569, 3.4/s | 581, 3.5/s | decode 374 |
-| AVIF 12 MP | 150 to 300 | 332, 5.9/s | 433, 4.6/s | 355, 5.6/s | decode 307 |
+| JPEG 24 MP | 60 to 110 | 140, 14.2/s | 162, 12.2/s | 171, 11.5/s | decode 104, blocks 16, resize 15 |
+| JPEG 12 MP |  | 105, 18.8/s | 120, 16.4/s | 125, 15.3/s | decode 59, resize 26, blocks 13 |
+| JPEG 12 MP, progressive |  | 217, 9.1/s | 257, 7.7/s | 242, 8.2/s | decode 168, resize 27, blocks 13 |
+| JPEG 2 MP |  | 43, 47/s | 50, 39/s | 49, 40/s | resize 18, decode 11, blocks 9 |
+| PNG 12 MP | 150 to 300 | 372, 5.3/s | 425, 4.7/s | 373, 5.2/s | resize 245, decode 107, blocks 12 |
+| PNG 2 MP |  | 96, 21/s | 106, 18.5/s | 120, 16.2/s | resize 63, decode 17, blocks 9 |
+| WebP 8 MP | 100 to 200 for 12 MP | 483, 4.1/s | 602, 3.3/s | 568, 3.4/s | decode 296, resize 170, blocks 11 |
+| TIFF 6 MP | 50 to 300 | 171, 11.4/s | 192, 10.4/s | 161, 12.2/s | resize 128, decode 24, blocks 10 |
+| HEIC 12 MP, tiles | 85 to 211 | 515, 3.9/s | 719, 2.8/s | 561, 3.7/s | decode 482, resize 14, blocks 13 |
+| AVIF 12 MP | 150 to 300 | 436, 4.6/s | 528, 3.8/s | 402, 5.0/s | decode 391, resize 16, blocks 14 |
 | JPEG XL 6 MP | 150 to 400 for 12 MP | none | none | none | refused, see below |
-| Song with a cover | 50 to 150, libmpv | 7, 264/s | 12, 146/s | 9, 220/s | resize 3, blocks 2 |
-| H.264 1080p | 15 to 25 | 57, 34.3/s | 76, 24.9/s | 73, 24.7/s | decode 46, blocks 6 |
-| H.264 4K | 50 to 90 | 199, 9.7/s | 259, 7.6/s | 280, 6.8/s | decode 184, blocks 8 |
-| HEVC 1080p | 15 to 30 | 57, 33.8/s | 58, 34.8/s | 56, 34.7/s | decode 46, blocks 6 |
-| HEVC 4K | 50 to 110 | 199, 9.9/s | 190, 10.6/s | 190, 10.6/s | decode 184, blocks 7 |
-| AV1 1080p | 15 to 30 | 55, 36.1/s | 77, 26.1/s | 91, 17.4/s | decode 45, blocks 6 |
-| AV1 4K | 50 to 100 | 198, 10.1/s | 291, 6.8/s | 318, 6.2/s | decode 183, blocks 8 |
+| Song with a cover | 50 to 150, libmpv | 9, 188/s | 13, 140/s | 11, 144/s | resize 4, blocks 2, other 2 |
+| H.264 1080p | 15 to 25 | 62, 31/s | 77, 25/s | 85, 21/s | decode 49, blocks 7, other 2 |
+| H.264 4K | 50 to 90 | 221, 8.9/s | 256, 7.7/s | 300, 6.6/s | decode 204, blocks 9, other 2 |
+| HEVC 1080p | 15 to 30 | 66, 29/s | 58, 33/s | 72, 25/s | decode 51, blocks 7, other 4 |
+| HEVC 4K | 50 to 110 | 230, 8.5/s | 190, 10.6/s | 209, 9.4/s | decode 211, blocks 9, other 5 |
+| AV1 1080p | 15 to 30 | 78, 26/s | 80, 24/s | 100, 17.3/s | decode 62, blocks 8, other 2 |
+| AV1 4K | 50 to 100 | 235, 8.3/s | 290, 6.8/s | 357, 5.4/s | decode 216, read 10, blocks 9 |
 
-A second run with the full store takes 0.06 ms or less for each thumbnail at the median, on all three systems. That is the time to hand blocks from memory to an upload that does nothing. The copy to the GPU is measured in document 14. When each thumbnail was still a QOI file that had to be resized, the same step took 3 to 4 ms on Linux and 5 to 7 ms on Windows.
+A second run with the full store takes less than 0.1 ms for each thumbnail at the median, on all three systems. That is the time to hand blocks from memory to an upload that does nothing. The copy to the GPU is measured in document 14. When each thumbnail was still a QOI file that had to be resized, the same step took 3 to 4 ms on Linux and 5 to 7 ms on Windows ([run 52196597507](https://github.com/udaysinh-git/FastMedia/actions/runs/52196597507)).
 
 Where reality differs from the estimates:
 
-- Resizing is the largest surprise. It takes 192 ms for a 12 MP PNG, 103 ms for a 6 MP TIFF and 134 ms for an 8 MP WebP, more than the decoder for the first two. Changes 7 and 9 of section 8 are worth more for these formats than a faster decoder.
-- Films need 2 to 4 times the estimate for FFmpeg, nearly all of it in the decoder. On Linux the three codecs take the same time for the same size, which the marks do not explain. The films here have strong grain. The plainer test films of `ci.yml` take about 20 ms at 1080p on Windows.
-- HEIC tiles take 2 to 3 times as long as the figures of heifer.
-- WebP takes 2 to 5 times the estimate, for a picture that is a third smaller.
-- JPEG of 24 MP is at the upper end of its estimate on Linux and 40% above it on the other two.
-- Reading a JPEG of 24 MP (9.6 MB) from the cache of the system takes 0.5 ms on Linux and about 5 ms on Windows. The cost of a cold disk is not known yet.
+- Resizing is the largest surprise. On Linux it takes 245 ms for a 12 MP PNG, 128 ms for a 6 MP TIFF and 170 ms for an 8 MP WebP, more than the decoder for the first two. Changes 7 and 9 of section 8 are worth more for these formats than a faster decoder.
+- Films need 2 to 6 times the estimate for FFmpeg, nearly all of it in the decoder. The films here have strong grain. The plainer test films of `ci.yml` take about 20 ms at 1080p on Windows.
+- HEIC tiles take 2.4 to 3.4 times as long as the 211 ms of heifer on one thread.
+- WebP takes at least 2.4 times the upper estimate, for a picture that is a third smaller. AVIF and PNG are 1.2 to 1.8 times above theirs.
+- JPEG of 24 MP is 1.3 to 1.6 times above the upper end of its estimate.
+- Reading a JPEG of 24 MP (9.6 MB) from the cache of the system takes 0.5 ms on the best Linux runner and about 5 ms on Windows. The cost of a cold disk is not known yet.
 
-One thread alone makes 8.9 JPEGs of 24 MP per second on Linux, 6.9 on Windows and 5.6 on macOS. Two threads make about twice as many, so nothing is shared that slows them down at this number.
+One thread alone makes 7.1 JPEGs of 24 MP per second on Linux, 6.4 on Windows and 5.6 on macOS. Two threads make about twice as many, so nothing is shared that slows them down at this number.
 
 ### Files above the limit of 64 MB
 
