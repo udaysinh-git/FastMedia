@@ -215,7 +215,7 @@ Problems found during development. They get fixed after the first working build.
 | 209 | Morph | Medium. Videos have no thumbnail (row 184), so the plate of the cell flies until the first frame blends in, and on closing the last frame lands on a plain cell. Sound files and models open as a cut. | M2.9 | Closed: films have thumbnails since e6dda13, songs with a cover and models since d143376, and they fly. A song without a cover has no picture to fly and still opens as a cut |
 | 210 | Morph | Medium. `viewer.drag_to_close` is off. The pull, the throw and the distance that closes were only tested with made up pointer events and have to be tuned by hand, also on a trackpad. | M2.9 | Open |
 | 211 | Morph | Low. A transparent picture flies without its checkerboard, which appears when it lands. | M2.9 | Open |
-| 212 | Morph | Low. A picture that the user has turned opens as a cut and fades out on closing, because its thumbnail does not show the turn. | M2.9 | Open |
+| 212 | Morph | Low. A picture that the user has turned opens as a cut and fades out on closing, because its thumbnail does not show the turn. | M2.9 | Fixed in 5a91b39. Closing keeps its fade, since the cell shows the picture without the turn |
 | 213 | Morph | Low. The title strip and the header of the browser change places in the first frame of a flight. Only the scrim softens it. | M2.9 | Open |
 | 214 | Morph | Low. The browser behind an opening flight is laid out once. Thumbnails that arrive during the flight appear there after closing. | M2.9 | Open |
 | 215 | Morph | Low. The file is decoded when the item is opened. Starting on the press of the button would gain the time of the click. | M2.9 | Open |
