@@ -9,7 +9,8 @@ pub(super) const ROWS: &[Setting] = &[
         &["start_view", "last_folder"],
         false,
     )
-    .applies(Applies::Restart),
+    .applies(Applies::Restart)
+    .wired(),
     choice(
         "general.open_files_in",
         "automatic",

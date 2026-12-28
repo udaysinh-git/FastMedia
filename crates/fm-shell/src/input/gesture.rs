@@ -1,5 +1,6 @@
 //! Tells click, hold and drag apart by the times of the events, UI spec section 9. Reads no clock.
 
+use fm_core::tune;
 use std::time::{Duration, Instant};
 
 use winit::event::MouseButton;
@@ -11,7 +12,6 @@ use crate::media::{PointerEvent, PointerKind};
 const SLOP: f32 = 4.0;
 /// Fingers are less steady.
 const TOUCH_SLOP: f32 = 10.0;
-const HOLD: Duration = Duration::from_millis(180);
 /// winit does not tell the setting of the system. This is the default of Windows and macOS.
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 const LONG_TOUCH: Duration = Duration::from_millis(500);
@@ -263,7 +263,7 @@ impl Gestures {
         out.push(at.event(PointerKind::Click(button)));
         let is_second = self.last_click.take().is_some_and(|last| {
             last.button == button
-                && pressed.saturating_duration_since(last.time) <= DOUBLE_CLICK
+                && pressed.saturating_duration_since(last.time) <= double_click()
                 && !is_far(last.position, at, slop)
         });
         if is_second {
@@ -278,9 +278,17 @@ impl Gestures {
     }
 }
 
+/// The time of the settings, or that of the system.
+fn double_click() -> Duration {
+    if tune::DOUBLE_CLICK.is_on() {
+        return tune::DOUBLE_CLICK.millis();
+    }
+    fm_platform::double_click_time().unwrap_or(DOUBLE_CLICK)
+}
+
 impl Press {
     fn hold_at(&self) -> Option<Instant> {
-        (self.may_hold && self.phase == Phase::Open).then(|| self.since + HOLD)
+        (self.may_hold && self.phase == Phase::Open).then(|| self.since + tune::HOLD.millis())
     }
 }
 

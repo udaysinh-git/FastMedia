@@ -23,7 +23,7 @@ use super::folder::{self, Folders};
 use super::job::{Maker, ThumbJob, is_exact};
 use super::known::KnownSet;
 use super::net_lane::{self, ServerJob};
-use super::{Core, Pace, is_decoded};
+use super::{Core, Pace, ThumbKinds, is_decoded};
 use crate::MediaThumbs;
 use crate::job::{Bench, Gpu, JobId};
 
@@ -234,6 +234,7 @@ pub(crate) struct IndexJob {
     is_named: bool,
     on_battery: bool,
     folders: Folders,
+    kinds: ThumbKinds,
     media: Option<Arc<dyn MediaThumbs>>,
     store: Arc<dyn ThumbStore>,
     host: IndexHost,
@@ -350,6 +351,12 @@ impl Core {
     /// The user does something, so everything stops until he rests.
     pub(crate) fn acted(&mut self, now: Duration) {
         self.index.acted = now;
+        self.stop_index();
+    }
+
+    /// Other files have a thumbnail now, so all folders are looked at again.
+    pub(crate) fn index_all_again(&mut self) {
+        self.index.done.clear();
         self.stop_index();
     }
 
@@ -717,6 +724,7 @@ impl Core {
             is_named,
             on_battery: rules.on_battery,
             folders: self.thumbs.folders,
+            kinds: self.thumbs.kinds,
             media: self.thumbs.media.clone(),
             store: Arc::new(Forward {
                 store,
@@ -935,6 +943,9 @@ impl IndexJob {
             let Some(row) = set.row(item).filter(|row| !row.flags.intersects(absent)) else {
                 continue;
             };
+            if !self.kinds.has(row.kind) {
+                continue;
+            }
             let is_folder = row.kind == MediaKind::Folder;
             // The version of a folder is made by its job.
             let version = set.store.version(item.slot);

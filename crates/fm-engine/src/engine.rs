@@ -22,7 +22,7 @@ use crate::remotes::{Remotes, Servers, is_remote_url};
 use crate::runtime::{self, Shared};
 use crate::thumbs::Folders;
 use crate::thumbs::index::{IndexHost, IndexRules, IndexStatus, Report};
-use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbHint, ThumbState};
+use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbHint, ThumbKinds, ThumbState};
 
 /// Called from any thread when events wait. It must not block, and it must work before the event
 /// loop runs. The engine calls it once and then not again before [`Engine::drain`].
@@ -256,6 +256,11 @@ impl Engine {
 
     pub fn index_status(&self) -> IndexStatus {
         self.handle.index.status()
+    }
+
+    /// Which kinds of files have a thumbnail. Before this call all of them have one.
+    pub fn set_thumb_kinds(&self, kinds: ThumbKinds) {
+        self.handle.shared.send(Input::ThumbKinds(kinds));
     }
 
     /// What is inside a folder, once it has been counted. Asking starts the work, and

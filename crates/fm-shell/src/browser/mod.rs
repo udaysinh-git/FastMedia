@@ -29,6 +29,7 @@ mod search;
 mod status;
 mod usual;
 
+use fm_core::tune;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -87,6 +88,10 @@ pub struct BrowserState {
     pub(crate) grid: GridState,
     /// The set that shows `folder`. Another one in the window belongs to files from the system.
     set: Option<SetId>,
+    /// An item was opened with a double click, and nobody has asked yet.
+    clicked: bool,
+    /// The item in the viewer has grown out of the grid, and goes back the same way.
+    grows: bool,
     folder: Option<PathBuf>,
     /// What the user wants. [`sync`] sends it when the set in the window is shown in another way.
     pub(crate) view: FolderView,
@@ -498,6 +503,13 @@ pub(crate) fn expects(window: &WindowState, folder: &Path) -> bool {
 /// Shows an item in the viewer. `from` is where its picture lies in the grid, in physical pixels of
 /// the window: the start of the flight.
 pub fn open_item(window: &mut WindowState, item: ItemId, from: Option<Rect>) {
+    let by_mouse = std::mem::take(&mut window.browser.clicked);
+    window.browser.grows = match tune::MOVE_OPEN.choice() {
+        0 => true,
+        1 => by_mouse,
+        _ => false,
+    };
+    let from = from.filter(|_| window.browser.grows);
     window.flights.open(item, from);
     window.mode = Mode::Viewer {
         from: Origin::Browser,
@@ -517,7 +529,11 @@ pub fn return_to_grid(window: &mut WindowState, engine: &Engine, scale: f32) -> 
     let set = current(window, engine)?;
     let item = window.focus?;
     let index = set.index_of(item)?;
-    window.flights.close(item);
+    if window.browser.grows || tune::MOVE_OPEN.choice() == 0 {
+        window.flights.close(item);
+    } else {
+        window.flights.finish();
+    }
     let grid = &mut window.browser.grid;
     if !grid.selection.contains(item) {
         grid.selection.only(item);
@@ -648,6 +664,7 @@ pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], sc
     }
     mark_place(window, engine);
     send_view(window, engine);
+    usual::keep_last(window);
     if std::mem::take(&mut window.browser.arrived) {
         go_to::visited(window);
     }
@@ -894,7 +911,7 @@ pub(crate) fn draw(
     browser.begun |= set.is_some() || browser.target().is_some() || failed;
     if !browser.begun
         && cx.window.mode == Mode::Browser
-        && let Some(first) = places::first_local()
+        && let Some(first) = usual::first_folder(browser, cx.window)
     {
         browser.begun = true;
         out.commands.push(Command {
@@ -1015,6 +1032,7 @@ fn grid(
     }
     if let Some(item) = shown.open.or(shown.aside) {
         *focus = Some(item);
+        browser.clicked = shown.open.is_some();
         out.commands.push(Command {
             arg: shown.aside.map(|_| "aside".into()),
             ..Command::new("browse.open")

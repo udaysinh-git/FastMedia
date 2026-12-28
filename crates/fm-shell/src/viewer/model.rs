@@ -3,6 +3,7 @@
 //! A thread reads the file and copies it to the GPU, see [`load`]. The interface thread keeps the
 //! camera, and [`ModelSurface`] draws again only when something has changed.
 
+use fm_core::tune;
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -556,13 +557,18 @@ impl MediaView for ModelView {
         let modifiers = event.modifiers;
         match event.kind {
             PointerKind::Wheel { x: 0, y } if modifiers.is_empty() || modifiers.control_key() => {
-                let carried = self
+                let mut carried = self
                     .wheel
                     .is_some_and(|last| event.time.saturating_duration_since(last) < WHEEL_CARRIES);
+                if tune::WHEEL_ALWAYS_MOVES.is_on() {
+                    self.moved_on &= carried;
+                    carried = true;
+                }
                 if carried && modifiers.is_empty() {
                     self.wheel = Some(event.time);
                     if !std::mem::replace(&mut self.moved_on, true) {
-                        let way = if y < 0 { "nav.next" } else { "nav.previous" };
+                        let forward = (y < 0) != tune::REVERSE_WHEEL.is_on();
+                        let way = if forward { "nav.next" } else { "nav.previous" };
                         cx.commands.push(Command::new(way));
                     }
                     return Handled::Yes;

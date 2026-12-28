@@ -481,12 +481,18 @@ impl Report {
     ) -> Self {
         #[derive(Default)]
         struct File {
-            whole: Option<(Instant, Instant)>,
+            /// One for each job: a look at the start of the file may come first.
+            jobs: Vec<(Instant, Instant)>,
             error: Option<String>,
             read: u64,
             stages: BTreeMap<Stage, Duration>,
             thread: Option<ThreadId>,
             helped: Duration,
+        }
+        impl File {
+            fn took(&self) -> Duration {
+                self.jobs.iter().map(|(from, until)| *until - *from).sum()
+            }
         }
         let mut seen: HashMap<&str, File> = HashMap::new();
         // The thumbnail itself comes last, and tells which thread it was.
@@ -499,8 +505,10 @@ impl Report {
                 if event.error.as_deref() == Some(CANCELLED) {
                     continue;
                 }
-                file.whole = Some((event.start, event.start + event.took));
-                file.error.clone_from(&event.error);
+                if file.jobs.is_empty() {
+                    file.error.clone_from(&event.error);
+                }
+                file.jobs.push((event.start, event.start + event.took));
                 file.thread = Some(event.thread);
             } else if file.thread.is_some_and(|thread| thread != event.thread) {
                 file.helped += event.own;
@@ -516,22 +524,22 @@ impl Report {
         let (mut slowest, mut failures, mut ready) = (Vec::new(), Vec::new(), Vec::new());
         let mut spans = Vec::new();
         for (path, file) in &mut seen {
-            let Some((from, until)) = file.whole else {
+            let Some((_, until)) = file.jobs.first().copied() else {
                 continue;
             };
             // The thread of the job has only waited for the thread with mpv.
             if let Some(other) = file.stages.get_mut(&Stage::Thumb) {
                 *other = other.saturating_sub(file.helped);
             }
-            spans.push((from, until));
+            spans.extend(&file.jobs);
             match &file.error {
                 Some(error) => failures.push((name_of(path), error.clone())),
                 None => ready.push(millis(until.saturating_duration_since(start))),
             }
-            slowest.push((name_of(path), millis(until - from)));
+            slowest.push((name_of(path), millis(file.took())));
         }
         for (path, file) in &seen {
-            if file.whole.is_some() {
+            if !file.jobs.is_empty() {
                 by_kind.entry(kind_of(path)).or_default().push(file);
             }
         }
@@ -541,8 +549,8 @@ impl Report {
         let ready = Times::new(ready).sorted;
         let kinds = by_kind.into_iter().map(|(kind, files)| {
             let good: Vec<_> = files.iter().filter(|file| file.error.is_none()).collect();
-            let whole: Vec<_> = good.iter().filter_map(|file| file.whole).collect();
-            let times = whole.iter().map(|(from, until)| millis(*until - *from));
+            let whole: Vec<_> = good.iter().flat_map(|file| file.jobs.clone()).collect();
+            let times = good.iter().map(|file| millis(file.took()));
             let stages = Stage::ALL.into_iter().filter_map(|stage| {
                 let times = good.iter().filter_map(|file| file.stages.get(&stage));
                 let times: Vec<_> = times.map(|took| millis(*took)).collect();

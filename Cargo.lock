@@ -1910,6 +1910,7 @@ dependencies = [
  "flate2",
  "fm-color",
  "fm-core",
+ "fm-ffmpeg-sys",
  "fm-testkit",
  "gif",
  "hayro",

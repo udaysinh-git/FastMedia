@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use fm_core::{
     Alpha, ByteSource, Cancel, MediaKind, Orientation, PixelBuf, PixelFormat, Size, Version,
-    VfsError,
+    VfsError, tune,
 };
 use fm_ffmpeg_sys::{
     Decoder, Error, Frame, Input, Kind, Library, LoadError, Packet, Source, Stream,
@@ -36,9 +36,9 @@ const MOST_PACKETS: usize = 3000;
 /// Key frames without a picture before a file is given up.
 const MOST_KEYS: usize = 4;
 
-/// Parts of the length. Films often begin with black, so the next one follows when a place shows
-/// nothing but one colour.
-const PLACES: [f64; 3] = [0.10, 0.25, 0.50];
+/// Parts of the length after the one of the settings. Films often begin with black, so the next one
+/// follows when a place shows nothing but one colour.
+const PLACES: [f64; 2] = [0.25, 0.50];
 /// How far a channel may be from the average before a pixel counts as different, out of 255.
 const NEAR: i32 = 16;
 
@@ -191,7 +191,7 @@ impl<'a> Job<'a> {
         let mut best: Option<(usize, PixelBuf, Frame)> = None;
         let mut last_key = None;
         let places: &[f64] = if seeks && duration.is_some() {
-            &PLACES
+            &[tune::VIDEO_FRAME_AT.get() / 100.0, PLACES[0], PLACES[1]]
         } else {
             &[0.0]
         };

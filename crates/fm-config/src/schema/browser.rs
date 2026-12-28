@@ -46,11 +46,13 @@ pub(super) const ROWS: &[Setting] = &[
         .per_place()
         .wired(),
     toggle("browser.remember_folders", true),
-    toggle("browser.thumbs_pictures", true).group("browser-thumbnails"),
-    toggle("browser.thumbs_video", true),
-    toggle("browser.thumbs_audio", true),
-    toggle("browser.thumbs_models", true),
-    toggle("browser.thumbs_documents", true),
+    toggle("browser.thumbs_pictures", true)
+        .group("browser-thumbnails")
+        .wired(),
+    toggle("browser.thumbs_video", true).wired(),
+    toggle("browser.thumbs_audio", true).wired(),
+    toggle("browser.thumbs_models", true).wired(),
+    toggle("browser.thumbs_documents", true).wired(),
     choice(
         "browser.folder_thumbnails",
         "composed",
@@ -67,13 +69,14 @@ pub(super) const ROWS: &[Setting] = &[
         5.0,
         Unit::Percent,
     )
-    .applies(Applies::NewThumbnails),
+    .applies(Applies::NewThumbnails)
+    .wired(),
     choice("browser.thumbs_ahead", "near", &["off", "near", "places"]).wired(),
     list("browser.thumbs_ahead_folders", 100, true)
         .wired()
         .needs("browser.thumbs_ahead"),
     toggle("browser.exact_thumbs", false).applies(Applies::NewThumbnails),
-    toggle("browser.names", true).group("browser-cells"),
+    toggle("browser.names", true).group("browser-cells").wired(),
     toggle("browser.extensions", true),
     choice(
         "browser.details",
@@ -87,7 +90,8 @@ pub(super) const ROWS: &[Setting] = &[
     choice("browser.hover_scrub", "local", &["local", "always", "off"]),
     choice("browser.open_with", "double", &["double", "single"])
         .look(Look::Segments)
-        .group("browser-behaviour"),
+        .group("browser-behaviour")
+        .wired(),
     toggle("browser.watch", true).wired(),
     toggle("browser.tree_follows", true),
     choice("browser.other_files", "system", &["system", "ignore"]).wired(),

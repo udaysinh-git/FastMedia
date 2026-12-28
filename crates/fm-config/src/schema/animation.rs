@@ -21,9 +21,10 @@ pub(super) const ROWS: &[Setting] = &[
         "animation.open_close",
         "always",
         &["always", "mouse", "never"],
-    ),
-    toggle("animation.zoom", true),
-    toggle("animation.panels", true),
-    toggle("animation.scroll", true),
+    )
+    .wired(),
+    toggle("animation.zoom", true).wired(),
+    toggle("animation.panels", true).wired(),
+    toggle("animation.scroll", true).wired(),
     toggle("viewer.drag_to_close", false).wired(),
 ];

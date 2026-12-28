@@ -27,7 +27,7 @@ use crate::front::Outbox;
 use crate::job::{Done, Gpu, Header, Job, JobId, Outside, Stage};
 use crate::memory::Memory;
 use crate::thumbs::index::{Index, IndexDone, IndexHost, IndexJob, IndexRules};
-use crate::thumbs::{Folders, ThumbDone, ThumbJob, Thumbs, TinyBatch};
+use crate::thumbs::{Folders, ThumbDone, ThumbJob, ThumbKinds, Thumbs, TinyBatch};
 use crate::{Command, Event, MediaThumbs, OpId};
 use picture::Picture;
 pub(crate) use sets::Set;
@@ -60,6 +60,7 @@ pub(crate) enum Input {
     IndexRules(IndexRules),
     IndexHost(IndexHost),
     IndexDone(IndexDone),
+    ThumbKinds(ThumbKinds),
     Listed(Run, SetSnapshot),
     ListEnded(Run, Result<(), VfsError>),
     Arranged(Run, SetSnapshot),
@@ -281,6 +282,7 @@ impl Core {
             Input::IndexRules(rules) => self.set_index_rules(rules),
             Input::IndexHost(host) => self.set_index_host(host),
             Input::IndexDone(done) => self.index_done(now, done),
+            Input::ThumbKinds(kinds) => self.set_thumb_kinds(kinds),
             Input::MediaThumbs(media) => self.set_media_thumbs(media),
             Input::Listed(run, snapshot) => self.listed(run, snapshot),
             Input::ListEnded(run, result) => self.list_ended(run, result),

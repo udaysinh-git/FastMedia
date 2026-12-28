@@ -14,9 +14,6 @@ use fm_scene::SurfaceFrame;
 
 use crate::player::Wake;
 
-/// Longer and shorter side of the largest frame that goes through main memory.
-pub const MOST_PIXELS: [u32; 2] = [1920, 1080];
-
 /// Draws the current frame of mpv into a texture of the device.
 pub trait FramePort {
     /// `size` is the one on screen in physical pixels, without the turn of the video.

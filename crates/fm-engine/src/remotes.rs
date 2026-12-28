@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use fm_config::{Connection, RemoteUrl};
 #[cfg(feature = "net")]
-use fm_config::{Paths, Protocol};
+use fm_config::{Paths, Protocol, Settings};
 #[cfg(feature = "net")]
 use fm_core::Cause;
 use fm_core::{ByteSource, Cancel, Challenge, Location, MediaKind, PlaceId, Trust, VfsError};
@@ -88,7 +88,10 @@ impl Remotes {
     pub fn net(&self) -> &Arc<Net> {
         self.net.get_or_init(|| {
             let folder = self.data_dir.get().cloned().flatten();
-            let net = Net::new(Paths::resolve(folder));
+            let mut paths = Paths::resolve(folder);
+            let (settings, _) = Settings::load(&paths);
+            paths.cache = settings.cache_folder(&paths);
+            let net = Net::new(paths);
             if let Some(ask) = self.ask.get() {
                 net.set_trust_prompt(Arc::clone(ask));
             }

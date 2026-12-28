@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use crate::theme::{TextStyle, space};
+use fm_core::tune;
 
 /// Between the frame and the name.
 pub(super) const CAPTION_GAP: f32 = 6.0;
@@ -58,11 +59,14 @@ impl GridLayout {
     }
 
     pub fn has_two_lines(&self) -> bool {
-        self.edge >= TWO_LINES
+        self.edge >= TWO_LINES && tune::CELL_NAMES.is_on()
     }
 
     /// From the upper edge of the picture square to the end of the text.
     pub fn cell_height(&self) -> f32 {
+        if !tune::CELL_NAMES.is_on() {
+            return self.edge;
+        }
         let second = if self.has_two_lines() {
             TextStyle::Figure.line_height()
         } else {

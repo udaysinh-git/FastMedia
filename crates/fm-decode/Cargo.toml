@@ -23,6 +23,7 @@ heic-rust = []
 [dependencies]
 fm-core.workspace = true
 fm-color.workspace = true
+fm-ffmpeg-sys.workspace = true
 bcdec_rs.workspace = true
 blake3 = { workspace = true, optional = true }
 bytes.workspace = true

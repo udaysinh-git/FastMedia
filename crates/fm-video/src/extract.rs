@@ -11,6 +11,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use fm_core::trace::{self, Stage};
+use fm_core::tune;
 use fm_core::{Alpha, Cancel, MediaKind, Orientation, PixelBuf, PixelFormat, Size};
 use fm_mpv_sys::{Error, Event, Format, Handle, Library, Mpv, RenderContext, Value};
 
@@ -27,8 +28,7 @@ const TICK: Duration = Duration::from_millis(4);
 /// How long the end of the program waits for a worker.
 const LEAVE: Duration = Duration::from_secs(2);
 
-/// Films often begin with black, and a second try follows when this is black too.
-const PLACE: &str = "10%";
+/// Films often begin with black, and a second try follows when the usual place is black too.
 const SECOND_PLACE: &[u8] = b"25";
 /// Of the brightest channel of a black pixel, out of 255.
 const BLACK: u8 = 20;
@@ -282,7 +282,8 @@ impl Tool {
         let name = file_name(&request.file);
         // There is nothing to search for in a song.
         let is_song = MediaKind::from_name(&request.file.to_string_lossy()) == MediaKind::Audio;
-        let start = if is_song { "none" } else { PLACE };
+        let place = format!("{}%", tune::VIDEO_FRAME_AT.get());
+        let start = if is_song { "none" } else { &place };
         self.load(&name, start, "auto", &limit)?;
         let (cover, is_chosen) = self.cover();
         if is_song && cover.is_none() {

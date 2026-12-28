@@ -70,6 +70,8 @@ fn start<'a>(
         bytes: usize::try_from(bytes).unwrap_or(usize::MAX),
     };
     let mut decoder = ::png::Decoder::new_with_limits(file, bytes(ctx.limits.max_output_bytes));
+    // Sums over the whole file take time, and a damaged thumbnail does no harm.
+    decoder.ignore_checksums(ctx.limits.thumbnail);
     decoder.set_ignore_text_chunk(true);
     decoder.set_ignore_iccp_chunk(limit.is_none());
     // Palettes become RGB, 1 to 4 bits become 8, and tRNS becomes an alpha channel.

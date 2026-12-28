@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
+use std::path::PathBuf;
 
 use toml_edit::{Item, Table, Value};
 
@@ -89,7 +90,7 @@ impl Settings {
     }
 
     /// Makes the file when there is none, so that an editor can open it.
-    pub fn create_file(paths: &Paths) -> io::Result<std::path::PathBuf> {
+    pub fn create_file(paths: &Paths) -> io::Result<PathBuf> {
         let path = paths.config.join(FILE);
         file::edit(&path, |_| {})?;
         Ok(path)
@@ -142,6 +143,15 @@ impl Settings {
             }
             fits
         })
+    }
+
+    /// Where thumbnails and files from servers are kept. A folder of the user has other things in
+    /// it, so ours get one of their own there.
+    pub fn cache_folder(&self, paths: &Paths) -> PathBuf {
+        match self.text("storage.folder") {
+            folder if folder.is_empty() => paths.cache.clone(),
+            folder => PathBuf::from(folder).join("FastMedia cache"),
+        }
     }
 
     /// Of a setting that is on or off.

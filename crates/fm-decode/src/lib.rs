@@ -8,6 +8,7 @@ mod anim;
 mod blocks;
 mod bmp;
 mod buffer;
+mod coded;
 mod convert;
 #[cfg(feature = "documents")]
 mod document;
