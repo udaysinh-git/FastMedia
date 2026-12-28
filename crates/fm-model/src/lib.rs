@@ -22,7 +22,7 @@ use std::path::Path;
 use fm_core::{Cancel, DecodeError, FormatId, sniff, tune};
 
 pub use camera::{Orbit, Ray, notch};
-pub use files::{Files, Folder};
+pub use files::{Beside, Files, Folder, ReadBeside};
 pub use glam;
 pub use scene::{
     Aabb, AlphaMode, Material, Mesh, Node, Scene, Texture, TextureRef, Topology, UpAxis, Warning,

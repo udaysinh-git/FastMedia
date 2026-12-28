@@ -2,6 +2,7 @@
 //! every pixel is read on a thread of its own, once the item has rested for a moment, so it never
 //! delays a picture.
 
+use std::io::{BufReader, Read, Seek};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -9,9 +10,10 @@ use std::time::{Duration, Instant};
 
 use egui::Ui;
 use fm_core::{
-    ColorInfo, FormatId, GridSource as _, ItemId, MediaKind, PixelBuf, PixelFormat, Quality,
+    Cancel, ColorInfo, FormatId, GridSource as _, ItemId, Location, MediaKind, PixelBuf,
+    PixelFormat, Quality, Seekable,
 };
-use fm_engine::{Engine, ItemView};
+use fm_engine::{Engine, ItemView, Servers};
 use fm_meta::Exif;
 use fm_ui::facts::{Fact, facts, histogram};
 use fm_ui::t;
@@ -36,6 +38,19 @@ pub(crate) struct Info {
     asked: Option<Asked>,
     waiting: bool,
     found: Option<(ItemId, Found)>,
+    /// Of the last question about a file on a server.
+    cancel: Cancel,
+}
+
+impl Drop for Info {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+enum File {
+    Local(PathBuf),
+    Remote(Servers, Location, Cancel),
 }
 
 /// An item, and the address of its pixels.
@@ -44,7 +59,7 @@ type Asked = (ItemId, Option<usize>);
 struct Job {
     asked: Asked,
     /// Only for the first question about an item.
-    file: Option<PathBuf>,
+    file: Option<File>,
     pixels: Option<Arc<PixelBuf>>,
 }
 
@@ -122,9 +137,23 @@ impl Info {
         let is_first = self.asked.is_none_or(|(known, _)| known != item) || self.waiting;
         let set = window.set.filter(|_| is_first);
         let location = set.and_then(|set| set.store.location(item.slot));
-        // Files inside of archives and on servers have to wait until the engine lends its sources.
+        // Files inside of archives have to wait until the engine lends its sources.
         let location = location.filter(|location| location.member.is_none());
-        let file = location.and_then(|at| Some(at.path.as_local()?.to_path_buf()));
+        let is_picture = || {
+            let row = window.set.and_then(|set| set.row(item));
+            row.is_some_and(|row| row.kind == MediaKind::Image)
+        };
+        if is_first {
+            self.cancel.cancel();
+            self.cancel = Cancel::new();
+        }
+        let file = location.and_then(|at| match at.path.as_local() {
+            Some(path) => Some(File::Local(path.to_owned())),
+            None => {
+                let servers = window.engine.servers();
+                is_picture().then(|| File::Remote(servers, at, self.cancel.clone()))
+            }
+        });
         let wake = self.wake.clone();
         let (jobs, _) = self.thread.get_or_insert_with(|| start(wake));
         self.waiting = jobs
@@ -169,12 +198,19 @@ fn start(wake: Option<Wake>) -> (Sender<Job>, Receiver<Answer>) {
     (jobs, answers)
 }
 
+fn exif(file: impl Read + Seek) -> Option<Exif> {
+    let exif = fm_meta::read_exif(&mut BufReader::new(file));
+    exif.inspect_err(|error| tracing::debug!(%error, "no EXIF data"))
+        .ok()?
+}
+
 fn read(job: &Job) -> Answer {
-    let exif = job.file.as_ref().and_then(|path| {
-        let mut file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
-        fm_meta::read_exif(&mut file)
-            .inspect_err(|error| tracing::debug!(%error, "no EXIF data"))
-            .ok()?
+    let exif = job.file.as_ref().and_then(|file| match file {
+        File::Local(path) => exif(std::fs::File::open(path).ok()?),
+        File::Remote(servers, at, cancel) => {
+            let source = servers.read(at, cancel).ok()?;
+            exif(Seekable::new(&*source, cancel))
+        }
     });
     let pixels = job.pixels.as_deref();
     Answer {

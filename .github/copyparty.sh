@@ -31,6 +31,8 @@ printf '1\n00:00:00,000 --> 00:00:30,000\nHello\n' >"$album/4.srt"
 cp "$corpus/a.jpg" photos/cover.jpg
 # Two places in one server cannot share a folder.
 cp -r photos holiday
+# A model with a list of materials beside it.
+cp "$corpus"/models/house.{mtl,obj} photos/
 chmod -R a+rX corpus photos holiday
 
 secret() {

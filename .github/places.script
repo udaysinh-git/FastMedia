@@ -123,6 +123,22 @@ expect place "connected"
 wait idle
 wait 3000
 shot places-81-sftp.png
+run browse.move last
+expect name "house.obj"
+run browse.open
+expect mode "viewer"
+wait idle
+expect stats "Triangles: 16, Vertices: 30, Meshes: 2, Textures: 0"
+shot places-87-model.png
+run nav.first
+run view.info
+wait idle
+wait 1000
+shot places-88-photo-data.png
+run view.info
+run window.back
+expect mode "browser"
+wait idle
 
 # Nobody listens on this port.
 run places.open copyparty://127.0.0.1:9/

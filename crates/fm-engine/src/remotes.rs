@@ -322,6 +322,32 @@ impl Servers {
         Ok(names)
     }
 
+    /// All bytes of a file, which may be kept on this computer. Blocks.
+    pub fn read_whole(
+        &self,
+        location: &Location,
+        max_bytes: u64,
+        cancel: &Cancel,
+    ) -> Result<Vec<u8>, VfsError> {
+        const PIECE: usize = 1 << 20;
+        let storage = self.0.storage_of(location);
+        let storage = storage.ok_or(VfsErrorKind::Offline)?;
+        let file = storage.open(&location.path, max_bytes, cancel)?;
+        if let Some(bytes) = file.whole() {
+            return Ok(bytes.to_vec());
+        }
+        let mut bytes = Vec::new();
+        loop {
+            let there = bytes.len();
+            bytes.resize(there + PIECE, 0);
+            let count = file.read_at(there as u64, &mut bytes[there..], cancel)?;
+            bytes.truncate(there + count);
+            if count == 0 {
+                return Ok(bytes);
+            }
+        }
+    }
+
     /// For readers that jump, like a video player. Blocks.
     pub fn read(
         &self,
@@ -386,6 +412,10 @@ impl Servers {
 
     pub fn fetching(&self, _: &Location) -> Option<(u64, u64)> {
         None
+    }
+
+    pub fn read_whole(&self, _: &Location, _: u64, _: &Cancel) -> Result<Vec<u8>, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
     }
 
     pub fn names(&self, _: &Location, _: &VPath, _: &Cancel) -> Result<Vec<String>, VfsError> {
