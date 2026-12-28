@@ -181,7 +181,7 @@ impl<'a> OrderedList<'a> {
             let at = inner.left_center() + vec2(space::S8, -galley.size().y / 2.0);
             ui.painter().galley(at, galley, color.text_muted);
         } else {
-            let builder = UiBuilder::new().id_salt("rows").max_rect(inner);
+            let builder = UiBuilder::new().id_salt(id).max_rect(inner);
             let mut child = ui.new_child(builder);
             child.spacing_mut().item_spacing.y = 0.0;
             let scroll = ScrollArea::vertical()
@@ -205,10 +205,9 @@ impl<'a> OrderedList<'a> {
             focus_ring(ui, frame, accent(ui));
         }
 
-        let mut below = ui.new_child(UiBuilder::new().id_salt("add").max_rect(Rect::from_min_max(
-            pos2(rect.left(), frame.bottom() + space::S8),
-            rect.max,
-        )));
+        let mut below = ui.new_child(UiBuilder::new().id_salt(outer.id.with("add")).max_rect(
+            Rect::from_min_max(pos2(rect.left(), frame.bottom() + space::S8), rect.max),
+        ));
         let add = Button::new(self.add).icon(icon::PLUS);
         if below.add_enabled(count < self.most, add).clicked() {
             action = Some(ListAction::Add);

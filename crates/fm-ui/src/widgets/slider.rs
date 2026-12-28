@@ -33,6 +33,13 @@ pub struct Slider<'a> {
     preview: Preview,
 }
 
+/// Whether a field stands in for the value.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Typing {
+    Starts,
+    Goes,
+}
+
 /// What came out of one pass of a [`Slider`].
 pub struct SliderReply {
     /// That of the line, for the focus.
@@ -193,9 +200,9 @@ impl<'a> Slider<'a> {
         // The value, or the field that stands in for it.
         let typing_key = outer.id.with("typing");
         let field = outer.id.with("field");
-        let mut typing: bool = ui.data(|data| data.get_temp(typing_key)).unwrap_or(false);
+        let known: Option<Typing> = ui.data(|data| data.get_temp(typing_key));
+        let typing = known.is_some();
         if !self.stops {
-            // Taken out of the input, or the new field would end with it at once.
             let mut start = response.has_focus() && presses(ui, Key::Enter) > 0;
             if !typing {
                 let shown = ui.interact(place, outer.id.with("value"), Sense::CLICK);
@@ -221,11 +228,15 @@ impl<'a> Slider<'a> {
                 }
             }
             if start {
-                typing = true;
-                ui.memory_mut(|memory| memory.request_focus(field));
-                ui.data_mut(|data| data.insert_temp(typing_key, true));
-                super::line::select_all(ui, field, &number_text(self.value, decimals(self.step)));
+                // The field comes in the next pass. In this one the click would take the focus away
+                // from it again.
+                ui.data_mut(|data| data.insert_temp(typing_key, Typing::Starts));
+                ui.ctx().request_repaint();
             }
+        }
+        if known == Some(Typing::Starts) {
+            ui.memory_mut(|memory| memory.request_focus(field));
+            ui.data_mut(|data| data.insert_temp(typing_key, Typing::Goes));
         }
         if typing {
             let number = NumberField::new(self.name, self.value, self.range.clone())
@@ -237,7 +248,7 @@ impl<'a> Slider<'a> {
                 done = true;
             }
             if !reply.response.has_focus() {
-                ui.data_mut(|data| data.remove::<bool>(typing_key));
+                ui.data_mut(|data| data.remove::<Typing>(typing_key));
                 ui.ctx().request_repaint();
                 let end = ui
                     .input(|input| input.key_pressed(Key::Enter) || input.key_pressed(Key::Escape));
@@ -356,7 +367,7 @@ mod tests {
                 }
                 ui.add_space(400.0);
             });
-            state.scrolled = area.state.offset().y;
+            state.scrolled = area.state.clamped_offset().y;
         };
         Harness::builder()
             .with_context_setup(|ctx| {

@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use egui::{Align2, Id, Key, Rect, Sense, Ui, pos2, vec2};
 
 use super::line::{Line, select_all};
-use super::{Preview, Reply, last_input_was_key, presses, tooltip_now};
+use super::{Preview, Reply, presses, tooltip_now};
 use crate::t;
 use crate::theme::{TextStyle, Theme, space, surface};
 
@@ -133,7 +133,9 @@ impl<'a> NumberField<'a> {
             ui.ctx().request_repaint();
         }
         if response.has_focus() {
-            if editing.is_none() && last_input_was_key(ui.ctx()) || stepped {
+            // A press on the field puts the cursor there.
+            let pointed = ui.input(|input| input.pointer.any_down());
+            if editing.is_none() && !pointed || stepped {
                 select_all(ui, id, &text);
             }
             if wrong && self.preview == Preview::Live {

@@ -103,15 +103,11 @@ impl<'a> PathField<'a> {
         };
         let galley = ui.painter().layout_job(style.line(text, ink, room));
         let label = galley.size().x.ceil() + mark;
-        let (rect, _) = ui.allocate_exact_size(vec2(label + buttons, height), Sense::hover());
+        let (rect, outer) = ui.allocate_exact_size(vec2(label + buttons, height), Sense::hover());
 
         let mut place = rect;
         place.max.x = place.min.x + label;
-        let shown = ui.interact(
-            place,
-            ui.unique_id().with(("path", self.name)),
-            Sense::hover(),
-        );
+        let shown = ui.interact(place, outer.id.with("path"), Sense::hover());
         shown.widget_info(|| {
             let mut info = WidgetInfo::labeled(Role::Label, ui.is_enabled(), self.path);
             info.current_text_value = Some(if set { self.path } else { self.empty }.to_owned());
@@ -133,7 +129,7 @@ impl<'a> PathField<'a> {
         let layout = Layout::right_to_left(Align::Center);
         let mut ends = ui.new_child(
             UiBuilder::new()
-                .id_salt("buttons")
+                .id_salt(outer.id.with("buttons"))
                 .max_rect(rect)
                 .layout(layout),
         );

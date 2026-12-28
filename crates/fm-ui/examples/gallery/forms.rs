@@ -305,6 +305,7 @@ pub fn keys(ui: &mut Ui, look: &Look) {
         });
         put(ui, [columns[3], y], 264.0, |ui| {
             ui.horizontal(|ui| {
+                ui.spacing_mut().interact_size.y = 0.0;
                 for name in samples[index] {
                     KeyCap::new(name).show(ui);
                 }

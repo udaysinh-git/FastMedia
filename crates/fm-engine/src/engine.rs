@@ -211,6 +211,13 @@ impl Engine {
         self.front(|front| front.duration(item))
     }
 
+    /// What a folder shows in the grid. `remote` allows it for folders on servers too. Before this
+    /// call they have no thumbnails.
+    pub fn set_folder_thumbs(&self, mode: FolderThumbs, remote: bool) {
+        let folders = Folders { mode, remote };
+        self.handle.shared.send(Input::FolderThumbs(folders));
+    }
+
     /// Reads the frames of an animated picture on a thread of its own, which ends when the result is
     /// dropped. A picture that is larger than `max_side` has no frames. `wake` is called when a
     /// frame has arrived that somebody waits for.
@@ -219,13 +226,6 @@ impl Engine {
         let name = location.path.to_string_lossy().into_owned();
         let open =
             move |max_bytes, cancel: &Cancel| Ok(outside.open(&location, max_bytes, cancel)?);
-        /// What a folder shows in the grid. `remote` allows it for folders on servers too. Before this
-        /// call they have no thumbnails.
-        pub fn set_folder_thumbs(&self, mode: FolderThumbs, remote: bool) {
-            let folders = Folders { mode, remote };
-            self.handle.shared.send(Input::FolderThumbs(folders));
-        }
-
         Animation::start(name, open, max_side, wake)
     }
 

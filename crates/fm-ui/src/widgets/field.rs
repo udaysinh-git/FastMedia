@@ -1,6 +1,6 @@
 use egui::{
-    Align, Frame, Id, Layout, Margin, Rect, Response, Role, Sense, StrokeKind, TextEdit, Ui,
-    UiBuilder, WidgetInfo, pos2, vec2,
+    Align, Align2, Frame, Id, Layout, Margin, Rect, Response, Role, Sense, StrokeKind, TextEdit,
+    Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 
 use super::line::{field_border, was_hovered};
@@ -91,11 +91,12 @@ impl<'a> TextField<'a> {
             // The line of text decides the height, so the rest of a control goes around it.
             let above = (theme.control_height() - TextStyle::Body.line_height()) / 2.0;
             let above = (above - theme.line_width()).round() as i8;
+            let left = (space::S8 - theme.line_width()).round();
             let frame = Frame::NONE
                 .fill(color.window)
                 .stroke(border)
                 .corner_radius(radius::CONTROL)
-                .inner_margin(Margin::symmetric(space::S8 as i8, above));
+                .inner_margin(Margin::symmetric(left as i8, above));
             let hint = egui::RichText::new(self.hint)
                 .font(TextStyle::Body.font())
                 .color(color.text_muted);
@@ -104,6 +105,7 @@ impl<'a> TextField<'a> {
                 .font(TextStyle::Body.font())
                 .text_color(color.text)
                 .hint_text(hint)
+                .align(Align2::LEFT_CENTER)
                 .password(self.password)
                 .frame(frame)
                 .desired_width(f32::INFINITY)
