@@ -450,7 +450,7 @@ From CI on 28 December 2026: copyparty 1.20.29 with Pillow and FFmpeg, 200 photo
 - 10,000 names over SFTP: 41 ms at 1 ms and 348 ms at 30 ms, on an open connection.
 - Two screens further down at 100 ms: 7 ms for 60 thumbnails. The bulk route had put them into the store.
 - One screen of copyparty takes 60 requests for its cells and about 20 for the screen after it, over 16 connections, and 240 to 270 KB.
-- A server that has to make the thumbnails first was measured once per job, and only with a program without optimization: 723 ms and 1,961 ms at 30 ms. Photos of 24 MP will take longer.
+- A server that has to make the thumbnails first was measured once per job, and only with a program without optimization: 723 to 1,340 ms for the first row and 1,961 to 3,690 ms for 60 at 30 ms, on Linux. Photos of 24 MP will take longer.
 - What is missing at 1 and 30 ms is work of the processor. Turning pixels into BC7 blocks takes the largest part, and 16 jobs wait for 4 cores that the server uses too.
 
 The bulk route works as section 3 says, with these details from the real server:
@@ -460,4 +460,4 @@ The bulk route works as section 3 says, with these details from the real server:
 - The thumbnail of `turned.webp` has the name of the file itself, so WebP files are fetched one by one.
 - A file that the account may not read gives an icon with the text `e403` and status 200, and no 403.
 
-The tests are `crates/fm-engine/tests/remote_thumbs.rs` and `crates/fm-net/tests/thumbs.rs`, and `.github/thumbs.sh` starts the server. They print their numbers with the word `MEASURED` in the job of each system, there from a program without optimization, which is about 2 times slower. `fastmedia --bench-thumbs` also takes the address of a folder on a server.
+The tests are `crates/fm-engine/tests/remote_thumbs.rs` and `crates/fm-net/tests/thumbs.rs`, and `.github/thumbs.sh` starts the server. They print their numbers with the word `MEASURED` in the job of each system, there from a program without optimization, which is 2 to 3 times slower. `fastmedia --bench-thumbs` also takes the address of a folder on a server.

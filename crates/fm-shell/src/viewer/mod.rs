@@ -302,6 +302,7 @@ impl ViewerState {
         };
         #[cfg(feature = "video")]
         self.film.configure(settings);
+        remember::configured(self);
         let mut stage = self.stage.borrow_mut();
         stage.options.pixel_grid = settings.image.pixel_grid;
         stage.camera.start_with(match settings.viewer.fit {
