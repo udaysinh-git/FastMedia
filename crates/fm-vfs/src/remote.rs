@@ -28,6 +28,7 @@ pub use offline::Offline;
 pub use originals::Originals;
 pub use write::{NewShare, RemoteWrite, Share, Upload};
 
+use crate::archive::{self, Archive, Shelf};
 use crate::open::{LocalFile, open_kept};
 use crate::storage::{Caps, Entry, ListOpts, ListPage, Name, Stat, Storage, join};
 
@@ -228,6 +229,7 @@ pub struct RemoteStorage {
     offline: Option<Arc<Offline>>,
     /// The user wants nothing changed in this place.
     read_only: bool,
+    archives: Shelf,
     /// When the server has told last what is in a folder.
     checked: Mutex<HashMap<VPath, SystemTime>>,
     /// From the last listings, so that opening a file costs no request of its own.
@@ -251,6 +253,7 @@ impl RemoteStorage {
             listings: None,
             offline: None,
             read_only: false,
+            archives: Shelf::default(),
             checked: Mutex::default(),
             known: Mutex::default(),
             open: Mutex::default(),
@@ -295,6 +298,9 @@ impl RemoteStorage {
         if self.read_only {
             return Err(self.error(path, VfsErrorKind::ReadOnly));
         }
+        if self.archive(path, false, &Cancel::new())?.is_some() {
+            return Err(self.error(path, VfsErrorKind::ReadOnly));
+        }
         let writer = self.remote.writer();
         let writer = writer.ok_or_else(|| self.error(path, VfsErrorKind::Unsupported))?;
         lock(&self.known).remove(path);
@@ -306,6 +312,9 @@ impl RemoteStorage {
     }
 
     pub fn rename(&self, from: &VPath, to: &VPath, cancel: &Cancel) -> Result<(), VfsError> {
+        if self.is_in_archive(to, false) {
+            return Err(self.error(to, VfsErrorKind::ReadOnly));
+        }
         self.change(from, |writer| writer.rename(from, to, cancel))
     }
 
@@ -314,6 +323,9 @@ impl RemoteStorage {
     }
 
     pub fn copy(&self, from: &VPath, to: &VPath, cancel: &Cancel) -> Result<(), VfsError> {
+        if self.is_in_archive(from, false) {
+            return Err(self.error(from, VfsErrorKind::Unsupported));
+        }
         self.change(to, |writer| writer.copy(from, to, cancel))
     }
 
@@ -503,6 +515,49 @@ impl RemoteStorage {
         Some(version(&entry.stat))
     }
 
+    /// The archive that a path goes into, and the rest of the path. `None` for a plain path, also
+    /// for one with a folder that only has such a name.
+    fn archive(
+        &self,
+        path: &VPath,
+        is_folder: bool,
+        cancel: &Cancel,
+    ) -> Result<Option<(Arc<Archive>, String)>, VfsError> {
+        let Some((at, inner)) = archive::split(path, is_folder) else {
+            return Ok(None);
+        };
+        let version = match self.version(&at, cancel) {
+            Err(error) if error.kind == VfsErrorKind::IsAFolder => return Ok(None),
+            version => version?,
+        };
+        let open = || self.open_ranged(&at, Some(&version), cancel);
+        let found = self.archives.get(&at, &version, cancel, open)?;
+        Ok(Some((found, inner)))
+    }
+
+    /// Whether a path goes into an archive that has been looked at. Asks nobody. `is_folder` also
+    /// takes the top folder of one.
+    pub fn is_in_archive(&self, path: &VPath, is_folder: bool) -> bool {
+        archive::split(path, is_folder).is_some_and(|(at, _)| lock(&self.known).contains_key(&at))
+    }
+
+    /// Without the notes that are made of a folder of the server.
+    fn list_archive(
+        &self,
+        folder: &VPath,
+        cancel: &Cancel,
+    ) -> Result<Option<Vec<Entry>>, VfsError> {
+        let Some((at, _)) = archive::split(folder, true) else {
+            return Ok(None);
+        };
+        // Another file can have its name by now.
+        lock(&self.known).remove(&at);
+        let found = self.archive(folder, true, cancel)?;
+        found
+            .map(|(archive, inner)| archive.list(&inner))
+            .transpose()
+    }
+
     fn error(&self, path: &VPath, kind: VfsErrorKind) -> VfsError {
         VfsError {
             place: self.remote.place(),
@@ -610,18 +665,16 @@ impl Storage for RemoteStorage {
         cancel: &Cancel,
         page: &mut dyn FnMut(ListPage) -> Result<(), VfsError>,
     ) -> Result<(), VfsError> {
-        let mut entries = retrying(cancel, || self.remote.list(folder, cancel))?;
+        if let Some(entries) = self.list_archive(folder, cancel)? {
+            return in_pages(entries, page);
+        }
+        let entries = retrying(cancel, || self.remote.list(folder, cancel))?;
         let now = SystemTime::now();
         self.note_folder(folder, &entries, now);
         if let Some(listings) = &self.listings {
             listings.put(self.remote.place(), folder, &entries, now);
         }
-        while entries.len() > PAGE {
-            let rest = entries.split_off(PAGE);
-            page(ListPage { entries })?;
-            entries = rest;
-        }
-        page(ListPage { entries })
+        in_pages(entries, page)
     }
 
     fn known_list(&self, folder: &VPath) -> Option<Vec<Entry>> {
@@ -638,6 +691,9 @@ impl Storage for RemoteStorage {
     }
 
     fn stat(&self, path: &VPath, cancel: &Cancel) -> Result<Stat, VfsError> {
+        if let Some((archive, inner)) = self.archive(path, false, cancel)? {
+            return archive.stat(&inner);
+        }
         retrying(cancel, || self.remote.stat(path, cancel))
     }
 
@@ -647,6 +703,9 @@ impl Storage for RemoteStorage {
         max_bytes: u64,
         cancel: &Cancel,
     ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        if let Some((archive, inner)) = self.archive(path, false, cancel)? {
+            return archive.open_whole(&inner, max_bytes, cancel);
+        }
         self.fresh(path, cancel, |version| {
             self.whole(path, version, max_bytes, cancel)
         })
@@ -658,6 +717,9 @@ impl Storage for RemoteStorage {
         known: Option<&Version>,
         cancel: &Cancel,
     ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        if let Some((archive, inner)) = self.archive(path, false, cancel)? {
+            return archive.open(&inner, cancel);
+        }
         let version = match known.filter(|version| version.size.is_some()) {
             Some(version) => version.clone(),
             None => self.version(path, cancel)?,
@@ -675,6 +737,9 @@ impl Storage for RemoteStorage {
         edge: u32,
         cancel: &Cancel,
     ) -> Result<Bytes, VfsError> {
+        if archive::split(path, false).is_some() {
+            return Err(self.error(path, VfsErrorKind::Unsupported));
+        }
         // The file itself is nearer.
         if kind != MediaKind::Folder && self.is_kept(path) && self.is_here(path) {
             return Err(self.error(path, VfsErrorKind::Unsupported));
@@ -695,8 +760,23 @@ impl Storage for RemoteStorage {
         cancel: &Cancel,
         each: &mut dyn FnMut(usize, Bytes),
     ) -> Result<(), VfsError> {
+        if archive::split(folder, true).is_some() {
+            return Err(self.error(folder, VfsErrorKind::Unsupported));
+        }
         self.remote.thumbnails(folder, names, edge, cancel, each)
     }
+}
+
+fn in_pages(
+    mut entries: Vec<Entry>,
+    page: &mut dyn FnMut(ListPage) -> Result<(), VfsError>,
+) -> Result<(), VfsError> {
+    while entries.len() > PAGE {
+        let rest = entries.split_off(PAGE);
+        page(ListPage { entries })?;
+        entries = rest;
+    }
+    page(ListPage { entries })
 }
 
 fn whole(file: &LocalFile, size: u64, cancel: &Cancel) -> Result<Vec<u8>, VfsError> {

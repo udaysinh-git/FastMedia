@@ -9,7 +9,7 @@ use fm_core::{
     VfsErrorKind,
 };
 
-use crate::local::{LocalStorage, failed, modified};
+use crate::local::{LocalStorage, failed, is_in_local_archive, modified};
 use crate::storage::{Storage, is_plain};
 
 /// Larger files are read piece by piece.
@@ -46,6 +46,9 @@ pub fn open_head(
     };
     if cancel.is_cancelled() {
         return Err(VfsErrorKind::Cancelled.into());
+    }
+    if is_in_local_archive(&location.path, false) {
+        return LocalStorage.open(&location.path, u64::MAX, cancel);
     }
     let (mut file, about) = open_file(path)?;
     let len = about.len().min(most as u64) as usize;

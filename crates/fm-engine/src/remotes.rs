@@ -18,7 +18,7 @@ use fm_core::{VPath, VfsErrorKind};
 use fm_net::{Net, SaveError, Secret};
 #[cfg(feature = "net")]
 use fm_vfs::ListOpts;
-use fm_vfs::{NewShare, Places, RemoteStorage, Share, Storage};
+use fm_vfs::{LocalStorage, NewShare, Places, RemoteStorage, Share, Storage, is_in_local_archive};
 
 use crate::FileOp;
 #[cfg(feature = "net")]
@@ -513,7 +513,19 @@ impl Servers {
     /// Whether the user wants nothing changed in this place. Never blocks.
     pub fn is_read_only(&self, location: &Location) -> bool {
         let storage = self.0.storage_of(location);
-        storage.is_some_and(|storage| storage.is_read_only())
+        storage.map_or_else(
+            || is_in_local_archive(&location.path, false),
+            |storage| storage.is_read_only() || storage.is_in_archive(&location.path, false),
+        )
+    }
+
+    /// The same for what is in a folder, which can be an archive that opens as one.
+    pub fn is_folder_read_only(&self, folder: &Location) -> bool {
+        let storage = self.0.storage_of(folder);
+        storage.map_or_else(
+            || is_in_local_archive(&folder.path, true),
+            |storage| storage.is_read_only() || storage.is_in_archive(&folder.path, true),
+        )
     }
 
     /// The transfers that were paused or cut off by the end of the program. They go on when they
@@ -621,8 +633,7 @@ impl Servers {
         cancel: &Cancel,
     ) -> Result<Vec<u8>, VfsError> {
         const PIECE: usize = 1 << 20;
-        let storage = self.0.storage_of(location);
-        let storage = storage.ok_or(VfsErrorKind::Offline)?;
+        let storage = self.storage(location)?;
         let file = storage.open(&location.path, max_bytes, cancel)?;
         if let Some(bytes) = file.whole() {
             return Ok(bytes.to_vec());
@@ -639,14 +650,22 @@ impl Servers {
         }
     }
 
+    /// Also for a file in an archive on this computer, which no other program can open.
+    fn storage(&self, location: &Location) -> Result<Arc<dyn Storage>, VfsError> {
+        if location.place == PlaceId::LOCAL {
+            return Ok(Arc::new(LocalStorage));
+        }
+        let storage = self.0.storage_of(location);
+        Ok(storage.ok_or(VfsErrorKind::Offline)?)
+    }
+
     /// For readers that jump, like a video player. Blocks.
     pub fn read(
         &self,
         location: &Location,
         cancel: &Cancel,
     ) -> Result<Arc<dyn ByteSource>, VfsError> {
-        let storage = self.0.storage_of(location);
-        let storage = storage.ok_or(VfsErrorKind::Offline)?;
+        let storage = self.storage(location)?;
         storage.open_ranged(&location.path, None, cancel)
     }
 }
@@ -773,8 +792,12 @@ impl Servers {
         false
     }
 
-    pub fn is_read_only(&self, _: &Location) -> bool {
-        false
+    pub fn is_read_only(&self, location: &Location) -> bool {
+        is_in_local_archive(&location.path, false)
+    }
+
+    pub fn is_folder_read_only(&self, folder: &Location) -> bool {
+        is_in_local_archive(&folder.path, true)
     }
 
     pub fn unfinished(&self) -> Vec<FileOp> {
@@ -803,7 +826,11 @@ impl Servers {
         Err(VfsErrorKind::Unsupported.into())
     }
 
-    pub fn read(&self, _: &Location, _: &Cancel) -> Result<Arc<dyn ByteSource>, VfsError> {
-        Err(VfsErrorKind::Unsupported.into())
+    pub fn read(
+        &self,
+        location: &Location,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        LocalStorage.open(&location.path, u64::MAX, cancel)
     }
 }

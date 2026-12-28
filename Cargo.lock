@@ -2045,6 +2045,7 @@ name = "fm-isolate"
 version = "0.1.0"
 dependencies = [
  "fm-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2087,6 +2088,7 @@ dependencies = [
  "bytes",
  "fm-config",
  "fm-core",
+ "fm-isolate",
  "fm-testkit",
  "fm-vfs",
  "http-body",
@@ -2107,7 +2109,6 @@ dependencies = [
  "tokio-rustls",
  "tracing",
  "windows-native-keyring-store",
- "windows-sys 0.61.2",
  "zbus-secret-service-keyring-store",
 ]
 
@@ -2220,6 +2221,7 @@ name = "fm-vfs"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "flate2",
  "fm-core",
  "fm-testkit",
  "notify",

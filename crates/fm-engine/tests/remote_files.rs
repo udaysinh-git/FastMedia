@@ -5,7 +5,7 @@
 
 use std::env;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use fm_config::{Connection, Protocol};
-use fm_core::{Location, PlaceId, Size, Trust, VPath, VfsErrorKind};
+use fm_core::{Cancel, GridSource, Location, PlaceId, Size, Trust, VPath, VfsErrorKind};
 use fm_engine::{
     Answer, Choice, Command, Engine, EngineConfig, Event, FileOp, FileReport, FolderView, OpId,
     Search, SearchHit, SearchNews, Transfer,
@@ -621,6 +621,137 @@ fn a_large_copy_survives_the_server_and_the_program() {
     assert_eq!(fs::read_dir(&desk.here).unwrap().count(), 1);
     desk.close();
     fs::remove_file(original).unwrap();
+}
+
+/// An archive of 5 GB, of which nearly all is one empty film without room on the disk.
+fn large_zip(path: &Path, pictures: &[(&str, Vec<u8>)]) {
+    let film = 5 << 30;
+    let mut file = File::create(path).unwrap();
+    let mut directory = Vec::new();
+    let mut add = |name: &str, bytes: Option<&[u8]>| {
+        let offset = file.stream_position().unwrap();
+        let size = bytes.map_or(film, |bytes| bytes.len() as u64);
+        let mut long = vec![1, 0, 24, 0];
+        for number in [size, size, offset] {
+            long.extend(number.to_le_bytes());
+        }
+        let mut about = vec![45, 0, 0, 8, 0, 0, 0, 0, 0x22, 0x58, 0, 0, 0, 0];
+        about.extend([0xff; 8]);
+        about.extend((name.len() as u16).to_le_bytes());
+        about.extend((long.len() as u16).to_le_bytes());
+        file.write_all(b"PK\x03\x04").unwrap();
+        file.write_all(&about).unwrap();
+        file.write_all(name.as_bytes()).unwrap();
+        file.write_all(&long).unwrap();
+        match bytes {
+            Some(bytes) => file.write_all(bytes).unwrap(),
+            None => {
+                let end = file.stream_position().unwrap() + film;
+                file.set_len(end).unwrap();
+                file.seek(SeekFrom::Start(end)).unwrap();
+            }
+        }
+        directory.extend(b"PK\x01\x02\x2d\0");
+        directory.extend(&about);
+        directory.extend([0; 10]);
+        directory.extend([0xff; 4]);
+        directory.extend(name.as_bytes());
+        directory.extend(&long);
+    };
+    add("film.mkv", None);
+    for (name, bytes) in pictures {
+        add(name, Some(bytes));
+    }
+    let start = file.stream_position().unwrap();
+    let (count, size) = (pictures.len() as u64 + 1, directory.len() as u64);
+    let mut end = directory;
+    end.extend(b"PK\x06\x06");
+    end.extend(44u64.to_le_bytes());
+    end.extend([45, 0, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    for number in [count, count, size, start] {
+        end.extend(number.to_le_bytes());
+    }
+    end.extend(b"PK\x06\x07\0\0\0\0");
+    end.extend((start + size).to_le_bytes());
+    end.extend([1, 0, 0, 0]);
+    end.extend(b"PK\x05\x06\0\0\0\0");
+    end.extend([0xff; 12]);
+    end.extend([0, 0]);
+    file.write_all(&end).unwrap();
+}
+
+/// Only what is needed of a large archive comes over the network.
+#[test]
+fn a_picture_in_a_large_archive_opens() {
+    let Some(mut server) = Server::sftp() else {
+        return;
+    };
+    let data = tempfile::tempdir().unwrap();
+    Desk::new(&server, "packed", data.path()).close();
+    let names = ["trip/1.jpg", "trip/2.jpg", "trip/3.jpg"];
+    let pictures = names.map(|name| (name, noise(3 << 20, name.len() as u64 + 40)));
+    let zip = server.disk.join("packed/large.zip");
+    large_zip(&zip, &pictures);
+    let proxy = SlowProxy::new(server.connection.port, Duration::from_millis(5)).unwrap();
+    server.connection.port = proxy.port();
+    let desk = Desk::new(&server, "packed", data.path());
+    let (archive, cancel) = (desk.there("large.zip"), Cancel::new());
+    let trip = below(&archive, "trip");
+
+    // The folder in the archive is a list of three, between which the viewer goes on.
+    let set = desk.engine.send(Command::OpenFolder {
+        at: trip.clone(),
+        view: FolderView::default(),
+        first: None,
+    });
+    let end = Instant::now() + LIMIT;
+    let mut events = Vec::new();
+    let mut opened = None;
+    let shown = loop {
+        desk.engine.drain(&mut events);
+        for event in events.drain(..) {
+            match event {
+                Event::SetOpened { op, set: new, .. } if op == set => opened = Some(new),
+                Event::OpenFailed { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
+        let found = opened.and_then(|set| desk.engine.snapshot(set));
+        if let Some(found) = found.filter(|found| found.len() == 3) {
+            break found;
+        }
+        desk.sleep(end);
+    };
+    for (index, (_, bytes)) in pictures.iter().enumerate() {
+        let item = shown.item_at(index).unwrap();
+        let at = shown.store.location(item.slot).unwrap();
+        let before = proxy.traffic().bytes;
+        let servers = desk.engine.servers();
+        assert!(servers.read_whole(&at, 1 << 30, &cancel).unwrap() == *bytes);
+        assert!(proxy.traffic().bytes - before < bytes.len() as u64 + (2 << 20));
+    }
+    // All three, and each with less than 5 MB beside it.
+    let read = proxy.traffic().bytes;
+    assert!(read < (9 + 5) << 20, "{read} bytes");
+
+    let second = below(&trip, "2.jpg");
+    good(&desk.run(copy(&[&second], &at(&desk.here))));
+    assert!(fs::read(desk.here.join("2.jpg")).unwrap() == pictures[1].1);
+    // To another folder of the server.
+    good(&desk.run(copy(&[&second], &desk.there)));
+    assert!(fs::read(desk.disk.join("2.jpg")).unwrap() == pictures[1].1);
+    // Nothing in it can be changed.
+    let before = fs::metadata(&zip).unwrap().modified().unwrap();
+    let items = vec![second.clone()];
+    let report = desk.run(FileOp::Delete { items });
+    assert_eq!(report.failed[0].1.kind, VfsErrorKind::ReadOnly);
+    let report = desk.run(transfer(&[&second], &at(&desk.here), Transfer::Move));
+    assert!(report.moved.is_empty());
+    let file = desk.file("new.jpg", b"new");
+    assert!(desk.run(copy(&[&file], &trip)).created.is_empty());
+    assert_eq!(fs::metadata(&zip).unwrap().modified().unwrap(), before);
+    desk.close();
+    fs::remove_file(zip).unwrap();
 }
 
 /// The server goes away in the middle of an upload, which then sends only what is missing.

@@ -21,9 +21,9 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 
 use self::line::{Line, Open, Tls};
 use crate::access::Access;
-use crate::clock;
 use crate::runtime::{about, part, run};
 use crate::tls::Trusted;
+use fm_core::clock;
 
 /// Many servers take only a few connections from one address.
 const LINES: usize = 4;

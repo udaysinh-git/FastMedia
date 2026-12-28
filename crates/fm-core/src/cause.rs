@@ -34,6 +34,8 @@ pub enum Cause {
     NotSsh,
     #[error("no server for SMB 2 or 3 answers on this port")]
     NotSmb,
+    #[error("the archive is damaged or of an unknown kind")]
+    Archive,
     #[error("the program rclone was not found")]
     NoRclone,
     #[error("no FTP server answers on this port")]

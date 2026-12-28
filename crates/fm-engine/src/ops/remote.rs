@@ -17,7 +17,9 @@ use fm_core::{
     ByteSource, Cancel, Cause, EntryFlags, Location, MediaKind, PlaceId, Retry, SourceKey, VPath,
     Version, VfsError, VfsErrorKind,
 };
-use fm_vfs::{ListOpts, Name, RemoteStorage, Stat, Storage as _, Upload, child};
+use fm_vfs::{
+    ListOpts, LocalStorage, Name, RemoteStorage, Stat, Storage, Upload, child, is_in_local_archive,
+};
 
 use super::rename::{at, failed, is_valid_name, move_to, patient};
 use super::{Choice, Conflict, FileOp, FileProgress, FileReport, LOOK, OpCx, Transfer, trash};
@@ -36,15 +38,17 @@ const WAITS: [Duration; 3] = [
 const TRIES: usize = 8;
 const NAMES: u32 = 10_000;
 
-/// Whether an operation has something to do with a server.
+/// Whether an operation has something to do with a server or an archive.
 pub(super) fn concerns(op: &FileOp) -> bool {
-    let is_one = |at: &Location| at.place != PlaceId::LOCAL;
+    let is_one = |at: &Location| at.place != PlaceId::LOCAL || is_in_local_archive(&at.path, false);
+    let is_folder =
+        |at: &Location| at.place != PlaceId::LOCAL || is_in_local_archive(&at.path, true);
     match op {
         FileOp::Trash { items } | FileOp::Delete { items } => items.iter().any(is_one),
         FileOp::Rename { item, .. } => is_one(item),
         FileOp::RenameMany { items } => items.iter().any(|(item, _)| is_one(item)),
-        FileOp::NewFolder { parent, items, .. } => is_one(parent) || items.iter().any(is_one),
-        FileOp::Transfer { items, to, .. } => is_one(to) || items.iter().any(is_one),
+        FileOp::NewFolder { parent, items, .. } => is_folder(parent) || items.iter().any(is_one),
+        FileOp::Transfer { items, to, .. } => is_folder(to) || items.iter().any(is_one),
         FileOp::KeepOffline { folder } => is_one(folder),
         FileOp::Undo => false,
     }
@@ -60,7 +64,12 @@ pub(super) fn run(
         // No server has one, so the interface asks whether they go for good.
         FileOp::Trash { items } => {
             for item in items {
-                let error = Arc::new(VfsErrorKind::Unsupported.into());
+                let kind = if item.place == PlaceId::LOCAL {
+                    VfsErrorKind::ReadOnly
+                } else {
+                    VfsErrorKind::Unsupported
+                };
+                let error = Arc::new(kind.into());
                 report.failed.push((item.clone(), error));
             }
             Ok(())
@@ -100,17 +109,18 @@ pub(super) fn run(
                 }
                 kept
             }
-            Side::Here(_) => Err(VfsErrorKind::Unsupported.into()),
+            Side::Here(_) | Side::Packed(_) => Err(VfsErrorKind::Unsupported.into()),
         },
         FileOp::Undo => Err(VfsErrorKind::Unsupported.into()),
     }
 }
 
-/// A file or a folder on this computer or on a server.
+/// A file or a folder on this computer, on a server, or in an archive on this computer.
 #[derive(Clone)]
 enum Side {
     Here(PathBuf),
     There(Arc<RemoteStorage>, VPath),
+    Packed(VPath),
 }
 
 #[derive(Clone, Copy)]
@@ -171,6 +181,9 @@ impl Side {
             return Err(VfsErrorKind::Unsupported.into());
         }
         if location.place == PlaceId::LOCAL {
+            if is_in_local_archive(&location.path, true) {
+                return Ok(Self::Packed(location.path.clone()));
+            }
             let path = location.path.as_local().ok_or(VfsErrorKind::Unsupported)?;
             return Ok(Self::Here(path.to_owned()));
         }
@@ -182,9 +195,23 @@ impl Side {
         Ok(Self::There(storage, location.path.clone()))
     }
 
+    /// Nothing in an archive can be changed.
+    fn is_packed(&self) -> bool {
+        match self {
+            Self::Here(_) => false,
+            Self::There(storage, path) => storage.is_in_archive(path, false),
+            Self::Packed(_) => true,
+        }
+    }
+
     fn location(&self) -> Location {
         match self {
             Self::Here(path) => at(path),
+            Self::Packed(path) => Location {
+                place: PlaceId::LOCAL,
+                path: path.clone(),
+                member: None,
+            },
             Self::There(storage, path) => Location {
                 place: storage.place(),
                 path: path.clone(),
@@ -197,6 +224,10 @@ impl Side {
     fn name(&self) -> Option<String> {
         let name = match self {
             Self::Here(path) => path.file_name()?.to_string_lossy().into_owned(),
+            Self::Packed(path) => {
+                let name = path.as_local()?.file_name()?;
+                name.to_string_lossy().into_owned()
+            }
             Self::There(_, path) => {
                 let name = path.as_bytes().rsplit(|byte| *byte == b'/').next()?;
                 String::from_utf8_lossy(name).into_owned()
@@ -208,6 +239,10 @@ impl Side {
     fn parent(&self) -> Self {
         match self {
             Self::Here(path) => Self::Here(path.parent().unwrap_or(path).to_owned()),
+            Self::Packed(path) => {
+                let folder = path.as_local().and_then(Path::parent);
+                Self::Packed(folder.map_or_else(|| path.clone(), VPath::local))
+            }
             Self::There(storage, path) => {
                 let path = path.as_bytes();
                 let end = path.iter().rposition(|byte| *byte == b'/').unwrap_or(0);
@@ -227,6 +262,7 @@ impl Side {
                 }
                 Ok(Self::Here(path.join(name)))
             }
+            Self::Packed(_) => Err(VfsErrorKind::ReadOnly.into()),
             Self::There(storage, path) => {
                 if matches!(name, "" | "." | "..") || name.contains(['/', '\0']) {
                     return Err(VfsErrorKind::NameNotAllowed.into());
@@ -250,6 +286,11 @@ impl Side {
                 Ok(about) => Ok(Some(Found::from(&about))),
                 Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
                 Err(error) => Err(failed(path, error)),
+            },
+            Self::Packed(path) => match LocalStorage.stat(path, cancel) {
+                Ok(stat) => Ok(Some(stat.into())),
+                Err(error) if error.kind == VfsErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
             },
             Self::There(storage, path) => match storage.stat(path, cancel) {
                 Ok(stat) => Ok(Some(stat.into())),
@@ -275,6 +316,17 @@ impl Side {
                 }
                 Ok(all)
             }
+            Self::Packed(folder) => {
+                let mut all = Vec::new();
+                LocalStorage.list(folder, ListOpts { stats: true }, cancel, &mut |page| {
+                    all.extend(page.entries.into_iter().map(|entry| {
+                        let path = child(folder, &entry.name.display());
+                        (Self::Packed(path), entry.stat.into())
+                    }));
+                    Ok(())
+                })?;
+                Ok(all)
+            }
             Self::There(storage, folder) => {
                 let mut all = Vec::new();
                 storage.list(folder, ListOpts { stats: true }, cancel, &mut |page| {
@@ -295,6 +347,7 @@ impl Side {
         match self {
             Self::Here(path) => fs::create_dir(path).map_err(|error| failed(path, error)),
             Self::There(storage, path) => storage.make_folder(path, cancel),
+            Self::Packed(_) => Err(VfsErrorKind::ReadOnly.into()),
         }
     }
 
@@ -389,8 +442,10 @@ fn delete(
         }
         let gone = Side::of(item, remotes).and_then(|side| {
             touched(report, &side);
-            let Side::There(storage, path) = &side else {
-                return Err(VfsErrorKind::Unsupported.into());
+            let (storage, path) = match &side {
+                Side::There(storage, path) => (storage, path),
+                Side::Packed(_) => return Err(VfsErrorKind::ReadOnly.into()),
+                Side::Here(_) => return Err(VfsErrorKind::Unsupported.into()),
             };
             // The top of a server is no folder that anybody means to delete.
             side.name().ok_or(VfsErrorKind::NameNotAllowed)?;
@@ -477,12 +532,14 @@ fn transfer(
         .collect::<Result<_, VfsError>>()?;
     if how == Transfer::Move {
         for (item, side) in &items {
-            if let Side::There(storage, path) = side
-                && storage.is_read_only()
-            {
+            let is_read_only = match side {
+                Side::There(storage, _) => storage.is_read_only(),
+                _ => false,
+            };
+            if is_read_only || side.is_packed() {
                 return Err(VfsError {
                     place: item.place,
-                    path: Some(path.clone()),
+                    path: Some(item.path.clone()),
                     ..VfsErrorKind::ReadOnly.into()
                 });
             }
@@ -620,7 +677,7 @@ impl<'a, 'b> Work<'a, 'b> {
                 Ok(())
             } else {
                 let part = to.with_extension("part");
-                self.fill(storage, &path, &about, &part)
+                self.fill(&**storage, &path, &about, &part)
                     .and_then(|()| fs::rename(&part, &to).map_err(|error| failed(&to, error)))
             };
             match kept {
@@ -898,6 +955,7 @@ impl<'a, 'b> Work<'a, 'b> {
         }
         touched(self.report, from);
         match from {
+            Side::Packed(_) => Err(VfsErrorKind::ReadOnly.into()),
             Side::Here(path) => fs::remove_dir(path).map_err(|error| failed(path, error)),
             Side::There(storage, path) => {
                 if from.inside(self.cx.cancel)?.is_empty() {
@@ -922,10 +980,14 @@ impl<'a, 'b> Work<'a, 'b> {
                 self.on_server(from, storage, old, new, about, replace)?
             }
             (Side::There(storage, path), Side::Here(target)) => {
-                self.download(storage, path, about, target, replace)?;
+                self.download(&**storage, path, about, target, replace)?;
                 if self.how == Transfer::Move {
                     self.take_away(from, about)?;
                 }
+                to.clone()
+            }
+            (Side::Packed(path), Side::Here(target)) => {
+                self.download(&LocalStorage, path, about, target, replace)?;
                 to.clone()
             }
             (_, Side::There(storage, target)) => {
@@ -935,6 +997,7 @@ impl<'a, 'b> Work<'a, 'b> {
                 }
                 new
             }
+            (_, Side::Packed(_)) => return Err(VfsErrorKind::ReadOnly.into()),
             (Side::Here(_), Side::Here(_)) => return Err(VfsErrorKind::Unsupported.into()),
         };
         touched(self.report, to);
@@ -993,12 +1056,13 @@ impl<'a, 'b> Work<'a, 'b> {
                 })
             }
             Side::There(storage, path) => storage.remove(path, false, self.cx.cancel),
+            Side::Packed(_) => Err(VfsErrorKind::ReadOnly.into()),
         }
     }
 
     fn download(
         &mut self,
-        storage: &Arc<RemoteStorage>,
+        storage: &dyn Storage,
         path: &VPath,
         about: &Found,
         to: &Path,
@@ -1034,7 +1098,7 @@ impl<'a, 'b> Work<'a, 'b> {
 
     fn fill(
         &mut self,
-        storage: &Arc<RemoteStorage>,
+        storage: &dyn Storage,
         path: &VPath,
         about: &Found,
         part: &Path,
@@ -1097,6 +1161,10 @@ impl<'a, 'b> Work<'a, 'b> {
                 let file = storage.open_ranged(path, Some(&version), self.cx.cancel)?;
                 (file, about.size, about.mtime_ns)
             }
+            Side::Packed(path) => {
+                let file = LocalStorage.open_ranged(path, Some(&version), self.cx.cancel)?;
+                (file, about.size, about.mtime_ns)
+            }
         };
         let upload = Upload {
             to,
@@ -1138,7 +1206,7 @@ impl<'a, 'b> Work<'a, 'b> {
 }
 
 /// The same name for the same file, so that a later try finds it.
-fn part(storage: &RemoteStorage, path: &VPath, about: &Found, folder: &Path) -> PathBuf {
+fn part(storage: &dyn Storage, path: &VPath, about: &Found, folder: &Path) -> PathBuf {
     let from = Location {
         place: storage.place(),
         path: path.clone(),

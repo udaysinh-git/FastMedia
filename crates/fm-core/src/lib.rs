@@ -5,6 +5,7 @@
 mod anim;
 mod cancel;
 mod cause;
+pub mod clock;
 mod decode;
 mod demand;
 mod error;

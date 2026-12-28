@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
-use crate::clock;
+use fm_core::clock;
 
 const BLOCK: usize = 64;
 

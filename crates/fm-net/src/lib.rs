@@ -10,8 +10,6 @@
 
 mod access;
 #[cfg(feature = "copyparty")]
-mod clock;
-#[cfg(feature = "copyparty")]
 mod copyparty;
 #[cfg(feature = "copyparty")]
 mod dav;

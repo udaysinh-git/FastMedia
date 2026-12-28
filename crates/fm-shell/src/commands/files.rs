@@ -294,7 +294,7 @@ fn beside(at: &Location, name: &str) -> Option<Location> {
 /// A folder is open, and it is none that the user wants to be left alone.
 pub(super) fn has_folder(cx: &StateCx<'_>) -> CommandState {
     match done::folder(cx.window, cx.engine) {
-        Some(folder) if cx.engine.servers().is_read_only(&folder) => {
+        Some(folder) if cx.engine.servers().is_folder_read_only(&folder) => {
             CommandState::Disabled(READ_ONLY)
         }
         Some(_) => CommandState::Enabled,

@@ -217,7 +217,7 @@ fn look(path: &Path) -> Found {
         // Without a separator at the end.
         path.components().collect()
     };
-    if path.is_dir() {
+    if fm_engine::is_local_folder(&path) {
         return Found::Folder(path, None);
     }
     match (path.parent(), path.file_name()) {

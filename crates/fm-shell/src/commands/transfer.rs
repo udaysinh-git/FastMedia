@@ -131,7 +131,8 @@ fn put(cx: &mut CommandCx<'_>, cut: bool) -> Outcome {
         Ok(items) => items,
         Err(outcome) => return outcome,
     };
-    if items.iter().any(is_remote) {
+    let is_packed = |item: &Location| fm_engine::is_in_local_archive(&item.path, false);
+    if items.iter().any(|item| is_remote(item) || is_packed(item)) {
         // Other programs cannot do anything with them.
         if let Err(error) = clipboard::clear() {
             tracing::debug!(%error, "cannot empty the clipboard");

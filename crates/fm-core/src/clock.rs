@@ -1,7 +1,7 @@
 //! Dates in the forms that servers use, without a calendar library. All of them are in UTC.
 
 /// Seconds since 1970 of a year, month, day, hour, minute and second.
-pub(crate) fn seconds([year, month, day, hour, minute, second]: [i64; 6]) -> i64 {
+pub fn seconds([year, month, day, hour, minute, second]: [i64; 6]) -> i64 {
     // The days of a year that begins in March, so that the leap day is the last one.
     let (year, month) = if month > 2 {
         (year, month - 3)
@@ -17,7 +17,7 @@ pub(crate) fn seconds([year, month, day, hour, minute, second]: [i64; 6]) -> i64
 }
 
 /// The other way around.
-pub(crate) fn parts(seconds: i64) -> [i64; 6] {
+pub fn parts(seconds: i64) -> [i64; 6] {
     let (days, time) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
     let shifted = days + 719_468;
     let era = shifted.div_euclid(146_097);
@@ -32,7 +32,7 @@ pub(crate) fn parts(seconds: i64) -> [i64; 6] {
 }
 
 /// The number of a month by its first three letters.
-pub(crate) fn month(name: &str) -> Option<i64> {
+pub fn month(name: &str) -> Option<i64> {
     const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
     let name = Some(name).filter(|name| name.len() == 3)?;
     Some(MONTHS.find(name).filter(|at| at % 3 == 0)? as i64 / 3 + 1)

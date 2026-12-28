@@ -72,7 +72,7 @@ pub(super) fn message(
         (None, Some(_)) => {
             let folder = files::done::folder(cx.window, cx.engine);
             let servers = cx.engine.servers();
-            let can_change = folder.is_some_and(|folder| !servers.is_read_only(&folder));
+            let can_change = folder.is_some_and(|folder| !servers.is_folder_read_only(&folder));
             let commands = nothing(browser, set, is_remote, can_change, &mut message);
             return (message, commands);
         }

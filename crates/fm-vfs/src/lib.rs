@@ -1,5 +1,6 @@
-//! Local files, listing, sorting and the common part of all remote places.
+//! Local files, archives, listing, sorting and the common part of all remote places.
 
+mod archive;
 mod companions;
 mod list;
 mod local;
@@ -13,10 +14,11 @@ mod storage;
 mod store;
 mod watch;
 
+pub use archive::is_archive;
 pub use list::{
     FolderView, ListRequest, ListSource, Lister, LocalLister, arrange, known_files, list_storage,
 };
-pub use local::LocalStorage;
+pub use local::{LocalStorage, is_in_local_archive, is_local_folder};
 pub use open::{open_head, open_local};
 pub use peek::{Peeked, peek};
 pub use remote::{

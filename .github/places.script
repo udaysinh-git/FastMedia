@@ -318,3 +318,24 @@ wait 4000
 expect dialog "none"
 expect folder "rclone"
 shot places-104-remotes.png
+# A ZIP file is a folder, and one file comes out of it.
+run browse.edit_path ~/Pictures/trip.zip/july
+expect name "july"
+wait idle
+shot places-105-zip.png
+run browse.move first
+run browse.open
+expect mode "viewer"
+expect name "a.jpg"
+run nav.next
+expect name "b.jpg"
+wait idle
+shot places-106-in-zip.png
+run files.save_copy
+wait 2000
+run window.back
+expect mode "browser"
+wait idle
+shot places-107-saved.png
+run browse.parent
+expect name "trip.zip"

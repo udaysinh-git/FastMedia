@@ -148,8 +148,10 @@ impl Info {
             self.cancel = Cancel::new();
         }
         let file = location.and_then(|at| match at.path.as_local() {
-            Some(path) => Some(File::Local(path.to_owned())),
-            None => {
+            Some(path) if !fm_engine::is_in_local_archive(&at.path, false) => {
+                Some(File::Local(path.to_owned()))
+            }
+            _ => {
                 let servers = window.engine.servers();
                 is_picture().then(|| File::Remote(servers, at, self.cancel.clone()))
             }

@@ -3,7 +3,7 @@
 use fm_core::{EntryFlags, MediaKind};
 use fm_vfs::{Name, Stat};
 
-use crate::clock;
+use fm_core::clock;
 
 /// An entry, and whether it is a link of which nothing else is known.
 pub(super) struct Listed {

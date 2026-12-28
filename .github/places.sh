@@ -12,7 +12,10 @@ rm -rf local places-data places-home
 mkdir -p local places-home/Pictures places-home/.config
 cp "$here/../corpus/a.jpg" local/a.jpg
 cp "$here"/../corpus/{a.jpg,b.jpg,c.png} places-home/Pictures/
-mkdir -p places-home/Downloads
+mkdir -p places-home/Downloads local/pack/july
+cp "$here"/../corpus/{a.jpg,b.jpg,c.png} local/pack/july
+(cd local/pack && python3 -m zipfile -c ../../places-home/Pictures/trip.zip july)
+rm -r local/pack
 printf 'XDG_PICTURES_DIR="$HOME/Pictures"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\n' >places-home/.config/user-dirs.dirs
 # The same server through a door, which is closed between two pictures of the script.
 rm -f closed places-90-kept.png places-92-cached.png
@@ -42,6 +45,7 @@ fi
 grep 'a\.jpg' "${FM_TEST_COPYPARTY_LOG%/*}/3925.log" | tail -20 || true
 cmp local/a.jpg "$FM_TEST_DESK/a.jpg"
 cmp local/a.jpg places-home/Downloads/a.jpg
+cmp "$here/../corpus/b.jpg" places-home/Downloads/b.jpg
 rm "$FM_TEST_DESK/a.jpg"
 grep -q 'name = "nas"' places-data/config/connections.toml
 grep -q 'host_key = "SHA256:' places-data/config/connections.toml

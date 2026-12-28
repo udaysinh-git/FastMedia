@@ -16,8 +16,8 @@ use reqwest::header::{
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 
-use crate::clock;
 use crate::tls::Trusted;
+use fm_core::clock;
 
 /// For the question whether a port speaks HTTPS or HTTP.
 const PROBE: Duration = Duration::from_secs(5);

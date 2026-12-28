@@ -237,7 +237,10 @@ fn open(cx: &mut CommandCx<'_>) -> Outcome {
     else {
         return Outcome::Ignored;
     };
-    if row.kind != MediaKind::Folder {
+    // A comic is a book, and any other archive a folder.
+    let is_folder = row.kind == MediaKind::Folder
+        || row.kind == MediaKind::Archive && fm_engine::is_archive(row.name.as_bytes());
+    if !is_folder {
         if look::open_selection(cx) || external::open_other(cx, item, row.kind) {
             return Outcome::Done;
         }

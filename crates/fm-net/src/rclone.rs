@@ -20,10 +20,10 @@ use serde_json::{Value, json};
 
 use self::child::Running;
 use crate::access::Access;
-use crate::clock;
 use crate::http::{Http, body, random_name, ranged};
 use crate::runtime::{about, part, run};
 use crate::sending;
+use fm_core::clock;
 
 const USER: &str = "fastmedia";
 /// The largest listing.
@@ -351,7 +351,7 @@ impl Remote for Rclone {
                 .filter(|item| !item.name.is_empty() && !item.name.contains(['/', '\0']))
                 .map(|item| Entry {
                     stat: item.stat(),
-                    name: Name::Text(item.name.into()),
+                    name: Name::Text(item.name),
                 })
                 .collect())
         })

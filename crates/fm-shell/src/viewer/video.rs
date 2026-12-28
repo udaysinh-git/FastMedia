@@ -580,7 +580,8 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
 
 fn load(player: &Player, engine: &Engine, at: &Location, path: &Path, start: Option<Duration>) {
     let start = start.unwrap_or_default();
-    if at.path.as_local().is_some() {
+    let is_file = at.path.as_local().is_some() && !fm_engine::is_in_local_archive(&at.path, false);
+    if is_file {
         return player.load_at(path, start);
     }
     let location = at.clone();
