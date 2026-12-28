@@ -12,6 +12,7 @@ pub const COMMANDS: &[CommandDef] = films::ALL;
 
 #[cfg(feature = "video")]
 mod marks;
+pub(crate) use marks::BUFFERED;
 #[cfg(feature = "video")]
 mod picture;
 #[cfg(feature = "video")]

@@ -63,6 +63,7 @@ cmd-playback-open-queued = Open the next file of the queue
 
 # Of a file on a server
 playback-waiting = Waiting for the server
+playback-buffering = Buffering { $percent }%
 
 # The controller
 playback-position = Position

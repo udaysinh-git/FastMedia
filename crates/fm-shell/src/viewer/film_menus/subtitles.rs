@@ -46,6 +46,7 @@ pub(super) fn menu(cx: &MenuCx<'_>) -> Option<ControlMenu> {
     entries.push(MenuEntry::Line);
     entries.extend(look(cx));
     Some(ControlMenu {
+        slider: None,
         title: t!("playback-subtitles"),
         text: t!("playback-subtitles"),
         icon: Some(icon::SUBTITLES),

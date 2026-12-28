@@ -45,6 +45,8 @@ const RESIZE_AFTER: Duration = Duration::from_millis(100);
 const WHEEL_CARRIES: Duration = Duration::from_millis(400);
 /// A seek on a server takes a moment, which is not worth a text.
 const WAIT_SAYS: Duration = Duration::from_millis(1500);
+/// Shorter gaps pass without a word about how much has come.
+const BUFFER_SAYS: Duration = Duration::from_millis(400);
 
 /// The player of a window and what it plays. The player starts with the first video or sound and
 /// then stays for the next ones.
@@ -585,6 +587,12 @@ fn load(player: &Player, engine: &Engine, at: &Location, path: &Path, start: Opt
     player.load_source(Arc::new(open), &extension, start);
 }
 
+/// How much of what it waits for has come, in percent. `None` before the first of it.
+fn buffered(state: Option<&str>) -> Option<u8> {
+    let percent: f32 = state?.parse().ok()?;
+    (1.0..100.0).contains(&percent).then_some(percent as u8)
+}
+
 /// Says that the server is the reason when nothing moves. Once per frame.
 pub(super) fn follow_wait(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut super::Wake) {
     let viewer = &mut window.viewer;
@@ -595,8 +603,16 @@ pub(super) fn follow_wait(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut 
         return;
     }
     let since = *film.waits.get_or_insert(cx.now);
-    if wake.over(since, WAIT_SAYS, cx.now) {
-        viewer.controls.tell(t!("playback-waiting"), cx.now);
+    if wake.over(since, BUFFER_SAYS, cx.now) {
+        let watched = &film.seen.watched;
+        let percent = watched.get(playback::BUFFERED).map(String::as_str);
+        // A server that sends nothing at all is another matter.
+        let says = match buffered(percent) {
+            Some(percent) => t!("playback-buffering", percent = percent.to_string()),
+            None if wake.over(since, WAIT_SAYS, cx.now) => t!("playback-waiting"),
+            None => return,
+        };
+        viewer.controls.tell(says, cx.now);
         // The text goes by itself, so it is said again while it lasts.
         wake.at(Some(cx.now + WAIT_SAYS));
         window.dirty |= Dirty::CHROME;
@@ -858,4 +874,17 @@ impl MediaSurface for VideoView {
 
     /// The compositor draws [`MediaView::quad`].
     fn draw(&self, _: &mut wgpu::RenderPass<'_>, _: &DrawCx<'_>) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stalled_film_says_how_much_has_come() {
+        assert_eq!(buffered(Some("40")), Some(40));
+        for state in [None, Some("0"), Some("100"), Some("no")] {
+            assert_eq!(buffered(state), None);
+        }
+    }
 }

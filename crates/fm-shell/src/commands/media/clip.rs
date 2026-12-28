@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, fs, io, process};
 
 use fm_core::{Alpha, Cancel, Location, Orientation, PixelBuf, PixelFormat, ReadyFrame, Size};
+#[cfg(feature = "video")]
+use fm_core::{DecodeCtx, Limits};
 use fm_engine::{Edit, Original, encode_png, frame_pixels};
 use fm_platform::clipboard;
 use fm_platform::picture_clip::{self, Mark, Pasted, Picture};
@@ -175,6 +177,29 @@ fn put(mut pixels: PixelBuf, beside: Option<Mark>) -> io::Result<bool> {
     }
 }
 
+/// Gives a frame whose pixels are not square the shape that the film has on screen. One side becomes
+/// longer and none shorter.
+#[cfg(feature = "video")]
+fn square(pixels: PixelBuf, [width, height]: [f32; 2]) -> PixelBuf {
+    let size = pixels.size();
+    let wider = (width / height) / (size.width as f32 / size.height as f32);
+    if !wider.is_finite() || (wider - 1.0).abs() < 0.01 {
+        return pixels;
+    }
+    let longer = |side: u32, by: f32| (side as f32 * by).round() as u32;
+    let size = if wider > 1.0 {
+        Size::new(longer(size.width, wider), size.height)
+    } else {
+        Size::new(size.width, longer(size.height, 1.0 / wider))
+    };
+    let (cancel, limits) = (Cancel::new(), Limits::for_open());
+    let resized = fm_engine::resize(&pixels, size, &DecodeCtx::new(&cancel, &limits));
+    resized.unwrap_or_else(|error| {
+        tracing::warn!(%error, "a frame keeps the pixels of the film");
+        pixels
+    })
+}
+
 /// What mpv shows, upright and at the size of the file. The rest is work for another thread.
 #[cfg(feature = "video")]
 fn film_frame(
@@ -188,6 +213,14 @@ fn film_frame(
     let Some(now) = film.playback().filter(|now| now.size.is_some()) else {
         return Err(Outcome::Refused(NO_PICTURE));
     };
+    let [width, height] = now.size.unwrap_or([1; 2]);
+    let size = now.orientation.apply(Size::new(width, height));
+    let part = film.shape().source();
+    // Black bars that are cut away are still in the picture of mpv.
+    let whole = [
+        size.width as f32 / part.width,
+        size.height as f32 / part.height,
+    ];
     let folder = match folder() {
         Ok(folder) => folder,
         Err(error) => {
@@ -218,7 +251,9 @@ fn film_frame(
     Ok(move || {
         let pixels = wait_for_png(&file).and_then(|()| {
             let pixels = original.read(Some(now.orientation), &Cancel::new());
-            pixels.map_err(io::Error::other)
+            pixels
+                .map(|pixels| square(pixels, whole))
+                .map_err(io::Error::other)
         });
         if let Err(error) = fs::remove_dir_all(&folder) {
             tracing::debug!(%error, "a frame of the film stays in the folder for temporary files");
@@ -471,6 +506,22 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[cfg(feature = "video")]
+    #[test]
+    fn a_frame_gets_the_shape_of_the_film() {
+        let frame = |width, height| {
+            let size = Size::new(width, height);
+            PixelBuf::new(PixelFormat::Rgba8, size, Alpha::Opaque).unwrap()
+        };
+        // A DVD: 720 x 576 stored, 16 to 9 on screen.
+        let wide = square(frame(72, 58), [1024.0, 576.0]).size();
+        assert_eq!((wide.width, wide.height), (103, 58));
+        let high = square(frame(72, 58), [576.0, 1024.0]).size();
+        assert_eq!((high.width, high.height), (72, 128));
+        let same = square(frame(64, 36), [1920.0, 1080.0]).size();
+        assert_eq!((same.width, same.height), (64, 36));
+    }
 
     #[test]
     fn the_end_of_the_program_waits_for_a_picture() {

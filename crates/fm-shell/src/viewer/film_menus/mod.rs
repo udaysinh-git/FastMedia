@@ -98,6 +98,7 @@ pub(super) fn model(cx: &MenuCx<'_>) -> ControllerModel {
         text::format("cmd-playback-play", &[])
     };
     let volume = ControlSlider {
+        parts: 1.0,
         command: "playback.set_volume",
         step: "playback.volume",
         notch: tune::VOLUME_STEP.get() as f32,
@@ -145,6 +146,7 @@ fn queue_menu(cx: &MenuCx<'_>) -> Option<ControlMenu> {
     let word = if shuffle { "off" } else { "on" };
     let action = ControlAction::with("playback.shuffle", word);
     let menu = ControlMenu {
+        slider: None,
         title: t!("queue-order"),
         text: t!("cmd-playback-repeat"),
         icon: Some(icon::REPEAT),
@@ -166,6 +168,16 @@ fn speed_menu(speed: f32) -> ControlMenu {
         MenuEntry::item(action, title).checked((one - speed).abs() < 0.005)
     };
     ControlMenu {
+        slider: Some(ControlSlider {
+            command: "playback.set_speed",
+            step: "playback.set_speed",
+            notch: 0.0,
+            title: t!("playback-speed"),
+            value: speed,
+            range: SPEEDS[0]..=SPEEDS[SPEEDS.len() - 1],
+            parts: 20.0,
+            idle: false,
+        }),
         title: t!("playback-speed"),
         text: t!("playback-times", value = speed_text(speed)),
         icon: None,

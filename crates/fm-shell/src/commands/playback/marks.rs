@@ -7,7 +7,9 @@ use crate::commands::{CommandDef, Contexts, Outcome, not_yet};
 use crate::viewer::controls::Readout;
 
 /// Properties of mpv whose value `Playback::watched` has.
-pub(super) const WATCHED: &[&str] = &[];
+pub(super) const WATCHED: &[&str] = &[BUFFERED];
+/// How much of the pause for loading is over, in percent.
+pub(crate) const BUFFERED: &str = "cache-buffering-state";
 
 pub(super) const COMMANDS: &[CommandDef] = &[
     once("playback.next_chapter", |cx| {

@@ -148,6 +148,7 @@ fn frames(player: &FramePlayer, controls: &mut Vec<Control>) {
             longest,
         }),
         Control::Scrubber(ControlSlider {
+            parts: 1.0,
             command: "image.show_frame",
             step: "image.next_frame",
             notch: 1.0,
@@ -167,6 +168,7 @@ fn speed_menu(speed: f64) -> ControlMenu {
         MenuEntry::item(action, title).checked((one - speed).abs() < 0.005)
     };
     ControlMenu {
+        slider: None,
         title: t!("playback-speed"),
         text: t!("playback-times", value = speed_text(speed)),
         icon: None,
@@ -184,6 +186,7 @@ fn fit_menu(fit: FitMode) -> ControlMenu {
         }
     };
     ControlMenu {
+        slider: None,
         title: t!("viewer-menu-fit"),
         text: t!("viewer-menu-fit"),
         icon: Some(icon::FRAME_CORNERS),

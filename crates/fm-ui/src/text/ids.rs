@@ -1065,6 +1065,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("places-wrong-protocol", &[]),
     ("playback-audio", &[]),
     ("playback-audio-now", &["track"]),
+    ("playback-buffering", &["percent"]),
     ("playback-chapter", &["number"]),
     ("playback-chapters", &[]),
     ("playback-device", &[]),

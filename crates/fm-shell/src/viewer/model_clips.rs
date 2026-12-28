@@ -184,6 +184,7 @@ pub(super) fn add(bar: &mut ControllerModel, player: Option<&Player>) {
         MenuEntry::item(action, player.name(clip)).checked(clip == player.clip)
     });
     let clips = ControlMenu {
+        slider: None,
         title: t!("model-animation"),
         text: t!("model-animation"),
         icon: Some(icon::FILM_STRIP),
@@ -198,6 +199,7 @@ pub(super) fn add(bar: &mut ControllerModel, player: Option<&Player>) {
     let repeat = MenuEntry::item(repeat, t!("cmd-model-repeat-clip")).checked(player.repeats);
     let now = t!("playback-times", value = speed_text(player.speed.into()));
     let speeds = ControlMenu {
+        slider: None,
         title: t!("playback-speed"),
         text: now,
         icon: None,

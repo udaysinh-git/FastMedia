@@ -148,6 +148,15 @@ impl<'a> Menu<'a> {
 
     /// Returns the action of the item that was chosen, once.
     pub fn show<T>(self, entries: &[MenuEntry<T>]) -> Option<&T> {
+        self.show_below(entries, |_| {})
+    }
+
+    /// The same with something else above the entries.
+    pub fn show_below<T>(
+        self,
+        entries: &[MenuEntry<T>],
+        above: impl FnOnce(&mut Ui),
+    ) -> Option<&T> {
         let theme = Theme::of(self.popup.ctx());
         let list = List {
             preview: self.preview,
@@ -159,6 +168,8 @@ impl<'a> Menu<'a> {
         let filter = self.filter;
         let shown = self.popup.frame(theme.raised(space::S4)).show(|ui| {
             use_height(ui);
+            ui.set_width(Columns::new(ui, entries).width);
+            above(ui);
             if filter {
                 filtered(ui, &theme, entries, list, id)
             } else {

@@ -31,6 +31,7 @@ pub(super) fn menu(cx: &MenuCx<'_>) -> Option<ControlMenu> {
             .checked(current == Some(index))
     };
     Some(ControlMenu {
+        slider: None,
         title: t!("playback-chapters"),
         text: t!("playback-chapters"),
         icon: Some(icon::LIST),

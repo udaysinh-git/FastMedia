@@ -93,6 +93,8 @@ pub struct ControlSlider {
     pub title: String,
     pub value: f32,
     pub range: RangeInclusive<f32>,
+    /// Values that a drag can reach in each 1. With 20 it goes in steps of 0.05.
+    pub parts: f32,
     /// The value has no effect now, as with a volume while the sound is off.
     pub idle: bool,
 }
@@ -104,6 +106,8 @@ pub struct ControlMenu {
     pub text: String,
     pub icon: Option<Icon>,
     pub entries: Vec<MenuEntry<ControlAction>>,
+    /// Above the entries, for any value between them.
+    pub slider: Option<ControlSlider>,
 }
 
 /// A field with a whole number.
@@ -361,7 +365,14 @@ fn show_control(ui: &mut Ui, control: &Control, width: f32, out: &mut Controller
             watch(&response, out);
             out.menus.push((menu.title.clone(), response.rect));
             let chosen = Menu::button(&response).name(&menu.title);
-            out.actions.extend(chosen.show(&menu.entries).cloned());
+            let above = |ui: &mut Ui| {
+                if let Some(slider) = &menu.slider {
+                    let width = size::MENU_MIN.max(ui.available_width());
+                    show_slider(ui, slider, width, &menu.text, out);
+                }
+            };
+            let chosen = chosen.show_below(&menu.entries, above).cloned();
+            out.actions.extend(chosen);
         }
     }
 }
@@ -399,8 +410,9 @@ fn show_slider(
     let mut value = slider.value.clamp(low, high);
     if let Some(pointer) = response.interact_pointer_pos() {
         let part = (pointer.x - line.left()) / line.width();
-        value = (low + (high - low) * part.clamp(0.0, 1.0)).round();
-        if value != slider.value.round() {
+        let near = |value: f32| (value * slider.parts).round() / slider.parts;
+        value = near(low + (high - low) * part.clamp(0.0, 1.0));
+        if value != near(slider.value) {
             out.actions.push(ControlAction::with(slider.command, value));
         }
     }
@@ -500,6 +512,7 @@ mod tests {
                     on: None,
                 }),
                 Control::Slider(ControlSlider {
+                    parts: 1.0,
                     command: "set_volume",
                     step: "volume",
                     notch: 2.0,
@@ -510,6 +523,7 @@ mod tests {
                 }),
                 Control::Fill,
                 Control::Menu(ControlMenu {
+                    slider: None,
                     title: "Audio".into(),
                     text: "Audio".into(),
                     icon: None,

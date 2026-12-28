@@ -37,6 +37,7 @@ pub(super) fn menu(cx: &MenuCx<'_>) -> Option<ControlMenu> {
         });
     }
     Some(ControlMenu {
+        slider: None,
         title: t!("playback-audio"),
         text: t!("playback-audio"),
         icon: Some(icon::MUSIC_NOTE),

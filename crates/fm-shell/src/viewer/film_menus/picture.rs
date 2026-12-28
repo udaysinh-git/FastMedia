@@ -56,6 +56,7 @@ pub(super) fn menu(cx: &MenuCx<'_>) -> Option<ControlMenu> {
         t!("cmd-playback-hardware-decoding"),
     );
     Some(ControlMenu {
+        slider: None,
         title: t!("film-picture"),
         text: t!("film-picture"),
         icon: Some(icon::IMAGE),

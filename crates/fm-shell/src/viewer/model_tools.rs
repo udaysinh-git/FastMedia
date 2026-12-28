@@ -100,6 +100,7 @@ pub(super) fn bar(stage: &ModelStage) -> ControllerModel {
     });
     let menu = |title: String, icon: Icon, entries: Vec<Entry>| {
         Control::Menu(ControlMenu {
+            slider: None,
             text: title.clone(),
             title,
             icon: Some(icon),
