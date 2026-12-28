@@ -13,6 +13,7 @@ use fm_core::{
 use crate::anim::PngFrames;
 use crate::exif::ExifData;
 use crate::input;
+use crate::png_whole::WholeRows;
 use crate::profile::{self, MAX_PROFILE, Primaries};
 use crate::rows::{Shape, decode_rows, still};
 
@@ -201,6 +202,15 @@ impl ImageReader for PngReader {
         let layout = Layout::new(rows.output_color_type());
         let size = self.info.size;
         let mut shape = Shape::new(layout.format);
+        if let Some(mut whole) = self.whole(&rows, layout, ctx) {
+            drop(rows);
+            return decode_rows(&self.info, shape, req.target, ctx, |_, out| {
+                let row = whole.next();
+                let row = row.ok_or_else(|| DecodeError::damaged("a row with no known filter"))?;
+                layout.convert(row, out);
+                Ok(())
+            });
+        }
         if !rows.info().interlaced {
             return decode_rows(&self.info, shape, req.target, ctx, |_, out| {
                 read_row(&mut rows, layout, out, ctx)
@@ -232,6 +242,24 @@ impl ImageReader for PngReader {
             Err(e @ DecodeError::Damaged { .. }) if rows_read > 0 => decoded(Some(e)),
             Err(e) => Err(e),
         }
+    }
+}
+
+impl PngReader {
+    /// `None` where the crate has to do more than to unpack, and where a damaged file may still
+    /// have some good rows.
+    fn whole(&self, rows: &Rows, layout: Layout, ctx: &DecodeCtx) -> Option<WholeRows> {
+        let header = rows.info();
+        let is_plain = (header.color_type, header.bit_depth) == rows.output_color_type();
+        if !ctx.limits.thumbnail || header.interlaced || !is_plain {
+            return None;
+        }
+        let (width, height) = (header.width as usize, header.height as usize);
+        let len = width.checked_mul(layout.packed_bytes)?;
+        let bytes = (len as u64 + 1).checked_mul(u64::from(header.height))?;
+        ctx.limits.check_output(bytes).ok()?;
+        let file = input::read_whole(&*self.src, ctx).ok()?;
+        WholeRows::new(&file, len, layout.packed_bytes, height)
     }
 }
 
@@ -400,6 +428,71 @@ mod tests {
 
     fn wide(values: &[u16]) -> Vec<u8> {
         values.iter().flat_map(|v| v.to_ne_bytes()).collect()
+    }
+
+    #[test]
+    fn unpacking_at_once_gives_the_same_rows() {
+        use ::png::Filter;
+
+        let (width, height) = (61_u32, 37_u32);
+        let (cancel, open, small) = (Cancel::new(), Limits::for_open(), Limits::for_thumbnail());
+        for color in [
+            ColorType::Grayscale,
+            ColorType::GrayscaleAlpha,
+            ColorType::Rgb,
+            ColorType::Rgba,
+        ] {
+            for depth in [BitDepth::Eight, BitDepth::Sixteen] {
+                for filter in [
+                    Filter::NoFilter,
+                    Filter::Sub,
+                    Filter::Up,
+                    Filter::Avg,
+                    Filter::Paeth,
+                    Filter::Adaptive,
+                ] {
+                    let bytes = color.samples() * if depth == BitDepth::Sixteen { 2 } else { 1 };
+                    let count = (width * height) as usize * bytes;
+                    let data: Vec<u8> = (0..count as u32)
+                        .map(|i| ((i.wrapping_mul(2_654_435_761) >> 27) + i / 97) as u8)
+                        .collect();
+                    let mut file = Vec::new();
+                    let mut encoder = ::png::Encoder::new(&mut file, width, height);
+                    encoder.set_color(color);
+                    encoder.set_depth(depth);
+                    encoder.set_filter(filter);
+                    let mut writer = encoder.write_header().unwrap();
+                    writer.write_image_data(&data).unwrap();
+                    writer.finish().unwrap();
+                    let whole = {
+                        let layout = Layout::new((color, depth));
+                        let len = width as usize * layout.packed_bytes;
+                        WholeRows::new(&file, len, layout.packed_bytes, height as usize)
+                    };
+                    assert!(whole.is_some(), "{color:?} {depth:?} {filter:?}");
+                    let read = |limits: &Limits, file: &[u8]| {
+                        let ctx = DecodeCtx::new(&cancel, limits);
+                        let source = Arc::new(MemorySource::new(file.to_vec()));
+                        let mut reader = Png.open(source, &ctx).unwrap();
+                        reader.decode(&DecodeReq::FULL, &ctx)
+                    };
+                    let expected = read(&open, &file).unwrap();
+                    let found = read(&small, &file).unwrap();
+                    assert_eq!(
+                        found.base.bytes(),
+                        expected.base.bytes(),
+                        "{color:?} {filter:?}"
+                    );
+                    // The rows in front of the damage are still there.
+                    let cut = &file[..file.len() * 2 / 3];
+                    let partial = |result| match result {
+                        Err(DecodeError::Damaged { partial, .. }) => partial.is_some(),
+                        _ => false,
+                    };
+                    assert_eq!(partial(read(&open, cut)), partial(read(&small, cut)));
+                }
+            }
+        }
     }
 
     #[test]

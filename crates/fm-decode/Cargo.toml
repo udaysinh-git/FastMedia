@@ -38,6 +38,7 @@ heifer-tiff.workspace = true
 image-webp.workspace = true
 jxl.workspace = true
 kamadak-exif.workspace = true
+libdeflater.workspace = true
 png.workspace = true
 resvg.workspace = true
 ruzstd.workspace = true

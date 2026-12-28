@@ -25,6 +25,7 @@ mod jxl;
 mod linear;
 mod mpf;
 mod png;
+mod png_whole;
 mod pnm;
 mod profile;
 mod psd;
