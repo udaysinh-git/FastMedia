@@ -603,7 +603,11 @@ impl App {
         let new = config.reload.settings();
         settings::tune(&new);
         if new != config.settings {
-            follow(&self.shared.engine, &new);
+            let engine = &self.shared.engine;
+            follow(engine, &new);
+            if new.storage.thumbnails_mb != config.settings.storage.thumbnails_mb {
+                engine.set_thumb_limit(ahead::limit(&new, &config.thumbs));
+            }
         }
         for window in &mut self.windows {
             window.settings_changed(&new);

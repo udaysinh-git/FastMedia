@@ -385,6 +385,8 @@ fn folders_show_what_is_in_them() {
         }
     };
     inside("empty", &[]);
+    inside("damaged", &[]);
+    std::fs::write(folder.path().join("damaged/a.jpg"), b"no picture").unwrap();
     inside("covered", &[("Cover.jpg", "b.jpg"), ("a.jpg", "a.jpg")]);
     inside(
         "many",
@@ -400,6 +402,66 @@ fn folders_show_what_is_in_them() {
     );
     let many = size("many").expect("a tile");
     assert!(many.width == 320 && many.height < many.width, "{many:?}");
+    // The next start does not look into the empty one again, but it does into one with files that
+    // could not be read.
+    let store = PackThumbs::new(cache.path(), u64::MAX);
+    let known = store.known(&location(folder.path())).unwrap();
+    assert!(known.get(b"empty").is_some_and(|thumb| thumb.is_nothing));
+    assert!(known.get(b"many").is_some_and(|thumb| !thumb.is_nothing));
+    assert!(known.get(b"damaged").is_none());
+}
+
+#[test]
+fn a_cover_behind_many_files_is_found() {
+    let (folder, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let path = folder.path().join("inside");
+    std::fs::create_dir(&path).unwrap();
+    for n in 0..600 {
+        std::fs::write(path.join(format!("a{n}.txt")), b"").unwrap();
+    }
+    std::fs::write(path.join("folder.jpg"), corpus_bytes("b.jpg")).unwrap();
+    let made = make_all(folder.path(), cache.path());
+    assert!(made[0].1.is_some());
+}
+
+/// Needs no store and no refresh.
+#[test]
+fn a_file_that_comes_from_the_cloud_gets_its_thumbnail() {
+    let mut files = Files::of(0, &["a.jpg".into(), "b.jpg".into()]);
+    files.in_cloud.insert(0);
+    let mut core = Core::new(Size::new(1000, 800), Some(1 << 20), 4, Arc::new(NoDisk));
+    let command = Command::OpenFolder {
+        at: location(Path::new("folder")),
+        view: FolderView::default(),
+        first: None,
+    };
+    let mut step = |inputs: Vec<Input>| core.step(Duration::ZERO, inputs);
+    let (run, ..) = step(vec![Input::Command(OpId(1), command)]).lists.remove(0);
+    let listed = files.clone().snapshot(run.set, 2, ListState::Complete);
+    let gpu = HeadlessUploader::new(4096, 1 << 30);
+    let look = demand(1, run.set, 0..2, ThumbBucket::Px160);
+    let out = step(vec![
+        Input::Listed(run, listed),
+        Input::Gpu(Arc::new(gpu)),
+        Input::Demand(ViewId(1), Box::new(look)),
+    ]);
+    let slots = |out: &Output| -> Vec<u32> {
+        let jobs = out.thumbs.iter();
+        jobs.map(|(_, job)| {
+            if job.location == files.files[0].0 {
+                0
+            } else {
+                1
+            }
+        })
+        .collect()
+    };
+    assert_eq!(slots(&out), [1], "nobody has asked for a download");
+    let mut here = files.clone();
+    here.in_cloud.clear();
+    let listed = here.snapshot(run.set, 3, ListState::Complete);
+    let out = step(vec![Input::Listed(run, listed)]);
+    assert_eq!(slots(&out), [0]);
 }
 
 /// A folder of 100 pictures that is in the store, opened with the cells of its first screen.
