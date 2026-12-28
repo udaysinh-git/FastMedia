@@ -61,6 +61,8 @@ pub(crate) fn show(
     out: &mut ScreenOut,
 ) {
     places::read(cx.engine);
+    #[cfg(feature = "automation")]
+    cx.window.places.forget_rows();
     let is_removed = browser.folder().is_some_and(places::is_removed);
     let mut side = cx.window.places.side.borrow_mut();
     if std::mem::replace(&mut side.was_removed, is_removed) && !is_removed {
