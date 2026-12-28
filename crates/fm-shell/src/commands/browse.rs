@@ -34,6 +34,14 @@ const fn command(
     }
 }
 
+/// Also in the short viewer.
+const fn looking(def: CommandDef) -> CommandDef {
+    CommandDef {
+        contexts: Contexts::BROWSER.union(Contexts::LOOK),
+        ..def
+    }
+}
+
 const fn view(group: u8) -> Option<MenuPath> {
     Some(MenuPath {
         path: &[menus::VIEW],
@@ -51,10 +59,16 @@ fn enabled(_: &StateCx<'_>) -> CommandState {
 }
 
 pub const COMMANDS: &[CommandDef] = &[
-    command("browse.move", Repeat::Allowed, None, step, enabled),
+    looking(command("browse.move", Repeat::Allowed, None, step, enabled)),
     // `aside` opens a folder in a window of its own.
-    command("browse.open", Repeat::Ignored, None, open, enabled),
-    command("browse.look", Repeat::Ignored, None, look::toggle, enabled),
+    looking(command("browse.open", Repeat::Ignored, None, open, enabled)),
+    looking(command(
+        "browse.look",
+        Repeat::Ignored,
+        None,
+        look::toggle,
+        enabled,
+    )),
     command(
         "browse.dismiss",
         Repeat::Ignored,
@@ -214,6 +228,9 @@ fn step(cx: &mut CommandCx<'_>) -> Outcome {
     let Some(to) = words.next().and_then(Move::parse) else {
         return Outcome::Ignored;
     };
+    if cx.window.mode == Mode::Look {
+        return look::step(cx, to);
+    }
     let extend = words.next() == Some("extend");
     let Some(set) = browser::current(cx.window, cx.engine) else {
         return Outcome::Ignored;
@@ -227,6 +244,9 @@ fn step(cx: &mut CommandCx<'_>) -> Outcome {
 
 /// A folder opens in place, everything else in the viewer.
 fn open(cx: &mut CommandCx<'_>) -> Outcome {
+    if cx.window.mode == Mode::Look {
+        return look::stay(cx);
+    }
     let Some(set) = browser::current(cx.window, cx.engine) else {
         return Outcome::Ignored;
     };
