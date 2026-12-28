@@ -30,7 +30,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use fm_core::trace::{self, Stage};
-use fm_core::{Location, PixelFormat, Size, SourceKey, ThumbBucket, VPath, Version};
+use fm_core::{Location, PixelFormat, Size, SourceKey, ThumbBucket, VPath, Version, Volume};
 
 use folder::{Folder, INDEX, TINY_BYTES};
 use index::{Level, Record, Stamp};
@@ -672,6 +672,12 @@ impl Shared {
     /// Its number and its directory.
     fn place(&self, folder: &Location) -> ([u8; 16], PathBuf) {
         let place = folder.place.0.to_le_bytes();
+        // A disk that comes back with another letter still has its thumbnails.
+        let lasting = folder.path.as_local().map(|path| Location {
+            path: Volume::of(path).lasting(path),
+            ..folder.clone()
+        });
+        let folder = lasting.as_ref().unwrap_or(folder);
         let key = SourceKey::new(&place, folder, &Version::default()).0;
         let name: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
         (key, self.root.join(&name[..2]).join(name))

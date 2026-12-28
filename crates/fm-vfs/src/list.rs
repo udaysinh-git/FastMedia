@@ -1,12 +1,13 @@
 use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use fm_core::{
-    ByteSource, Cancel, EntryFlags, ListState, Location, MediaKind, PlaceId, Row, SetId,
+    ByteSource, Cancel, EntryFlags, FormatId, ListState, Location, MediaKind, PlaceId, Row, SetId,
     SetSnapshot, Sort, SortKey, StoreView, VPath, VfsError, VfsErrorKind,
 };
 
@@ -50,6 +51,24 @@ pub struct ListRequest {
     /// What is already on screen, from [`known_files`] or an older listing. Its items keep their
     /// slots, and new revisions count on from it.
     pub known: Option<SetSnapshot>,
+    /// What is on screen. Where sizes and dates cost a request each, these come first.
+    pub visible: OnScreen,
+}
+
+/// Positions in the order of the last snapshot that are on screen. All clones are one, so it can
+/// move while a listing goes on.
+#[derive(Clone, Debug, Default)]
+pub struct OnScreen(Arc<Mutex<Range<usize>>>);
+
+impl OnScreen {
+    pub fn set(&self, items: Range<usize>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = items;
+    }
+
+    fn get(&self) -> Range<usize> {
+        let items = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        items.clone()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -179,7 +198,8 @@ pub fn known_files(set: SetId, files: &[Location]) -> SetSnapshot {
         let name = String::from_utf8_lossy(&path[start.map_or(0, |at| at + 1)..]);
         let row = Row {
             name: &name,
-            kind: MediaKind::from_name(&name),
+            // Opened on purpose, so `ts` is a film until the listing has looked inside.
+            kind: FormatId::from_name(&name).map_or(MediaKind::Other, FormatId::kind),
             size: None,
             mtime_ns: None,
             flags: EntryFlags::OPENED,
@@ -589,17 +609,41 @@ impl<'a> Listing<'a> {
         Ok(())
     }
 
-    /// Asks for each size and date, first in display order and then for the rest. Shows them
-    /// about once a second and leaves the order alone. True when something has changed.
+    /// Asks for each size and date: first for what is on screen, then in display order and last for
+    /// the rest. Shows them about once a second and leaves the order alone. True when something has
+    /// changed.
     fn read_stats(&mut self, state: ListState) -> Result<bool, VfsError> {
         let place = self.storage.place();
         let shown = Arc::clone(&self.order.order);
         let rank = Arc::clone(&self.order.rank);
         let rest = (0..rank.len() as u32).filter(|slot| rank[*slot as usize] == u32::MAX);
+        let mut all = shown.iter().copied().chain(rest);
+        let mut asked = vec![false; rank.len()];
+        let mut screen = 0..0;
+        let mut on_screen = 0..0;
+        let mut was_on_screen = false;
         let mut published = Instant::now();
         let (mut news, mut any) = (false, false);
-        for slot in shown.iter().copied().chain(rest) {
+        loop {
             self.check()?;
+            let visible = self.request.visible.get();
+            if visible != screen {
+                on_screen = visible.start..visible.end.min(shown.len());
+                screen = visible;
+            }
+            let is_new = |slot: &u32| !asked[*slot as usize];
+            let next = on_screen.by_ref().map(|at| shown[at]).find(is_new);
+            let has_screen =
+                std::mem::replace(&mut was_on_screen, next.is_some()) && next.is_none();
+            let Some(slot) = next.or_else(|| all.find(is_new)) else {
+                break;
+            };
+            asked[slot as usize] = true;
+            if news && (has_screen || published.elapsed() >= STATS_EVERY) {
+                self.publish(state.clone(), false);
+                published = Instant::now();
+                news = false;
+            }
             if self.builder.flags(slot).contains(EntryFlags::DELETED) {
                 continue;
             }
@@ -617,11 +661,6 @@ impl<'a> Listing<'a> {
             }
             any |= news;
             self.changed |= news;
-            if news && published.elapsed() >= STATS_EVERY {
-                self.publish(state.clone(), false);
-                published = Instant::now();
-                news = false;
-            }
         }
         Ok(any)
     }

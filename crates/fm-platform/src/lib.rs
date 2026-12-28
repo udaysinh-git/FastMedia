@@ -22,6 +22,7 @@ mod strip;
 mod system;
 mod time;
 mod usual;
+mod volume;
 pub mod wallpaper;
 
 use winit::window::{Window, WindowAttributes};
@@ -41,6 +42,7 @@ pub use strip::{
 };
 pub use time::{date_text, local_time};
 pub use usual::{double_click_time, high_contrast, reduces_motion};
+pub use volume::volume_of;
 
 /// Hooks into the program: files that the system opens, and the menu bar on macOS.
 ///

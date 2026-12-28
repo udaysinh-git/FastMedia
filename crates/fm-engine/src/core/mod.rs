@@ -335,6 +335,7 @@ impl Core {
         for range in &demand.visible {
             if let Some(set) = self.sets.get_mut(&range.set) {
                 set.memory.first = None;
+                set.visible.set(range.items.clone());
             }
         }
         let focus = demand.focus.clone();

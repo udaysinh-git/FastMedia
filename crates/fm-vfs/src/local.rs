@@ -1,11 +1,14 @@
 use std::ffi::OsStr;
 use std::fs::{self, DirEntry, FileType, Metadata};
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use fm_core::{ByteSource, Cancel, EntryFlags, MediaKind, PlaceId, VPath, VfsError, VfsErrorKind};
+use fm_core::{
+    ByteSource, Cancel, EntryFlags, MediaKind, PlaceId, SNIFF_LEN, VPath, VfsError, VfsErrorKind,
+    Volume, is_shared_name,
+};
 
 use crate::open::open_path;
 use crate::storage::{Caps, Entry, ListOpts, ListPage, Stat, Storage};
@@ -116,7 +119,7 @@ fn describe(
     name: &OsStr,
     own_type: FileType,
     own: Option<Metadata>,
-    path: impl FnOnce() -> std::path::PathBuf,
+    path: impl Fn() -> std::path::PathBuf,
 ) -> Stat {
     let mut flags = EntryFlags::empty();
     if cfg!(unix) && name.as_encoded_bytes().starts_with(b".") {
@@ -144,7 +147,13 @@ fn describe(
     let kind = if folder {
         MediaKind::Folder
     } else if file_type.is_file() || file_type.is_symlink() {
-        MediaKind::from_name(&name.to_string_lossy())
+        let name = name.to_string_lossy();
+        let shared = is_shared_name(&name) && !flags.contains(EntryFlags::PLACEHOLDER);
+        let head = shared.then(|| start_of(&path())).flatten();
+        head.map_or_else(
+            || MediaKind::from_name(&name),
+            |head| MediaKind::from_start(&name, &head),
+        )
     } else {
         MediaKind::Other
     };
@@ -154,6 +163,18 @@ fn describe(
         mtime_ns: target.as_ref().and_then(modified),
         flags,
     }
+}
+
+/// The first bytes of a file on a disk of this computer. Over the network it would take a request for
+/// each file.
+fn start_of(path: &Path) -> Option<Vec<u8>> {
+    if matches!(Volume::of(path), Volume::Network { .. }) {
+        return None;
+    }
+    let mut head = Vec::new();
+    let file = fs::File::open(path).ok()?;
+    file.take(SNIFF_LEN as u64).read_to_end(&mut head).ok()?;
+    Some(head)
 }
 
 #[cfg(windows)]
