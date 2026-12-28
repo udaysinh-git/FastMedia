@@ -298,3 +298,10 @@ wait 300
 shot places-100-typed.png
 choose cancel
 expect dialog "none"
+# Names on all of them, in one list.
+run places.search cover.jpg
+wait 6000
+shot places-102-search.png
+expect palette "cover.jpg"
+key Escape
+expect palette "closed"
