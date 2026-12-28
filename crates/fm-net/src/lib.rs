@@ -1,4 +1,4 @@
-//! Remote protocols: copyparty, WebDAV, SFTP and SMB, with logins, saved connections and trust.
+//! Remote protocols: copyparty, WebDAV, S3, SFTP and SMB, with logins, saved connections and trust.
 //!
 //! The clients are async on a small tokio runtime that starts with the first request. The rest of
 //! the program sees blocking [`fm_vfs::Storage`] handles.
@@ -21,6 +21,8 @@ mod http;
 mod net;
 #[cfg(any(feature = "copyparty", feature = "sftp", feature = "smb"))]
 mod runtime;
+#[cfg(feature = "copyparty")]
+mod s3;
 #[cfg(feature = "copyparty")]
 mod sending;
 #[cfg(feature = "sftp")]

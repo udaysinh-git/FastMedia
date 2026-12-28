@@ -100,7 +100,10 @@ fn typed_among(text: &str, saved: &[Connection]) -> Option<Typed> {
         let speaks = match one.protocol {
             None => true,
             Some(Protocol::Copypartys) if one.is_web => {
-                matches!(known.protocol, Protocol::Copypartys | Protocol::Webdavs)
+                matches!(
+                    known.protocol,
+                    Protocol::Copypartys | Protocol::Webdavs | Protocol::S3s
+                )
             }
             Some(Protocol::Copyparty) if one.is_web => known.protocol.is_open(),
             Some(protocol) => known.protocol == protocol,

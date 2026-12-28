@@ -324,16 +324,18 @@ struct Wish {
 fn fields(ui: &mut Ui, form: &mut Form) -> Wish {
     let is_new = std::mem::take(&mut form.is_new);
     let mut wish = Wish::default();
+    let mut chosen_now = None;
     side_by_side(
         ui,
         0.5,
         |ui| {
             let names: Vec<String> = kinds::ALL.iter().map(|kind| (kind.name)()).collect();
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            let chosen = kinds::of(form.kind.protocol);
+            let is_it = |kind: &kinds::Kind| std::ptr::eq(kind, form.kind);
+            let chosen = kinds::ALL.iter().position(is_it).unwrap_or(0);
             let name = t!("places-type");
             if let Some(other) = Select::new(&name, &names, chosen).show(ui) {
-                form.kind = &kinds::ALL[other];
+                chosen_now = Some(&kinds::ALL[other]);
             }
         },
         |ui| {
@@ -342,6 +344,9 @@ fn fields(ui: &mut Ui, form: &mut Form) -> Wish {
             wish.entered |= field(ui, text, false);
         },
     );
+    if let Some(kind) = chosen_now {
+        form.choose(kind);
+    }
     rows(ui, form, is_new, &mut wish);
     wish
 }
@@ -372,6 +377,12 @@ fn rows(ui: &mut Ui, form: &mut Form, is_new: bool, wish: &mut Wish) {
                     let text = Text::new(text).style(TextStyle::Small);
                     ui.add(text.role(role).wrap());
                 }
+            }
+            Row::Switch(option, name) => {
+                let value = form.value(Field::Option(option));
+                let mut is_on = !value.is_empty();
+                check(ui, &mut is_on, &name());
+                (if is_on { "yes" } else { "" }).clone_into(value);
             }
             Row::ReadOnly => {
                 check(ui, &mut form.read_only, &t!("places-read-only"));
@@ -676,6 +687,7 @@ mod tests {
         name: || "Strange".to_owned(),
         protocol: Protocol::Sftp,
         secure: None,
+        provider: "",
         needs_user: false,
         rows: &[
             Row::One(Input {

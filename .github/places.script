@@ -270,6 +270,25 @@ wait 3000
 expect dialog "none"
 expect folder "shares / public / corpus"
 shot places-99-share.png
+# Services for S3, each with fields of its own.
+run places.add
+wait 300
+fill type r2
+wait 300
+shot places-99-r2.png
+fill type s3
+fill name bucket
+fill host http://127.0.0.1:8333
+fill folder media/corpus
+fill user viewer
+fill password $FM_TEST_S3_PASSWORD
+wait 300
+shot places-99-s3-form.png
+choose save
+wait 3000
+expect dialog "none"
+expect folder "bucket / media / corpus"
+shot places-99-s3.png
 # Typed addresses: a saved server, and one that nobody knows.
 run browse.edit_path nas/photos
 expect folder "nas / photos"

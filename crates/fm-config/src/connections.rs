@@ -26,16 +26,22 @@ pub enum Protocol {
     Webdavs,
     /// The shares of Windows and Samba.
     Smb,
+    /// Of a server at home. The keys are never sent, and the files are not encrypted.
+    S3,
+    /// Over HTTPS.
+    S3s,
 }
 
 impl Protocol {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 8] = [
         Self::Copyparty,
         Self::Copypartys,
         Self::Sftp,
         Self::Webdav,
         Self::Webdavs,
         Self::Smb,
+        Self::S3,
+        Self::S3s,
     ];
 
     pub fn scheme(self) -> &'static str {
@@ -46,6 +52,8 @@ impl Protocol {
             Self::Webdav => "webdav",
             Self::Webdavs => "webdavs",
             Self::Smb => "smb",
+            Self::S3 => "s3",
+            Self::S3s => "s3s",
         }
     }
 
@@ -53,15 +61,15 @@ impl Protocol {
         match self {
             Self::Copyparty | Self::Copypartys => 3923,
             Self::Sftp => 22,
-            Self::Webdav => 80,
-            Self::Webdavs => 443,
+            Self::Webdav | Self::S3 => 80,
+            Self::Webdavs | Self::S3s => 443,
             Self::Smb => 445,
         }
     }
 
     /// Whether others in the same network can read what is sent.
     pub fn is_open(self) -> bool {
-        matches!(self, Self::Copyparty | Self::Webdav)
+        matches!(self, Self::Copyparty | Self::Webdav | Self::S3)
     }
 }
 

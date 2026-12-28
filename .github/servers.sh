@@ -126,6 +126,32 @@ printf '%s\n%s\n' "$smb_password" "$smb_password" | sudo smbpasswd -c "$work/smb
 sudo smbd -D -s "$work/smb.conf"
 wait_for 4450
 
+# S3, with a folder of 2,500 files. The other tests write into a bucket of their own.
+weed=3.97
+curl -fsSL --retry 3 "https://github.com/seaweedfs/seaweedfs/releases/download/$weed/linux_amd64.tar.gz" \
+  | tar -xz -C "$work" weed
+s3_password=$(secret)
+cat >"$work/s3.json" <<EOF
+{"identities": [{"name": "viewer", "credentials": [{"accessKey": "viewer", "secretKey": "$s3_password"}],
+  "actions": ["Admin", "Read", "Write", "List", "Tagging"]}]}
+EOF
+mkdir -p "$work/weed" "$work/many/many"
+nohup "$work/weed" server -dir="$work/weed" -ip=127.0.0.1 -ip.bind=127.0.0.1 -master.volumeSizeLimitMB=64 \
+  -volume.max=100 -volume.port=8380 -s3 -s3.port=8333 -s3.config="$work/s3.json" \
+  >"$work/weed.log" 2>&1 </dev/null &
+wait_for 8333
+for number in $(seq -w 2500); do echo "$number" >"$work/many/many/$number.txt"; done
+export RCLONE_CONFIG_WEED_TYPE=s3 RCLONE_CONFIG_WEED_PROVIDER=SeaweedFS RCLONE_CONFIG_WEED_ENDPOINT=http://127.0.0.1:8333
+export RCLONE_CONFIG_WEED_ACCESS_KEY_ID=viewer RCLONE_CONFIG_WEED_SECRET_ACCESS_KEY=$s3_password
+# The filer can need a moment more than its port.
+for _ in $(seq 30); do
+  if "$work/rclone" mkdir weed:media 2>>"$work/weed.log"; then break; fi
+  sleep 1
+done
+"$work/rclone" mkdir weed:desk
+"$work/rclone" copy --transfers 32 "$work/many" weed:media
+"$work/rclone" copy --transfers 8 "$work/corpus" weed:media/corpus
+
 # One that tells everybody in the network of the runner that it is there. Its folder needs a login.
 start_dir=$PWD
 cd "$work"
@@ -146,6 +172,7 @@ wait_for 3929
   echo "FM_TEST_DAV_DESK=$work/cloud/desk"
   echo "FM_TEST_SMB_PASSWORD=$smb_password"
   echo "FM_TEST_SMB_DESK=$work/samba/desk"
+  echo "FM_TEST_S3_PASSWORD=$s3_password"
   echo "FM_TEST_SFTP=sftp://viewer@127.0.0.1:2222$work/corpus"
   echo "FM_TEST_SFTP_PASSWORD=$sftp_password"
   echo "FM_TEST_SFTP_FOLDER=$work/photos"

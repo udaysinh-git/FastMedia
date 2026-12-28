@@ -34,6 +34,22 @@ pub enum Cause {
     NotSsh,
     #[error("no server for SMB 2 or 3 answers on this port")]
     NotSmb,
+    #[error("the server does not speak S3")]
+    NotS3,
+    #[error("the service does not know the access key")]
+    WrongAccessKey,
+    #[error("the secret key does not belong to the access key")]
+    WrongSecretKey,
+    #[error("the bucket is in another region")]
+    WrongRegion,
+    /// By more than the server accepts, also after the difference was taken into account.
+    #[error("the clock of this computer is wrong")]
+    WrongClock,
+    #[error("there is no bucket with this name")]
+    NoBucket,
+    /// The account may not list the buckets.
+    #[error("the name of a bucket is needed")]
+    BucketNeeded,
     /// To another host, often the login page of a proxy.
     #[error("the server sends its visitors to {0}")]
     Elsewhere(String),

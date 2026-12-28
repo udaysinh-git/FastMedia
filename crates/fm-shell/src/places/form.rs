@@ -149,7 +149,7 @@ impl Form {
             shown.port.to_string()
         };
         let key_file = shown.key_file.as_deref().map(Path::to_string_lossy);
-        let kind = &kinds::ALL[kinds::of(shown.protocol)];
+        let kind = &kinds::ALL[kinds::of_saved(&shown)];
         let mut options = BTreeMap::new();
         for field in kind.fields() {
             if let Field::Option(name) = field {
@@ -180,6 +180,14 @@ impl Form {
         }
     }
 
+    /// Another type. The services in the internet are only there over HTTPS.
+    pub fn choose(&mut self, kind: &'static kinds::Kind) {
+        self.kind = kind;
+        if kind.protocol == Protocol::S3 {
+            self.https = true;
+        }
+    }
+
     pub fn protocol(&self) -> Protocol {
         match self.kind.secure {
             Some(secure) if self.https => secure,
@@ -201,6 +209,18 @@ impl Form {
 
     /// An address in the field for the host fills the other fields.
     pub fn take_address(&mut self) -> Result<(), (Field, String)> {
+        if !self.kind.provider.is_empty() {
+            let options = self.options.iter();
+            let options = options.map(|(name, value)| ((*name).to_owned(), value.clone()));
+            let host = fm_config::s3_host(self.kind.provider, &options.collect());
+            let host = host.map_err(|fm_config::Missing(name)| {
+                (Field::Option(name), t!("places-needs-option"))
+            })?;
+            self.host = host.unwrap_or_default();
+            self.port.clear();
+            self.https = true;
+            return Ok(());
+        }
         let one = Pasted::parse(&self.host).map_err(|error| match error {
             PasteError::Empty => (Field::Host, t!("places-needs-host")),
             PasteError::Host => (Field::Host, t!("places-wrong-host")),
@@ -208,7 +228,7 @@ impl Form {
             PasteError::Protocol => (Field::Host, t!("places-wrong-protocol")),
         })?;
         if let Some(protocol) = one.protocol {
-            let kind = &kinds::ALL[kinds::of(protocol)];
+            let kind = &kinds::ALL[kinds::of(protocol, "")];
             // An address of the web says nothing about what the server is.
             if !(one.is_web && self.kind.is_web()) {
                 self.kind = kind;
@@ -278,6 +298,10 @@ impl Form {
                 connection.options.insert(name.into(), value.into());
             }
         }
+        if !self.kind.provider.is_empty() {
+            let provider = self.kind.provider.to_owned();
+            connection.options.insert("provider".to_owned(), provider);
+        }
         let is_same_server = |old: &&Connection| {
             old.protocol == connection.protocol
                 && (&old.host, old.port) == (&connection.host, connection.port)
@@ -309,6 +333,10 @@ impl Form {
                 Some(connection)
             }
             Err(error) => {
+                // Not every service has a field for its host.
+                if !self.kind.fields().any(|field| field == error.0) {
+                    self.result = Some(Err(error.1.clone()));
+                }
                 self.error = Some(error);
                 None
             }
@@ -362,10 +390,14 @@ impl Form {
         let to = match field {
             "type" => {
                 let mut all = kinds::ALL.iter();
-                let Some(kind) = all.find(|kind| kind.protocol.scheme() == text) else {
+                let name = |kind: &kinds::Kind| match kind.provider {
+                    "" => kind.protocol.scheme(),
+                    provider => provider,
+                };
+                let Some(kind) = all.find(|kind| name(kind) == text) else {
                     return false;
                 };
-                self.kind = kind;
+                self.choose(kind);
                 return true;
             }
             "read_only" => {
@@ -466,8 +498,10 @@ impl Login {
 
     /// A copyparty server asks for a name only when it was started with `--usernames`.
     pub fn asks_for_user(&self) -> bool {
-        kinds::of(self.connection.protocol) != kinds::of(Protocol::Copyparty)
-            || !self.connection.user.is_empty()
+        !matches!(
+            self.connection.protocol,
+            Protocol::Copyparty | Protocol::Copypartys
+        ) || !self.connection.user.is_empty()
     }
 
     pub fn save(&mut self, servers: Servers) {
@@ -549,7 +583,7 @@ mod tests {
         assert_eq!(one.checked().unwrap(), connection);
         // The type that was chosen stays, because an address of the web fits both.
         let mut one = form("https://cloud.example/files");
-        one.kind = &kinds::ALL[kinds::of(Protocol::Webdav)];
+        one.kind = &kinds::ALL[kinds::of(Protocol::Webdav, "")];
         assert_eq!(one.checked().unwrap().id(), "webdavs://cloud.example");
         let mut one = form("nas:3923");
         one.https = true;
