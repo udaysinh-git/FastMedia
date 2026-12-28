@@ -1,4 +1,4 @@
-# The list of keys: a new key counts at once, a taken one is reported, and one reset brings all back.
+# The list of keys: a new key counts at once, a taken one is reported, and the last change can be taken back.
 wait idle
 wait 2000
 run app.keys
@@ -42,13 +42,12 @@ wait 500
 shot keys-conflict.png
 choose replace
 expect keys "Info panel: F9, PageDown, I, Alt+Enter"
+run app.settings @undo
+expect keys "Info panel: F9, I, Alt+Enter"
 run window.back
 expect section "closed"
 chord PageDown
-expect panels "info"
-chord PageDown
-expect panels "none"
+expect counter "2 / 5"
 run app.palette info panel
 expect palette "Info panel, F9"
 key Escape
-run app.settings @undo
