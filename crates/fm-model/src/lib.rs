@@ -21,6 +21,7 @@ use std::path::Path;
 
 use fm_core::{Cancel, DecodeError, FormatId, sniff, tune};
 
+pub use anim::{Bend, Bent, Clip, Pose, Rig};
 pub use camera::{Orbit, Ray, Touch, notch};
 pub use files::{Beside, Files, Folder, ReadBeside};
 pub use glam;

@@ -8,9 +8,10 @@ use fm_scene::{
     DrawCx, EyeLayout, Filter, FrameCx, MediaQuad, MediaSurface, Next, SourceEncoding, SurfaceFrame,
 };
 
+use crate::anim::{Moved, Posed};
 use crate::light::Lighting;
 use crate::model::{GpuModel, extent};
-use crate::renderer::{COLOR, DEPTH, FRAME_BYTES};
+use crate::renderer::{COLOR, DEPTH, FRAME_BYTES, RenderError};
 
 /// How the surfaces are drawn.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -56,6 +57,10 @@ pub struct Look {
 pub struct ModelSurface {
     model: Option<Arc<GpuModel>>,
     look: Look,
+    /// Where the parts are, when a clip moves them.
+    posed: Option<Posed>,
+    /// The buffers for it, and whether they are up to date.
+    moved: Option<(Moved, bool)>,
     targets: Option<Targets>,
     /// The current model with this look is in the texture.
     drawn: Option<Look>,
@@ -85,29 +90,71 @@ impl ModelSurface {
         };
         if !is_same {
             self.model = model;
+            self.posed = None;
+            self.moved = None;
             self.drawn = None;
         }
         self.look = look;
+    }
+
+    /// Another moment of a clip, for the model of the last [`ModelSurface::show`].
+    pub fn pose(&mut self, posed: Option<Posed>) {
+        let is_same = match (&self.posed, &posed) {
+            (Some(old), Some(new)) => Arc::ptr_eq(&old.pose, &new.pose),
+            (None, None) => true,
+            _ => false,
+        };
+        if is_same {
+            return;
+        }
+        self.drawn = None;
+        if let (Some((_, is_new)), Some(_)) = (&mut self.moved, &posed) {
+            *is_new = false;
+        } else {
+            self.moved = None;
+        }
+        self.posed = posed;
+    }
+
+    /// Writes the pose into its buffers.
+    fn upload(&mut self, gpu: &GpuContext) -> Result<(), RenderError> {
+        let (Some(model), Some(posed)) = (&self.model, &self.posed) else {
+            return Ok(());
+        };
+        match &mut self.moved {
+            Some((_, true)) => {}
+            Some((moved, is_new)) => {
+                moved.write(gpu, model, &posed.pose);
+                *is_new = true;
+            }
+            None => {
+                let moved = gpu.checked(|| Moved::new(gpu, model, posed))??;
+                self.moved = Some((moved, true));
+            }
+        }
+        Ok(())
     }
 
     /// Records a single picture with textures of its own and returns the one to read.
     pub(crate) fn once(
         gpu: &GpuContext,
         model: &Arc<GpuModel>,
-        look: Look,
+        (look, posed): (Look, Option<Posed>),
         size: [u32; 2],
         encoder: &mut wgpu::CommandEncoder,
-    ) -> wgpu::TextureView {
+    ) -> Result<wgpu::TextureView, RenderError> {
         let targets = Targets::new(gpu, model, size);
         let picture = targets.resolved.clone();
-        let surface = Self {
+        let mut surface = Self {
             model: Some(Arc::clone(model)),
             look,
+            posed,
             targets: Some(targets),
             ..Self::default()
         };
+        surface.upload(gpu)?;
         surface.render(encoder, gpu);
-        picture
+        Ok(picture)
     }
 
     /// The picture at its place in the window.
@@ -153,11 +200,14 @@ impl ModelSurface {
             ..Default::default()
         });
         pass.set_bind_group(0, &targets.frame_group, &[]);
+        let moved = self.moved.as_ref().map(|(moved, _)| moved);
+        let places = moved.map_or(&model.places, |moved| &moved.group);
         let draw = |pass: &mut wgpu::RenderPass<'_>, draw: &crate::model::Draw| {
             let mesh = &model.meshes[draw.mesh];
-            pass.set_bind_group(1, &model.places, &[draw.place]);
+            pass.set_bind_group(1, places, &[draw.place]);
             pass.set_bind_group(2, &model.materials[draw.material], &[]);
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            let bent = moved.and_then(|moved| moved.vertices(draw.node, draw.mesh));
+            pass.set_vertex_buffer(0, bent.unwrap_or(&mesh.vertices).slice(..));
             match &mesh.indices {
                 Some(indices) => {
                     pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -227,6 +277,11 @@ impl MediaSurface for ModelSurface {
                     return Next::Idle;
                 }
             }
+        }
+        if let Err(error) = self.upload(gpu) {
+            tracing::error!(%error, "the model cannot move");
+            self.posed = None;
+            self.moved = None;
         }
         if self.drawn != Some(self.look) {
             self.render(cx.encoder, gpu);

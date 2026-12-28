@@ -587,6 +587,15 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         }),
         #[cfg(feature = "video")]
         What::Music => crate::viewer::queue::music_file(&window.viewer),
+        #[cfg(feature = "model3d")]
+        What::Playback | What::Time if window.viewer.model.playing().is_some() => {
+            let playing = window.viewer.model.playing()?;
+            Some(match what {
+                What::Time => fm_ui::text::duration(playing.position),
+                _ if playing.runs => "playing".into(),
+                _ => "paused".into(),
+            })
+        }
         #[cfg(feature = "video")]
         What::Playback => window.viewer.film.playback().map(|now| {
             if now.is_playing() {

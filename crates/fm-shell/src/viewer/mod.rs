@@ -39,7 +39,7 @@ mod inspect;
 mod lyrics;
 mod mini;
 #[cfg(feature = "model3d")]
-mod model_clips;
+pub(crate) mod model_clips;
 mod model_parts;
 #[cfg(feature = "model3d")]
 pub(crate) mod model_shot;
