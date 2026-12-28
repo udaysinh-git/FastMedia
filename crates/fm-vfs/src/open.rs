@@ -3,6 +3,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use fm_core::trace::{self, Stage};
 use fm_core::{
     AllocError, ByteSource, Cancel, Location, MemorySource, PlaceId, Version, VfsError,
     VfsErrorKind,
@@ -41,6 +42,7 @@ pub(crate) fn open_path(
         return Err(VfsErrorKind::Cancelled.into());
     }
     let with_path = |error| failed(path, error);
+    let opening = trace::span(Stage::Open);
     // Asked before the file is opened: opening a pipe waits for its other end.
     let about = fs::metadata(path).map_err(with_path)?;
     if about.is_dir() {
@@ -59,6 +61,7 @@ pub(crate) fn open_path(
     if len > max_bytes {
         return Err(with_path(io::ErrorKind::FileTooLarge.into()));
     }
+    drop(opening);
     let version = Version {
         size: Some(len),
         mtime_ns: modified(&about),
@@ -85,6 +88,7 @@ pub(crate) fn open_path(
 
 /// At most `len` bytes, since the file can grow while it is read.
 fn read_whole(file: &mut File, len: usize, cancel: &Cancel) -> Result<Vec<u8>, VfsError> {
+    let mut reading = trace::span(Stage::Read);
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(len)
@@ -98,6 +102,7 @@ fn read_whole(file: &mut File, len: usize, cancel: &Cancel) -> Result<Vec<u8>, V
             break;
         }
     }
+    reading.add_bytes(bytes.len() as u64);
     Ok(bytes)
 }
 
@@ -120,13 +125,17 @@ impl ByteSource for LocalFile {
 
     fn read_at(&self, offset: u64, buf: &mut [u8], cancel: &Cancel) -> Result<usize, VfsError> {
         let len = buf.len().min(STEP);
+        let mut reading = trace::span(Stage::Read);
         loop {
             if cancel.is_cancelled() {
                 return Err(VfsErrorKind::Cancelled.into());
             }
             match read_at(&self.file, &mut buf[..len], offset) {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                result => return result.map_err(|error| failed(&self.path, error)),
+                result => {
+                    reading.add_bytes(result.as_ref().map_or(0, |read| *read as u64));
+                    return result.map_err(|error| failed(&self.path, error));
+                }
             }
         }
     }
