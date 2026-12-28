@@ -489,6 +489,7 @@ impl Core {
                         .row(item)
                         .is_some_and(|row| row.kind == MediaKind::Image);
                     if !is_image
+                        || !self.thumbs.kinds.pictures
                         || self.thumbs.ahead.contains(&wanted)
                         || self.thumbs.known.contains_key(&wanted)
                     {

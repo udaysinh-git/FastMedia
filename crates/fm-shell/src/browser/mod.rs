@@ -648,6 +648,7 @@ pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], sc
     }
     mark_place(window, engine);
     send_view(window, engine);
+    usual::keep_last(window);
     if std::mem::take(&mut window.browser.arrived) {
         go_to::visited(window);
     }
@@ -894,7 +895,7 @@ pub(crate) fn draw(
     browser.begun |= set.is_some() || browser.target().is_some() || failed;
     if !browser.begun
         && cx.window.mode == Mode::Browser
-        && let Some(first) = places::first_local()
+        && let Some(first) = usual::first_folder(browser, cx.window)
     {
         browser.begun = true;
         out.commands.push(Command {

@@ -1,0 +1,9 @@
+# Replayed by smoke.sh without a file. The settings name the folder pictures/ and turn the
+# thumbnails of pictures off.
+wait idle
+expect mode "browser"
+run browse.move first
+wait idle
+expect name "1.jpg"
+wait 1000
+shot start-folder.png

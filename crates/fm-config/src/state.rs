@@ -23,6 +23,8 @@ pub struct State {
     pub view: Option<BrowserView>,
     pub pins: Pins,
     pub recent: Recent,
+    /// The folder or the address that the browser showed last. Only kept for a start with it.
+    pub last_folder: Option<String>,
     pub targets: Targets,
     /// How loud the last film or song was.
     pub sound: Option<Sound>,
@@ -95,6 +97,9 @@ impl State {
             view: BrowserView::read(&document),
             pins: Pins::read(&document),
             recent: Recent::read(&document),
+            last_folder: file::get(&document, "places", "last")
+                .and_then(Item::as_str)
+                .map(ToOwned::to_owned),
             targets: Targets::read(&document),
             sound: Sound::read(&document),
             look: ViewerLook::read(&document),
@@ -124,6 +129,9 @@ impl State {
             }
             self.pins.write(root);
             self.recent.write(root);
+            if let Some(folder) = &self.last_folder {
+                file::set(root, "places", "last", folder.into());
+            }
             self.targets.write(root);
             if let Some(sound) = self.sound {
                 sound.write(root);
@@ -315,6 +323,7 @@ mod tests {
             }),
             pins: Pins(Some(vec!["C:\\a".into(), "sftp://nas/b/".into()])),
             recent: Recent(Some(vec!["/c".into()])),
+            last_folder: Some("/d".into()),
             targets: Targets(Some(Vec::new())),
             sound: Some(Sound {
                 volume: 42.5,

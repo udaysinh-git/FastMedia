@@ -132,6 +132,15 @@ if grep -q 'ratings' settings-data/config/settings.toml; then
   exit 1
 fi
 echo "The script changed settings on their page"
+rm -rf start-data
+mkdir -p start-data/config
+start=$PWD/pictures
+if command -v cygpath >/dev/null; then
+  start=$(cygpath -m "$start")
+fi
+printf '[browser]\nstart = "%s"\nthumbs_pictures = false\n' "$start" >start-data/config/settings.toml
+limited 300 "$program" --script "$(dirname "$script")/start.script" --data-dir start-data
+echo "The script began in the folder of the settings"
 
 mkdir -p films
 cp "$corpus/a.jpg" films/1.jpg
