@@ -70,6 +70,8 @@ macro_rules! formats {
         }
 
         impl FormatId {
+            pub const ALL: &[Self] = &[$($(Self::$format,)*)* Self::Unknown];
+
             pub const fn kind(self) -> MediaKind {
                 match self {
                     $($(Self::$format => MediaKind::$kind,)*)*
