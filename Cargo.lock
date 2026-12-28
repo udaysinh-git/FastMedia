@@ -2082,6 +2082,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "raw-window-handle",
+ "rustix 1.1.7",
  "thiserror 2.0.24",
  "tracing",
  "wayland-client",
