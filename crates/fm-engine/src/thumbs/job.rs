@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use fm_cache::{NewThumb, StoredThumb, ThumbStore, Tier};
 use fm_core::trace::{self, Stage as Step};
+use fm_core::tune;
 use fm_core::{
     Alpha, ByteSource, Cancel, DecodeCtx, DecodeError, Limits, Location, MediaKind, PixelBuf, Size,
     SourceKey, SurfaceKey, SurfaceStage, TextureAlpha, TextureClass, TextureDesc, ThumbBucket,
@@ -244,7 +245,8 @@ impl ThumbJob {
         let path = self.location.path.to_string_lossy();
         let name = path.rsplit(['/', '\\']).next();
         let size = self.version.as_ref().and_then(|version| version.size);
-        if tier != Tier::Px160
+        if tune::EXACT_THUMBS.is_on()
+            || tier != Tier::Px160
             || !is_jpeg(name)
             || size.is_none_or(|size| size < net_lane::SMALL_JPEG)
         {
