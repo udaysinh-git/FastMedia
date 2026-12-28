@@ -1,0 +1,445 @@
+//! `fastmedia --bench-window <folder>`: opens the folder in a real window and tells how long it
+//! takes until every cell on screen has its picture. A thread sends the same commands as a user.
+//!
+//! Each pass is a process of its own, since a store that is warm belongs to a program that has
+//! just started.
+
+use std::ffi::OsString;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+use std::{env, fs};
+
+use fm_core::trace::{self, Stage};
+use fm_core::{Demand, SetId};
+use fm_engine::{Engine, ThumbState};
+use fm_platform::PlatformEvent;
+
+use super::{Times, millis, quoted, say};
+use crate::event_loop::{Counters, Options, Shell};
+use crate::screen::ScreenOut;
+use crate::startup::{Mailbox, Message, Startup};
+
+pub const FLAG: &str = "--bench-window";
+/// One pass, started by the program itself.
+pub const PASS: &str = "--bench-window-pass";
+const USAGE: &str = "usage: fastmedia --bench-window <folder> [--runs N] [--json <file>]";
+const PATIENCE: Duration = Duration::from_secs(120);
+/// The window is at rest after this time without a frame.
+const QUIET: Duration = Duration::from_secs(1);
+const LOOK_AGAIN: Duration = Duration::from_millis(1);
+/// Rows of the grid in the scroll, one for each refresh.
+const ROWS: usize = 180;
+
+/// What one frame has shown.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    at: Instant,
+    set: Option<SetId>,
+    cells: usize,
+    pictures: usize,
+    /// Cells whose thumbnail is still being made.
+    pending: usize,
+    failed: usize,
+    work: Duration,
+    refresh: Duration,
+}
+
+impl Seen {
+    fn is_complete(&self) -> bool {
+        self.cells > 0 && self.pending == 0
+    }
+}
+
+static SEEN: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
+
+/// After the present of each frame, while something is measured.
+pub(crate) fn presented(
+    engine: &Engine,
+    demand: Option<&Demand>,
+    out: &ScreenOut,
+    work: Duration,
+    refresh: Duration,
+) {
+    let at = Instant::now();
+    let cells = &out.regions.cells;
+    let set = cells.first().map(|(item, _)| item.set);
+    let range = demand.and_then(|demand| demand.visible.first());
+    let range = range.filter(|range| Some(range.set) == set);
+    let states = cells.iter().map(|(item, _)| match range {
+        Some(range) => engine.thumb(*item, range.bucket),
+        None => ThumbState::Pending,
+    });
+    let (mut pending, mut ready, mut failed) = (0, 0, 0);
+    for state in states {
+        match state {
+            ThumbState::Pending => pending += 1,
+            ThumbState::Ready(_) => ready += 1,
+            ThumbState::Failed => failed += 1,
+        }
+    }
+    // A thumbnail that is ready is drawn one frame later.
+    let pictures = out.thumbs.len();
+    let seen = Seen {
+        at,
+        set,
+        cells: cells.len(),
+        pictures,
+        pending: pending + usize::saturating_sub(ready, pictures),
+        failed,
+        work,
+        refresh,
+    };
+    SEEN.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(seen);
+}
+
+fn seen() -> Vec<Seen> {
+    SEEN.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Runs the command. `args` follow [`FLAG`].
+pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
+    let (mut folder, mut runs, mut json) = (None, 1, None);
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--runs" {
+            let number = args.next().and_then(|text| text.to_str()?.parse().ok());
+            runs = number.filter(|runs| *runs > 0).ok_or(USAGE)?;
+        } else if arg == "--json" {
+            json = Some(PathBuf::from(args.next().ok_or(USAGE)?));
+        } else if folder.is_none() && !arg.as_encoded_bytes().starts_with(b"-") {
+            folder = Some(PathBuf::from(arg));
+        } else {
+            return Err(USAGE.into());
+        }
+    }
+    let folder = std::path::absolute(folder.ok_or(USAGE)?).map_err(|error| error.to_string())?;
+    let place = env::temp_dir().join(format!("fastmedia-bench-{}", std::process::id()));
+    let result = passes(&folder, &place, runs);
+    if let Err(error) = fs::remove_dir_all(&place) {
+        eprintln!("fastmedia: cannot remove {}: {error}", place.display());
+    }
+    let passes = result?;
+    if let Some(file) = json {
+        let text = format!(
+            "{{\"folder\": {}, \"system\": {}, \"passes\": [\n {}]}}\n",
+            quoted(&folder.to_string_lossy()),
+            quoted(env::consts::OS),
+            passes.join(",\n "),
+        );
+        fs::write(&file, text).map_err(|error| format!("{}: {error}", file.display()))?;
+    }
+    Ok(())
+}
+
+fn passes(folder: &Path, place: &Path, runs: usize) -> Result<Vec<String>, String> {
+    let failed = |error: std::io::Error| error.to_string();
+    let program = env::current_exe().map_err(failed)?;
+    let (empty, report) = (place.join("empty"), place.join("report.json"));
+    fs::create_dir_all(&empty).map_err(failed)?;
+    let mut passes = Vec::new();
+    for run in 0..runs {
+        let data = place.join(format!("data-{run}"));
+        for name in ["cold", "warm"] {
+            let mut command = Command::new(&program);
+            command.args([PASS, name]);
+            command.args([folder, &empty, &data, &report]);
+            let status = command.status().map_err(failed)?;
+            if !status.success() {
+                return Err(format!("the {name} pass has failed: {status}"));
+            }
+            passes.push(fs::read_to_string(&report).map_err(failed)?);
+        }
+    }
+    Ok(passes)
+}
+
+/// One pass. `args` follow [`PASS`].
+pub fn pass(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
+    let args: Vec<_> = args.into_iter().collect();
+    let [name, folder, empty, data, report] = &args[..] else {
+        return Err(USAGE.into());
+    };
+    let error = |error: crate::ShellError| error.to_string();
+    let mut startup = Startup::new(vec![empty.into()], false).map_err(error)?;
+    startup.set_data_dir(Some(data.into()));
+    let shell = Shell::new().map_err(error)?;
+    let driver = Driver {
+        mailbox: Arc::clone(&startup.mailbox),
+        counters: shell.counters(),
+        folder: folder.into(),
+        empty: empty.into(),
+    };
+    trace::set_on(true);
+    let name = name.to_string_lossy().into_owned();
+    let thread = thread::spawn(move || {
+        let result = driver.drive(&name);
+        driver.command("app.quit");
+        result
+    });
+    shell.run(Options::default(), startup).map_err(error)?;
+    let (text, json) = thread.join().map_err(|_| "the bench has crashed")??;
+    say(&text)?;
+    fs::write(report, json).map_err(|error| error.to_string())
+}
+
+struct Driver {
+    mailbox: Arc<Mailbox>,
+    counters: Counters,
+    folder: PathBuf,
+    empty: PathBuf,
+}
+
+/// What it took to open the folder.
+struct Opened {
+    plates: f64,
+    first: f64,
+    /// All cells have a picture, however small.
+    something: f64,
+    complete: f64,
+    cells: usize,
+    pictures: usize,
+    frames: usize,
+    passes: u64,
+    wakes: u64,
+    /// Files of the store that were opened, with their bytes.
+    store: (usize, u64),
+    /// Media files that were opened, with the bytes that were read.
+    files: (usize, u64),
+    /// Of the decode threads, waits for the disk included.
+    work: f64,
+    /// Copies to the GPU in each frame that had some.
+    copies: Times,
+}
+
+impl Driver {
+    fn command(&self, command: &str) {
+        let event = PlatformEvent::Menu(command.into());
+        self.mailbox.send(Message::Platform(event));
+    }
+
+    fn open(&self, folder: &Path) {
+        self.command(&format!("places.open {}", folder.display()));
+    }
+
+    /// Waits until no frame has come for a while.
+    fn settle(&self) -> Result<(), String> {
+        let start = Instant::now();
+        loop {
+            let last = seen().last().map(|seen| seen.at);
+            if last.is_some_and(|last| last.elapsed() > QUIET) {
+                return Ok(());
+            }
+            if start.elapsed() > PATIENCE {
+                return Err("the window does not come to rest".into());
+            }
+            thread::sleep(LOOK_AGAIN * 20);
+        }
+    }
+
+    fn open_and_wait(&self) -> Result<Opened, String> {
+        let old = seen().iter().rev().find_map(|seen| seen.set);
+        SEEN.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        trace::take();
+        let (passes, wakes) = (self.counters.passes(), self.counters.turns());
+        let start = Instant::now();
+        self.open(&self.folder);
+        let is_new = |seen: &Seen| seen.set.is_some() && seen.set != old;
+        let last = loop {
+            let done = seen().into_iter().find(|s| is_new(s) && s.is_complete());
+            if let Some(done) = done {
+                break done;
+            }
+            if start.elapsed() > PATIENCE {
+                return Err(format!("not all thumbnails came: {:?}", seen().last()));
+            }
+            thread::sleep(LOOK_AGAIN);
+        };
+        let (passes, wakes) = (
+            self.counters.passes() - passes,
+            self.counters.turns() - wakes,
+        );
+        let events = trace::take();
+        let seen = seen();
+        let after = |which: &dyn Fn(&Seen) -> bool| {
+            let first = seen.iter().find(|seen| is_new(seen) && which(seen));
+            first.map_or(f64::NAN, |seen| millis(seen.at - start))
+        };
+        let of = |stage: Stage| events.iter().filter(move |event| event.stage == stage);
+        let bytes = |stage: Stage| of(stage).map(|event| event.bytes).sum();
+        let on_threads = events.iter().filter(|event| event.stage != Stage::Copy);
+        let copies = of(Stage::Copy).map(|event| millis(event.took));
+        Ok(Opened {
+            plates: after(&|seen| seen.cells > 0),
+            first: after(&|seen| seen.pictures > 0),
+            something: after(&|seen| seen.cells > 0 && seen.pictures + seen.failed >= seen.cells),
+            complete: millis(last.at - start),
+            cells: last.cells,
+            pictures: last.pictures,
+            frames: seen.iter().filter(|seen| seen.at <= last.at).count(),
+            passes,
+            wakes,
+            store: (of(Stage::StoreOpen).count(), bytes(Stage::StoreBytes)),
+            files: (of(Stage::Open).count(), bytes(Stage::Read)),
+            work: on_threads.map(|event| millis(event.own)).sum(),
+            copies: Times::new(copies.collect()),
+        })
+    }
+
+    fn drive(&self, name: &str) -> Result<(String, String), String> {
+        self.settle()?;
+        let first = self.open_and_wait()?;
+        self.settle()?;
+        self.open(&self.empty);
+        self.settle()?;
+        let again = self.open_and_wait()?;
+        self.settle()?;
+        let scroll = self.scroll();
+        let mut text = String::new();
+        let _ = writeln!(text, "\n{name}");
+        first.write(&mut text, "open");
+        again.write(&mut text, "again");
+        scroll.write(&mut text);
+        let json = format!(
+            "{{\"pass\": {}, \"open\": {}, \"again\": {}, \"scroll\": {}}}",
+            quoted(name),
+            first.json(),
+            again.json(),
+            scroll.json(),
+        );
+        Ok((text, json))
+    }
+
+    /// Down by one row for each refresh, and up again.
+    fn scroll(&self) -> Scroll {
+        SEEN.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        for command in ["browse.move down", "browse.move up"] {
+            for _ in 0..ROWS {
+                self.command(command);
+                thread::sleep(Duration::from_micros(16_667));
+            }
+        }
+        Scroll::new(&seen())
+    }
+}
+
+impl Opened {
+    fn write(&self, out: &mut String, name: &str) {
+        let _ = writeln!(
+            out,
+            "{name:<6} {} cells: plates after {:.0} ms, first picture {:.0} ms, all something {:.0} ms, all sharp {:.0} ms; \
+             {} frames, {} egui passes, {} wakes\n       \
+             store: {} files, {:.1} MB; media: {} files, {:.1} MB; decode threads {:.0} ms\n       \
+             copies in {} frames, ms p50 {:.2}, p95 {:.2}, max {:.2}",
+            self.cells,
+            self.plates,
+            self.first,
+            self.something,
+            self.complete,
+            self.frames,
+            self.passes,
+            self.wakes,
+            self.store.0,
+            self.store.1 as f64 / 1e6,
+            self.files.0,
+            self.files.1 as f64 / 1e6,
+            self.work,
+            self.copies.sorted.len(),
+            self.copies.at(50),
+            self.copies.at(95),
+            self.copies.at(100),
+        );
+    }
+
+    fn json(&self) -> String {
+        // A folder in which nothing has a thumbnail.
+        let or_null = |time: f64| match time.is_nan() {
+            true => "null".into(),
+            false => format!("{time:.1}"),
+        };
+        let (first, something) = (or_null(self.first), or_null(self.something));
+        format!(
+            "{{\"cells\": {}, \"pictures\": {}, \"plates_ms\": {:.1}, \"first_picture_ms\": {first}, \
+             \"all_something_ms\": {something}, \"all_sharp_ms\": {:.1}, \"frames\": {}, \"egui_passes\": {}, \"wakes\": {}, \
+             \"store_files\": {}, \"store_bytes\": {}, \"media_files\": {}, \"media_bytes\": {}, \
+             \"thread_ms\": {:.1}, \"copy_ms\": {}}}",
+            self.cells,
+            self.pictures,
+            self.plates,
+            self.complete,
+            self.frames,
+            self.passes,
+            self.wakes,
+            self.store.0,
+            self.store.1,
+            self.files.0,
+            self.files.1,
+            self.work,
+            self.copies.json(),
+        )
+    }
+}
+
+struct Scroll {
+    frames: usize,
+    /// More than half a refresh.
+    late: usize,
+    refresh: f64,
+    intervals: Times,
+    work: Times,
+    /// Frames in which a cell had no picture.
+    with_plates: usize,
+}
+
+impl Scroll {
+    fn new(seen: &[Seen]) -> Self {
+        let refresh = seen.last().map_or(Duration::ZERO, |seen| seen.refresh);
+        let gaps = seen.windows(2).map(|pair| pair[1].at - pair[0].at);
+        let gaps: Vec<_> = gaps.collect();
+        // The commands come 60 times a second at most.
+        let due = refresh.max(Duration::from_micros(16_667));
+        Self {
+            frames: seen.len(),
+            late: gaps.iter().filter(|gap| **gap > due.mul_f32(1.5)).count(),
+            refresh: millis(refresh),
+            intervals: Times::new(gaps.into_iter().map(millis).collect()),
+            work: Times::new(seen.iter().map(|seen| millis(seen.work)).collect()),
+            with_plates: seen.iter().filter(|seen| seen.pending > 0).count(),
+        }
+    }
+
+    fn write(&self, out: &mut String) {
+        let _ = writeln!(
+            out,
+            "scroll {} frames, {} late, {} with plates; ms between p50 {:.1}, p95 {:.1}, max {:.1}; \
+             work p50 {:.2}, p95 {:.2}, max {:.2}",
+            self.frames,
+            self.late,
+            self.with_plates,
+            self.intervals.at(50),
+            self.intervals.at(95),
+            self.intervals.at(100),
+            self.work.at(50),
+            self.work.at(95),
+            self.work.at(100),
+        );
+    }
+
+    fn json(&self) -> String {
+        format!(
+            "{{\"frames\": {}, \"late\": {}, \"with_plates\": {}, \"refresh_ms\": {:.2}, \
+             \"interval_ms\": {}, \"work_ms\": {}}}",
+            self.frames,
+            self.late,
+            self.with_plates,
+            self.refresh,
+            self.intervals.json(),
+            self.work.json(),
+        )
+    }
+}
