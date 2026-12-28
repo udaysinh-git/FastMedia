@@ -329,10 +329,11 @@ pub fn read_first(data_dir: Option<PathBuf>) -> bool {
             "gl" => Some(wgpu::Backend::Gl),
             _ => None,
         },
-        window: settings
-            .is_on("general.remember_windows")
-            .then(|| State::last_window(&paths))
-            .unwrap_or_default(),
+        window: if settings.is_on("general.remember_windows") {
+            State::last_window(&paths)
+        } else {
+            Default::default()
+        },
     };
     // Only the first call counts.
     let _ = FIRST.set(first);
