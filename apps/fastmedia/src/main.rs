@@ -16,6 +16,8 @@ use fm_shell::{
 
 fn main() -> ExitCode {
     Timeline::global();
+    #[cfg(feature = "worker")]
+    fm_engine::isolate();
     if let Some(result) = bench::command(env::args_os().skip(1)) {
         return match result {
             Ok(()) => ExitCode::SUCCESS,

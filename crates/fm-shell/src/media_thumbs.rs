@@ -8,9 +8,6 @@ use fm_engine::{MediaPicture, MediaThumbs};
 
 #[derive(Default)]
 pub(crate) struct Maker {
-    /// Also reads the covers of songs.
-    #[cfg(feature = "video")]
-    films: fm_video::Films,
     #[cfg(feature = "model3d")]
     models: models::Models,
 }
@@ -31,7 +28,7 @@ impl MediaThumbs for Maker {
     ) -> Result<MediaPicture, DecodeError> {
         match kind {
             #[cfg(feature = "video")]
-            MediaKind::Video | MediaKind::Audio => self.film(file, edge, cancel),
+            MediaKind::Video | MediaKind::Audio => fm_engine::film(file, edge, cancel),
             #[cfg(feature = "model3d")]
             MediaKind::Model => self.models.make(file, edge, cancel),
             _ => Err(DecodeError::damaged("nothing makes thumbnails of this")),
@@ -44,25 +41,6 @@ impl Maker {
     #[cfg(feature = "model3d")]
     pub fn set_gpu(&self, gpu: Option<fm_gpu::GpuContext>) {
         self.models.set_gpu(gpu);
-    }
-
-    #[cfg(feature = "video")]
-    fn film(&self, file: &Path, edge: u32, cancel: &Cancel) -> Result<MediaPicture, DecodeError> {
-        use fm_video::ExtractError;
-
-        let still = self.films.still(file, edge, cancel);
-        let still = still.map_err(|error| match error {
-            ExtractError::Cancelled => DecodeError::Cancelled,
-            ExtractError::TimedOut(_) => DecodeError::TimedOut,
-            ExtractError::NoPicture => DecodeError::NoPicture,
-            error => DecodeError::damaged(error.to_string()),
-        })?;
-        Ok(MediaPicture {
-            pixels: still.pixels,
-            orientation: still.orientation,
-            full_size: still.full_size,
-            duration: still.duration,
-        })
     }
 }
 

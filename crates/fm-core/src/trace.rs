@@ -40,12 +40,14 @@ pub enum Stage {
     FilmDecode,
     FilmScale,
     FilmClose,
+    /// The way to a decoder in another process and back, with the start of that process.
+    Worker,
     /// Thumbnails into textures, on the interface thread. Once for each frame.
     Copy,
 }
 
 impl Stage {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Thumb,
         Self::Open,
         Self::Read,
@@ -66,6 +68,7 @@ impl Stage {
         Self::FilmDecode,
         Self::FilmScale,
         Self::FilmClose,
+        Self::Worker,
         Self::Copy,
     ];
 
@@ -91,6 +94,7 @@ impl Stage {
             Self::FilmDecode => "film_decode",
             Self::FilmScale => "film_scale",
             Self::FilmClose => "film_close",
+            Self::Worker => "worker",
             Self::Copy => "copy",
         }
     }

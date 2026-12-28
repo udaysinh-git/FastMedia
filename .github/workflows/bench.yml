@@ -10,11 +10,13 @@ on:
       - "crates/fm-cache/**"
       - "crates/fm-decode/**"
       - "crates/fm-engine/src/**"
+      - "crates/fm-isolate/src/**"
       - "crates/fm-shell/src/bench/**"
       - "crates/fm-shell/src/bench.rs"
       - "crates/fm-shell/src/media_thumbs.rs"
       - "crates/fm-vfs/src/open.rs"
       - "crates/fm-video/src/**"
+      - "apps/fm-worker/src/**"
   workflow_dispatch:
 permissions:
   contents: read
@@ -72,7 +74,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: bench-${{ matrix.name }}
-      - run: cargo build --package fastmedia --features full --profile dist --locked
+      - run: cargo build --package fastmedia --package fm-worker --features fastmedia/full --profile dist --locked
       - if: matrix.name == 'windows'
         # A release program looks for them only beside itself.
         run: |

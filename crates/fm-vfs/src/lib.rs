@@ -17,7 +17,7 @@ pub use list::{
     FolderView, ListRequest, ListSource, Lister, LocalLister, arrange, known_files, list_storage,
 };
 pub use local::LocalStorage;
-pub use open::{open_head, open_local};
+pub use open::{open_head, open_local, open_pieces};
 pub use peek::{Peeked, peek};
 pub use remote::{BlockFile, Listings, Originals, Places, Remote, RemoteStorage, Tuning};
 pub use sort::Kinds;

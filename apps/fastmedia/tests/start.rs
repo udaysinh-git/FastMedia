@@ -257,6 +257,55 @@ fn a_shutdown_that_hangs_is_ended_and_logged() {
     assert_eq!(code, Some(0), "{text}");
 }
 
+/// Three files that end the worker, hang in it or fill its memory, among good ones.
+#[cfg(all(feature = "worker", debug_assertions))]
+#[test]
+fn a_file_that_ends_a_decoder_is_one_failed_thumbnail() {
+    let worker = Path::new(PROGRAM).with_file_name(format!("fm-worker{}", env::consts::EXE_SUFFIX));
+    assert!(worker.is_file(), "build it with --package fm-worker");
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("files");
+    fs::create_dir(&folder).unwrap();
+    for (place, word) in ["abort", "hang", "alloc", "overflow"].iter().enumerate() {
+        let drawing = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"><!-- fastmedia-test:{word} --></svg>"
+        );
+        fs::write(folder.join(format!("{place}.svg")), drawing).unwrap();
+    }
+    let good = [
+        "drawing.svg",
+        "lossy.webp",
+        "photo.jxl",
+        "strips.tif",
+        "a.jpg",
+    ];
+    for name in good {
+        fs::copy(Path::new(CORPUS).join(name), folder.join(name)).unwrap();
+    }
+    let json = dir.path().join("times.json");
+    let (code, text) = run([
+        "--bench-thumbs".as_ref(),
+        folder.as_os_str(),
+        "--no-store".as_ref(),
+        "--json".as_ref(),
+        json.as_os_str(),
+    ]);
+    assert_eq!(code, Some(0), "{text}");
+    let report: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(json).unwrap()).unwrap();
+    let kinds = &report["runs"][0]["types"];
+    for (kind, files, failed) in [("svg", 5, 4), ("webp", 1, 0), ("jxl", 1, 0), ("tif", 1, 0)] {
+        assert_eq!(kinds[kind]["files"], files, "{kind}: {text}");
+        assert_eq!(kinds[kind]["failed"], failed, "{kind}: {text}");
+        let hops = &kinds[kind]["steps_ms"]["worker"]["files"];
+        assert!(
+            hops.as_u64().is_some_and(|count| count > 0),
+            "{kind}: {text}"
+        );
+    }
+    assert!(kinds["jpg"]["steps_ms"]["worker"].is_null(), "{text}");
+}
+
 #[cfg(windows)]
 #[test]
 fn the_manifest_is_linked_in() {
