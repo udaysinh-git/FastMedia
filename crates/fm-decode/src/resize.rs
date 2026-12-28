@@ -2,7 +2,7 @@ use fast_image_resize::images::{TypedImage, TypedImageRef};
 use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use fm_core::{AllocError, DecodeCtx, DecodeError, FormatId, PixelBuf, Size};
 
-use crate::linear::{BoxFilter, Linear, Pixel, zeroed};
+use crate::linear::{BoxFilter, ByteFilter, Linear, Pixel, zeroed};
 
 /// Rows of the result that are computed at once.
 const BAND: u32 = 32;
@@ -83,6 +83,8 @@ struct LinearRows<'a> {
     linear: Linear,
     factor: [u32; 2],
     filter: BoxFilter,
+    /// Takes the place of `filter` for pictures with 8 bits.
+    bytes: Option<ByteFilter>,
     row: Vec<Pixel>,
     /// Size after the averaging.
     size: Size,
@@ -97,12 +99,14 @@ impl<'a> LinearRows<'a> {
     fn new(pixels: &'a PixelBuf, size: Size, linear: Linear) -> Result<Self, AllocError> {
         let Size { width, height } = pixels.size();
         let factor = [
-            (width / size.width / 3).max(1),
-            (height / size.height / 3).max(1),
+            (width / size.width / 2).max(1),
+            (height / size.height / 2).max(1),
         ];
+        let bytes = ByteFilter::new(&linear, [width, height], factor)?;
         Ok(Self {
             pixels,
             linear,
+            bytes,
             factor,
             filter: BoxFilter::new(width, height, factor)?,
             row: zeroed(width as usize)?,
@@ -127,11 +131,25 @@ impl<'a> LinearRows<'a> {
         self.window.try_reserve(missing).map_err(|_| AllocError {
             bytes: (missing * size_of::<Pixel>()) as u64,
         })?;
+        if self.factor == [1, 1] {
+            for y in have.max(start)..end {
+                let at = self.window.len();
+                self.window.resize(at + width, Pixel::default());
+                self.linear
+                    .decode(self.pixels.row(y), &mut self.window[at..]);
+            }
+            return Ok(&self.window);
+        }
         for y in have.max(start)..end {
             let first = y * self.factor[1];
             for y in first..(first + self.factor[1]).min(self.pixels.height) {
-                self.linear.decode(self.pixels.row(y), &mut self.row);
-                if let Some(row) = self.filter.add(y, &self.row) {
+                let row = if let Some(filter) = &mut self.bytes {
+                    filter.add(y, self.pixels.row(y))
+                } else {
+                    self.linear.decode(self.pixels.row(y), &mut self.row);
+                    self.filter.add(y, &self.row)
+                };
+                if let Some(row) = row {
                     self.window.extend_from_slice(row);
                 }
             }

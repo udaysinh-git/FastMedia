@@ -1,14 +1,11 @@
 //! Volume, sound tracks and devices.
 
-use std::sync::Arc;
-
-use fm_config::{Settings, ShowSubtitles};
+use fm_config::{SettingValue, Settings, ShowSubtitles, schema};
 use fm_video::Command as Order;
 
 use super::{held, needs, once, order, say, with};
-use crate::commands::{CommandCx, CommandDef, Contexts, Outcome, not_yet};
-use crate::keep;
-use crate::redraw::Dirty;
+use crate::commands::{CommandCx, CommandDef, Contexts, Outcome, Request, not_yet};
+use crate::settings::Change;
 use crate::viewer::controls::Readout;
 
 /// Properties of mpv whose value `Playback::watched` has.
@@ -91,13 +88,12 @@ fn set_device(cx: &mut CommandCx<'_>) -> Outcome {
     let Some(name) = cx.arg.map(str::trim).filter(|name| !name.is_empty()) else {
         return Outcome::Ignored;
     };
-    let window = &mut *cx.window;
-    name.clone_into(&mut Arc::make_mut(&mut window.settings).playback.device);
-    window.viewer.film.configure(&window.settings);
-    window.dirty |= Dirty::CHROME;
-    // Other windows read the file when they get the focus.
-    let name = name.to_owned();
-    keep::set(move |settings| settings.playback.device = name);
+    let Some(setting) = schema::find("playback.device") else {
+        return Outcome::Ignored;
+    };
+    let value = SettingValue::Text(name.to_owned());
+    cx.requests
+        .push(Request::Change(vec![Change { setting, value }]));
     Outcome::Done
 }
 
