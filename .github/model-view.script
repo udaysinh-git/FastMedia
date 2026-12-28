@@ -1,0 +1,58 @@
+# Replayed by smoke.sh in target/smoke: a cube of 20 units, looked at from its sides, measured and
+# saved as a picture into shots/.
+expect name "cube.stl"
+wait idle
+expect size "20.0 x 20.0 x 20.0 units"
+run model.unit mm
+expect size "20.0 x 20.0 x 20.0 mm"
+run view.controller
+expect controller "shown"
+wait 300
+shot 80-model-bar.png
+run model.measure
+wait 2300
+shot 81-model-lengths.png
+
+# From one corner of the cube to another one.
+run model.view front
+wait 800
+run model.view top
+wait 800
+shot 82-model-top.png
+run model.reset
+wait 800
+move 600 300
+press
+release
+wait 600
+move 470 450
+press
+release
+wait 300
+shot 83-model-measured.png
+
+move menu View
+press
+release
+wait 400
+shot 84-model-view-menu.png
+move 40 400
+press
+release
+wait 300
+run model.measure
+run model.perspective
+run model.wireframe
+run view.info
+wait 2300
+shot 85-model-parallel.png
+run view.info
+run model.wireframe
+run model.perspective
+run model.save_view
+wait 2000
+shot 86-model-saved.png
+run model.turntable
+wait 500
+run model.turntable
+wait idle

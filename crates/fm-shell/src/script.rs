@@ -553,6 +553,8 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         What::Counter => facts.counter,
         What::Page => facts.page,
         What::Zoom => facts.percent(),
+        #[cfg(feature = "model3d")]
+        What::Size if window.viewer.model.is_open() => window.viewer.model.size(),
         What::Size => facts.dimensions(),
         What::Stats => Some(facts.stats.join(", ")).filter(|stats| !stats.is_empty()),
         What::Panels => Some(window.viewer.panels.names()),

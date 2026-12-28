@@ -11,6 +11,12 @@ cmd-model-environment = Next light
 cmd-model-wireframe = Wireframe
 cmd-model-ground-grid = Ground grid
 cmd-model-up-axis = Switch the up axis
+cmd-model-perspective = View without perspective
+cmd-model-turntable = Turn the model slowly
+cmd-model-unit = Unit of the model
+cmd-model-save-view = Save a picture of the model
+cmd-model-copy-view = Copy a picture of the model
+cmd-model-measure = Measure
 
 # Title strip
 model-triangles = Triangles: { $count }

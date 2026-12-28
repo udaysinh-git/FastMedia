@@ -250,6 +250,7 @@ pub(crate) fn button(command: &'static str, icon: Icon) -> ControlButton {
             .next()
             .map(|key| key.to_string()),
         large: false,
+        on: None,
     }
 }
 

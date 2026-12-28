@@ -286,6 +286,18 @@ cp "$corpus/c.png" models/z.png
 printf 'glTF\002\000\000\000 cut off' >models/broken.glb
 limited 300 "$program" --script "$(dirname "$script")/model.script" --data-dir data models/a.jpg
 echo "The script looked at 3D models"
+rm -rf measure shots measure-data
+mkdir -p measure measure-data/config
+cp "$corpus/measure/cube.stl" measure
+shots=$PWD/shots
+if command -v cygpath >/dev/null; then
+  shots=$(cygpath -m "$shots")
+fi
+printf '[playback]\nframe_folder = "%s"\n[model]\nshot_size = "4k"\n' "$shots" >measure-data/config/settings.toml
+limited 300 "$program" --script "$(dirname "$script")/model-view.script" --data-dir measure-data measure/cube.stl
+[ "$(sides shots/cube\ view.png | cut -dx -f1)" = 3840 ]
+grep -q 'unit = "mm"' measure-data/config/progress.toml
+echo "The script measured a model and saved a view of it"
 
 rm -rf documents
 mkdir -p documents

@@ -21,9 +21,10 @@ use std::path::Path;
 
 use fm_core::{Cancel, DecodeError, FormatId, sniff, tune};
 
-pub use camera::{Orbit, Ray, notch};
+pub use camera::{Orbit, Ray, Touch, notch};
 pub use files::{Files, Folder};
 pub use glam;
+pub use measure::{Unit, length_text, size_text};
 pub use scene::{
     Aabb, AlphaMode, Material, Mesh, Node, Scene, Texture, TextureRef, Topology, UpAxis, Warning,
     Wrap,
