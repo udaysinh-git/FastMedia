@@ -11,6 +11,7 @@ mod paths;
 mod pins;
 mod progress;
 mod recent;
+pub mod schema;
 mod settings;
 mod state;
 mod targets;
@@ -22,6 +23,7 @@ pub use keys::{KeyBinding, Keys};
 pub use paths::{Paths, UserFolder, user_folders};
 pub use pins::Pins;
 pub use recent::Recent;
+pub use schema::{Setting, SettingValue};
 pub use settings::{
     Appearance, AudioOpen, BrowserSettings, CanvasColor, CellShape, DefaultFit, DropRule,
     FileSettings, FolderThumbs, History, HoverScrub, ImageSettings, Motion, OpenRule, OtherFiles,
