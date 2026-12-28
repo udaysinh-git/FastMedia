@@ -43,9 +43,13 @@ def photo(width, height):
 
 
 def exif(picture):
-    """A block with a picture of 160 pixels, as cameras write it."""
+    """A block with a picture of 160 x 120, as cameras write it: with black bars for other shapes."""
     small = io.BytesIO()
-    picture.resize((160, 120)).save(small, "JPEG", quality=80)
+    fitted = picture.copy()
+    fitted.thumbnail((160, 120))
+    framed = Image.new("RGB", (160, 120))
+    framed.paste(fitted, ((160 - fitted.width) // 2, (120 - fitted.height) // 2))
+    framed.save(small, "JPEG", quality=80)
     small = small.getvalue()
     entry = lambda tag, kind, value: struct.pack("<HHII", tag, kind, 1, value)
     first = struct.pack("<H", 1) + entry(0x112, 3, 1) + struct.pack("<I", 26)

@@ -105,7 +105,26 @@ fn compressed_thumbnails_look_the_same_on_every_adapter() {
             upload_blocks(&pool, id, size, UploadFormat::Bc7Srgb, &blocks);
         }
         let side = Size::new(32, 32);
-        upload_blocks(&pool, 3, side, UploadFormat::Bc1Srgb, &tiny());
+        // Neighbours, which go to the GPU in one copy.
+        let green = [0xe0, 0x07, 0xe0, 0x07, 0, 0, 0, 0].repeat(64);
+        let desc = |id| TextureDesc {
+            key: SurfaceKey {
+                stage: SurfaceStage::Tiny,
+                ..key(id)
+            },
+            size: side,
+            format: UploadFormat::Bc1Srgb,
+            alpha: TextureAlpha::Opaque,
+            to_working: SRGB_TO_REC2020,
+            mips: false,
+            class: TextureClass::Thumb,
+        };
+        let half = tiny();
+        let all = [(desc(4), &green[..]), (desc(3), &half), (desc(5), &green)];
+        pool.upload_all(&all).unwrap();
+        pool.upload_all(&all).unwrap();
+        let short = pool.upload_all(&[(desc(6), &green[1..])]);
+        assert_eq!(short, Err(fm_core::UploadError::Incomplete));
         copy(&gpu, &pool);
         let quad = |id, stage, x, width| ThumbQuad {
             key: Some(SurfaceKey { stage, ..key(id) }),
@@ -120,11 +139,12 @@ fn compressed_thumbnails_look_the_same_on_every_adapter() {
             quad(2, key(2).stage, 110.0, 80.0),
             // A wide picture in its own shape.
             quad(3, SurfaceStage::Tiny, 200.0, 90.0),
+            quad(5, SurfaceStage::Tiny, 300.0, 90.0),
         ];
         let mut missing = 0;
-        let image = render(&gpu, [300, 100], Compositor::LAYER_FORMAT, |target| {
+        let image = render(&gpu, [400, 100], Compositor::LAYER_FORMAT, |target| {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            let clip = Rect::new(0.0, 0.0, 300.0, 100.0);
+            let clip = Rect::new(0.0, 0.0, 400.0, 100.0);
             missing = painter.draw(&gpu, &mut encoder, target, &pool, Some(BACK), clip, &quads);
             gpu.queue.submit([encoder.finish()]);
         });
@@ -146,6 +166,7 @@ fn compressed_thumbnails_look_the_same_on_every_adapter() {
         for y in [11, 88] {
             near(201, y, [255, 0, 0]);
             near(288, y, [0, 0, 255]);
+            near(345, y, [0, 255, 0]);
         }
 
         let frame = pool.frame(&key(2)).unwrap();

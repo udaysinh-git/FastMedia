@@ -84,6 +84,7 @@ mod tests {
         let open = crate::Command::OpenFolder {
             at: at.clone(),
             view: fm_vfs::FolderView::default(),
+            first: None,
         };
         core.command(std::time::Duration::ZERO, crate::OpId(1), open);
         assert_eq!(core.folders_to_watch(), None);

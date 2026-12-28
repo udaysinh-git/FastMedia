@@ -158,6 +158,16 @@ pub(crate) trait Outside: Send + Sync {
         fm_vfs::open_local(location, max_bytes, cancel)
     }
 
+    /// The first `most` bytes of a local file, with the version of all of it.
+    fn head(
+        &self,
+        location: &Location,
+        most: usize,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        fm_vfs::open_head(location, most, cancel)
+    }
+
     /// For a decoder that needs only parts of a large file. `known` is its version in the listing.
     fn open_ranged(
         &self,
