@@ -291,7 +291,9 @@ mod tests {
             let usual = crate::resize(&usual.unwrap().base, size, &ctx).unwrap();
             // The usual decoder places the colour samples of HEIC half a pixel to the left, which
             // moves the coloured grain of this small picture. Brightness and tint have to agree.
-            for part in [1, 2] {
+            // The scaler averages the numbers of the file and not the light, so the halves may differ
+            // a little more.
+            for (part, allowed) in [(1, 2.5), (2, 4.0)] {
                 let edge = info.size.long_edge() / part;
                 let found = if name.ends_with("webp") {
                     webp(&bytes, &info, edge, &ctx)
@@ -315,7 +317,7 @@ mod tests {
                 }
                 let count = found.len() as f64;
                 let (light, tint) = (light / count, tint.map(|sum| (sum / count).abs()));
-                let is_close = light < 2.5 && tint.iter().all(|off| *off < 2.5);
+                let is_close = light < allowed && tint.iter().all(|off| *off < allowed);
                 assert!(is_close, "{name} with 1/{part}: {light}, {tint:?}");
             }
         }
