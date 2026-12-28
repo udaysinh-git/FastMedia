@@ -76,6 +76,9 @@ script=$(cd "$(dirname "$0")" && pwd)/viewer.script
 corpus=$(cd "$corpus" && pwd)
 cd "$out"
 rm -rf pictures broken many films data
+# The runners ask for less motion, and some scripts look at pictures on their way.
+mkdir -p data/config
+printf '[appearance]\nmotion = "on"\n' >data/config/settings.toml
 mkdir -p pictures broken
 cp "$corpus/a.jpg" pictures/1.jpg
 cp "$corpus/b.jpg" pictures/2.jpg
