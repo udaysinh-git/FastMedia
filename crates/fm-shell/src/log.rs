@@ -190,7 +190,7 @@ mod tests {
         let file = paths.logs.join(NAME);
         let text = fs::read_to_string(&file).unwrap();
         assert!(
-            text.ends_with("WARN fm_test: it broke number=7\n"),
+            text.ends_with("WARN  fm_test: it broke number=7\n"),
             "{text}"
         );
         assert_eq!(text.lines().count(), 1, "{text}");
