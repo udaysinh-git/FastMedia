@@ -123,7 +123,8 @@ impl Info {
     ) -> Option<Instant> {
         let view = window.engine.view(item);
         // Those of the preview would only be counted twice.
-        let pixels = view.pixels.filter(|_| view.quality >= Some(Quality::Fit));
+        let counts = window.counts && view.quality >= Some(Quality::Fit);
+        let pixels = view.pixels.filter(|_| counts);
         let pixels = pixels.map(|pixels| pixels.base);
         let asked = (item, pixels.as_ref().map(|all| Arc::as_ptr(all).addr()));
         // The engine may drop the pixels again, and the answer about them stays right.
@@ -173,6 +174,8 @@ impl Info {
 pub(crate) struct InfoCx<'a> {
     pub engine: &'a Engine,
     pub set: Option<&'a fm_core::SetSnapshot>,
+    /// Also what takes a look at every pixel.
+    pub counts: bool,
 }
 
 fn start(wake: Option<Wake>) -> (Sender<Job>, Receiver<Answer>) {
@@ -344,6 +347,43 @@ fn picture(item: &ItemView, basics: &Facts, found: &Found) -> Group {
         .row(t!("info-profile"), profile)
 }
 
+/// Shutter and aperture, as on a camera.
+fn exposure(exif: &Exif) -> [Option<String>; 2] {
+    let shutter = exif.exposure.map(|seconds| {
+        let time = if seconds < 0.3 {
+            format!("1/{:.0}", 1.0 / seconds)
+        } else {
+            short(seconds)
+        };
+        t!("info-seconds", time = time)
+    });
+    let aperture = exif.aperture.map(|number| format!("f/{}", short(number)));
+    [shutter, aperture]
+}
+
+/// For the status line: when a picture was taken, or the file changed, and how it was exposed.
+pub(crate) fn status(window: &WindowState, engine: &Engine) -> Vec<String> {
+    let found = window.viewer.info.found.as_ref();
+    let found = found.filter(|(known, _)| window.focus == Some(*known));
+    let exif = found.and_then(|(_, found)| found.exif.as_ref());
+    let set = window.set.and_then(|set| engine.snapshot(set));
+    let row = set.as_ref().zip(window.focus);
+    let changed = row.and_then(|(set, focus)| set.row(focus)?.mtime_ns);
+    let changed = changed.and_then(|ns| fm_platform::local_time(ns.div_euclid(1_000_000_000)));
+    status_of(exif, changed)
+}
+
+fn status_of(exif: Option<&Exif>, changed: Option<[u32; 6]>) -> Vec<String> {
+    let time = exif.and_then(|exif| exif.taken).or(changed).map(date);
+    let iso = exif.and_then(|exif| exif.iso);
+    let iso = iso.map(|iso| format!("ISO {iso}"));
+    let parts = exif.map(exposure).into_iter().flatten().chain([iso]);
+    let parts: Vec<String> = parts.flatten().collect();
+    time.into_iter()
+        .chain((!parts.is_empty()).then(|| parts.join("  ")))
+        .collect()
+}
+
 /// Camera, texts and place.
 fn photo_groups(exif: &Exif) -> (Group, Group, Group) {
     // Most models begin with the name of the maker.
@@ -353,6 +393,7 @@ fn photo_groups(exif: &Exif) -> (Group, Group, Group) {
         }
         (make, model) => model.clone().or_else(|| make.clone()),
     };
+    let [shutter, aperture] = exposure(exif);
     let focal = exif.focal_length.map(|length| {
         let length = short(length);
         match exif.focal_length_35 {
@@ -364,23 +405,12 @@ fn photo_groups(exif: &Exif) -> (Group, Group, Group) {
             _ => t!("info-focal-length", length = length),
         }
     });
-    let shutter = exif.exposure.map(|seconds| {
-        let time = if seconds < 0.3 {
-            format!("1/{:.0}", 1.0 / seconds)
-        } else {
-            short(seconds)
-        };
-        t!("info-seconds", time = time)
-    });
     let bias = exif.bias.filter(|bias| bias.abs() > 0.05);
     let shot = Group::default()
         .row(t!("info-camera"), camera)
         .row(t!("info-lens"), exif.lens.clone())
         .row(t!("info-focal"), focal)
-        .row(
-            t!("info-aperture"),
-            exif.aperture.map(|number| format!("f/{}", short(number))),
-        )
+        .row(t!("info-aperture"), aperture)
         .row(t!("info-shutter"), shutter)
         .row(t!("info-iso"), exif.iso.map(|iso| iso.to_string()))
         .row(
@@ -467,6 +497,7 @@ fn streams(window: &WindowState, basics: &Facts) -> Vec<Group> {
                 t!("info-decoder-gpu", name = name.as_str())
             }
         });
+        let dropped = playback.watched.get("frame-drop-count").cloned();
         let frames = match playback.frames {
             FramePath::Gpu => t!("info-frames-gpu"),
             FramePath::Memory => t!("info-frames-memory"),
@@ -474,7 +505,8 @@ fn streams(window: &WindowState, basics: &Facts) -> Vec<Group> {
         groups.push(
             Group::default()
                 .row(t!("info-decoder"), decoder)
-                .row(t!("info-frames"), Some(frames)),
+                .row(t!("info-frames"), Some(frames))
+                .row(t!("info-dropped"), dropped),
         );
     }
     groups
@@ -525,4 +557,26 @@ fn format_name(format: FormatId) -> String {
     let name = format!("{format:?}");
     let is_short = name.len() <= 4 && !name.chars().skip(1).any(char::is_uppercase);
     if is_short { name.to_uppercase() } else { name }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_status_line_says_when_and_how_a_picture_was_taken() {
+        let changed = Some([2026, 1, 2, 3, 4, 0]);
+        assert_eq!(status_of(None, None), [""; 0]);
+        assert_eq!(status_of(None, changed).len(), 1);
+        let exif = Exif {
+            taken: Some([2025, 3, 14, 18, 22, 5]),
+            exposure: Some(0.004),
+            aperture: Some(2.8),
+            iso: Some(400),
+            ..Exif::default()
+        };
+        let parts = status_of(Some(&exif), changed);
+        assert_eq!(parts[0], date([2025, 3, 14, 18, 22, 5]));
+        assert!(parts[1].starts_with("1/250") && parts[1].ends_with("f/2.8  ISO 400"));
+    }
 }

@@ -12,7 +12,7 @@ use fm_core::{
     SetSnapshot, Size, SurfaceKey, ThumbBucket, Uploader, VPath, VfsError, ViewId,
 };
 use fm_decode::Animation;
-use fm_vfs::{FolderView, ListRequest, ListSource};
+use fm_vfs::{FolderView, ListRequest, ListSource, OnScreen};
 
 use crate::core::{Core, Input, USUAL_MEMORY};
 use crate::edit::pixels::Original;
@@ -310,6 +310,34 @@ impl Engine {
     /// The folders inside a folder in natural order, without the hidden ones. `folder` is a path or
     /// an address. Waits for the disk or the server, so it does not belong on the interface thread.
     pub fn folders_in(&self, folder: &Path, cancel: &Cancel) -> Result<Vec<PathBuf>, VfsError> {
+        self.entries_in(folder, FolderView::default(), usize::MAX, cancel, |kind| {
+            kind == MediaKind::Folder
+        })
+    }
+
+    /// The first file inside a folder that the viewer shows, in natural order. Waits like
+    /// [`Self::folders_in`].
+    pub fn first_file_in(
+        &self,
+        folder: &Path,
+        cancel: &Cancel,
+    ) -> Result<Option<PathBuf>, VfsError> {
+        let view = FolderView {
+            media_only: true,
+            ..FolderView::default()
+        };
+        let is_file = |kind| kind != MediaKind::Folder;
+        Ok(self.entries_in(folder, view, 1, cancel, is_file)?.pop())
+    }
+
+    fn entries_in(
+        &self,
+        folder: &Path,
+        view: FolderView,
+        most: usize,
+        cancel: &Cancel,
+        wanted: impl Fn(MediaKind) -> bool,
+    ) -> Result<Vec<PathBuf>, VfsError> {
         let outside = &self.handle.shared.bench.outside;
         let url = folder.to_str().filter(|url| is_remote_url(url));
         let at = match url {
@@ -323,8 +351,9 @@ impl Engine {
         let request = ListRequest {
             set: SetId(0),
             source: ListSource::Folder(at),
-            view: FolderView::default(),
+            view,
             known: None,
+            visible: OnScreen::default(),
         };
         let mut last = None;
         outside.list(&request, cancel, &mut |set| last = Some(set))?;
@@ -333,9 +362,9 @@ impl Engine {
         };
         let slots = set.order.iter().filter(|slot| {
             let row = set.store.row(**slot);
-            row.is_some_and(|row| row.kind == MediaKind::Folder)
+            row.is_some_and(|row| wanted(row.kind))
         });
-        let paths = slots.filter_map(|slot| {
+        let paths = slots.take(most).filter_map(|slot| {
             let at = set.store.location(*slot)?;
             match at.path.as_local() {
                 Some(path) => Some(path.to_owned()),
