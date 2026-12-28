@@ -18,6 +18,7 @@ palette-setting = Setting
 # In place of the key of a command that belongs to another screen
 palette-only-tool = Only with an open tool
 palette-only-slideshow = Only in a slideshow
+palette-only-look = Only while looking at a file with Space
 palette-only-compare = Only while comparing
 palette-only-model = Only for 3D models
 palette-only-panorama = Only for panoramas

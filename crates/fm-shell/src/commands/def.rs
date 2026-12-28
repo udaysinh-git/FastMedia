@@ -79,18 +79,20 @@ bitflags::bitflags! {
         const TOOL = 1 << 0;
         /// While one runs, whatever it shows.
         const SLIDESHOW = 1 << 1;
-        const COMPARE = 1 << 2;
-        const MODEL = 1 << 3;
-        const PANORAMA = 1 << 4;
+        /// The short viewer on Space, whatever it shows.
+        const LOOK = 1 << 2;
+        const COMPARE = 1 << 3;
+        const MODEL = 1 << 4;
+        const PANORAMA = 1 << 5;
         /// Video and audio.
-        const PLAYBACK = 1 << 5;
+        const PLAYBACK = 1 << 6;
         /// Something with pages. The keys of a picture count there too.
-        const DOCUMENT = 1 << 6;
-        const IMAGE = 1 << 7;
+        const DOCUMENT = 1 << 7;
+        const IMAGE = 1 << 8;
         /// Every media type.
-        const VIEWER = 1 << 8;
-        const BROWSER = 1 << 9;
-        const EVERYWHERE = 1 << 10;
+        const VIEWER = 1 << 9;
+        const BROWSER = 1 << 10;
+        const EVERYWHERE = 1 << 11;
     }
 }
 

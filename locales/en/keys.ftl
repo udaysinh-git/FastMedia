@@ -43,6 +43,7 @@ keys-keep-both = Keep both
 # Where a key works
 context-tool = Open tool
 context-slideshow = Slideshow
+context-look = Quick look with Space
 context-compare = Compare
 context-model = 3D models
 context-panorama = Panoramas

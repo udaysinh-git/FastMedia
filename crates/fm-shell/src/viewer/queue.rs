@@ -283,6 +283,7 @@ fn refill(window: &mut WindowState, engine: &Engine) {
         }
         return;
     };
+    let set = window.viewer.few.of(set);
     let folder = Some((set.id, set.rev, kind));
     if queue.list.folder == folder {
         return;

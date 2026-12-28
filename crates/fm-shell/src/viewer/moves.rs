@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use fm_core::{Direction, GridSource as _, ItemId, ListState, MediaKind, Nav, SetId, SetSnapshot};
 use fm_engine::Engine;
 
+use super::few;
 use crate::commands::Outcome;
 use crate::redraw::Dirty;
 use crate::state::{Mode, WindowState};
@@ -105,7 +106,18 @@ pub fn go(
     if turn_page(window, to, now) {
         return Outcome::Done;
     }
-    let set = window.set.and_then(|set| engine.snapshot(set));
+    go_on(window, engine, to, now, is_repeat)
+}
+
+/// The same without the pages of a document.
+pub(crate) fn go_on(
+    window: &mut WindowState,
+    engine: &Engine,
+    to: To,
+    now: Instant,
+    is_repeat: bool,
+) -> Outcome {
+    let set = few::set(window, engine);
     let Some(set) = set.filter(|set| !is_too_early(window, set, now)) else {
         if !is_repeat {
             window.viewer.moves.waiting.push(to);
@@ -130,7 +142,7 @@ pub fn turn_page(window: &mut WindowState, to: To, now: Instant) -> bool {
 
 /// Goes to the item at this position of the set, for instance after a click on it.
 pub fn go_to(window: &mut WindowState, engine: &Engine, index: usize, now: Instant) -> Outcome {
-    let set = window.set.and_then(|set| engine.snapshot(set));
+    let set = few::set(window, engine);
     let item = set.and_then(|set| find(&set, std::iter::once(index)));
     let Some(item) = item.filter(|_| window.mode != Mode::Browser) else {
         return Outcome::Ignored;
@@ -226,7 +238,11 @@ pub fn update(window: &mut WindowState, engine: &Engine, now: Instant) -> Option
             window.dirty |= Dirty::CHROME;
         }
     }
-    let set = window.set.and_then(|set| engine.snapshot(set))?;
+    let folder = window.set.and_then(|set| engine.snapshot(set))?;
+    if let Some(item) = window.focus {
+        window.viewer.few.follow(item, &folder);
+    }
+    let set = window.viewer.few.of(folder);
     let moves = &mut window.viewer.moves;
     let since = match moves.since {
         Some((known, at)) if known == set.id => at,

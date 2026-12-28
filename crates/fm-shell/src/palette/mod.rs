@@ -30,6 +30,7 @@ use crate::input::Keymap;
 use crate::redraw::Dirty;
 use crate::settings::{self, Change, Values, value_text};
 use crate::state::{Mode, WindowState};
+use crate::viewer::few;
 use crate::window::AppWindow;
 use crate::{browser, keep, places};
 use files::Files;
@@ -157,7 +158,7 @@ impl WindowPalette {
         let cx = StateCx { engine, window };
         let set = match window.mode {
             Mode::Browser => browser::current(window, engine),
-            _ => window.set.and_then(|set| engine.snapshot(set)),
+            _ => few::set(window, engine),
         };
         self.facts = Facts {
             contexts: contexts | sounding(window),
@@ -549,6 +550,7 @@ fn only(context: Contexts) -> String {
     let name = match context {
         Contexts::TOOL => "tool",
         Contexts::SLIDESHOW => "slideshow",
+        Contexts::LOOK => "look",
         Contexts::COMPARE => "compare",
         Contexts::MODEL => "model",
         Contexts::PANORAMA => "panorama",
@@ -749,7 +751,7 @@ impl AppWindow {
                 Chosen::Run(command) => command,
                 Chosen::Open(item) => {
                     if self.state.mode != Mode::Browser {
-                        let set = self.state.set.and_then(|set| engine.snapshot(set));
+                        let set = few::set(&self.state, engine);
                         let Some(index) = set.and_then(|set| set.index_of(item)) else {
                             continue;
                         };

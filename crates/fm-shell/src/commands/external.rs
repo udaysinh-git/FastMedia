@@ -231,7 +231,7 @@ fn lines(paths: &[String], quote: bool) -> String {
 
 /// For a file that no viewer shows: opens it in the program of the system, or shows a program in the
 /// file manager. False when the viewer opens it.
-pub(super) fn open_other(cx: &mut CommandCx<'_>, item: ItemId, kind: MediaKind) -> bool {
+pub(crate) fn open_other(cx: &mut CommandCx<'_>, item: ItemId, kind: MediaKind) -> bool {
     let Some(set) = browser::current(cx.window, cx.engine) else {
         return false;
     };

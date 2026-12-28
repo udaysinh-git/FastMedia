@@ -65,7 +65,7 @@ use crate::commands::{self, Command, Outcome};
 use crate::input::Chord;
 use crate::places::{self, PlaceState};
 use crate::state::{Mode, WindowState};
-use crate::viewer::{Facts, edges, remember, slideshow};
+use crate::viewer::{Facts, edges, few, remember, slideshow};
 
 /// No step takes longer, so a script always ends.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -378,7 +378,7 @@ fn find_place(place: Place, window: &WindowState, engine: &Engine) -> Option<[f3
         Place::Menu(title) => (controls.menu(&title)?, 0.5),
         Place::Edge(side) => return Some(window.viewer.panels.caller(side)),
         Place::Frame(position) => {
-            let set = window.set.and_then(|set| engine.snapshot(set))?;
+            let set = few::set(window, engine)?;
             let item = set.item_at(position.checked_sub(1)?)?;
             return window.viewer.panels.frame_of(item);
         }
@@ -571,7 +571,8 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         What::Slideshow => Some(slideshow::word(window).into()),
         What::Mode => Some(match window.mode {
             Mode::Browser => "browser".into(),
-            Mode::Viewer { .. } | Mode::Look => "viewer".into(),
+            Mode::Viewer { .. } => "viewer".into(),
+            Mode::Look => "look".into(),
         }),
         What::Frame => window.viewer.frame_text(),
         What::Menu => Some(if window.viewer.parts.context.is_open() {

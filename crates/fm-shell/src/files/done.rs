@@ -21,6 +21,7 @@ use crate::commands::Command;
 use crate::files;
 use crate::redraw::Dirty;
 use crate::state::{Mode, WindowState};
+use crate::viewer::few;
 
 /// Only the last operation can be undone, so its notice replaces the one before.
 const TOPIC: &str = "files";
@@ -85,7 +86,7 @@ pub(crate) fn remove(window: &mut WindowState, engine: &Engine, op: FileOp) -> b
     let mut goes_on = true;
     window.files.parts.done.left = None;
     if window.mode != Mode::Browser
-        && let (Some(old), Some(set)) = (window.focus, shown(window, engine))
+        && let (Some(old), Some(set)) = (window.focus, few::set(window, engine))
     {
         match next(&set, old, items, false) {
             Some(new) => {

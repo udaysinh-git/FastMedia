@@ -1,0 +1,122 @@
+# Replayed by smoke.sh in target/smoke with looks/ in the window: the folder "album", 1.jpg, 2.jpg,
+# 3.mp4, 4.jpg, 5.png, 6.jpg, 7.jpg and 8.jpg.
+wait idle
+run browse.sidebar off
+wait idle
+expect mode "browser"
+chord Home
+chord Right
+expect name "1.jpg"
+
+# Space, an arrow, Space.
+chord Space
+expect mode "look"
+expect name "1.jpg"
+expect counter "2 / 9"
+chord Right
+expect name "2.jpg"
+expect mode "look"
+wait idle
+shot 140-look.png
+chord Space
+expect mode "browser"
+expect name "2.jpg"
+expect selected "1"
+wait idle
+shot 141-look-closed.png
+
+# The history has no new entry, so there is no way back from here.
+run browse.back
+wait 500
+expect mode "browser"
+expect name "2.jpg"
+
+# The arrows pass a film, and Esc closes too.
+chord Space
+chord Right
+expect name "3.mp4"
+expect mode "look"
+expect playback "playing"
+chord Right
+expect name "4.jpg"
+chord Left
+chord Left
+expect name "2.jpg"
+chord End
+expect name "8.jpg"
+# The folder at the beginning is left out.
+chord Home
+expect name "1.jpg"
+chord Esc
+expect mode "browser"
+expect name "1.jpg"
+expect selected "1"
+
+# Enter keeps the file open.
+chord Space
+expect mode "look"
+chord Enter
+expect mode "viewer"
+expect name "1.jpg"
+chord Esc
+expect mode "browser"
+
+# Five files together.
+chord Right
+expect name "2.jpg"
+chord Shift+Right
+chord Shift+Right
+chord Shift+Right
+chord Shift+Right
+expect selected "5"
+wait idle
+shot 142-five-chosen.png
+chord Enter
+expect mode "viewer"
+expect name "2.jpg"
+expect counter "1 / 5 selected"
+wait idle
+shot 143-five-opened.png
+run nav.last
+expect name "6.jpg"
+expect counter "5 / 5 selected"
+run view.filmstrip
+wait 1000
+shot 144-five-filmstrip.png
+run view.filmstrip
+run nav.previous
+expect name "5.png"
+expect counter "4 / 5 selected"
+chord Esc
+expect mode "browser"
+expect selected "5"
+expect name "5.png"
+wait idle
+shot 145-five-returned.png
+
+# The short viewer stays inside them.
+chord Space
+expect mode "look"
+expect counter "4 / 5 selected"
+chord Right
+expect name "6.jpg"
+chord Right
+expect name "6.jpg"
+chord Up
+expect name "5.png"
+chord Space
+expect mode "browser"
+expect selected "5"
+
+# One of them goes to the trash and comes back.
+chord Enter
+expect name "2.jpg"
+chord Delete
+expect name "3.mp4"
+expect counter "1 / 4 selected"
+chord Ctrl+Z
+expect name "2.jpg"
+expect counter "1 / 5 selected"
+chord Esc
+expect mode "browser"
+expect selected "5"
