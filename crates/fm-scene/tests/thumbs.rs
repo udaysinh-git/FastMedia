@@ -140,11 +140,17 @@ fn compressed_thumbnails_look_the_same_on_every_adapter() {
             // A wide picture in its own shape.
             quad(3, SurfaceStage::Tiny, 200.0, 90.0),
             quad(5, SurfaceStage::Tiny, 300.0, 90.0),
+            // The middle of a picture that is four times as wide as high.
+            ThumbQuad {
+                cell: Rect::new(400.0, 10.0, 80.0, 80.0),
+                fit: ThumbFit::Crop([4000, 1000]),
+                ..quad(3, SurfaceStage::Tiny, 0.0, 0.0)
+            },
         ];
         let mut missing = 0;
-        let image = render(&gpu, [400, 100], Compositor::LAYER_FORMAT, |target| {
+        let image = render(&gpu, [500, 100], Compositor::LAYER_FORMAT, |target| {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            let clip = Rect::new(0.0, 0.0, 400.0, 100.0);
+            let clip = Rect::new(0.0, 0.0, 500.0, 100.0);
             missing = painter.draw(&gpu, &mut encoder, target, &pool, Some(BACK), clip, &quads);
             gpu.queue.submit([encoder.finish()]);
         });

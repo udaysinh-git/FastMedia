@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use fm_core::{Decoded, ItemId, SetId, SetSnapshot, ThumbBucket};
+use fm_core::{Decoded, ItemId, SetId, SetSnapshot, Size, ThumbBucket};
 
 use crate::thumbs::KnownSet;
-use crate::{Event, ItemView, ThumbHint, ThumbState};
+use crate::{Event, ItemView, ThumbFacts, ThumbHint, ThumbState};
 
 #[derive(Clone, Default)]
 pub(crate) struct FrontView {
@@ -26,6 +26,7 @@ pub(crate) struct Front {
     /// All that is not `Pending`.
     thumbs: HashMap<(ItemId, ThumbBucket), ThumbState>,
     durations: HashMap<ItemId, Duration>,
+    facts: HashMap<ItemId, ThumbFacts>,
     sets: HashMap<SetId, Arc<SetSnapshot>>,
     known: HashMap<SetId, Arc<KnownSet>>,
 }
@@ -36,6 +37,7 @@ pub(crate) struct Outbox {
     pub views: HashMap<ItemId, FrontView>,
     pub thumbs: HashMap<(ItemId, ThumbBucket), ThumbState>,
     pub durations: HashMap<ItemId, Duration>,
+    pub facts: HashMap<ItemId, ThumbFacts>,
     /// `None` for a set that was closed.
     pub sets: HashMap<SetId, Option<Arc<SetSnapshot>>>,
     pub known: HashMap<SetId, Arc<KnownSet>>,
@@ -104,6 +106,7 @@ impl Outbox {
         self.views.extend(newer.views);
         self.thumbs.extend(newer.thumbs);
         self.durations.extend(newer.durations);
+        self.facts.extend(newer.facts);
         self.sets.extend(newer.sets);
         self.known.extend(newer.known);
         for event in newer.events {
@@ -114,6 +117,7 @@ impl Outbox {
     pub fn deliver(self, front: &mut Front, events: &mut Vec<Event>) {
         front.views.extend(self.views);
         front.durations.extend(self.durations);
+        front.facts.extend(self.facts);
         for (wanted, state) in self.thumbs {
             if state == ThumbState::Pending {
                 front.thumbs.remove(&wanted);
@@ -133,6 +137,7 @@ impl Outbox {
                     front.views.retain(|item, _| item.set != set);
                     front.thumbs.retain(|(item, _), _| item.set != set);
                     front.durations.retain(|item, _| item.set != set);
+                    front.facts.retain(|item, _| item.set != set);
                 }
             }
         }
@@ -156,7 +161,21 @@ impl Front {
     }
 
     pub fn duration(&self, item: ItemId) -> Option<Duration> {
-        self.durations.get(&item).copied()
+        let known = self.durations.get(&item).copied();
+        known.or_else(|| self.stored_facts(item)?.1)
+    }
+
+    pub fn facts(&self, item: ItemId) -> ThumbFacts {
+        let known = self.facts.get(&item).copied();
+        known.unwrap_or_else(|| ThumbFacts {
+            full_size: self.stored_facts(item).map(|(size, _)| size),
+            trouble: None,
+        })
+    }
+
+    fn stored_facts(&self, item: ItemId) -> Option<(Size, Option<Duration>)> {
+        let known = self.known.get(&item.set)?;
+        known.facts(self.sets.get(&item.set)?, item)
     }
 
     pub fn view(&self, item: ItemId) -> ItemView {

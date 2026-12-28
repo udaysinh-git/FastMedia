@@ -47,6 +47,8 @@ pub(super) const ENGLISH: &[&str] = &[
 #[rustfmt::skip]
 pub(super) const IDS: &[(&str, &[&str])] = &[
     ("app-not-yet", &[]),
+    ("arg-browse-cell-square", &[]),
+    ("arg-browse-cell-whole", &[]),
     ("arg-browse-filter-kind-all", &[]),
     ("arg-browse-filter-kind-audio", &[]),
     ("arg-browse-filter-kind-documents", &[]),
@@ -196,6 +198,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("cmd-app-undo", &[]),
     ("cmd-browse-accept-new", &[]),
     ("cmd-browse-back", &[]),
+    ("cmd-browse-cell", &[]),
     ("cmd-browse-descending", &[]),
     ("cmd-browse-dismiss", &[]),
     ("cmd-browse-edit-path", &[]),
@@ -2114,6 +2117,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("settings-was-reset", &["count", "name"]),
     ("settings-web", &[]),
     ("sidebar-collapse", &[]),
+    ("sidebar-drive", &["letter", "name"]),
     ("sidebar-expand", &[]),
     ("sidebar-missing", &[]),
     ("sidebar-open-in-window", &[]),

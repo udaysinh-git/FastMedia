@@ -8,7 +8,7 @@ use fm_ui::theme::{Icon, icon, size, space};
 use fm_ui::widgets::{IconButton, Menu, MenuEntry};
 use fm_ui::{t, text_id};
 
-use super::{BrowserState, HEADER, Way, path};
+use super::{BrowserState, HEADER, Way, cell, path};
 use crate::commands::{Command, CommandId};
 use crate::places;
 use crate::screen::{ScreenCx, ScreenOut};
@@ -193,6 +193,14 @@ fn entries(browser: &BrowserState) -> Vec<MenuEntry<Command>> {
         MenuEntry::Line,
         MenuEntry::item(Command::new("browse.larger"), t!("cmd-browse-larger")).key("Ctrl++"),
         MenuEntry::item(Command::new("browse.smaller"), t!("cmd-browse-smaller")).key("Ctrl+-"),
+        MenuEntry::Line,
+        MenuEntry::item(command("browse.cell", cell::WHOLE), t!("cell-shape-whole"))
+            .checked(!cell::is_square()),
+        MenuEntry::item(
+            command("browse.cell", cell::SQUARE),
+            t!("cell-shape-square"),
+        )
+        .checked(cell::is_square()),
         MenuEntry::Line,
         MenuEntry::item(Command::new("browse.sidebar"), t!("cmd-browse-sidebar"))
             .key("F9")

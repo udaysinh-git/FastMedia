@@ -9,6 +9,7 @@ cmd-browse-select-all = Select all
 cmd-browse-select-none = Select none
 cmd-browse-larger = Larger thumbnails
 cmd-browse-smaller = Smaller thumbnails
+cmd-browse-cell = Square, cropped thumbnails
 cmd-browse-hidden-files = Hidden files
 cmd-browse-sort = Sort
 cmd-browse-descending = Reverse order
