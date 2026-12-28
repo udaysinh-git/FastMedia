@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use fm_config::{Paths, Setting, SettingValue, Settings};
+use fm_config::{Keys, Paths, Setting, SettingValue, Settings};
 
 use crate::startup::{Mailbox, Message, spawn};
 
@@ -17,8 +17,19 @@ const WRITE_AFTER: Duration = Duration::from_millis(500);
 pub(crate) struct Reload {
     paths: Paths,
     book: Mutex<Book>,
+    /// Held while `keys.toml` is written.
+    keys: Mutex<KeyFile>,
+    /// The keys of the user that are not in the file yet.
+    new_keys: Mutex<Option<Keys>>,
     /// For the end of the program, and for the end of a write.
     news: Condvar,
+}
+
+#[derive(Default)]
+struct KeyFile {
+    written: Keys,
+    /// Of the file that was read or written last.
+    changed: Option<SystemTime>,
 }
 
 #[derive(Default)]
@@ -42,6 +53,8 @@ impl Reload {
         Self {
             paths: paths.clone(),
             book: Mutex::new(book),
+            keys: Mutex::default(),
+            new_keys: Mutex::default(),
             news: Condvar::new(),
         }
     }
@@ -51,6 +64,56 @@ impl Reload {
         let (settings, problems) = Settings::load(&self.paths);
         self.book().settings = settings.clone();
         (settings, problems)
+    }
+
+    /// Reads `keys.toml`.
+    pub fn read_keys(&self) -> (Keys, Vec<String>) {
+        let mut file = lock(&self.keys);
+        file.changed = Keys::changed(&self.paths);
+        let (keys, problems) = Keys::load(&self.paths);
+        file.written = keys.clone();
+        (keys, problems)
+    }
+
+    /// Writes other keys of the user on a worker.
+    pub fn change_keys(self: &Arc<Self>, keys: Keys, mailbox: &Arc<Mailbox>) {
+        *lock(&self.new_keys) = Some(keys);
+        let (this, mailbox) = (Arc::clone(self), Arc::clone(mailbox));
+        let write = move || {
+            if let Err(error) = this.write_keys() {
+                let text = fm_ui::t!("settings-not-saved", reason = error.to_string());
+                mailbox.send(Message::Settings(vec![text]));
+            }
+        };
+        if let Err(error) = spawn("save keys", write) {
+            tracing::warn!(%error, "cannot save the keys");
+        }
+    }
+
+    fn write_keys(&self) -> std::io::Result<()> {
+        // First, so that the newest keys are the last to be written.
+        let mut file = lock(&self.keys);
+        let Some(keys) = lock(&self.new_keys).take() else {
+            return Ok(());
+        };
+        let saved = keys.save(&file.written, &self.paths);
+        if let Err(error) = &saved {
+            tracing::warn!(%error, "cannot save the keys");
+            return saved;
+        }
+        file.written = keys;
+        file.changed = Keys::changed(&self.paths);
+        Ok(())
+    }
+
+    /// The keys and what is wrong with them, when somebody else has written the file.
+    fn keys_again(&self) -> Option<(Keys, Vec<String>)> {
+        let now = Keys::changed(&self.paths);
+        // An editor may have taken the file away for a moment.
+        if now.is_none() || now == lock(&self.keys).changed || lock(&self.new_keys).is_some() {
+            return None;
+        }
+        Some(self.read_keys())
     }
 
     pub fn paths(&self) -> &Paths {
@@ -72,6 +135,9 @@ impl Reload {
         let look = move || {
             if let Some(problems) = this.read_again() {
                 mailbox.send(Message::Settings(problems));
+            }
+            if let Some((keys, problems)) = this.keys_again() {
+                mailbox.send(Message::Keys(keys, problems));
             }
         };
         if let Err(error) = spawn("settings", look) {
@@ -175,12 +241,18 @@ impl Reload {
 
     /// Writes at once what still waits, at the end of the program.
     pub fn finish(&self, patience: Duration) {
+        // Waits for a write that has begun. A failure is in the log.
+        let _ = self.write_keys();
         let mut book = self.book();
         book.is_ending = true;
         self.news.notify_all();
         let saves = |book: &mut Book| book.is_saving;
         drop(self.news.wait_timeout_while(book, patience, saves));
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn waiting(book: &Book) -> Vec<&'static Setting> {
@@ -205,6 +277,27 @@ mod tests {
             config: folder.to_owned(),
             ..Paths::default()
         }
+    }
+
+    #[test]
+    fn keys_go_to_their_file_and_come_from_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = at(folder.path());
+        let reload = Reload::new(&paths);
+        let (mut keys, _) = reload.read_keys();
+        let line = |key: &str| fm_config::KeyBinding {
+            context: "viewer".into(),
+            key: key.into(),
+            commands: vec!["view.info".into()],
+            line: 0,
+        };
+        keys.bindings.push(line("F9"));
+        *lock(&reload.new_keys) = Some(keys);
+        reload.finish(Duration::from_secs(20));
+        assert_eq!(Keys::load(&paths).0.bindings.len(), 1);
+        assert!(reload.keys_again().is_none(), "the own write is no news");
+        lock(&reload.keys).changed = None;
+        assert!(reload.keys_again().is_some());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! From winit events to commands, 03 section 6.
 
 pub mod chord;
+pub(crate) mod edit;
 pub mod gesture;
 pub mod keymap;
 pub(crate) mod step;
@@ -15,6 +16,7 @@ use crate::commands::{Command, Contexts, Repeat};
 use crate::media::{PointerEvent, PointerKind};
 use crate::screen::Regions;
 
+pub(crate) use chord::Heard;
 pub use chord::{Chord, Mods, Trigger};
 use gesture::{At, Gestures, Wheel};
 pub use keymap::{Keymap, Problem, ProblemKind};
@@ -211,6 +213,12 @@ impl Router {
         step::first(&self.keymap().find(contexts, &[chord]))
     }
 
+    /// The command of a key.
+    #[cfg(feature = "automation")]
+    pub(crate) fn meaning(&self, chord: Chord, contexts: Contexts) -> Option<Command> {
+        step::first(&self.keymap().find(contexts, &[chord]))
+    }
+
     /// When the router has to be asked again without an event, for example to start a hold.
     pub fn deadline(&self) -> Option<Instant> {
         let lost = self.held.map(|held| held.seen + LOST_RELEASE);
@@ -229,6 +237,20 @@ impl Router {
         let at = self.at(cx);
         self.gestures.tick(&at, &mut routed.pointer);
         routed
+    }
+
+    /// What a key means for the field that waits for one. `None` for a key that is let go and for
+    /// a modifier.
+    pub(crate) fn hear(&mut self, event: &KeyEvent) -> Option<Heard> {
+        self.let_go(&mut Routed::default());
+        if !event.state.is_pressed() {
+            self.taken.retain(|key| *key != event.physical_key);
+        }
+        if !event.state.is_pressed() || event.repeat {
+            return None;
+        }
+        let mods = Mods::new(self.modifiers);
+        Heard::new(&event.logical_key, event.physical_key, mods)
     }
 
     pub(crate) fn modifiers(&self) -> ModifiersState {

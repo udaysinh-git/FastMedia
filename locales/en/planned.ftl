@@ -52,7 +52,6 @@ cmd-model-background = Background of the model
 cmd-model-play = Play or pause the animation
 cmd-model-next-clip = Next animation
 cmd-model-previous-clip = Previous animation
-cmd-app-keys = Keys
 cmd-app-undo = Undo
 cmd-app-redo = Redo
 cmd-app-scale-up = Larger interface

@@ -157,6 +157,8 @@ pub struct StateCx<'a> {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Request {
+    /// The keys of the user, in place of those of now.
+    Keys(fm_config::Keys),
     Quit,
     CloseWindow,
     NewWindow,
