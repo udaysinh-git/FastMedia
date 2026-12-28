@@ -9,6 +9,7 @@ pub const IO_BUFFER: usize = 8;
 /// `AVPacket`, the same in all versions.
 pub const PACKET_PTS: usize = 8;
 pub const PACKET_DTS: usize = 16;
+pub const PACKET_DATA: usize = 24;
 pub const PACKET_SIZE: usize = 32;
 pub const PACKET_STREAM: usize = 36;
 pub const PACKET_FLAGS: usize = 40;

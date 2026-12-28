@@ -112,6 +112,7 @@ functions! {
         fn avcodec_version() -> c_uint;
         fn avcodec_get_name(id: c_int) -> *const c_char;
         fn avcodec_find_decoder(id: c_int) -> *const AVCodec;
+        fn avcodec_find_decoder_by_name(name: *const c_char) -> *const AVCodec;
         fn avcodec_alloc_context3(codec: *const AVCodec) -> *mut AVCodecContext;
         fn avcodec_free_context(avctx: *mut *mut AVCodecContext);
         fn avcodec_parameters_to_context(
@@ -127,6 +128,7 @@ functions! {
         fn avcodec_receive_frame(avctx: *mut AVCodecContext, frame: *mut AVFrame) -> c_int;
         fn avcodec_flush_buffers(avctx: *mut AVCodecContext);
         fn av_packet_alloc() -> *mut AVPacket;
+        fn av_new_packet(pkt: *mut AVPacket, size: c_int) -> c_int;
         fn av_packet_free(pkt: *mut *mut AVPacket);
         fn av_packet_unref(pkt: *mut AVPacket);
         fn av_packet_side_data_get(
