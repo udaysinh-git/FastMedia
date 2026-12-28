@@ -1212,6 +1212,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("set-playback-at-end-next-same-kind", &[]),
     ("set-playback-at-end-repeat-file", &[]),
     ("set-playback-at-end-repeat-folder", &[]),
+    ("set-playback-at-end-songs-go-on", &[]),
     ("set-playback-at-end-stop", &[]),
     ("set-playback-at-end-words", &[]),
     ("set-playback-audio-languages", &[]),

@@ -1,8 +1,6 @@
 //! What plays next, and when it stops.
 
-use std::sync::Arc;
-
-use fm_config::Repeat as Again;
+use fm_config::{Repeat as Again, SettingValue, schema};
 use fm_ui::t;
 use fm_ui::widgets::Notice;
 
@@ -11,8 +9,8 @@ use crate::browser;
 use crate::commands::{
     Command, CommandCx, CommandDef, CommandState, Contexts, Outcome, Request, not_yet,
 };
-use crate::keep;
 use crate::redraw::Dirty;
+use crate::settings::Change;
 use crate::viewer::queue;
 
 const ANYWHERE: Contexts = Contexts::PLAYBACK.union(Contexts::EVERYWHERE);
@@ -81,35 +79,29 @@ fn turn(cx: &mut CommandCx<'_>, forward: bool) -> Outcome {
 
 /// `off`, `one` or `folder`, or the one after the present one.
 fn repeat(cx: &mut CommandCx<'_>) -> Outcome {
-    let playback = &mut Arc::make_mut(&mut cx.window.settings).playback;
-    let repeat = match (cx.arg, playback.repeat) {
-        (Some("off"), _) | (None, Again::Folder) => Again::Off,
-        (Some("one"), _) | (None, Again::Off) => Again::One,
-        (Some("folder"), _) | (None, Again::One) => Again::Folder,
+    let word = match (cx.arg, cx.window.settings.playback.repeat) {
+        (Some("off"), _) | (None, Again::Folder) => "off",
+        (Some("one"), _) | (None, Again::Off) => "one",
+        (Some("folder"), _) | (None, Again::One) => "folder",
         _ => return Outcome::Ignored,
     };
-    playback.repeat = repeat;
-    configure(cx);
-    keep::set(move |settings| settings.playback.repeat = repeat);
-    let text = match repeat {
-        Again::Off => t!("queue-repeat-off"),
-        Again::One => t!("queue-repeat-one"),
-        Again::Folder => t!("queue-repeat-folder"),
+    let text = match word {
+        "one" => t!("queue-repeat-one"),
+        "folder" => t!("queue-repeat-folder"),
+        _ => t!("queue-repeat-off"),
     };
+    change(cx, "playback.repeat", SettingValue::Text(word.to_owned()));
     say(cx, text)
 }
 
 fn shuffle(cx: &mut CommandCx<'_>) -> Outcome {
-    let playback = &mut Arc::make_mut(&mut cx.window.settings).playback;
     let on = match cx.arg {
         Some("on") => true,
         Some("off") => false,
-        _ => !playback.shuffle,
+        _ => !cx.window.settings.playback.shuffle,
     };
-    playback.shuffle = on;
-    configure(cx);
     queue::shuffle(cx.window);
-    keep::set(move |settings| settings.playback.shuffle = on);
+    change(cx, "playback.shuffle", SettingValue::On(on));
     let text = if on {
         t!("queue-shuffle-on")
     } else {
@@ -118,9 +110,12 @@ fn shuffle(cx: &mut CommandCx<'_>) -> Outcome {
     say(cx, text)
 }
 
-fn configure(cx: &mut CommandCx<'_>) {
-    let window = &mut *cx.window;
-    window.viewer.film.configure(&window.settings);
+/// For all windows and for the next start.
+fn change(cx: &mut CommandCx<'_>, name: &str, value: SettingValue) {
+    if let Some(setting) = schema::find(name) {
+        cx.requests
+            .push(Request::Change(vec![Change { setting, value }]));
+    }
 }
 
 fn say(cx: &mut CommandCx<'_>, text: String) -> Outcome {
