@@ -1,7 +1,7 @@
 //! One piece of work on a decode thread: open, decode one stage, hand the pixels to the GPU.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use fm_cache::decoded_bytes;
@@ -381,6 +381,8 @@ pub(crate) struct Bench {
     pub outside: Arc<dyn Outside>,
     pub budget: Arc<DecodeBudget>,
     pub probe: Mutex<MemoryProbe>,
+    /// Runs once on each thread that makes thumbnails.
+    pub step_back: OnceLock<fn()>,
     pub rates: Rates,
 }
 
