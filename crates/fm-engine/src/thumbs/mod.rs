@@ -6,6 +6,7 @@
 
 mod folder;
 mod job;
+mod known;
 mod net_lane;
 #[cfg(test)]
 mod tests;
@@ -19,11 +20,13 @@ use fm_core::{
     SurfaceKey, SurfaceStage, ThumbBucket, Version,
 };
 
-use crate::core::Core;
+use crate::core::{Core, View};
 use crate::job::JobId;
 use crate::{Event, MediaThumbs, ThumbState};
 pub(crate) use folder::Folders;
 pub(crate) use job::{Maker, Picture, ThumbDone, ThumbJob, ThumbOutcome, run};
+use job::{is_exact, thumb_key};
+pub(crate) use known::{KnownSet, Memory, TinyBatch};
 
 /// Models and folders. More of them would only wait for the same disk.
 const SLOW_JOBS: usize = 2;
@@ -43,6 +46,8 @@ pub(crate) struct Thumbs {
     ahead: HashSet<Wanted>,
     /// Photos on servers that show the small preview of their camera.
     soft: HashSet<Wanted>,
+    /// The renderer has dropped tiny pictures. They come back with the next demand.
+    tiny_gone: bool,
 }
 
 struct Known {
@@ -126,10 +131,9 @@ impl Core {
         let Some(gpu) = self.gpu.clone() else {
             return;
         };
-        let browses = self
-            .views
-            .iter()
-            .any(|view| view.demand.mode == DemandMode::Browser);
+        let is_browser = |view: &View| view.demand.mode == DemandMode::Browser;
+        let opens = self.sets.values().any(|set| set.memory.first.is_some());
+        let browses = opens || self.views.iter().any(is_browser);
         let threads = if browses {
             self.general
         } else {
@@ -168,6 +172,17 @@ impl Core {
             let Some(maker) = self.maker(&set.snapshot, item) else {
                 continue;
             };
+            // A folder that was open a moment ago still has its pictures on the GPU.
+            if matches!(maker, Maker::Decoder)
+                && let Some(version) = set.snapshot.store.version(item.slot)
+                && is_exact(&version)
+                && let Some(location) = set.snapshot.store.location(item.slot)
+                && let key = thumb_key(&location, &version, bucket)
+                && gpu.uploader.resident(&key)
+            {
+                self.know(wanted, State::Ready(key), Some(version));
+                continue;
+            }
             let pace = Pace::of(&maker);
             let mut slots = if pace.is_net() {
                 self.net_slots()
@@ -222,9 +237,8 @@ impl Core {
     fn wanted_thumbs(&mut self) -> Vec<(u8, Wanted)> {
         let mut wanted = Vec::new();
         let mut hopeless = Vec::new();
-        for view in &self.views {
-            let nav = view.demand.nav;
-            for range in &view.demand.visible {
+        for (range, nav) in self.shown_ranges() {
+            {
                 let Some(set) = self.sets.get(&range.set) else {
                     continue;
                 };
@@ -374,10 +388,14 @@ impl Core {
     pub(crate) fn retry_thumbs(&mut self) {
         let known = &mut self.thumbs.known;
         known.retain(|_, known| known.state != State::NoRoom);
+        if std::mem::take(&mut self.thumbs.tiny_gone) {
+            self.forget_tiny();
+        }
     }
 
     /// The renderer has dropped these textures.
     pub(crate) fn thumbs_evicted(&mut self, keys: &[SurfaceKey]) {
+        self.thumbs.tiny_gone |= keys.iter().any(|key| key.stage == SurfaceStage::Tiny);
         let keys: HashSet<&SurfaceKey> = keys.iter().collect();
         for (wanted, known) in &mut self.thumbs.known {
             if matches!(known.state, State::Ready(key) if keys.contains(&key)) {
@@ -391,6 +409,7 @@ impl Core {
     /// The device has changed or is gone.
     pub(crate) fn forget_thumb_textures(&mut self) {
         self.forget_thumbs(|_, known| known.state != State::Failed);
+        self.forget_tiny();
     }
 
     /// Tries again where nothing could be made.

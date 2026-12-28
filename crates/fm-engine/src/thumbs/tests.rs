@@ -61,7 +61,11 @@ fn make_all(folder: &Path, cache: &Path) -> Vec<(String, Option<Size>)> {
     engine.gpu_ready(Arc::new(gpu.clone()));
     let at = location(folder);
     let view = FolderView::default();
-    engine.send(Command::OpenFolder { at, view });
+    engine.send(Command::OpenFolder {
+        at,
+        view,
+        first: None,
+    });
 
     let bucket = ThumbBucket::Px320;
     let mut events = Vec::new();
@@ -240,6 +244,7 @@ fn rows_that_were_scrolled_past_are_cancelled() {
     let command = Command::OpenFolder {
         at: files.files[0].0.clone(),
         view: FolderView::default(),
+        first: None,
     };
     let (run, ..) = step(vec![Input::Command(OpId(1), command)]).lists.remove(0);
     let listed: SetSnapshot = files.snapshot(run.set, 2, ListState::Complete);
@@ -317,6 +322,7 @@ fn films_that_were_scrolled_past_are_cancelled() {
     let command = Command::OpenFolder {
         at: files.files[0].0.clone(),
         view: FolderView::default(),
+        first: None,
     };
     let (run, ..) = step(vec![Input::Command(OpId(1), command)]).lists.remove(0);
     let listed: SetSnapshot = files.snapshot(run.set, 2, ListState::Complete);
@@ -369,4 +375,139 @@ fn folders_show_what_is_in_them() {
     );
     let many = size("many").expect("a tile");
     assert!(many.width == 320 && many.height < many.width, "{many:?}");
+}
+
+/// A folder of 100 pictures that is in the store, opened with the cells of its first screen.
+struct Opening {
+    core: Core,
+    out: Output,
+    front: crate::front::Front,
+    events: Vec<Event>,
+    files: Files,
+    gpu: HeadlessUploader,
+    _cache: tempfile::TempDir,
+}
+
+fn opening() -> Opening {
+    let cache = tempfile::tempdir().unwrap();
+    let names: Vec<String> = (0..100).map(|i| format!("{i}.jpg")).collect();
+    let files = Files::of(0, &names);
+    let store = PackThumbs::new(cache.path(), u64::MAX);
+    for (slot, (file, _)) in (0..).zip(&files.files) {
+        let version = fm_core::StoreView::version(&files, slot).unwrap();
+        let thumb = fm_cache::NewThumb {
+            full_size: Size::new(6000, 4000),
+            duration: None,
+            has_alpha: false,
+            average: [slot as u8; 4],
+            tiny: &[slot as u8; 512],
+            levels: &[(Tier::Px160, Size::new(4, 4), &[0; 16])],
+        };
+        store.put(file, &version, &thumb);
+    }
+    let gpu = HeadlessUploader::new(4096, 1 << 30);
+    let canvas = Size::new(1000, 800);
+    let mut core = Core::new(canvas, Some(1 << 20), 4, Arc::new(NoDisk));
+    let command = Command::OpenFolder {
+        at: location(Path::new("folder")),
+        view: FolderView::default(),
+        first: Some(fm_core::FirstScreen {
+            items: 10..20,
+            bucket: ThumbBucket::Px160,
+        }),
+    };
+    let out = core.step(
+        Duration::ZERO,
+        [
+            Input::ThumbStore(Arc::new(store)),
+            Input::Gpu(Arc::new(gpu.clone())),
+            Input::Command(OpId(1), command),
+        ],
+    );
+    Opening {
+        core,
+        out,
+        front: crate::front::Front::default(),
+        events: Vec::new(),
+        files,
+        gpu,
+        _cache: cache,
+    }
+}
+
+impl Opening {
+    fn step(&mut self, now: u64, inputs: Vec<Input>) -> Output {
+        let mut out = self.core.step(Duration::from_millis(now), inputs);
+        for batch in &out.tiny {
+            batch.upload();
+        }
+        let changes = std::mem::take(&mut out.changes);
+        changes.deliver(&mut self.front, &mut self.events);
+        out
+    }
+
+    fn list(&mut self) -> Output {
+        let (run, ..) = self.out.lists.remove(0);
+        let listed = self.files.clone();
+        let listed = listed.snapshot(run.set, 2, ListState::Complete);
+        self.step(1, vec![Input::Listed(run, listed)])
+    }
+
+    fn is_open(&self) -> bool {
+        let is_it = |event: &Event| matches!(event, Event::SetOpened { .. });
+        self.events.iter().any(is_it)
+    }
+}
+
+#[test]
+fn a_known_folder_opens_with_shapes_and_tiny_pictures() {
+    let mut opening = opening();
+    let (set, folder, store) = opening.out.known.remove(0);
+    let listed = opening.list();
+    let first = &listed.thumbs[0].1.location.path;
+    assert!(first.to_string_lossy().ends_with("15.jpg"), "{first:?}");
+    assert!(!opening.is_open(), "the index is about to come");
+
+    let known = store.known(&folder);
+    let out = opening.step(2, vec![Input::Known(set, known)]);
+    assert!(opening.is_open());
+    assert_eq!(out.tiny[0].pictures.len(), 100);
+    let item = ItemId { set, slot: 10 };
+    let hint = opening.front.hint(item, ThumbBucket::Px160).unwrap();
+    assert_eq!(hint.size, Size::new(4, 4));
+    let other = opening.front.hint(item, ThumbBucket::Px320).unwrap();
+    assert_eq!(other.size, Size::new(6000, 4000));
+    assert_eq!(out.tiny[0].pictures[0].0.key, hint.tiny.unwrap());
+    let texture = opening.gpu.texture(&hint.tiny.unwrap()).unwrap();
+    assert_eq!(*texture.rows, [10; 512]);
+    // Nothing is sent twice.
+    let demand = demand(1, set, 11..21, ThumbBucket::Px160);
+    let out = opening.step(3, vec![Input::Demand(ViewId(1), Box::new(demand))]);
+    assert!(out.tiny.is_empty());
+}
+
+#[test]
+fn a_folder_does_not_wait_long_for_the_store() {
+    let mut opening = opening();
+    opening.list();
+    assert!(!opening.is_open());
+    let timer = opening.core.timer().unwrap();
+    assert!(timer < Duration::from_millis(20));
+    opening.step(timer.as_millis() as u64, Vec::new());
+    assert!(opening.is_open());
+}
+
+#[test]
+fn a_changed_file_does_not_show_its_old_picture() {
+    let mut opening = opening();
+    opening.files.changed.insert(3, 7);
+    // A file of a folder below.
+    opening.files.files[4].0.path = VPath::local("folder/below/4.jpg");
+    let (set, folder, store) = opening.out.known.remove(0);
+    opening.list();
+    opening.step(2, vec![Input::Known(set, store.known(&folder))]);
+    let hint = |slot| opening.front.hint(ItemId { set, slot }, ThumbBucket::Px160);
+    assert!(hint(5).is_some());
+    assert_eq!(hint(3), None);
+    assert_eq!(hint(4), None);
 }

@@ -59,7 +59,7 @@ impl StoreView for Files {
             name,
             kind: MediaKind::from_name(name),
             size: Some(1000),
-            mtime_ns: Some(0),
+            mtime_ns: Some(self.changed.get(&slot).copied().unwrap_or_default()),
             flags: Default::default(),
         })
     }

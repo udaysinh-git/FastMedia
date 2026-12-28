@@ -268,6 +268,7 @@ fn open(folder: &Path, engine: &Engine, bell: &Bell) -> Result<Arc<SetSnapshot>,
         Some(url) => Command::OpenUrl {
             url: url.into(),
             view,
+            first: None,
         },
         None => Command::OpenFolder {
             at: Location {
@@ -276,6 +277,7 @@ fn open(folder: &Path, engine: &Engine, bell: &Bell) -> Result<Arc<SetSnapshot>,
                 member: None,
             },
             view,
+            first: None,
         },
     });
     let mut opened: Option<SetId> = None;

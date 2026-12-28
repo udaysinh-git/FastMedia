@@ -81,7 +81,7 @@ pub(crate) struct Level {
 }
 
 /// Linear light in sRGB to linear Rec.2020, column by column.
-const SRGB_TO_WORKING: [[f32; 3]; 3] = [
+pub(super) const SRGB_TO_WORKING: [[f32; 3]; 3] = [
     [0.6274039, 0.0690973, 0.0163914],
     [0.329283, 0.9195404, 0.0880133],
     [0.0433131, 0.0113623, 0.8955953],
@@ -160,18 +160,23 @@ fn make(job: &ThumbJob, bench: &Bench) -> Result<(ThumbOutcome, Option<Duration>
 }
 
 /// Without size and date a changed file would keep its old thumbnail.
-fn is_exact(version: &Version) -> bool {
+pub(super) fn is_exact(version: &Version) -> bool {
     version.size.is_some() && (version.mtime_ns.is_some() || version.etag.is_some())
+}
+
+/// Names the texture of a thumbnail.
+pub(super) fn thumb_key(file: &Location, version: &Version, bucket: ThumbBucket) -> SurfaceKey {
+    let place = file.place.0.to_le_bytes();
+    SurfaceKey {
+        source: SourceKey::new(&place, file, version),
+        page: 0,
+        stage: SurfaceStage::Thumb(bucket),
+    }
 }
 
 impl ThumbJob {
     fn key(&self, version: &Version) -> SurfaceKey {
-        let place = self.location.place.0.to_le_bytes();
-        SurfaceKey {
-            source: SourceKey::new(&place, &self.location, version),
-            page: 0,
-            stage: SurfaceStage::Thumb(self.bucket),
-        }
+        thumb_key(&self.location, version, self.bucket)
     }
 
     /// The pixels from the store or from the file, together with the version that they show. For a

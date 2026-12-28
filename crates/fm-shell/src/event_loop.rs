@@ -673,6 +673,7 @@ impl App {
         if files.is_empty() {
             return;
         }
+        let scale = self.windows[index].scale();
         let state = &mut self.windows[index].state;
         state.viewer.selection = files.len() > 1;
         state.mode = if is_folder {
@@ -689,6 +690,7 @@ impl App {
                 browser::visit(state, &self.shared.engine, folder.clone(), Way::New, None);
             }
             let view = state.browser.opening_view(&folder);
+            let first = state.browser.first_screen(scale);
             EngineCommand::OpenFolder {
                 at: Location {
                     place: PlaceId::LOCAL,
@@ -696,6 +698,7 @@ impl App {
                     member: None,
                 },
                 view,
+                first,
             }
         } else {
             EngineCommand::OpenFiles { files, focus: 0 }
@@ -706,6 +709,7 @@ impl App {
     /// The browser keeps the address of a folder in the place of its path.
     fn send_open_url(&mut self, index: usize, url: &str) {
         let engine = &self.shared.engine;
+        let scale = self.windows[index].scale();
         let state = &mut self.windows[index].state;
         state.viewer.selection = false;
         state.dirty = Dirty::all();
@@ -722,6 +726,7 @@ impl App {
         let command = EngineCommand::OpenUrl {
             url: url.to_owned(),
             view: state.browser.opening_view(url.as_ref()),
+            first: state.browser.first_screen(scale),
         };
         self.windows[index].opening = Some(engine.send(command));
     }

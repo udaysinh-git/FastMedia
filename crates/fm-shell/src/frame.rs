@@ -33,6 +33,10 @@ const RELEASE_AFTER: Duration = Duration::from_secs(5);
 const LINGER: Duration = Duration::from_millis(250);
 /// Copies per frame, so that a large picture does not stop an animation.
 const COPY_BYTES: u64 = 32 << 20;
+/// The same for thumbnails, about 80 of 320 texels.
+const THUMB_BYTES: u64 = 8 << 20;
+/// For a folder that has just opened: a whole screen in one frame.
+const NEW_THUMB_BYTES: u64 = 32 << 20;
 
 /// The part of a frame that needs the image of the swapchain.
 struct Target {
@@ -140,6 +144,17 @@ impl AppWindow {
             self.state.viewer.maximized = maximized;
             self.state.dirty |= Dirty::CHROME;
         }
+        // Before the layout, so that this frame can draw what has come.
+        let mut thumbs_wait = false;
+        if let Some(pool) = &gpu.pool {
+            let _copying = trace::span(Stage::Copy);
+            let is_new = self.state.browser.is_new(now);
+            let most = if is_new { NEW_THUMB_BYTES } else { THUMB_BYTES };
+            thumbs_wait = pool.record_thumbs(&gpu.context, most);
+            if self.shows_browser() && pool.thumb_revision() != self.painted.0 {
+                dirty |= Dirty::BROWSER;
+            }
+        }
         let mut layered = false;
         // A pass that opens or closes an item shows it in this same frame.
         for again in [false, true] {
@@ -216,13 +231,11 @@ impl AppWindow {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         if let Some(pool) = &gpu.pool {
-            let copying = trace::span(Stage::Copy);
-            *uploads = pool.record(&gpu.context, &mut encoder, COPY_BYTES);
-            drop(copying);
+            *uploads = pool.record_pictures(&gpu.context, &mut encoder, COPY_BYTES) || thumbs_wait;
             if *uploads {
                 self.state.dirty |= Dirty::MEDIA;
             }
-            // The next pass knows the shape of the new ones.
+            // The layers have just come, and the next pass knows the shape of the new ones.
             if layered && self.shows_browser() && pool.thumb_revision() != self.painted.0 {
                 self.state.dirty |= Dirty::BROWSER;
             }

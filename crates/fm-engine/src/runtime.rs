@@ -210,6 +210,8 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
             jobs,
             thumbs,
             lists,
+            known,
+            tiny,
             arrange,
             watch,
         } = core.step(start.elapsed(), inputs);
@@ -225,6 +227,10 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
         for (slot, job) in thumbs {
             pool.give(slot, Task::Thumb(job));
         }
+        // Behind the threads of the sharp pictures, and before the folder they belong to.
+        for batch in tiny {
+            batch.upload();
+        }
         shared.post(changes);
         for (run, request, cancel) in lists {
             StartupGuard::global().started(Subsystem::Listing);
@@ -239,6 +245,13 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
                 let error = Err(VfsError::from(VfsErrorKind::Other));
                 shared.send(Input::ListEnded(run, error));
             }
+        }
+        for (set, folder, store) in known {
+            shared.spawn("thumb index", move |shared| {
+                let look = AssertUnwindSafe(|| store.known(&folder));
+                let known = catch_unwind(look).unwrap_or_default();
+                shared.send(Input::Known(set, known));
+            });
         }
         for (run, snapshot, view) in arrange {
             shared.spawn("arrange", move |shared| {

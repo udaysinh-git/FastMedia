@@ -5,12 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fm_core::{
-    Cancel, GridSource, ItemId, ListState, Location, PlaceId, SetId, SetSnapshot, StoreView, VPath,
-    VfsError, VfsErrorKind,
+    Cancel, FirstScreen, GridSource, ItemId, ListState, Location, PlaceId, SetId, SetSnapshot,
+    StoreView, VPath, VfsError, VfsErrorKind,
 };
 use fm_vfs::{FolderView, ListRequest, ListSource};
 
 use super::{Core, Run};
+use crate::thumbs::Memory;
 use crate::{Command, Event, OpId, SetChange, is_remote_file};
 
 pub(crate) struct Set {
@@ -22,6 +23,7 @@ pub(crate) struct Set {
     /// The command that waits for the first entries. Until then nobody knows the set.
     opening: Option<OpId>,
     opened_by: OpId,
+    pub memory: Memory,
 }
 
 enum SetWork {
@@ -61,13 +63,13 @@ impl Core {
     pub(super) fn command(&mut self, now: Duration, op: OpId, command: Command) {
         match command {
             Command::OpenFiles { files, focus } => self.open_files(now, op, files, focus),
-            Command::OpenFolder { at, view } => self.open_folder(op, at, view),
-            Command::OpenUrl { url, view } => match self.outside.resolve(&url) {
+            Command::OpenFolder { at, view, first } => self.open_folder(op, at, view, first),
+            Command::OpenUrl { url, view, first } => match self.outside.resolve(&url) {
                 Ok(at) if is_remote_file(&url) => {
                     let folder = remote_parent(&at);
                     self.open_located(now, op, vec![at], Some(folder), 0);
                 }
-                Ok(at) => self.open_folder(op, at, view),
+                Ok(at) => self.open_folder(op, at, view, first),
                 Err(error) => {
                     let error = Arc::new(error);
                     self.out.changes.push(Event::OpenFailed { op, error });
@@ -145,12 +147,20 @@ impl Core {
         }
     }
 
-    fn open_folder(&mut self, op: OpId, at: Location, view: FolderView) {
+    fn open_folder(
+        &mut self,
+        op: OpId,
+        at: Location,
+        view: FolderView,
+        first: Option<FirstScreen>,
+    ) {
         let set = self.add_set(op, ListSource::Folder(at), view, &[]);
         if let Some(entry) = self.sets.get_mut(&set) {
             entry.opening = Some(op);
+            entry.memory.first = first;
         }
         self.list(set);
+        self.ask_store(set);
     }
 
     /// At least one file. With a folder the set is that folder, else it is these files.
@@ -202,6 +212,7 @@ impl Core {
             work: SetWork::None,
             opening: None,
             opened_by: op,
+            memory: Memory::default(),
         };
         self.sets.insert(id, set);
         id
@@ -324,14 +335,12 @@ impl Core {
         set.run = self.runs;
         set.work = SetWork::None;
         let Err(error) = result else {
-            if let Some(op) = set.opening.take() {
-                // An empty folder that the lister had nothing to say about.
-                self.announce(run.set, op);
-            }
+            // Also an empty folder that the lister had nothing to say about.
+            set.memory.listed = true;
             return;
         };
         let error = Arc::new(error);
-        if let Some(op) = set.opening {
+        if let Some(op) = set.opening.filter(|_| !set.memory.listed) {
             self.sets.remove(&run.set);
             self.out.changes.push(Event::OpenFailed { op, error });
         } else {
@@ -341,6 +350,21 @@ impl Core {
                 ..(*set.snapshot).clone()
             };
             self.install(run.set, snapshot);
+        }
+    }
+
+    /// Tells the interface about folders that have something to show.
+    pub(super) fn show_opened(&mut self, now: Duration) {
+        let listed = self.sets.iter().filter(|(_, set)| set.memory.listed);
+        let listed = listed.filter_map(|(id, set)| Some((*id, set.opening?)));
+        let listed: Vec<(SetId, OpId)> = listed.collect();
+        for (id, op) in listed {
+            if self.may_show(id, now)
+                && let Some(set) = self.sets.get_mut(&id)
+            {
+                set.opening = None;
+                self.announce(id, op);
+            }
         }
     }
 
@@ -370,8 +394,8 @@ impl Core {
         };
         let rev = snapshot.rev;
         set.snapshot = Arc::new(snapshot);
-        if let Some(op) = set.opening.take() {
-            self.announce(id, op);
+        if set.opening.is_some() {
+            set.memory.listed = true;
             return;
         }
         self.show(id);

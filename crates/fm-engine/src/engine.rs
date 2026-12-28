@@ -20,10 +20,10 @@ use crate::memory::{DecodeBudget, MemoryProbe, system_memory};
 use crate::ops::Ops;
 use crate::remotes::{Remotes, Servers, is_remote_url};
 use crate::runtime::{self, Shared};
-use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbState};
+use crate::thumbs::Folders;
+use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbHint, ThumbState};
 
 /// Called from any thread when events wait. It must not block, and it must work before the event
-use crate::thumbs::Folders;
 /// loop runs. The engine calls it once and then not again before [`Engine::drain`].
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -218,6 +218,12 @@ impl Engine {
     /// `fm_scene::SurfaceStore::frame` makes the frame of a `MediaQuad` for the morph.
     pub fn thumb(&self, item: ItemId, bucket: ThumbBucket) -> ThumbState {
         self.front(|front| front.thumb(item, bucket))
+    }
+
+    /// The shape and the tiny picture of a thumbnail that is not `Ready`, when the folder was open
+    /// before. Only looks things up, so the grid can ask for each cell.
+    pub fn thumb_hint(&self, item: ItemId, bucket: ThumbBucket) -> Option<ThumbHint> {
+        self.front(|front| front.hint(item, bucket))
     }
 
     /// How long a film runs, once its thumbnail is there.

@@ -36,8 +36,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_core::{
-    Demand, DemandMode, GridSource as _, ItemId, ListState, SetId, SetSnapshot, Size, SurfaceKey,
-    ThumbBucket, VfsError, VfsErrorKind, ViewId, VisibleRange,
+    Demand, DemandMode, FirstScreen, GridSource as _, ItemId, ListState, SetId, SetSnapshot, Size,
+    SurfaceKey, ThumbBucket, VfsError, VfsErrorKind, ViewId, VisibleRange,
 };
 use fm_engine::{Command as EngineCommand, Engine, Event, FolderView, Kinds, ThumbState};
 use fm_gpu::{Rect, TexturePool};
@@ -62,6 +62,10 @@ const HEADER: f32 = 40.0;
 const STATUS: f32 = 24.0;
 /// Index into [`EDGES`] of a new window.
 const EDGE: usize = 2;
+/// Cells of the first folder, before the window has a size.
+const FIRST: usize = 60;
+/// Pictures that come this soon after a folder belong to its opening.
+const NEW: Duration = Duration::from_millis(200);
 /// The folder before stays on screen for this long while a server answers.
 const KEEP: Duration = Duration::from_millis(400);
 
@@ -110,6 +114,8 @@ pub struct BrowserState {
     seen: Option<(SetId, u64)>,
     /// Of the grid, in points of the window.
     area: Option<egui::Rect>,
+    /// When a set last came into the grid.
+    opened_at: Option<Instant>,
     /// Of the pictures whose thumbnail was there once, in points.
     shapes: HashMap<ItemId, [f32; 2]>,
     sum: Sum,
@@ -246,6 +252,7 @@ impl BrowserState {
         self.arrived = true;
         self.restore = Some(to.restore);
         self.seen = None;
+        self.opened_at = Some(Instant::now());
         self.shapes.clear();
         self.grid.reset();
     }
@@ -276,6 +283,31 @@ impl BrowserState {
         }
         self.asked.clone_from(&self.view);
         self.asked.clone()
+    }
+
+    /// The cells that are going to be on screen when the folder on its way is there.
+    pub(crate) fn first_screen(&self, scale: f32) -> Option<FirstScreen> {
+        let restore = &self.pending.as_ref()?.to.restore;
+        let layout = GridLayout {
+            len: u32::MAX as usize,
+            edge: self.edge(),
+            ..*self.grid.layout()
+        };
+        let items = if layout.width > 0.0 {
+            layout.visible(restore.scroll.unwrap_or_default())
+        } else {
+            0..FIRST
+        };
+        Some(FirstScreen {
+            items,
+            bucket: bucket(self.edge() * scale),
+        })
+    }
+
+    /// A folder has just come, so its pictures may cost more than those of a scroll.
+    pub(crate) fn is_new(&self, now: Instant) -> bool {
+        let since = self.opened_at.map(|at| now.saturating_duration_since(at));
+        since.is_some_and(|since| since < NEW)
     }
 
     /// The index of the cell in the middle of the grid.
@@ -431,7 +463,9 @@ pub fn cell_rect(window: &WindowState, engine: &Engine, item: ItemId, scale: f32
     let set = current(window, engine)?;
     let index = set.index_of(item)?;
     let browser = &window.browser;
-    let shape = browser.shapes.get(&item).copied();
+    let edge = browser.edge() * scale;
+    let hint = || Some(hint(engine, item, edge, scale)?.1);
+    let shape = browser.shapes.get(&item).copied().or_else(hint);
     let size = cell::look(&set, item, browser.edge(), scale, shape).size;
     let frame = browser.grid.frame(browser.area?, index, size, scale);
     Some(physical(frame, scale))
@@ -467,14 +501,58 @@ pub(crate) fn thumb(
     let ThumbState::Ready(key) = engine.thumb(item, bucket) else {
         return None;
     };
-    let size = textures?.thumb_size(&key)?.map(|side| side as f32);
+    let size = textures?.thumb_size(&key)?;
+    Some((key, shape(size, bucket, edge, scale)))
+}
+
+/// Of a cell in points, for a thumbnail with this size in texels.
+fn shape(size: [u32; 2], bucket: ThumbBucket, edge: f32, scale: f32) -> [f32; 2] {
+    let size = size.map(|side| side as f32);
     // A larger picture fills the cell. A smaller one keeps its size.
     let factor = if size[0].max(size[1]) >= bucket.edge() as f32 {
         edge.max(1.0)
     } else {
         1.0 / scale
     };
-    Some((key, size.map(|side| side * factor)))
+    size.map(|side| side * factor)
+}
+
+/// The tiny picture and the shape that the store has for an item, like [`thumb`].
+fn hint(
+    engine: &Engine,
+    item: ItemId,
+    edge: f32,
+    scale: f32,
+) -> Option<(Option<SurfaceKey>, [f32; 2])> {
+    let bucket = bucket(edge);
+    let hint = engine.thumb_hint(item, bucket)?;
+    let size = [hint.size.width, hint.size.height];
+    Some((hint.tiny, shape(size, bucket, edge, scale)))
+}
+
+/// Something to look at until [`thumb`] has the right one: the thumbnail of another cell size or
+/// the tiny picture. The shape is there even when no picture is.
+fn stand_in(
+    engine: &Engine,
+    textures: Option<&TexturePool>,
+    item: ItemId,
+    edge: f32,
+    scale: f32,
+) -> (Option<SurfaceKey>, Option<[f32; 2]>) {
+    let wanted = bucket(edge);
+    if engine.thumb(item, wanted) == ThumbState::Failed {
+        return (None, None);
+    }
+    let is_there = |key: &SurfaceKey| textures.is_some_and(|t| t.thumb_size(key).is_some());
+    let hint = hint(engine, item, edge, scale);
+    let tiny = hint.and_then(|(tiny, _)| tiny);
+    let other = |bucket| match engine.thumb(item, bucket) {
+        ThumbState::Ready(key) if bucket != wanted => Some(key),
+        _ => None,
+    };
+    let others = [ThumbBucket::Px640, ThumbBucket::Px320, ThumbBucket::Px160];
+    let mut keys = others.into_iter().filter_map(other).chain(tiny);
+    (keys.find(is_there), hint.map(|(_, shape)| shape))
 }
 
 /// Makes the grid fit the window and the set. The loop calls it in each frame and in every mode, so
@@ -788,14 +866,20 @@ fn grid(
     let look = |item| {
         let (shapes, keys) = &mut *ready.borrow_mut();
         let thumb = thumb(cx.engine, cx.textures, item, edge * cx.scale, cx.scale);
-        if let Some((key, shape)) = thumb {
+        let (key, shape) = match thumb {
+            Some((key, shape)) => (Some(key), Some(shape)),
+            None => stand_in(cx.engine, cx.textures, item, edge * cx.scale, cx.scale),
+        };
+        if let Some(shape) = shape {
             shapes.insert(item, shape);
+        }
+        if let Some(key) = key {
             keys.insert(item, key);
         }
         let shape = shapes.get(&item).copied();
         let mut look = cell::look(set, item, edge, cx.scale, shape);
         cell::finish(cx, set, item, &mut look);
-        match thumb {
+        match key {
             Some(_) => CellLook {
                 fill: CellFill::Picture,
                 ..look
