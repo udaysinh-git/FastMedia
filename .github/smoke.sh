@@ -103,6 +103,15 @@ done
 limited 300 "$program" --script "$(dirname "$script")/browser.script" --data-dir data many
 echo "The script went through the browser"
 
+rm -rf mixed
+mkdir -p mixed
+cp "$corpus/a.jpg" mixed/picture.jpg
+cp "$corpus/../crates/fm-video/tests/clip.mp4" mixed/film.mp4
+cp "$corpus/../crates/fm-video/tests/song.mp3" mixed/song.mp3
+cp "$corpus/models/spheres.glb" mixed/model.glb
+limited 300 "$program" --script "$(dirname "$script")/thumbs.script" --data-dir data mixed
+echo "The script saw a folder with files of every kind"
+
 mkdir -p films
 cp "$corpus/a.jpg" films/1.jpg
 cp "$corpus/../crates/fm-video/tests/clip.mp4" films/2.mp4

@@ -182,8 +182,62 @@ fn rows_that_were_scrolled_past_are_cancelled() {
         Input::ThumbDone(ThumbDone {
             job: job.id,
             outcome: ThumbOutcome::Cancelled,
+            duration: None,
         })
     };
     let next = step(first.thumbs.iter().map(done).collect());
     assert_eq!(started(&next), expected([508, 509, 510, 511]));
+}
+
+struct NoFilms;
+
+impl MediaThumbs for NoFilms {
+    fn takes(&self, kind: MediaKind) -> bool {
+        kind == MediaKind::Video
+    }
+
+    fn make(
+        &self,
+        _: &Path,
+        _: MediaKind,
+        _: u32,
+        _: &Cancel,
+    ) -> Result<crate::MediaPicture, fm_core::DecodeError> {
+        Err(fm_core::DecodeError::Cancelled)
+    }
+}
+
+#[test]
+fn films_that_were_scrolled_past_are_cancelled() {
+    let canvas = Size::new(1000, 800);
+    let mut core = Core::new(canvas, Some(1 << 20), 4, Arc::new(NoDisk));
+    let mut step = |inputs: Vec<Input>| core.step(Duration::ZERO, inputs);
+    let names: Vec<String> = (0..1000).map(|i| format!("{i}.mp4")).collect();
+    let files = Files::of(0, &names);
+    let command = Command::OpenFolder {
+        at: files.files[0].0.clone(),
+        view: FolderView::default(),
+    };
+    let (run, ..) = step(vec![Input::Command(OpId(1), command)]).lists.remove(0);
+    let listed: SetSnapshot = files.snapshot(run.set, 2, ListState::Complete);
+    step(vec![
+        Input::MediaThumbs(Arc::new(NoFilms)),
+        Input::Listed(run, listed),
+        Input::ListEnded(run, Ok(())),
+        Input::Gpu(Arc::new(HeadlessUploader::new(4096, 1 << 30))),
+    ]);
+    let look = |rev, items| {
+        let demand = demand(rev, run.set, items, ThumbBucket::Px256);
+        Input::Demand(ViewId(1), Box::new(demand))
+    };
+    let first = step(vec![look(1, 100..120)]).thumbs;
+    assert_eq!(
+        first.len(),
+        MEDIA_JOBS,
+        "a folder of films does not take every thread"
+    );
+    assert!(first.iter().all(|(_, job)| job.media.is_some()));
+    let next = step(vec![look(2, 500..520)]).thumbs;
+    assert!(first.iter().all(|(_, job)| job.cancel.is_cancelled()));
+    assert!(next.is_empty(), "the workers have not come back yet");
 }

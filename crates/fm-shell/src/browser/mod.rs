@@ -421,6 +421,7 @@ fn look(
             Some(size) => Some(fm_ui::text::dimensions(size.width, size.height)),
             None => bytes.map(fm_ui::text::file_size),
         },
+        length: None,
     }
 }
 
@@ -673,7 +674,8 @@ pub(crate) fn draw(
                     keys.insert(item, key);
                 }
                 let shape = shapes.get(&item).copied();
-                let look = look(set, item, edge, cx.scale, shape);
+                let mut look = look(set, item, edge, cx.scale, shape);
+                look.length = cx.engine.duration(item).map(fm_ui::text::duration);
                 match thumb {
                     Some(_) => CellLook {
                         fill: CellFill::Picture,

@@ -9,6 +9,7 @@ mod engine;
 mod fake;
 mod front;
 mod job;
+mod media_thumbs;
 mod memory;
 mod message;
 mod policy;
@@ -20,6 +21,7 @@ mod thumbs;
 mod view;
 
 pub use engine::{Engine, EngineConfig, Wake};
+pub use media_thumbs::{MediaPicture, MediaThumbs};
 pub use memory::{Memory, MemoryProbe, system_memory};
 pub use message::{Command, Event, Notice, OpId, SetChange};
 pub use remotes::{AskTrust, Servers, is_remote_file, is_remote_url};

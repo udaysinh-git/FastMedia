@@ -1,0 +1,11 @@
+# Replayed by smoke.sh in target/smoke with the folder mixed/ in the window: a picture, a film, a
+# song, a model and folders.
+wait idle
+run browse.sidebar off
+wait idle
+expect mode "browser"
+expect name "mixed"
+# mpv is loaded for the first film, and a debug build takes long for each thumbnail.
+wait 20000
+wait idle
+shot 90-thumbnails.png

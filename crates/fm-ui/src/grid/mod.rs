@@ -24,6 +24,8 @@ pub const EDGES: [f32; 6] = [96.0, 128.0, 160.0, 208.0, 256.0, 320.0];
 const OUTLINE_GAP: f32 = 3.0;
 /// Seconds after which typed letters start a new name.
 const TYPED_FOR: f64 = 1.0;
+/// Side of the sign for playing.
+const MARK: f32 = 10.0;
 /// Room for the pointer around the scroll bar.
 const BAR_ROOM: f32 = 12.0;
 const BAR_LEAST: f32 = 32.0;
@@ -66,6 +68,8 @@ pub struct CellLook {
     pub fill: CellFill,
     /// The second line of large cells.
     pub detail: Option<String>,
+    /// At the right of the name after a sign for playing: the length of a film.
+    pub length: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -491,17 +495,29 @@ impl GridState {
             } else {
                 (TextStyle::Small, color.text_muted)
             };
-            let middle = corner.x + edge / 2.0;
-            let line = |text: &str, style: TextStyle, top: f32, height: f32, ink| {
+            let height = TextStyle::Small.line_height();
+            let top = corner.y + edge + layout::CAPTION_GAP;
+            // The name is centred in what the length leaves.
+            let mut room = edge;
+            if let Some(length) = &look.length {
+                let job = TextStyle::Small.line(length.as_str(), color.text_muted, f32::INFINITY);
+                let galley = painter.layout_job(job);
+                let left = corner.x + edge - galley.size().x;
+                let at = pos2(left, top + (height - galley.size().y) / 2.0);
+                painter.galley(at, galley, color.text_muted);
+                let sign = pos2(left - space::S2 - MARK / 2.0, top + height / 2.0);
+                icon::PLAY_FILL.paint(&painter, sign, MARK, color.text_muted);
+                room = left - space::S2 - MARK - space::S4 - corner.x;
+            }
+            let line = |text: &str, style: TextStyle, top: f32, height: f32, ink, room: f32| {
                 let galley = painter.layout_job(style.line(text, ink, f32::INFINITY));
                 let size = galley.size();
+                let middle = corner.x + room / 2.0;
                 let at = pos2(middle - size.x / 2.0, top + (height - size.y) / 2.0);
                 painter.galley(at, galley, ink);
             };
-            let fitted = fit_name(ui.ctx(), row.name, style, edge);
-            let height = TextStyle::Small.line_height();
-            let top = corner.y + edge + layout::CAPTION_GAP;
-            line(&fitted.text, style, top, height, ink);
+            let fitted = fit_name(ui.ctx(), row.name, style, room);
+            line(&fitted.text, style, top, height, ink, room);
             if let Some(detail) = look.detail.filter(|_| self.layout.has_two_lines()) {
                 let below = TextStyle::Figure.line_height();
                 line(
@@ -510,6 +526,7 @@ impl GridState {
                     top + height,
                     below,
                     color.text_muted,
+                    edge,
                 );
             }
 
@@ -618,6 +635,7 @@ mod tests {
             let look = |_| CellLook {
                 size: [3000.0, 2000.0],
                 fill: CellFill::Plate(icon::IMAGE),
+                length: None,
                 detail: None,
             };
             let out = page.grid.show(ui, area, &source, &mut page.focus, &look);

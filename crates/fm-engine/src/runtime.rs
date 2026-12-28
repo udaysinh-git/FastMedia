@@ -252,6 +252,7 @@ impl Task {
             Self::Thumb(job) => Input::ThumbDone(ThumbDone {
                 job: job.id,
                 outcome: ThumbOutcome::Failed,
+                duration: None,
             }),
         }
     }

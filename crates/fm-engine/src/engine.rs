@@ -16,7 +16,7 @@ use crate::job::{Bench, Outside, Rates, RealOutside};
 use crate::memory::{DecodeBudget, MemoryProbe, system_memory};
 use crate::remotes::{Remotes, Servers};
 use crate::runtime::{self, Shared};
-use crate::{Command, Event, ItemView, OpId, ThumbState};
+use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbState};
 
 /// Called from any thread when events wait. It must not block, and it must work before the event
 /// loop runs. The engine calls it once and then not again before [`Engine::drain`].
@@ -127,6 +127,11 @@ impl Engine {
         self.handle.shared.send(Input::ThumbStore(Arc::new(store)));
     }
 
+    /// Who makes the thumbnails of films. Without one they have none.
+    pub fn set_media_thumbs(&self, media: Arc<dyn MediaThumbs>) {
+        self.handle.shared.send(Input::MediaThumbs(media));
+    }
+
     /// The folder of `--data-dir`, for `connections.toml` and the files that are kept from servers.
     /// Call it before anything opens a server.
     pub fn set_data_dir(&self, folder: Option<PathBuf>) {
@@ -197,6 +202,11 @@ impl Engine {
     /// `fm_scene::SurfaceStore::frame` makes the frame of a `MediaQuad` for the morph.
     pub fn thumb(&self, item: ItemId, bucket: ThumbBucket) -> ThumbState {
         self.front(|front| front.thumb(item, bucket))
+    }
+
+    /// How long a film runs, once its thumbnail is there.
+    pub fn duration(&self, item: ItemId) -> Option<Duration> {
+        self.front(|front| front.duration(item))
     }
 
     /// Reads the frames of an animated picture on a thread of its own, which ends when the result is

@@ -1,0 +1,83 @@
+//! Stills of the generated clip and of the cover of a song.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::channel;
+use std::time::{Duration, Instant};
+use std::{env, fs, thread};
+
+use fm_core::{Cancel, Size};
+use fm_video::{ExtractError, Extractor, Still};
+
+/// Above the limit of the extractor for one file.
+const TIMEOUT: Duration = Duration::from_secs(60);
+
+fn file(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join(name)
+}
+
+/// Runs `work` on a thread, so that a stuck mpv fails the test in time.
+fn in_time<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (sender, results) = channel();
+    thread::spawn(move || sender.send(work()));
+    results.recv_timeout(TIMEOUT).expect("an answer in time")
+}
+
+/// `None` without libmpv, unless it has to be there.
+fn present(result: Result<Still, ExtractError>) -> Option<Still> {
+    match result {
+        Err(ExtractError::Failed(reason)) if reason.contains("was not found") => {
+            let required = env::var("FM_VIDEO_TESTS").is_ok_and(|value| value == "required");
+            assert!(!required, "{reason}");
+            None
+        }
+        result => Some(result.expect("a still")),
+    }
+}
+
+fn is_flat(still: &Still) -> bool {
+    let (pixels, _) = still.pixels.bytes().as_chunks::<4>();
+    pixels.iter().all(|pixel| *pixel == pixels[0])
+}
+
+#[test]
+fn a_film_and_a_song_give_stills() {
+    in_time(|| {
+        let (extractor, cancel) = (Extractor::new(), Cancel::new());
+        for (round, name) in ["clip.mp4", "clip.mp4", "song.mp3", "clip.mp4"]
+            .into_iter()
+            .enumerate()
+        {
+            let start = Instant::now();
+            let Some(still) = present(extractor.still(&file(name), 160, &cancel)) else {
+                return;
+            };
+            println!("still {round} of {name}: {:?}", start.elapsed());
+            assert!(!is_flat(&still), "{name}");
+            if name == "clip.mp4" {
+                assert_eq!(still.full_size, Size::new(320, 180));
+                assert_eq!(still.pixels.size(), Size::new(160, 90));
+                // Red at the lower left, where the white square never comes.
+                let [r, g, b, a] = still.pixels.row(85).as_chunks::<4>().0[5];
+                assert!(r > 200 && g < 60 && b < 60 && a == 255, "{r} {g} {b} {a}");
+                let length = still.duration.unwrap().as_secs_f64();
+                assert!((3.9..4.2).contains(&length), "{length}");
+            } else {
+                assert_eq!(still.full_size, Size::new(400, 400));
+                assert_eq!(still.pixels.size(), Size::new(160, 160));
+            }
+        }
+
+        // The worker goes on after a file that is none, and after a cancelled one.
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let broken = folder.join("no film.mp4");
+        fs::write(&broken, b"no film").unwrap();
+        assert!(extractor.still(&broken, 160, &cancel).is_err());
+        let gone = Cancel::new();
+        gone.cancel();
+        let result = extractor.still(&file("clip.mp4"), 160, &gone);
+        assert!(matches!(result, Err(ExtractError::Cancelled)));
+        assert!(extractor.still(&file("clip.mp4"), 160, &cancel).is_ok());
+    });
+}

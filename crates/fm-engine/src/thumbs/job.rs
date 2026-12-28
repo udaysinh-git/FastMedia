@@ -2,16 +2,18 @@
 //! from the picture.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use fm_cache::{StoredThumb, ThumbStore, Tier};
 use fm_core::{
-    Cancel, DecodeCtx, DecodeError, Limits, Location, PixelBuf, Size, SourceKey, SurfaceKey,
-    SurfaceStage, TextureClass, ThumbBucket, UploadError, Version,
+    Cancel, DecodeCtx, DecodeError, Limits, Location, MediaKind, PixelBuf, Size, SourceKey,
+    SurfaceKey, SurfaceStage, TextureClass, ThumbBucket, UploadError, Version,
 };
 use fm_decode::{decode_thumb, embedded_thumb, pack_thumb, shrink_thumb, unpack_thumb};
 
 use crate::job::{Bench, Gpu, JobId, Stage, Texture, output_bytes, scaled};
 use crate::policy::PREFETCH_INPUT;
+use crate::{MediaThumbs, media_thumbs};
 
 pub(crate) struct ThumbJob {
     pub id: JobId,
@@ -22,11 +24,15 @@ pub(crate) struct ThumbJob {
     pub cancel: Cancel,
     pub gpu: Gpu,
     pub store: Option<Arc<dyn ThumbStore>>,
+    /// Makes the picture when the file is not one itself.
+    pub media: Option<(Arc<dyn MediaThumbs>, MediaKind)>,
 }
 
 pub(crate) struct ThumbDone {
     pub job: JobId,
     pub outcome: ThumbOutcome,
+    /// Of a film.
+    pub duration: Option<Duration>,
 }
 
 pub(crate) enum ThumbOutcome {
@@ -38,16 +44,21 @@ pub(crate) enum ThumbOutcome {
 }
 
 pub(crate) fn run(job: &ThumbJob, bench: &Bench) -> ThumbDone {
-    let outcome = make(job, bench).unwrap_or_else(|error| match error {
-        DecodeError::Cancelled => ThumbOutcome::Cancelled,
+    let made = match &job.media {
+        Some((media, kind)) => media_thumbs::make(job, &**media, *kind, bench),
+        None => make(job, bench).map(|outcome| (outcome, None)),
+    };
+    let (outcome, duration) = made.unwrap_or_else(|error| match error {
+        DecodeError::Cancelled => (ThumbOutcome::Cancelled, None),
         error => {
             tracing::debug!(%error, location = ?job.location, "no thumbnail");
-            ThumbOutcome::Failed
+            (ThumbOutcome::Failed, None)
         }
     });
     ThumbDone {
         job: job.id,
         outcome,
+        duration,
     }
 }
 
@@ -112,12 +123,12 @@ fn make(job: &ThumbJob, bench: &Bench) -> Result<ThumbOutcome, DecodeError> {
 }
 
 /// Without size and date a changed file would keep its old thumbnail.
-fn is_exact(version: &Version) -> bool {
+pub(crate) fn is_exact(version: &Version) -> bool {
     version.size.is_some() && (version.mtime_ns.is_some() || version.etag.is_some())
 }
 
 impl ThumbJob {
-    fn key(&self, version: &Version) -> SurfaceKey {
+    pub fn key(&self, version: &Version) -> SurfaceKey {
         let place = self.location.place.0.to_le_bytes();
         SurfaceKey {
             source: SourceKey::new(&place, &self.location, version),
@@ -155,7 +166,7 @@ impl ThumbJob {
         }
     }
 
-    fn upload(
+    pub fn upload(
         &self,
         key: SurfaceKey,
         pixels: &PixelBuf,

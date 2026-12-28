@@ -39,4 +39,6 @@ pub use anim::Animation;
 pub use convert::Prepared;
 pub use registry::{Opened, decoders, open};
 pub use resize::resize;
-pub use thumb::{Thumb, decode_thumb, embedded_thumb, pack_thumb, shrink_thumb, unpack_thumb};
+pub use thumb::{
+    Thumb, decode_thumb, embedded_thumb, pack_thumb, shrink_thumb, turned, unpack_thumb,
+};

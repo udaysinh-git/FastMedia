@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use fm_core::{Decoded, ItemId, SetId, SetSnapshot, ThumbBucket};
 
@@ -23,6 +24,7 @@ pub(crate) struct Front {
     views: HashMap<ItemId, FrontView>,
     /// All that is not `Pending`.
     thumbs: HashMap<(ItemId, ThumbBucket), ThumbState>,
+    durations: HashMap<ItemId, Duration>,
     sets: HashMap<SetId, Arc<SetSnapshot>>,
 }
 
@@ -31,6 +33,7 @@ pub(crate) struct Front {
 pub(crate) struct Outbox {
     pub views: HashMap<ItemId, FrontView>,
     pub thumbs: HashMap<(ItemId, ThumbBucket), ThumbState>,
+    pub durations: HashMap<ItemId, Duration>,
     /// `None` for a set that was closed.
     pub sets: HashMap<SetId, Option<Arc<SetSnapshot>>>,
     events: Vec<Event>,
@@ -87,6 +90,7 @@ impl Outbox {
     pub fn append(&mut self, newer: Outbox) {
         self.views.extend(newer.views);
         self.thumbs.extend(newer.thumbs);
+        self.durations.extend(newer.durations);
         self.sets.extend(newer.sets);
         for event in newer.events {
             self.push(event);
@@ -95,6 +99,7 @@ impl Outbox {
 
     pub fn deliver(self, front: &mut Front, events: &mut Vec<Event>) {
         front.views.extend(self.views);
+        front.durations.extend(self.durations);
         for (wanted, state) in self.thumbs {
             if state == ThumbState::Pending {
                 front.thumbs.remove(&wanted);
@@ -111,6 +116,7 @@ impl Outbox {
                     front.sets.remove(&set);
                     front.views.retain(|item, _| item.set != set);
                     front.thumbs.retain(|(item, _), _| item.set != set);
+                    front.durations.retain(|item, _| item.set != set);
                 }
             }
         }
@@ -126,6 +132,10 @@ impl Front {
     pub fn thumb(&self, item: ItemId, bucket: ThumbBucket) -> ThumbState {
         let known = self.thumbs.get(&(item, bucket));
         known.copied().unwrap_or(ThumbState::Pending)
+    }
+
+    pub fn duration(&self, item: ItemId) -> Option<Duration> {
+        self.durations.get(&item).copied()
     }
 
     pub fn view(&self, item: ItemId) -> ItemView {

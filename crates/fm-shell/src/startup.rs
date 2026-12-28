@@ -323,6 +323,8 @@ impl Startup {
             };
             Engine::start(config, Arc::new(move || mailbox.send(Message::Engine)))
         };
+        #[cfg(feature = "video")]
+        engine.set_media_thumbs(Arc::new(crate::media_thumbs::Maker::default()));
         // On Linux the engine knows by itself.
         if cfg!(any(windows, target_os = "macos")) {
             engine.set_memory_probe(Arc::new(|| {

@@ -26,7 +26,7 @@ use crate::front::Outbox;
 use crate::job::{Done, Gpu, Header, Job, JobId, Outside, Stage};
 use crate::memory::Memory;
 use crate::thumbs::{ThumbDone, ThumbJob, Thumbs};
-use crate::{Command, OpId};
+use crate::{Command, MediaThumbs, OpId};
 use picture::Picture;
 use sets::Set;
 
@@ -47,6 +47,7 @@ pub(crate) enum Input {
     Done(Box<Done>),
     ThumbDone(ThumbDone),
     ThumbStore(Arc<dyn ThumbStore>),
+    MediaThumbs(Arc<dyn MediaThumbs>),
     Listed(Run, SetSnapshot),
     ListEnded(Run, Result<(), VfsError>),
     Arranged(Run, SetSnapshot),
@@ -225,6 +226,7 @@ impl Core {
             Input::Done(done) => self.done(now, *done),
             Input::ThumbDone(done) => self.thumb_done(done),
             Input::ThumbStore(store) => self.thumbs.store = Some(store),
+            Input::MediaThumbs(media) => self.set_media_thumbs(media),
             Input::Listed(run, snapshot) => self.listed(run, snapshot),
             Input::ListEnded(run, result) => self.list_ended(run, result),
             Input::Arranged(run, snapshot) => self.arranged(run, snapshot),

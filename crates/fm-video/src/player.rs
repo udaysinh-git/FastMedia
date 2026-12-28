@@ -340,15 +340,7 @@ impl Player {
     /// The same, but not from the start of the file.
     pub fn load_at(&self, file: &Path, start: Duration) {
         let serial = self.forget(Stage::Opening);
-        // mpv takes UTF-8 on Windows and the plain bytes elsewhere.
-        #[cfg(unix)]
-        let name = std::os::unix::ffi::OsStrExt::as_bytes(file.as_os_str()).to_vec();
-        #[cfg(not(unix))]
-        let name = {
-            // mpv turns `/` into `\`, and its answer is compared with this name.
-            let file: std::path::PathBuf = file.components().collect();
-            file.to_string_lossy().into_owned().into_bytes()
-        };
+        let name = file_name(file);
         let source = None;
         self.send(Message::Load(
             serial,
@@ -453,6 +445,20 @@ impl Drop for Player {
         if thread.join().is_err() {
             tracing::error!("the thread of the player has panicked");
         }
+    }
+}
+
+/// mpv takes UTF-8 on Windows and the plain bytes elsewhere.
+pub(crate) fn file_name(file: &Path) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        std::os::unix::ffi::OsStrExt::as_bytes(file.as_os_str()).to_vec()
+    }
+    #[cfg(not(unix))]
+    {
+        // mpv turns `/` into `\`, and its answer is compared with this name.
+        let file: std::path::PathBuf = file.components().collect();
+        file.to_string_lossy().into_owned().into_bytes()
     }
 }
 

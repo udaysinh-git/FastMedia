@@ -1,6 +1,7 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::{self, NonNull};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::Library;
 use crate::stream::OpenStream;
@@ -121,11 +122,21 @@ impl Mpv {
 
     /// Waits for the next event, or for [`Handle::wakeup`].
     pub fn wait_event(&mut self) -> Event {
+        self.wait(-1.0)
+    }
+
+    /// The same, but [`Event::None`] when nothing has come after `limit`.
+    pub fn wait_event_for(&mut self, limit: Duration) -> Event {
+        self.wait(limit.as_secs_f64())
+    }
+
+    /// For ever when `seconds` is negative.
+    fn wait(&mut self, seconds: f64) -> Event {
         let functions = self.0.functions();
         // SAFETY: `&mut self` allows one thread only. The event stays valid until the next call,
         // and everything in it is copied before this method returns.
         unsafe {
-            let event = &*(functions.mpv_wait_event)(self.0.ctx(), -1.0);
+            let event = &*(functions.mpv_wait_event)(self.0.ctx(), seconds);
             read_event(event)
         }
     }

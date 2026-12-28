@@ -13,20 +13,24 @@ use std::sync::Arc;
 
 use fm_cache::ThumbStore;
 use fm_core::{
-    Cancel, DemandMode, Direction, EntryFlags, GridSource, ItemId, MediaKind, SetId, SurfaceKey,
-    ThumbBucket, Version,
+    Cancel, DemandMode, Direction, EntryFlags, GridSource, ItemId, MediaKind, SetId, SetSnapshot,
+    SurfaceKey, ThumbBucket, Version,
 };
 
 use crate::core::Core;
 use crate::job::JobId;
-use crate::{Event, ThumbState};
-pub(crate) use job::{ThumbDone, ThumbJob, ThumbOutcome, run};
+use crate::{Event, MediaThumbs, ThumbState};
+pub(crate) use job::{ThumbDone, ThumbJob, ThumbOutcome, is_exact, run};
+
+/// More of them would only wait for the same disk.
+const MEDIA_JOBS: usize = 2;
 
 type Wanted = (ItemId, ThumbBucket);
 
 #[derive(Default)]
 pub(crate) struct Thumbs {
     pub store: Option<Arc<dyn ThumbStore>>,
+    media: Option<Arc<dyn MediaThumbs>>,
     known: HashMap<Wanted, Known>,
     running: Vec<Running>,
 }
@@ -50,6 +54,7 @@ struct Running {
     id: JobId,
     wanted: Wanted,
     slot: usize,
+    is_media: bool,
     cancel: Cancel,
     version: Option<Version>,
 }
@@ -84,6 +89,9 @@ impl Core {
         } else {
             self.general.saturating_sub(1).max(1)
         };
+        // Next to a film that plays, one is enough.
+        let plays = self.views.iter().any(|view| view.demand.media_playing);
+        let most_media = if plays { 1 } else { MEDIA_JOBS.min(threads) };
         for (item, bucket) in wanted {
             let wanted = (item, bucket);
             if self.thumbs.known.contains_key(&wanted) {
@@ -103,6 +111,13 @@ impl Core {
             let Some(set) = self.sets.get(&item.set) else {
                 continue;
             };
+            let kind = set.snapshot.row(item).map(|row| row.kind);
+            let media = self.thumbs.media.as_ref();
+            let media = media.filter(|_| !kind.is_some_and(is_decoded)).cloned();
+            // The pictures behind this one do not wait for it. A cancelled one still counts.
+            if media.is_some() && running.iter().filter(|job| job.is_media).count() >= most_media {
+                continue;
+            }
             let store = &set.snapshot.store;
             let (Some(location), version) = (store.location(item.slot), store.version(item.slot))
             else {
@@ -114,6 +129,7 @@ impl Core {
                 id,
                 wanted,
                 slot,
+                is_media: media.is_some(),
                 cancel: cancel.clone(),
                 version: version.clone(),
             });
@@ -125,6 +141,7 @@ impl Core {
                 cancel,
                 gpu: gpu.clone(),
                 store: self.thumbs.store.clone(),
+                media: media.zip(kind),
             };
             self.out.thumbs.push((slot, job));
         }
@@ -170,7 +187,8 @@ impl Core {
                     };
                     let absent = EntryFlags::PLACEHOLDER | EntryFlags::DELETED;
                     let entry = (item, range.bucket);
-                    if is_decoded(row.kind) && !row.flags.intersects(absent) {
+                    let can_make = is_decoded(row.kind) || self.is_media(snapshot, item, row.kind);
+                    if can_make && !row.flags.intersects(absent) {
                         wanted.push((lane, entry));
                     } else if !self.thumbs.known.contains_key(&entry) {
                         hopeless.push(entry);
@@ -184,6 +202,20 @@ impl Core {
             self.know(entry, State::Failed, None);
         }
         wanted.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    /// Films are read by a library that wants a path, so they have to be on a local disk.
+    fn is_media(&self, set: &SetSnapshot, item: ItemId, kind: MediaKind) -> bool {
+        let takes = |media: &Arc<dyn MediaThumbs>| media.takes(kind);
+        self.thumbs.media.as_ref().is_some_and(takes)
+            && set.store.location(item.slot).is_some_and(|location| {
+                location.member.is_none() && location.path.as_local().is_some()
+            })
+    }
+
+    pub(crate) fn set_media_thumbs(&mut self, media: Arc<dyn MediaThumbs>) {
+        self.thumbs.media = Some(media);
+        self.forget_thumbs(|_, known| known.state == State::Failed);
     }
 
     /// Writes a state to where the interface reads it.
@@ -224,6 +256,10 @@ impl Core {
             ThumbOutcome::Failed if job.cancel.is_cancelled() => return,
             ThumbOutcome::Failed => State::Failed,
         };
+        if let Some(duration) = done.duration {
+            let durations = &mut self.out.changes.durations;
+            durations.insert(job.wanted.0, duration);
+        }
         self.know(job.wanted, state, job.version);
     }
 

@@ -9,6 +9,8 @@ pub mod host;
 mod info;
 pub mod input;
 pub mod media;
+#[cfg(feature = "video")]
+mod media_thumbs;
 mod menu;
 pub mod open;
 mod places;

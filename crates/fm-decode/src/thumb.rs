@@ -168,7 +168,8 @@ impl UploadLease for Rows {
     }
 }
 
-fn turned(pixels: PixelBuf, orientation: Orientation) -> Result<PixelBuf, DecodeError> {
+/// The same pixels upright. Only for `Rgba8`.
+pub fn turned(pixels: PixelBuf, orientation: Orientation) -> Result<PixelBuf, DecodeError> {
     if orientation == Orientation::Normal {
         return Ok(pixels);
     }
