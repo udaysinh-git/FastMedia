@@ -1,9 +1,11 @@
 //! ZIP: the directory at the end, then one member. Nothing else is read.
 
-use std::io;
+use std::io::{self, Write};
 
+use bzip2::read::BzDecoder;
 use flate2::read::DeflateDecoder;
 use fm_core::{DecodeError, FormatId};
+use ruzstd::decoding::StreamingDecoder;
 
 use super::file::{File, Gather};
 use super::{MAX_MEMBERS, Member, Members};
@@ -25,6 +27,21 @@ struct Place {
     offset: u64,
     packed: u64,
     method: u16,
+}
+
+const DEFLATE: u16 = 8;
+const BZIP2: u16 = 12;
+const ZSTD: u16 = 93;
+
+fn unpack(method: u16, packed: &[u8], out: &mut impl Write) -> io::Result<u64> {
+    match method {
+        BZIP2 => io::copy(&mut BzDecoder::new(packed), out),
+        ZSTD => {
+            let file = StreamingDecoder::new(packed).map_err(io::Error::other)?;
+            io::copy(&mut { file }, out)
+        }
+        _ => io::copy(&mut DeflateDecoder::new(packed), out),
+    }
 }
 
 fn u64_le(bytes: &[u8], at: usize) -> Option<u64> {
@@ -187,10 +204,10 @@ impl Members for Zip {
         let packed = file.part(start, place.packed)?;
         match place.method {
             0 => take(wanted, packed),
-            8 => {
+            DEFLATE | BZIP2 | ZSTD => {
                 let mut left = most;
                 let mut out = Gather::new(file, &mut left, most, true);
-                let result = io::copy(&mut DeflateDecoder::new(&packed[..]), &mut out);
+                let result = unpack(place.method, &packed, &mut out);
                 let bytes = out.bytes;
                 if let Err(error) = result {
                     let own = DecodeError::damaged(error.to_string());
@@ -208,5 +225,33 @@ impl Members for Zip {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bzip2::read::BzEncoder;
+    use flate2::read::DeflateEncoder;
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+
+    use super::*;
+
+    #[test]
+    fn every_method_gives_the_page_back() {
+        let page = b"one line of a page, ".repeat(200);
+        let read = |mut from: Box<dyn io::Read + '_>| {
+            let mut packed = Vec::new();
+            from.read_to_end(&mut packed).unwrap();
+            packed
+        };
+        let small = read(Box::new(DeflateEncoder::new(&page[..], Default::default())));
+        let bzip2 = read(Box::new(BzEncoder::new(&page[..], Default::default())));
+        let zstd = compress_to_vec(&page[..], CompressionLevel::Fastest);
+        for (method, packed) in [(DEFLATE, small), (BZIP2, bzip2), (ZSTD, zstd)] {
+            assert!(packed.len() < page.len());
+            let mut out = Vec::new();
+            unpack(method, &packed, &mut out).unwrap();
+            assert_eq!(out, page, "method {method}");
+        }
     }
 }

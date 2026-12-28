@@ -23,6 +23,7 @@ mod system;
 mod time;
 mod unplug;
 mod usual;
+mod volume;
 pub mod wallpaper;
 
 use winit::window::{Window, WindowAttributes};
@@ -40,9 +41,10 @@ pub use strip::{
     EventSink, FrameError, MenuItem, PlatformEvent, StripButton, StripLayout, StripRect,
     WindowFrame,
 };
-pub use time::{date_text, local_time};
+pub use time::{date_text, decimal_mark, local_time};
 pub use unplug::can_be_unplugged;
 pub use usual::{double_click_time, high_contrast, reduces_motion};
+pub use volume::volume_of;
 
 /// Hooks into the program: files that the system opens, and the menu bar on macOS.
 ///

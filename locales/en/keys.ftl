@@ -21,6 +21,11 @@ keys-add = Add a key for { $name }
 keys-reset = Back to the default keys of { $name }
 keys-removed = { $key } was removed from { $name }
 keys-needed = { $name } has no key now. You can still open it from the menu.
+# A line of keys.toml that does nothing. $command is a name such as "nav.next"
+keys-lost-command = { $key }: there is no command { $command }
+# $context is a section of keys.toml, such as "viewer"
+keys-lost-line = { $key } in [{ $context }]: this key or section does not exist
+keys-lost-remove = Remove line
 
 # The dialog that waits for a key
 keys-ask = Key for "{ $name }" ({ $context })

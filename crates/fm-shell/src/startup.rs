@@ -453,6 +453,7 @@ impl Startup {
                 }
             })?;
         }
+        fm_core::set_volumes(fm_platform::volume_of);
         let engine = {
             let mailbox = mailbox.clone();
             let config = EngineConfig {

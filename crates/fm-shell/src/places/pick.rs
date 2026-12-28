@@ -12,6 +12,7 @@ use fm_ui::t;
 use rfd::{AsyncFileDialog, FileHandle};
 
 use super::wake;
+use crate::dialog::file_dialog;
 use crate::startup::spawn;
 
 #[derive(Debug, Eq, PartialEq)]
@@ -47,7 +48,7 @@ pub(crate) struct PickedFile(Arc<Mutex<Option<PathBuf>>>);
 impl PickedFile {
     /// Shows the dialog of the system, in the usual folder of SSH keys when there is one.
     pub fn ask_for_key(&self) {
-        let mut dialog = AsyncFileDialog::new().set_title(t!("places-key-file"));
+        let mut dialog = file_dialog().set_title(t!("places-key-file"));
         if let Some(home) = std::env::home_dir() {
             dialog = dialog.set_directory(home.join(".ssh"));
         }
@@ -57,7 +58,7 @@ impl PickedFile {
     /// Shows the dialog of the system for a subtitle file.
     #[cfg(feature = "video")]
     pub fn ask_for_subtitle(&self, start: Option<&Path>) {
-        let mut dialog = AsyncFileDialog::new()
+        let mut dialog = file_dialog()
             .set_title(t!("cmd-playback-load-subtitle"))
             .add_filter(t!("playback-subtitles"), &SUBTITLES);
         if let Some(start) = start {
@@ -101,7 +102,7 @@ impl Picks {
         } else {
             t!("cmd-app-open")
         };
-        let mut dialog = AsyncFileDialog::new().set_title(title);
+        let mut dialog = file_dialog().set_title(title);
         if let Some(start) = start {
             dialog = dialog.set_directory(start);
         }

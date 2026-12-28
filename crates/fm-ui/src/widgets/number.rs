@@ -5,6 +5,7 @@ use egui::{Align2, Id, Key, Rect, Sense, Ui, pos2, vec2};
 use super::line::{Line, select_all};
 use super::{Preview, Reply, presses, tooltip_now};
 use crate::t;
+use crate::text::decimal_mark;
 use crate::theme::{TextStyle, Theme, space, surface};
 
 pub(super) const WIDTH: f32 = 88.0;
@@ -173,7 +174,7 @@ pub(super) fn rounded(value: f64, decimals: usize) -> f64 {
     (value * scale).round() / scale
 }
 
-/// With the decimal mark of the language and without zeros at the end.
+/// With the decimal mark of the system and without zeros at the end.
 pub(super) fn number_text(value: f64, decimals: usize) -> String {
     let text = format!("{value:.decimals$}");
     let text = if decimals > 0 {
@@ -181,7 +182,7 @@ pub(super) fn number_text(value: f64, decimals: usize) -> String {
     } else {
         &text
     };
-    text.replace('.', &t!("kit-decimal-mark"))
+    text.replace('.', &decimal_mark())
 }
 
 /// `80 ms`, `25%`, `1.5x`

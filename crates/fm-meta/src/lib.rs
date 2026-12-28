@@ -3,6 +3,7 @@
 //!
 //! Everything here reads files or many pixels, so it belongs on a worker thread.
 
+mod boxes;
 mod container;
 mod exif;
 mod histogram;

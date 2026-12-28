@@ -12,7 +12,9 @@ use fm_config::{Connection, RemoteUrl};
 use fm_config::{Paths, Protocol, Settings};
 #[cfg(feature = "net")]
 use fm_core::Cause;
-use fm_core::{ByteSource, Cancel, Challenge, Location, MediaKind, PlaceId, Trust, VfsError};
+use fm_core::{
+    ByteSource, Cancel, Challenge, FormatId, Location, MediaKind, PlaceId, Trust, VfsError,
+};
 use fm_core::{VPath, VfsErrorKind};
 #[cfg(feature = "net")]
 use fm_net::{Net, SaveError, Secret};
@@ -40,7 +42,9 @@ pub fn is_remote_url(text: &str) -> bool {
 /// this asks nobody. A slash at the end always means a folder.
 pub fn is_remote_file(text: &str) -> bool {
     RemoteUrl::parse(text).is_ok_and(|url| {
-        let kind = MediaKind::from_name(&String::from_utf8_lossy(&url.path));
+        // Somebody names this one file, so `ts` is a film here.
+        let format = FormatId::from_name(&String::from_utf8_lossy(&url.path));
+        let kind = format.map_or(MediaKind::Other, FormatId::kind);
         let is_shown = matches!(
             kind,
             MediaKind::Image

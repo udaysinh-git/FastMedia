@@ -21,6 +21,22 @@ const GAP: i32 = 2;
 pub struct Edges(pub usize);
 
 impl Edges {
+    /// Where the work area reaches the end of the monitor.
+    pub fn unreserved(monitor: &RECT, work: &RECT) -> Self {
+        let sides = [
+            (ABE_LEFT, monitor.left == work.left),
+            (ABE_TOP, monitor.top == work.top),
+            (ABE_RIGHT, monitor.right == work.right),
+            (ABE_BOTTOM, monitor.bottom == work.bottom),
+        ];
+        let free = sides.into_iter().filter(|(_, is_free)| *is_free);
+        Self(free.fold(0, |edges, (edge, _)| edges | 1 << edge))
+    }
+
+    pub fn both(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
     pub fn leave_free(self, rect: &mut RECT) {
         let has = |edge: u32| self.0 & (1 << edge) != 0;
         rect.left += i32::from(has(ABE_LEFT)) * GAP;
@@ -30,14 +46,16 @@ impl Edges {
     }
 }
 
-/// The monitor under `rect`, when nothing on it reserves space. A visible taskbar does, so only
-/// such a monitor can have a hidden one.
-pub fn unreserved_monitor(rect: &RECT) -> Option<isize> {
+/// The monitor under `rect`, and its sides where nothing reserves space. A visible taskbar does, so
+/// a hidden one can only be at the others.
+pub fn free_sides(rect: &RECT) -> Option<(isize, Edges)> {
     // SAFETY: a query about a rectangle that outlives the call.
     let monitor = unsafe { MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST) };
     let info = monitor_info(monitor)?;
-    let sides = |rect: RECT| [rect.left, rect.top, rect.right, rect.bottom];
-    (sides(info.rcWork) == sides(info.rcMonitor)).then_some(monitor as isize)
+    Some((
+        monitor as isize,
+        Edges::unreserved(&info.rcMonitor, &info.rcWork),
+    ))
 }
 
 pub fn monitor_info(monitor: HMONITOR) -> Option<MONITORINFO> {

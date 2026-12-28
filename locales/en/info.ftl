@@ -65,6 +65,8 @@ info-decoder-gpu = Graphics chip ({ $name })
 info-frames = Frames
 info-frames-gpu = Stay on the graphics chip
 info-frames-memory = Through main memory
+# How many frames of a film came too late to be shown
+info-dropped = Frames left out
 
 # 3D models
 info-triangles = Triangles
