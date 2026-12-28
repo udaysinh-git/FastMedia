@@ -29,7 +29,6 @@ blake3 = { workspace = true, optional = true }
 bytes.workspace = true
 exr.workspace = true
 fast_image_resize.workspace = true
-fearless_simd.workspace = true
 flate2 = { workspace = true, optional = true }
 gif.workspace = true
 hayro = { workspace = true, optional = true }

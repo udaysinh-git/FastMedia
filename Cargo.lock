@@ -1907,7 +1907,6 @@ dependencies = [
  "bytes",
  "exr",
  "fast_image_resize",
- "fearless_simd",
  "flate2",
  "fm-color",
  "fm-core",

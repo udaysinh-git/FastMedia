@@ -11,7 +11,6 @@ use std::sync::{Arc, LazyLock};
 
 use fm_core::{Alpha, Cancel, DecodeCtx, DecodeError, PixelBuf, PixelFormat, Size, UploadFormat};
 
-use crate::simd::fast;
 use crate::thumb::Rows;
 use crate::{Prepared, resize};
 
@@ -64,11 +63,7 @@ pub fn thumb_blocks(pixels: &PixelBuf, cancel: &Cancel) -> Result<Vec<u8>, Decod
     let mut rows = Rows::default();
     prepared.write(pixels, &mut rows, cancel)?;
     let has_alpha = pixels.alpha == Alpha::Straight;
-    let size = pixels.size();
-    Ok(fast(
-        #[inline(always)]
-        || encode_bc7(&rows.0, size, has_alpha),
-    ))
+    Ok(encode_bc7(&rows.0, pixels.size(), has_alpha))
 }
 
 pub fn tiny_blocks(pixels: &Arc<PixelBuf>, ctx: &DecodeCtx) -> Result<Tiny, DecodeError> {
@@ -87,20 +82,15 @@ pub fn tiny_blocks(pixels: &Arc<PixelBuf>, ctx: &DecodeCtx) -> Result<Tiny, Deco
     let average = [r, g, b, (alpha / texels.len().max(1) as u32) as u8];
     let side = TINY_SIDE as usize;
     let mut blocks = Vec::with_capacity(side * side / 2);
-    fast(
-        #[inline(always)]
-        || {
-            for top in (0..side).step_by(4) {
-                for left in (0..side).step_by(4) {
-                    let block: [[u8; 4]; 16] = std::array::from_fn(|i| {
-                        let [r, g, b, a] = texels[(top + i / 4) * side + left + i % 4];
-                        [r, g, b, if has_alpha { a } else { 255 }]
-                    });
-                    blocks.extend_from_slice(&encode_bc1(&block));
-                }
-            }
-        },
-    );
+    for top in (0..side).step_by(4) {
+        for left in (0..side).step_by(4) {
+            let block: [[u8; 4]; 16] = std::array::from_fn(|i| {
+                let [r, g, b, a] = texels[(top + i / 4) * side + left + i % 4];
+                [r, g, b, if has_alpha { a } else { 255 }]
+            });
+            blocks.extend_from_slice(&encode_bc1(&block));
+        }
+    }
     Ok(Tiny { blocks, average })
 }
 
@@ -167,7 +157,6 @@ fn straighten(texel: &mut [u8; 4]) {
 }
 
 /// `rows` has 4 bytes for each pixel and no padding. Blocks over the edge repeat the last pixels.
-#[inline(always)]
 fn encode_bc7(rows: &[u8], size: Size, has_alpha: bool) -> Vec<u8> {
     let (width, height) = (size.width as usize, size.height as usize);
     let (texels, _) = rows.as_chunks::<4>();
@@ -229,7 +218,6 @@ struct Fit {
 }
 
 impl Block {
-    #[inline(always)]
     fn new(texels: &[[u8; 4]; 16]) -> Self {
         let whole = std::array::from_fn(|c| std::array::from_fn(|i| i16::from(texels[i][c])));
         let real = std::array::from_fn(|c| std::array::from_fn(|i| f32::from(texels[i][c])));
@@ -244,7 +232,6 @@ impl Subset {
         count: 16,
     };
 
-    #[inline(always)]
     fn new(bits: u16) -> Self {
         let is_in = |i: usize| bits >> i & 1 != 0;
         Self {
@@ -256,7 +243,6 @@ impl Subset {
 }
 
 /// Sums of floats keep their order, so the four lanes have to be written out.
-#[inline(always)]
 fn dot(a: &[f32; 16], b: &[f32; 16]) -> f32 {
     let mut lanes = [0.0_f32; 4];
     for (a, b) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
@@ -269,7 +255,6 @@ fn dot(a: &[f32; 16], b: &[f32; 16]) -> f32 {
 
 /// The main direction of the colours, found by multiplying with their covariance a few times.
 /// `N` is the number of channels.
-#[inline(always)]
 fn line<const N: usize>(block: &Block, subset: &Subset) -> Line {
     let mut values = [[0_i16; 16]; N];
     for (to, from) in values.iter_mut().zip(&block.whole) {
@@ -345,7 +330,6 @@ fn line<const N: usize>(block: &Block, subset: &Subset) -> Line {
 
 /// Seven bits for each value and one more for each end. An opaque picture needs that bit for its
 /// alpha channel.
-#[inline(always)]
 fn ends_of_mode_6(ends: &[[f32; 4]; 2], is_opaque: bool) -> Ends {
     let mut out = Ends::default();
     for (n, end) in ends.iter().enumerate() {
@@ -369,7 +353,6 @@ fn ends_of_mode_6(ends: &[[f32; 4]; 2], is_opaque: bool) -> Ends {
 }
 
 /// Six bits for each value and one more that both ends share.
-#[inline(always)]
 fn ends_of_mode_1(ends: &[[f32; 4]; 2], _: bool) -> Ends {
     let mut out = Ends::default();
     let mut best = f32::MAX;
@@ -403,7 +386,6 @@ fn ends_of_mode_1(ends: &[[f32; 4]; 2], _: bool) -> Ends {
 }
 
 /// The nearest step for each pixel of the subset, and how far that is off.
-#[inline(always)]
 fn pick<const N: usize>(
     block: &Block,
     subset: &Subset,
@@ -440,7 +422,6 @@ fn pick<const N: usize>(
 
 /// The ends that fit best to the chosen steps, by least squares. `share` is the part of the second
 /// end in each step.
-#[inline(always)]
 fn refit<const N: usize>(
     block: &Block,
     subset: &Subset,
@@ -469,7 +450,6 @@ fn refit<const N: usize>(
     Some(ends)
 }
 
-#[inline(always)]
 fn fit<const N: usize>(
     block: &Block,
     subset: &Subset,
@@ -504,7 +484,6 @@ fn fit<const N: usize>(
     best
 }
 
-#[inline(always)]
 fn encode_block(texels: &[[u8; 4]; 16], has_alpha: bool) -> [u8; 16] {
     if texels.iter().all(|texel| *texel == texels[0]) {
         return encode_plain(texels[0]);
@@ -542,7 +521,6 @@ fn encode_block(texels: &[[u8; 4]; 16], has_alpha: bool) -> [u8; 16] {
 }
 
 /// One colour, exact except for a 0 next to other values.
-#[inline(always)]
 fn encode_plain(texel: [u8; 4]) -> [u8; 16] {
     if texel == [0, 0, 0, 255] {
         // Mode 1 has no alpha channel and can store a 0.
@@ -589,7 +567,6 @@ struct Bits {
 }
 
 impl Bits {
-    #[inline(always)]
     fn put(&mut self, value: u8, count: u32) {
         self.all |= u128::from(value) << self.used;
         self.used += count;
@@ -599,7 +576,6 @@ impl Bits {
 impl Fit {
     /// Turns the line around when the index of `anchor` needs its highest bit, which is not
     /// stored. `last` is the highest index.
-    #[inline(always)]
     fn turned_for(mut self, anchor: usize, last: u8) -> Self {
         if self.indices[anchor] > last / 2 {
             self.indices = self.indices.map(|index| last - index.min(last));
@@ -610,7 +586,6 @@ impl Fit {
     }
 }
 
-#[inline(always)]
 fn write_mode_6(fit: Fit) -> [u8; 16] {
     let fit = fit.turned_for(0, 15);
     let mut bits = Bits::default();
@@ -629,7 +604,6 @@ fn write_mode_6(fit: Fit) -> [u8; 16] {
     bits.all.to_le_bytes()
 }
 
-#[inline(always)]
 fn write_mode_1(partition: usize, [first, second]: [Fit; 2]) -> [u8; 16] {
     let anchor = usize::from(ANCHORS[partition]);
     let halves = [first.turned_for(0, 7), second.turned_for(anchor, 7)];
@@ -653,7 +627,6 @@ fn write_mode_1(partition: usize, [first, second]: [Fit; 2]) -> [u8; 16] {
 }
 
 /// A block of 8 bytes. A pixel is either opaque or not there.
-#[inline(always)]
 fn encode_bc1(texels: &[[u8; 4]; 16]) -> [u8; 8] {
     let there = (0..16).fold(0_u16, |bits, i| bits | u16::from(texels[i][3] >= 128) << i);
     let subset = Subset::new(there);
