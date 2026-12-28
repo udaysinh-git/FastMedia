@@ -19,6 +19,15 @@ const TEXTS: &[&str] = &[
     "LICENSE-unrar-rs",
 ];
 
+/// Of what is built into the programs, with the name in the package.
+const LICENCES: &[(&str, &str)] = &[
+    (
+        "crates/fm-ui/assets/source-sans/LICENSE.md",
+        "LICENSE-source-sans",
+    ),
+    ("crates/fm-ui/assets/phosphor/LICENSE", "LICENSE-phosphor"),
+];
+
 /// The version of the build in native/lock.toml. The filters and devices of FFmpeg stay out.
 const FFMPEG: &[&str] = &[
     "avcodec-63.dll",
@@ -47,6 +56,10 @@ pub fn run() -> Result<(), String> {
     empty_dir(&stage)?;
     for file in TEXTS.iter().map(|text| root.join(text)).chain(programs) {
         copy_into(&file, &stage)?;
+    }
+    for (file, name) in LICENCES {
+        let from = root.join(file);
+        fs::copy(&from, stage.join(name)).map_err(|e| at(&from, &e))?;
     }
 
     if let Some(set) = native::libmpv() {
@@ -102,7 +115,11 @@ fn build(root: &Path) -> Result<[PathBuf; 2], String> {
         .env("MACOSX_DEPLOYMENT_TARGET", MIN_MACOS)
         .stderr(Stdio::inherit());
     if cfg!(windows) {
-        // The program must start on systems without the Visual C++ runtime.
+        // The program must start on systems without the Visual C++ runtime. Cargo ignores the
+        // setting while one of these is there.
+        command
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS");
         command.args([
             "--config",
             "target.'cfg(windows)'.rustflags=['-Ctarget-feature=+crt-static']",
@@ -224,6 +241,15 @@ mod tests {
         assert_eq!(name, format!("FastMedia-{VERSION}-windows-x64"));
         let name = package_name("macos", "aarch64");
         assert_eq!(name, format!("FastMedia-{VERSION}-macos-arm64"));
+    }
+
+    #[test]
+    fn every_bundled_licence_is_there() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let bundled = LICENCES.iter().map(|(file, _)| file);
+        for file in TEXTS.iter().chain(bundled) {
+            assert!(root.join(file).is_file(), "{file}");
+        }
     }
 
     #[test]

@@ -1,7 +1,10 @@
 //! What the viewer keeps over restarts: how it looks, how loud it is, where films were left and
 //! which tracks were chosen. `keep` has it in memory for all windows and writes it.
 
-use fm_config::{Settings, ViewerLook};
+use fm_config::{FilePlace, Settings, ViewerLook};
+use fm_core::{GridSource as _, ItemId, Location};
+use fm_engine::Engine;
+use fm_ui::edge::INFO;
 use fm_ui::theme::Canvas;
 
 use super::{Behind, Status, SyncCx, ViewerState};
@@ -56,6 +59,8 @@ struct Chosen {
     strip: bool,
     zoom_lock: bool,
     pins: [[bool; 2]; 3],
+    /// Of the info panel, in points.
+    info_width: f32,
 }
 
 impl Chosen {
@@ -68,6 +73,7 @@ impl Chosen {
             strip: options.strip,
             zoom_lock: viewer.stage.borrow().camera.lock,
             pins: viewer.panels.edges.pins(),
+            info_width: viewer.panels.edges.info_width(),
         }
     }
 
@@ -80,6 +86,7 @@ impl Chosen {
             strip: kept.strip,
             zoom_lock: kept.zoom_lock,
             pins: PINS.map(|names| names.map(is_pinned)),
+            info_width: kept.info_width.map_or(INFO, |width| width as f32),
         }
     }
 
@@ -90,6 +97,7 @@ impl Chosen {
         options.strip = self.strip;
         viewer.stage.borrow_mut().camera.lock = self.zoom_lock;
         viewer.panels.edges.set_pins(self.pins);
+        viewer.panels.edges.set_info_width(self.info_width);
     }
 
     fn kept(self, usual: Canvas) -> ViewerLook {
@@ -103,6 +111,7 @@ impl Chosen {
             strip: self.strip,
             zoom_lock: self.zoom_lock,
             pins: names.map(|(name, _)| (*name).to_owned()).collect(),
+            info_width: Some(self.info_width.into()),
             usual: String::new(),
         }
     }
@@ -237,8 +246,37 @@ pub(crate) fn canvas(viewer: &ViewerState) -> &'static str {
     word(CANVASES, &viewer.options.canvas)
 }
 
+/// What is known about the page that a document was left at. `None` when nothing may be kept.
+pub(super) fn document_place(
+    engine: &Engine,
+    settings: &Settings,
+    item: ItemId,
+    location: &Location,
+) -> Option<FilePlace> {
+    if !settings.documents.resume || !settings.history.0 || location.member.is_some() {
+        return None;
+    }
+    let key = match location.path.as_local() {
+        Some(path) => digest(path.as_os_str().as_encoded_bytes()),
+        None if engine.servers().may_keep(location) => {
+            let url = engine.servers().url(location)?;
+            digest(url.as_bytes())
+        }
+        None => return None,
+    };
+    let set = engine.snapshot(item.set)?;
+    let row = set.row(item)?;
+    let known = keep::read(|state| state.progress.file(&key).cloned());
+    let known = known.filter(|known| known.is_of(row.size, row.mtime_ns));
+    Some(FilePlace {
+        size: row.size,
+        date: row.mtime_ns,
+        key,
+        ..known.unwrap_or_default()
+    })
+}
+
 /// The file has only this in place of a path or an address.
-#[cfg(any(feature = "video", feature = "model3d"))]
 fn digest(name: &[u8]) -> String {
     use std::fmt::Write as _;
 
@@ -573,6 +611,7 @@ mod films {
                 seconds,
                 speed,
                 turn: Some(open.turn.exif()).filter(|turn| *turn != 1),
+                page: None,
             };
             let is_empty = place.is_empty();
             let is_known = keep::read(|state| match state.progress.file(&keys.file) {

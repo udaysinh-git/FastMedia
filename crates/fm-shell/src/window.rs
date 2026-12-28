@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_config::{Settings, ThemeChoice, WindowGeometry};
-use fm_core::{Demand, ItemId, SetId, SurfaceKey, ViewId};
+use fm_core::{Demand, ItemId, MediaKind, SetId, SurfaceKey, ViewId};
 use fm_engine::{Engine, OpId};
 use fm_gpu::Rect;
 use fm_motion::MotionClock;
@@ -15,7 +15,7 @@ use fm_ui::Theme;
 use fm_ui::theme::{Density, ThemeKind};
 use fm_ui::widgets::Notice;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowLevel};
@@ -34,6 +34,7 @@ use crate::present::{FrameLog, Screen};
 use crate::redraw::{Dirty, Timer, Timers};
 use crate::screen::{ScreenOut, StripEnds};
 use crate::settings;
+use crate::sidebar;
 use crate::startup::{Config, Layers, Mailbox, Message, last_window};
 use crate::state::{Layer, Mode, WindowState};
 use crate::system;
@@ -526,8 +527,21 @@ impl AppWindow {
             WindowEvent::Focused(true) => {
                 self.monitor_changed = true;
                 files::look_at_clipboard(&mut self.state);
+                if !cfg!(windows) {
+                    crate::places::look_again();
+                }
+                // The user may come back from the settings of the system.
+                self.clock.mode = settings::motion(&self.state.settings);
+                if theme(&self.window, &self.state.settings).kind != self.theme.kind {
+                    self.set_theme();
+                }
+            }
+            WindowEvent::HoveredFile(_) | WindowEvent::HoveredFileCancelled => {
+                self.state.drop_waits = matches!(event, WindowEvent::HoveredFile(_));
+                self.state.dirty |= Dirty::CHROME;
             }
             WindowEvent::DroppedFile(path) => {
+                self.state.drop_waits = false;
                 self.state.places.drop_file(path.clone());
                 self.state.dirty |= Dirty::CHROME | Dirty::BROWSER;
             }
@@ -575,6 +589,15 @@ impl AppWindow {
         }
         if self.listen(event) {
             return;
+        }
+        if let WindowEvent::Touch(touch) = event
+            && touch.phase == TouchPhase::Started
+        {
+            // A finger comes without a movement before it.
+            let browser = self.shows_browser() || self.is_covered();
+            if let Some(ui) = &mut self.ui {
+                ui.over = ui.is_at(touch.location, browser);
+            }
         }
         let is_key = matches!(event, WindowEvent::KeyboardInput { .. });
         let asks = is_key && (self.state.places.asks() || self.state.files.asks());
@@ -710,6 +733,17 @@ impl AppWindow {
                 Some(view) => view.pointer(event, &mut cx),
                 None => Handled::No,
             };
+            if handled == Handled::No && !in_browser && self.moves_window(event.kind) {
+                // The system takes the pointer until the button is up.
+                match self.window.drag_window() {
+                    Ok(()) => {
+                        self.router.forget_presses();
+                        self.state.viewer.panels.press(false);
+                    }
+                    Err(error) => tracing::debug!(%error, "the film does not move the window"),
+                }
+                continue;
+            }
             let is_wheel = matches!(event.kind, PointerKind::Wheel { .. });
             let is_waiting = is_wheel && self.wheeled;
             if handled == Handled::No
@@ -732,6 +766,14 @@ impl AppWindow {
             self.wheeled |= is_wheel && focus != self.state.focus;
         }
         self.run(engine, routed.commands, now);
+    }
+
+    /// A film that fits moves the window, UI spec section 9. A picture has the hold for this button.
+    fn moves_window(&self, kind: PointerKind) -> bool {
+        let view = self.state.viewer.view.as_ref();
+        kind == PointerKind::DragStart(MouseButton::Left)
+            && !self.state.full_screen
+            && view.is_some_and(|view| view.kind() == MediaKind::Video)
     }
 
     /// Runs commands and those that they start. Returns the outcome of the first.
@@ -797,10 +839,7 @@ impl AppWindow {
         let was_over = ui.over;
         let wanted = match event {
             WindowEvent::CursorMoved { position, .. } => {
-                let scale = f64::from(ui.host.ctx().pixels_per_point());
-                let position = position.to_logical::<f32>(scale);
-                let position = egui::pos2(position.x, position.y);
-                ui.over = browser || ui.host.covers(position, browser);
+                ui.over = ui.is_at(*position, browser);
                 ui.over || was_over || ui.host.is_active()
             }
             WindowEvent::CursorLeft { .. } => {
@@ -927,6 +966,14 @@ impl Interface {
         }
     }
 
+    /// Whether the interface is at this place.
+    fn is_at(&self, position: PhysicalPosition<f64>, browser: bool) -> bool {
+        let scale = f64::from(self.host.ctx().pixels_per_point());
+        let position = position.to_logical::<f32>(scale);
+        let position = egui::pos2(position.x, position.y);
+        browser || self.host.covers(position, browser)
+    }
+
     /// The input since the last pass. egui knows no time but that of the pass, which can wait for
     /// the display, so a pass with a click gets the time at which the click came.
     pub fn take_input(&mut self, window: &Window) -> egui::RawInput {
@@ -953,6 +1000,10 @@ impl Interface {
         }
         if ctx.text_edit_focused() || ctx.any_popup_open() {
             return true;
+        }
+        let arrows = [NamedKey::ArrowUp, NamedKey::ArrowDown].map(Key::Named);
+        if arrows.contains(&event.logical_key) && sidebar::has_focus(ctx) {
+            return event.state == ElementState::Pressed;
         }
         let key = [NamedKey::Tab, NamedKey::Enter, NamedKey::Space].map(Key::Named);
         event.state == ElementState::Pressed

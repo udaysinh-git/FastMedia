@@ -520,6 +520,7 @@ impl<'a, 'b> Work<'a, 'b> {
             file.write_all(&block[..read]).map_err(wrong)?;
             self.meter.read(read as u64, self.cx);
         }
+        crate::beside::copy(from, part);
         // Some drives know neither, and the contents count more.
         let _ = fs::set_permissions(part, of_target.permissions());
         if let Ok(modified) = of_target.modified() {

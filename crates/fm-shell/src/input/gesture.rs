@@ -91,6 +91,11 @@ impl Gestures {
         !self.presses.is_empty()
     }
 
+    /// The buttons that are down belong to somebody else from now on.
+    pub fn forget_presses(&mut self) {
+        self.presses.clear();
+    }
+
     /// `may_hold` is for contexts in which a hold means something. Without it the button can also
     /// start a drag after a rest.
     pub fn press(
@@ -405,6 +410,19 @@ mod tests {
             button: LEFT,
             delta: [x, 0.0],
         }
+    }
+
+    #[test]
+    fn a_press_that_the_system_took_does_nothing_more() {
+        let mut hand = Hand::new();
+        hand.press(LEFT, 0, 10.0);
+        hand.moved(20, 30.0);
+        assert_eq!(hand.kinds().len(), 2);
+        hand.gestures.forget_presses();
+        assert!(!hand.gestures.is_pressed());
+        hand.moved(40, 50.0);
+        hand.release(LEFT, 60, 50.0);
+        assert_eq!(hand.kinds(), []);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! The interface sends a [`Demand`] and [`Command`]s, wakes up for [`Event`]s and reads snapshots.
 //! No call from the interface waits for a worker thread, a disk or a decoder.
 
+mod beside;
 mod catalogue;
 mod core;
 mod details;

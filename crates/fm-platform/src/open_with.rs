@@ -137,6 +137,20 @@ pub fn open(path: &Path) -> io::Result<()> {
     system::open(path)
 }
 
+/// See [`crate::usual`].
+#[cfg(target_os = "linux")]
+pub(crate) fn appearance(key: &str) -> io::Result<u32> {
+    system::appearance(key)
+}
+
+/// Opens a page in the browser of the user. Refuses everything that is no web address.
+pub fn open_page(address: &str) -> io::Result<()> {
+    if !address.starts_with("https://") {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    system::open_page(address)
+}
+
 /// Shows the dialog of the system in which the user chooses a program. It is no error when the user
 /// closes it.
 pub fn choose_program(path: &Path) -> io::Result<()> {
@@ -186,6 +200,18 @@ fn starts_like_a_program(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_web_address_is_a_page() {
+        for address in [
+            "C:\\Windows\\notepad.exe",
+            "file:///etc/passwd",
+            "calc:",
+            "",
+        ] {
+            assert!(open_page(address).is_err());
+        }
+    }
 
     #[test]
     fn programs_are_known_by_name_and_by_content() {

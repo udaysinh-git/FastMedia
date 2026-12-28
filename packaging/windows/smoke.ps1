@@ -38,7 +38,7 @@ function Test-Pictures([string] $Program) {
         $missing.Kill()
         throw 'The program waits for ever when the file is missing'
     }
-    if ($missing.ExitCode -eq 0) { throw 'A missing file was opened' }
+    if ($missing.ExitCode -ne 1) { throw "The program returned $($missing.ExitCode) for a missing file, not 1" }
 }
 
 # Opens a file or folder until the program or its worker has the library in memory, and for some

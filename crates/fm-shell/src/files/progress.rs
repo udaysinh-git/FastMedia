@@ -1,11 +1,13 @@
 //! How far an operation is, in the status bar.
 
-use egui::{Align2, Rect, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{
+    Align2, Area, Context, Id, Order, Rect, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+};
 use fm_engine::{FileProgress, OpId};
 use fm_ui::t;
 use fm_ui::text::{counter, file_size};
 use fm_ui::theme::{TextStyle, icon, space};
-use fm_ui::widgets::IconButton;
+use fm_ui::widgets::{IconButton, Text, plate};
 
 use crate::commands::Command;
 use crate::redraw::Dirty;
@@ -28,19 +30,47 @@ pub(super) fn ended(window: &mut WindowState, op: OpId) {
     now.take_if(|(open, _)| *open == op);
 }
 
-/// Draws at the right end of `area`, which is free, and returns what is left of it.
-pub(crate) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, area: Rect, out: &mut ScreenOut) -> Rect {
-    let Some((_, progress)) = &cx.window.files.parts.progress.now else {
-        return area;
-    };
+fn text(progress: &FileProgress) -> String {
     let (done, total) = (progress.done, progress.total);
-    let text = if progress.bytes_left > 0 {
+    if progress.bytes_left > 0 {
         let size = file_size(progress.bytes_left);
         t!("transfer-progress", done = done, total = total, size = size)
     } else {
         // Files that only get another place on the same drive.
         counter(done as usize, total as usize, true)
+    }
+}
+
+/// At the upper right of the picture, since the viewer has no status bar.
+pub(crate) fn over(ctx: &Context, cx: &ScreenCx<'_>, region: fm_gpu::Rect, out: &mut ScreenOut) {
+    let Some((_, progress)) = &cx.window.files.parts.progress.now else {
+        return;
     };
+    let right = (region.x + region.width) / cx.scale - space::S12;
+    Area::new(Id::unique("files over the picture"))
+        .order(Order::Middle)
+        .pivot(Align2::RIGHT_TOP)
+        .fixed_pos(pos2(right, region.y / cx.scale + space::S12))
+        .fade_in(false)
+        .show(ctx, |ui| {
+            plate(ui, space::S8, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(Text::new(text(progress)).style(TextStyle::Figure));
+                    let name = t!("transfer-cancel");
+                    if ui.add(IconButton::new(icon::X, &name).small()).clicked() {
+                        out.commands.push(Command::new("files.cancel"));
+                    }
+                });
+            });
+        });
+}
+
+/// Draws at the right end of `area`, which is free, and returns what is left of it.
+pub(crate) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, area: Rect, out: &mut ScreenOut) -> Rect {
+    let Some((_, progress)) = &cx.window.files.parts.progress.now else {
+        return area;
+    };
+    let text = text(progress);
     let side = area.height();
     let corner = pos2(area.right() - space::S8 - side, area.top());
     let button = Rect::from_min_size(corner, vec2(side, side));

@@ -9,12 +9,6 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-avif = ["fm-decode/avif"]
-jxl = ["fm-decode/jxl"]
-tiff = ["fm-decode/tiff"]
-exr = ["fm-decode/exr"]
-extra-formats = ["fm-decode/extra-formats"]
-heic-rust = ["fm-decode/heic-rust"]
 archive = ["fm-vfs/archive"]
 worker = ["dep:fm-isolate"]
 model3d = ["dep:fm-model"]

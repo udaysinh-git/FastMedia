@@ -21,6 +21,7 @@ use fm_ui::text::{dimensions, duration, file_size};
 use fm_ui::theme::space;
 
 use crate::screen::ScreenCx;
+use crate::startup::spawn;
 use crate::state::WindowState;
 use crate::viewer::Facts;
 
@@ -264,6 +265,32 @@ pub(crate) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, item: &ItemView, basics: &Fac
     for group in after.iter().filter(|group| !group.0.is_empty()) {
         gap(ui);
         facts(ui, &group.0);
+    }
+    let position = found.exif.as_ref().and_then(|exif| exif.position);
+    if let Some([north, east]) = position {
+        gap(ui);
+        if ui.link(t!("info-map")).clicked() {
+            open_map(map(north, east));
+        }
+    }
+}
+
+/// The page of a map with a mark at this place.
+fn map(north: f64, east: f64) -> String {
+    format!(
+        "https://www.openstreetmap.org/?mlat={north:.6}&mlon={east:.6}#map=15/{north:.6}/{east:.6}"
+    )
+}
+
+fn open_map(address: String) {
+    // The system can take a while.
+    let started = spawn("map", move || {
+        if let Err(error) = fm_platform::open_with::open_page(&address) {
+            tracing::warn!(%error, "cannot open the map");
+        }
+    });
+    if let Err(error) = started {
+        tracing::warn!(%error, "cannot open the map");
     }
 }
 

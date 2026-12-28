@@ -22,6 +22,8 @@ pub enum PlatformEvent {
     StripPointer(WindowId, Option<[f32; 2]>),
     /// Such a button was clicked.
     StripClick(WindowId, StripButton),
+    /// A disk was plugged in or taken away. Only Windows says so, once for each window.
+    DrivesChanged,
     /// A media key, a headset or the media panel of the system, see [`crate::MediaPanel`].
     MediaKey(crate::MediaKey),
 }

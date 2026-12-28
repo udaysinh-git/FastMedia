@@ -10,6 +10,8 @@ use super::bus::{Bus, Call, Values, file_uri};
 
 /// The desktop starts the file manager for the first call.
 const ANSWER: Duration = Duration::from_secs(20);
+/// For a value that the program can do without.
+const PREFERENCE: Duration = Duration::from_secs(5);
 /// As long as the dialog may stay open.
 const CHOICE: Duration = Duration::from_secs(15 * 60);
 /// `xdg-open` can stay until the program ends, and its result means nothing then.
@@ -33,6 +35,34 @@ pub(super) fn open(path: &Path) -> io::Result<()> {
         }
         result => result,
     }
+}
+
+pub(super) fn open_page(address: &str) -> io::Result<()> {
+    open(Path::new(address))
+}
+
+/// What the user has chosen for all programs, from the portal of the desktop. An error when the
+/// desktop has no such choice.
+pub(super) fn appearance(key: &str) -> io::Result<u32> {
+    let mut values = Values::default();
+    values.text("org.freedesktop.appearance").text(key);
+    let answer = Bus::connect(PREFERENCE)?.ask(&Call {
+        to: "org.freedesktop.portal.Desktop",
+        path: "/org/freedesktop/portal/desktop",
+        interface: "org.freedesktop.portal.Settings",
+        member: "Read",
+        signature: "ss",
+        values,
+        file: None,
+    })?;
+    last_number(&answer)
+}
+
+/// The number at the end of a value whose kind is written before it.
+fn last_number(answer: &[u8]) -> io::Result<u32> {
+    let number = answer.last_chunk().filter(|_| answer.contains(&b'u'));
+    let number = number.ok_or(io::ErrorKind::InvalidData)?;
+    Ok(u32::from_le_bytes(*number))
 }
 
 /// The portal of the desktop shows the dialog and starts the program.
@@ -90,4 +120,18 @@ fn start(program: &str, arguments: &[&OsStr]) -> io::Result<()> {
         return Ok(());
     }
     Err(io::Error::other(format!("{program}: {status}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_in_a_value_is_found() {
+        // The value is a value itself, as `Read` answers.
+        let answer = [1, b'v', 0, 1, b'u', 0, 0, 0, 1, 0, 0, 0];
+        assert_eq!(last_number(&answer).unwrap(), 1);
+        assert!(last_number(&[1, b's', 0, 0, 1, 0, 0, 0, b'a', 0]).is_err());
+        assert!(last_number(b"u").is_err());
+    }
 }

@@ -329,6 +329,8 @@ fn write_beside(to: &Path, new: &[u8], keep_date: bool) -> io::Result<(Temporary
     let mut file = if old.is_some() {
         // A copy takes the rights along, and what the system keeps with the file.
         fs::copy(to, &beside)?;
+        #[cfg(target_os = "linux")]
+        crate::beside::copy(to, &beside);
         File::options().write(true).truncate(true).open(&beside)?
     } else {
         File::create_new(&beside)?

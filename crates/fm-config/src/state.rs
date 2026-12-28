@@ -59,6 +59,8 @@ pub struct ViewerLook {
     pub zoom_lock: bool,
     /// The pinned panels.
     pub pins: Vec<String>,
+    /// Of the info panel, in points. `None` for the usual width.
+    pub info_width: Option<f64>,
     /// What the settings said about the rest then, as words.
     pub usual: String,
 }
@@ -218,6 +220,7 @@ impl ViewerLook {
             strip: is("strip")?,
             zoom_lock: is("zoom_lock")?,
             pins: file::texts(root, "look", "pins")?,
+            info_width: get("info_width").and_then(Item::as_float),
         })
     }
 
@@ -230,6 +233,9 @@ impl ViewerLook {
         set("status", self.status.as_str().into());
         set("strip", self.strip.into());
         set("zoom_lock", self.zoom_lock.into());
+        if let Some(width) = self.info_width {
+            set("info_width", width.into());
+        }
         file::set_texts(root, "look", "pins", &self.pins);
     }
 }
@@ -373,6 +379,7 @@ mod tests {
                 strip: false,
                 zoom_lock: true,
                 pins: vec!["info".into()],
+                info_width: Some(400.5),
             }),
             progress: Progress::default(),
         };

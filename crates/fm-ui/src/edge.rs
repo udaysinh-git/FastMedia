@@ -6,7 +6,9 @@
 use fm_core::tune;
 use std::time::{Duration, Instant};
 
-use egui::{Pos2, Rect, Response, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2};
+use egui::{
+    CursorIcon, Pos2, Rect, Response, Role, Sense, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+};
 use fm_motion::{Animated, Curve, Eased, MotionMode, Rest, Step, tokens};
 
 use crate::text_id;
@@ -19,6 +21,10 @@ use crate::widgets::{IconButton, Text};
 pub const FILMSTRIP: f32 = 96.0;
 pub const TOOLS: f32 = 240.0;
 pub const INFO: f32 = 320.0;
+/// The narrowest and the widest info panel, which the user drags.
+const INFO_WIDTHS: [f32; 2] = [280.0, 480.0];
+/// The edge of a panel that the pointer can take hold of.
+const HANDLE: f32 = 6.0;
 
 /// The pointer calls a panel from this strip at the edge, in full screen and in a window.
 const ZONE: [f32; 2] = [24.0, 4.0];
@@ -185,6 +191,10 @@ pub struct Edges {
     /// The pointer was in this zone when the viewer opened, and did not go there to call a panel.
     stale: Option<Side>,
     seen: Seen,
+    /// Of the info panel, when the user has chosen one.
+    info: Option<f32>,
+    /// Another one for the next frame.
+    next_info: Option<f32>,
 }
 
 /// Where the pointer is, as far as a panel cares.
@@ -269,6 +279,24 @@ impl Edges {
         }
     }
 
+    /// The width of the info panel in points.
+    pub fn info_width(&self) -> f32 {
+        self.next_info.or(self.info).unwrap_or(INFO)
+    }
+
+    /// Holds from the next frame on.
+    pub fn set_info_width(&mut self, width: f32) {
+        let [least, most] = INFO_WIDTHS;
+        self.next_info = Some(width.clamp(least, most));
+    }
+
+    fn depth(&self, side: Side) -> f32 {
+        match side {
+            Side::Right => self.info.unwrap_or(INFO),
+            _ => self.place.depth(side),
+        }
+    }
+
     /// Which panels are pinned: above, left and right, each in a window and in full screen.
     pub fn pins(&self) -> [[bool; 2]; 3] {
         [Side::Top, Side::Left, Side::Right].map(|side| self.panels[side as usize].pinned)
@@ -304,7 +332,7 @@ impl Edges {
     fn rect(&self, side: Side) -> Rect {
         let Place { size, .. } = self.place;
         let top = self.place.top();
-        let depth = self.place.depth(side);
+        let depth = self.depth(side);
         let below = top + self.panels[Side::Top as usize].inset.value;
         match side {
             Side::Top => Rect::from_min_size(pos2(0.0, top), vec2(size.x, depth)),
@@ -385,6 +413,13 @@ impl Edges {
             (looks, edges.insets())
         };
         let before = state(self);
+        if let Some(width) = self.next_info.take() {
+            self.info = Some(width);
+            if self.is_pinned(Side::Right) {
+                // The media stays at the edge that the pointer holds.
+                self.panels[Side::Right as usize].inset.snap(width);
+            }
+        }
         let mut wake: Option<Instant> = None;
         let mut wake_at = |at: Instant| wake = Some(wake.map_or(at, |old| old.min(at)));
         let turned = self.place.full_screen != cx.place.full_screen;
@@ -448,7 +483,7 @@ impl Edges {
         let mut moving = false;
         for side in Side::ALL {
             let (open, pinned) = (self.is_open(side), self.is_pinned(side));
-            let inset = if pinned { self.place.depth(side) } else { 0.0 };
+            let inset = if pinned { self.depth(side) } else { 0.0 };
             let panel = &mut self.panels[side as usize];
             if jumps {
                 panel.jump(open);
@@ -469,6 +504,18 @@ impl Edges {
             wake,
         }
     }
+}
+
+/// The left edge of the info panel. Returns the width that the user drags it to.
+pub fn info_handle(ui: &Ui, rect: Rect) -> Option<f32> {
+    let edge = Rect::from_center_size(rect.left_center(), vec2(HANDLE, rect.height()));
+    let edge = edge.with_min_x(rect.left());
+    let response = ui.interact(edge, ui.scope_id().with("info edge"), Sense::drag());
+    if response.hovered() || response.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+    }
+    let at = response.interact_pointer_pos()?;
+    response.dragged().then(|| rect.right() - at.x)
 }
 
 /// Fills `rect` in the colour of a panel, with the surface that its contents stand on.
@@ -654,6 +701,21 @@ mod tests {
         bench.settle(2310);
         assert_eq!(bench.edges.shown(Side::Right), None);
         assert_eq!(bench.at(3000), EdgeStep::default());
+    }
+
+    #[test]
+    fn the_info_panel_has_the_width_of_the_user() {
+        let mut bench = Bench::new();
+        bench.edges.toggle_pin(Side::Right);
+        bench.settle(0);
+        bench.edges.set_info_width(400.0);
+        assert!(bench.at(400).refit);
+        assert_eq!(bench.edges.insets(), [0.0, 0.0, 400.0]);
+        let shown = bench.edges.shown(Side::Right).unwrap();
+        assert_eq!(shown.rect.width(), 400.0);
+        bench.edges.set_info_width(5000.0);
+        bench.at(420);
+        assert_eq!(bench.edges.info_width(), 480.0);
     }
 
     #[test]

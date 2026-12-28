@@ -12,8 +12,6 @@ publish.workspace = true
 video = ["dep:fm-video", "fm-engine/worker"]
 model3d = ["dep:fm-3d", "dep:fm-model", "fm-engine/model3d"]
 splat = ["model3d", "dep:fm-splat"]
-shader-reload = ["fm-gpu/shader-reload"]
-gpu-trace = ["fm-gpu/gpu-trace"]
 automation = []
 
 [dependencies]

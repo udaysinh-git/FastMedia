@@ -96,7 +96,7 @@ jobs:
       (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'build'))
     runs-on: ubuntu-24.04
     # The old glibc lets the program start on older distributions.
-    container: ubuntu:22.04
+    container: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
     timeout-minutes: 60
     defaults:
       run:

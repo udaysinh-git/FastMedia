@@ -1,6 +1,6 @@
 //! What the user has chosen for all programs. Cheap enough to ask each time.
 
-/// Whether the system asks programs not to move things. Windows says so; elsewhere it is no.
+/// Whether the system asks programs not to move things. On macOS it is always no.
 #[cfg(windows)]
 pub fn reduces_motion() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -14,9 +14,12 @@ pub fn reduces_motion() -> bool {
     known != 0 && animates == 0
 }
 
-/// Whether the system asks programs not to move things. Windows says so; elsewhere it is no.
+/// Whether the system asks programs not to move things. On macOS it is always no.
 #[cfg(not(windows))]
 pub fn reduces_motion() -> bool {
+    #[cfg(target_os = "linux")]
+    return desktop::reduces_motion();
+    #[cfg(not(target_os = "linux"))]
     false
 }
 
@@ -41,10 +44,67 @@ pub fn high_contrast() -> bool {
     known != 0 && contrast.dwFlags & HCF_HIGHCONTRASTON != 0
 }
 
-/// Whether the contrast theme of Windows is on.
+/// Whether the user wants more contrast. On macOS it is always no.
 #[cfg(not(windows))]
 pub fn high_contrast() -> bool {
+    #[cfg(target_os = "linux")]
+    return desktop::high_contrast();
+    #[cfg(not(target_os = "linux"))]
     false
+}
+
+/// The portal of a Linux desktop can take a while to answer, so a thread asks it. The first call
+/// waits for a moment. After that the last answer counts.
+#[cfg(target_os = "linux")]
+mod desktop {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, PoisonError};
+    use std::time::{Duration, Instant};
+
+    static MOTION: AtomicBool = AtomicBool::new(false);
+    static CONTRAST: AtomicBool = AtomicBool::new(false);
+    static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+
+    /// A desktop that runs answers within a few.
+    const FIRST: Duration = Duration::from_millis(30);
+    /// Between two questions.
+    const PAUSE: Duration = Duration::from_secs(3);
+
+    pub fn reduces_motion() -> bool {
+        ask();
+        MOTION.load(Ordering::Relaxed)
+    }
+
+    pub fn high_contrast() -> bool {
+        ask();
+        CONTRAST.load(Ordering::Relaxed)
+    }
+
+    fn ask() {
+        let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        if asked.is_some_and(|asked| asked.elapsed() < PAUSE) {
+            return;
+        }
+        let is_first = asked.replace(Instant::now()).is_none();
+        drop(asked);
+        let (done, answer) = std::sync::mpsc::channel();
+        let thread = std::thread::Builder::new().name("preferences".into());
+        let started = thread.spawn(move || {
+            for (key, flag) in [("reduced-motion", &MOTION), ("contrast", &CONTRAST)] {
+                // 1 stands for less motion and for more contrast. Older desktops know no answer.
+                let is_on = crate::open_with::appearance(key).is_ok_and(|value| value == 1);
+                flag.store(is_on, Ordering::Relaxed);
+            }
+            let _ = done.send(());
+        });
+        match started {
+            Ok(_) if is_first => {
+                let _ = answer.recv_timeout(FIRST);
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "cannot ask the desktop for its preferences"),
+        }
+    }
 }
 
 /// The longest time between the two clicks of a double click, where the system has one.

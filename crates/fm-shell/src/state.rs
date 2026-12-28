@@ -44,6 +44,8 @@ pub struct WindowState {
     pub layers: Vec<Layer>,
     pub full_screen: bool,
     pub on_top: bool,
+    /// The user holds files over the window.
+    pub drop_waits: bool,
     /// The command that a held key repeats, from its first repeat to the release of the key. Empty
     /// again as soon as the command no longer applies, for instance at the end of the folder. When
     /// it is a `nav` command, `fm_core::Nav::held` is true.
@@ -71,6 +73,7 @@ impl WindowState {
             layers: Vec::new(),
             full_screen: false,
             on_top: false,
+            drop_waits: false,
             held: None,
             dirty: Dirty::all(),
         }

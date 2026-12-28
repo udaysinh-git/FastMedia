@@ -80,7 +80,6 @@ wayland-client = { version = "0.31.15", features = ["system", "dlopen"] }
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 x11rb = { version = "0.13.2", default-features = false }
 libloading = "0.9.1"
-interprocess = "2.4.11"
 # engine
 zune-jpeg = "0.5.19"
 fast_image_resize = "6.2.0"

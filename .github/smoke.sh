@@ -47,8 +47,11 @@ for picture in a.jpg b.jpg c.png a.jpg; do
      | "| " + (map(tostring) | join(" | ")) + " |"' "$timing" | tr -d '\r' | tee -a "$summary"
 done
 
-if limited 120 "$program" "$corpus/missing.jpg" --exit-after-first-frame; then
-  echo "A missing file was opened"
+# 0 would mean that it was opened, and a panic or a crash has another number than 1.
+code=0
+limited 120 "$program" "$corpus/missing.jpg" --exit-after-first-frame || code=$?
+if [ "$code" != 1 ]; then
+  echo "The program returned $code for a missing file, not 1"
   exit 1
 fi
 

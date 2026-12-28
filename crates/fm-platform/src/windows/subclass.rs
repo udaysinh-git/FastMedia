@@ -26,11 +26,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MF_GRAYED, MINMAXINFO, PostMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE,
     SC_SIZE, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOREPOSITION, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetMenuDefaultItem,
-    SetWindowPos, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WINDOWPOS, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY,
-    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
-    WM_NCMOUSEMOVE, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOMMAND,
-    WM_WINDOWPOSCHANGING, WS_THICKFRAME, WindowFromPoint,
+    SetWindowPos, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WINDOWPOS, WM_DEVICECHANGE,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCCALCSIZE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+    WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SETTINGCHANGE,
+    WM_SYSCOMMAND, WM_WINDOWPOSCHANGING, WS_THICKFRAME, WindowFromPoint,
 };
 use winit::window::WindowId;
 
@@ -41,6 +41,9 @@ use crate::{EventSink, FrameError, PlatformEvent, StripButton, StripLayout, canv
 /// Tells this subclass from others with the same procedure. There is one per window.
 const ID: usize = 1;
 const DEFAULT_DPI: f32 = 96.0;
+/// Of `WM_DEVICECHANGE`. Windows tells every window about disks without being asked.
+const DBT_DEVICEARRIVAL: u32 = 0x8000;
+const DBT_DEVICEREMOVECOMPLETE: u32 = 0x8004;
 
 /// Calls into the system and into `sink` may come back to the procedure, so nothing here stays
 /// borrowed during one.
@@ -307,6 +310,12 @@ unsafe extern "system" fn procedure(
         }
         WM_SETTINGCHANGE | WM_DISPLAYCHANGE => {
             state.taskbar.set(None);
+            next()
+        }
+        WM_DEVICECHANGE
+            if matches!(wparam as u32, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE) =>
+        {
+            (state.sink)(PlatformEvent::DrivesChanged);
             next()
         }
         WM_NCDESTROY => {

@@ -523,6 +523,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("conflict-for-all", &[]),
     ("conflict-keep-both", &[]),
     ("conflict-new", &[]),
+    ("conflict-no-trash", &[]),
     ("conflict-old", &[]),
     ("conflict-replace", &[]),
     ("conflict-skip", &[]),
@@ -665,6 +666,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("info-kbit", &["value"]),
     ("info-khz", &["value"]),
     ("info-lens", &[]),
+    ("info-map", &[]),
     ("info-megapixels", &["count", "size"]),
     ("info-meshes", &[]),
     ("info-metres", &["value"]),
@@ -2172,4 +2174,5 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("wallpaper-undo", &[]),
     ("watch-new", &["count"]),
     ("watch-nothing", &[]),
+    ("window-drop", &[]),
 ];

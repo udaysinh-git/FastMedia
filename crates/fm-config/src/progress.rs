@@ -44,6 +44,8 @@ pub struct FilePlace {
     pub speed: Option<f32>,
     /// How the user has turned a film, as a number of EXIF.
     pub turn: Option<u8>,
+    /// Of a document, counted from 0.
+    pub page: Option<u32>,
 }
 
 /// What the user has chosen for a film of a folder.
@@ -68,7 +70,7 @@ pub struct TrackChoice {
 impl FilePlace {
     /// Nothing is worth keeping.
     pub fn is_empty(&self) -> bool {
-        self.seconds.is_none() && self.speed.is_none() && self.turn.is_none()
+        self.seconds.is_none() && self.speed.is_none() && self.turn.is_none() && self.page.is_none()
     }
 
     /// Whether it can be the same file. What is not known yet does not count.
@@ -153,6 +155,7 @@ mod tests {
             key: number.to_string(),
             size: Some(5),
             seconds: Some(90.25),
+            page: Some(3),
             ..FilePlace::default()
         };
         let mut progress = Progress::load(&paths);
@@ -177,6 +180,7 @@ mod tests {
         assert!(place(1).is_of(Some(5), Some(7)) && !place(1).is_of(Some(6), None));
         read.note(FilePlace {
             seconds: None,
+            page: None,
             ..place(1)
         });
         assert_eq!(read.file("1"), None);

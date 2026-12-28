@@ -104,7 +104,7 @@ When the opened file is a video, first paint is the title strip and canvas plus 
 
 ### 2.5 Single instance handoff
 
-- Crate `fm-instance` on `interprocess` 2.4.11 (0BSD or Apache-2.0). Named pipe on Windows, Unix socket in `$XDG_RUNTIME_DIR` on Linux. macOS delivers files as Apple events, so the app shell passes them in and the socket serves `open -n` only.
+- Crate `fm-instance` with its own pipe and socket code. Named pipe on Windows, Unix socket in `$XDG_RUNTIME_DIR` on Linux. macOS delivers files as Apple events, so the app shell passes them in and the socket serves `open -n` only.
 - The channel name contains the user, the session and a hash of the data folder, so a portable copy and an installed copy stay apart.
 - Message, `postcard` encoded: protocol version, working directory, files, flags, activation token (Wayland), time of the caller's start.
 - The caller calls `AllowSetForegroundWindow` for the owner on Windows, sends, waits for one acknowledgement byte and exits. If there is no answer in 200 ms it opens a normal window.
@@ -271,15 +271,15 @@ The registry maps `FormatId` to an ordered list of decoders. The first that open
 | GIF | `gif` 0.14.2 | | always |
 | WebP | `image-webp` 0.2.5 | | always |
 | BMP, ICO, TGA, PNM, QOI, HDR | `image` 0.25.10, default features off | | always |
-| TIFF | `tiff` 0.11.3 | | `tiff`, on |
-| AVIF | `heifer` 1.11.0, `avif` only | | `avif`, on |
-| JPEG XL | `jxl` 0.8.0 | | `jxl`, on |
+| TIFF | `tiff` 0.11.3 | | |
+| AVIF | `heifer` 1.11.0, `avif` only | | |
+| JPEG XL | `jxl` 0.8.0 | | |
 | SVG | | `resvg` 0.51.0 | `svg`, on in the worker |
-| HEIC | `heifer` with `heic` | WIC on Windows, ImageIO on macOS, libheif when installed on Linux | `heic-rust`, off in official builds |
+| HEIC | `heifer` with `heic` | WIC on Windows, ImageIO on macOS, libheif when installed on Linux | |
 | RAW preview | own TIFF walk, then `zune-jpeg` | | always |
 | RAW full | | `rawler` 0.8.0 | `raw`, on in the worker |
-| EXR | `exr` 1.74.3 | | `exr`, on |
-| PSD, DDS, KTX2, JPEG 2000 | v1, same traits | | `extra-formats` |
+| EXR | `exr` 1.74.3 | | |
+| PSD, DDS, KTX2, JPEG 2000 | v1, same traits | | |
 
 `heifer` is under three months old. It declares `forbid(unsafe_code)`, so a bug shows as a wrong picture or a panic. E8 compares it with libheif on real files.
 
@@ -556,7 +556,7 @@ pub trait TileSource: Send + Sync {
 | PNG, WebP | One pass by rows for PNG. WebP is at most 16383 px per side, so it decodes whole |
 | Deep Zoom, IIIF, slides, COPC | Later, same trait |
 
-Overlap of 2 px on each side lets the renderer use bicubic sampling without reading a neighbour tile.
+Overlap of 4 px on each side lets the renderer use bicubic sampling without reading a neighbour tile.
 
 Pyramid file: header, tiles compressed with `lz4_flex` in write order, index at the end. LZ4 is picked because tiles are read back during panning, where decode speed matters more than size. The file is usable while it is being written, from the coarse preview down, through an index held in memory.
 
@@ -1021,8 +1021,8 @@ For the morph described in 07, `view()` and `thumb()` return handles that keep t
 | --- | --- | --- | --- |
 | `fm-core` | Types, `Cancel`, limits, sniffing, `ByteSource`, `Decoder` and `Storage` traits, errors | | `bytes`, `bitflags`, `thiserror`, `async-trait`, `tokio-util` (sync), `blake3` |
 | `fm-config` | Paths, settings, keymap, state, log setup | `fm-core` | `serde`, `toml`, `toml_edit`, `tracing-subscriber`, `directories` |
-| `fm-instance` | Single instance channel | | `interprocess`, `postcard` |
-| `fm-decode` | In process decoders, registry, resize, animation, tile readers | `fm-core` | `zune-jpeg`, `png`, `gif`, `image-webp`, `image`, `fast_image_resize`, `moxcms`, optional `heifer`, `jxl`, `tiff`, `exr` |
+| `fm-instance` | Single instance channel | | `postcard` |
+| `fm-decode` | In process decoders, registry, resize, animation, tile readers | `fm-core` | `zune-jpeg`, `png`, `gif`, `image-webp`, `image`, `fast_image_resize`, `moxcms`, `heifer`, `jxl`, `tiff`, `exr` |
 | `fm-isolate` | Worker protocol, shared memory, host side, sandbox code | `fm-core` | `postcard`, `windows-sys`, `rustix`, `landlock`, `seccompiler` |
 | `fm-worker` (program) | Decoders for untrusted or native code | `fm-core`, `fm-isolate`, `fm-decode` | `resvg`, `rawler`, `ufbx`, `sevenz-rust2`, `windows` |
 | `fm-vfs` | `LocalStorage`, listing, entry store, sorting, watching, `BlockFile`, archives | `fm-core` | `notify`, `rayon`, `zip` |
@@ -1042,9 +1042,6 @@ Features, set on `fm-engine` and passed down:
 
 | Feature | Default | Brings |
 | --- | --- | --- |
-| `avif`, `jxl`, `tiff`, `exr` | on | Pure Rust decoders |
-| `extra-formats` | off until v1 | PSD, DDS, KTX2, JPEG 2000 |
-| `heic-rust` | off | HEVC decode through heifer. Never on in official builds |
 | `worker` | on | `fm-isolate` |
 | `net` | off | tokio and the shared network code |
 | `copyparty`, `sftp`, `webdav`, `s3`, `smb`, `ftp` | off | One protocol each, each implies `net` |
@@ -1072,7 +1069,7 @@ Compile time rules:
 2. Report real GPU limits, the texture budget and evictions.
 3. Accept every `PixelFormat` above, apply orientation, alpha and colour itself, and build mips for reduced drawing.
 4. Join `base` and `gain_map` in the shader, and accept `second_eye`.
-5. Draw tiles of 512 px with 2 px overlap at the level it asks for through `FocusNeed::Tiles`.
+5. Draw tiles of 512 px with 4 px overlap at the level it asks for through `FocusNeed::Tiles`.
 6. Consume animation frames by time and own the clock.
 7. For video: take `MediaInput`, register the stream protocol, forward cancel, and load libmpv only when asked.
 8. Deliver a render callback for 3D and video thumbnails: `fn render_thumb(&self, src: Arc<dyn ByteSource>, tier: Tier, ctx: &DecodeCtx) -> Result<Decoded, DecodeError>`. The engine schedules, stores and limits it to one at a time.
@@ -1279,7 +1276,7 @@ Other risks:
 ## 21. Open questions
 
 1. Which machine is the reference laptop for the budgets?
-2. HEIC on Windows without the Store extension: accept a message, or offer `heic-rust` as a separate download beside the full media library from 06?
+2. HEIC on Windows without the Store extension: accept a message, or offer HEVC decoding as a separate download beside the full media library from 06?
 3. Is it acceptable that a full resolution decode runs in the background after 250 ms at rest? It makes 100% instant and costs about 96 MB of texture memory per picture.
 4. Should a new remote place keep pictures on disk by default? This file assumes yes, with a switch in the place dialog.
 5. Should remote delete and rename be in M7 or wait for M10?

@@ -41,6 +41,7 @@ info-software = Software
 
 # Place
 info-coordinates = Coordinates
+info-map = Show on a map (openstreetmap.org)
 info-altitude = Altitude
 info-metres = { $value } m
 

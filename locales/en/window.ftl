@@ -4,6 +4,7 @@ cmd-window-on-top = Always on top
 cmd-window-back = Back
 cmd-window-close = Close window
 cmd-window-context-menu = Show the menu
+window-drop = Drop the files to open them
 
 # When the program is closed while files are copied, moved or deleted
 leave-ask = Stop the work on your files?

@@ -28,6 +28,7 @@ conflict-keep-both = Keep both
 conflict-replace = Replace
 conflict-skip = Skip
 conflict-for-all = For all that follow
+conflict-no-trash = This drive has no trash. A file that you replace can't be brought back.
 targets-copy = Copy to
 targets-move = Move to
 targets-recent = Recent

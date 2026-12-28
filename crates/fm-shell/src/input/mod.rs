@@ -253,6 +253,11 @@ impl Router {
         Heard::new(&event.logical_key, event.physical_key, mods)
     }
 
+    /// The system has taken the pointer, and the release may never come.
+    pub(crate) fn forget_presses(&mut self) {
+        self.gestures.forget_presses();
+    }
+
     pub(crate) fn modifiers(&self) -> ModifiersState {
         self.modifiers
     }

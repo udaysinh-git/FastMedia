@@ -1,7 +1,7 @@
 //! What lies over the picture: the text at the lower left in full screen, and the values of single
 //! pixels.
 
-use egui::{Align2, Color32, Context, Id, LayerId, Order, pos2, vec2};
+use egui::{Align2, Color32, Context, Id, LayerId, Order, Stroke, StrokeKind, pos2, vec2};
 use fm_canvas::{DVec2, ViewTransform};
 use fm_core::{PixelBuf, PixelFormat, Size, tune};
 use fm_engine::ItemView;
@@ -16,6 +16,8 @@ use crate::screen::ScreenCx;
 
 /// More labels than any window shows at the lowest zoom that has them.
 const MOST_PIXELS: usize = 20_000;
+/// Around a window that files are held over, in points.
+const DROP_LINE: f32 = 3.0;
 
 pub fn status(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts, region: Rect) {
     let viewer = &cx.window.viewer;
@@ -57,6 +59,25 @@ pub fn status(ctx: &Context, cx: &ScreenCx<'_>, facts: &Facts, region: Rect) {
             ui.set_max_width(region.width / cx.scale - space::S24);
             text_plate(ui, &parts.join("    "));
         });
+}
+
+/// Files are held over the window, which takes them.
+pub fn drop_hint(ctx: &Context, cx: &ScreenCx<'_>) {
+    if !cx.window.drop_waits {
+        return;
+    }
+    let id = Id::unique("drop hint");
+    let layer = LayerId::new(Order::Tooltip, id);
+    let line = Stroke::new(DROP_LINE, cx.theme.color.accent);
+    let area = ctx.content_rect();
+    ctx.layer_painter(layer)
+        .rect_stroke(area, 0.0, line, StrokeKind::Inside);
+    egui::Area::new(id.with("text"))
+        .order(Order::Tooltip)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .interactable(false)
+        .fade_in(false)
+        .show(ctx, |ui| text_plate(ui, &t!("window-drop")));
 }
 
 /// Hex values inside the pixels of a picture that is enlarged far enough.

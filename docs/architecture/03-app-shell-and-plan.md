@@ -545,7 +545,7 @@ Names follow 01 and 02. New here: `fm-model`, `fm-motion`, `fm-ui`, `fm-platform
 | `fm-color` | Curves, matrices, ICC, tone curves on the CPU | | `moxcms`, `glam` |
 | `fm-motion` | Springs, clock, tokens | | |
 | `fm-config` | Paths, settings, keymap files, state, logs | `fm-core` | `serde`, `toml`, `toml_edit`, `directories`, `tracing-subscriber` |
-| `fm-instance` | Single instance channel | | `interprocess`, `postcard` |
+| `fm-instance` | Single instance channel | | `postcard` |
 | `fm-decode` | Still picture decoders and resize | `fm-core`, `fm-color` | `zune-jpeg`, `png`, `gif`, `image-webp`, `fast_image_resize`, `kamadak-exif` |
 | `fm-isolate` | Worker protocol, shared memory, sandbox | `fm-core` | `postcard`, `windows-sys`, `rustix` |
 | `fm-worker` (program) | Decoders for risky formats | `fm-core`, `fm-isolate`, `fm-decode` | `resvg`, `rawler`, `ufbx` |
@@ -583,9 +583,9 @@ Set on `fastmedia` and passed down.
 | `model3d` | off | on | `fm-3d`, importers |
 | `splat` | off | on after X9 of 02 | `fm-splat`, implies `model3d` |
 | `copyparty`, `sftp` | off | on | `fm-net`, tokio, TLS, SSH |
-| `avif`, `jxl`, `tiff`, `exr`, `archive`, `worker` | on | on | As in 01 |
-| `heic-rust`, `extra-formats`, `sqlite-system` | off | off | As in 01 |
-| `shader-reload`, `gpu-trace`, `automation` | off | off | Development and CI |
+| `archive`, `worker` | on | on | As in 01 |
+| `sqlite-system` | off | off | As in 01 |
+| `automation` | off | off | Development and CI |
 | `full` | off | used by release builds | `video`, `model3d`, `splat`, `copyparty`, `sftp` |
 
 ### Root manifest
@@ -638,7 +638,6 @@ objc2 = "0.6.5"
 objc2-app-kit = "0.3.2"
 ashpd = "0.14.3"
 libloading = "0.9.1"
-interprocess = "2.4.11"
 # engine
 zune-jpeg = "0.5.19"
 fast_image_resize = "6.2.0"
@@ -730,7 +729,7 @@ debug = "line-tables-only"
 split-debuginfo = "packed"
 strip = "none"                # release.yml stores the symbols, then strips
 
-[profile.package]             # package.yml, start-up and frame tests
+[profile.dist]                # package.yml, start-up and frame tests
 inherits = "release"
 lto = "off"
 codegen-units = 16
@@ -803,7 +802,7 @@ jobs:
     steps:
       - uses: actions/checkout@<commit of v7.0.1>
       - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libdbus-1-dev libmpv2 xvfb
-      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: linux
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -830,7 +829,7 @@ jobs:
 
 - Runs on pushes to `main`, on pull requests with the label `build`, and by hand with an `os` input.
 - Matrix: `windows-2025` x64, `macos-26` arm64, Linux x64 in an `ubuntu:22.04` container on `ubuntu-24.04`. ARM64 for Windows and Linux joins in `nightly.yml`.
-- Steps: fetch native libraries, `cargo build --profile package --features full`, collect files into `FastMedia-<version>-<os>-<arch>`, zip or tar, upload with `retention-days` 3 for pull requests and 7 for `main`.
+- Steps: fetch native libraries, `cargo build --profile dist --features full`, collect files into `FastMedia-<version>-<os>-<arch>`, zip or tar, upload with `retention-days` 3 for pull requests and 7 for `main`.
 - A second job on a clean `windows-2025` runner downloads the zip and opens the corpus files, which finds missing DLLs.
 - The start-up benchmark of 01 compares this build with the base commit.
 

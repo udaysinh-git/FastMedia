@@ -844,7 +844,6 @@ pub struct ThumbInstance {            // 48 bytes
 - `ShaderLibrary` joins files on `//!include name` lines at run time. `naga_oil` and `wesl` do more than this needs, and each follows naga's release cycle.
 - Pipeline constants use WGSL `override` values. Variants stay few enough to list in one table per crate.
 - `cargo test` parses and validates every assembled shader with naga for all backends. No GPU is needed, so this runs on each push.
-- The `shader-reload` feature watches the source folders with `notify`, rebuilds changed pipelines and keeps the old ones when validation fails. The error appears in the developer overlay. Release builds embed the files.
 - After the first present, a worker thread compiles pipelines in this order: canvas, layers, flight, thumbnails, then video. 3D, splat and panorama pipelines compile when such a file is first opened. wgpu has no asynchronous pipeline creation in 30, so the thread is ours.
 
 ## 13. Tests in CI
@@ -880,7 +879,7 @@ pub struct ThumbInstance {            // 48 bytes
 
 The flight's geometry and springs belong to the toolkit study's motion module. `fm-scene` only draws the quads it receives. Decoders and importers belong to the core engine and hand over plain data types.
 
-App features: `video`, `model3d`, `splat`, all on in release builds. Development features: `shader-reload`, `gpu-trace`. A build without the three media features is enough to work on the interface.
+App features: `video`, `model3d`, `splat`, all on in release builds. A build without the three media features is enough to work on the interface.
 
 Compile time notes for `cargo check` on small machines:
 

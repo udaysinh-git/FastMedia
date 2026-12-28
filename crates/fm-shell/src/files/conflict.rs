@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
 
@@ -38,6 +39,8 @@ struct Question {
     /// The file that is there and the new one.
     sides: [Side; 2],
     found: Arc<Mutex<[Found; 2]>>,
+    /// The file that is replaced cannot come back.
+    no_trash: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -60,7 +63,9 @@ impl State {
 
 pub(super) fn asked(window: &mut WindowState, engine: &Engine, op: OpId, conflict: &Arc<Conflict>) {
     let found = Arc::new(Mutex::new(Default::default()));
+    let no_trash = Arc::new(AtomicBool::new(false));
     let question = Question {
+        no_trash: Arc::clone(&no_trash),
         op,
         name: name_of(&conflict.to),
         for_all: false,
@@ -72,6 +77,7 @@ pub(super) fn asked(window: &mut WindowState, engine: &Engine, op: OpId, conflic
     let (engine, conflict) = (engine.clone(), Arc::clone(conflict));
     let look = move || {
         let files = [&conflict.to, &conflict.from];
+        no_trash.store(has_no_trash(&conflict.to), Ordering::Relaxed);
         for (index, file) in files.into_iter().enumerate() {
             set(&found, index, |found| found.lines = facts(file));
         }
@@ -83,6 +89,13 @@ pub(super) fn asked(window: &mut WindowState, engine: &Engine, op: OpId, conflic
     if let Err(error) = spawn("conflict", look) {
         tracing::warn!(%error, "cannot look at the files");
     }
+}
+
+/// Only disks that stay in the computer have a trash on Windows. The other systems say nothing
+/// before a file goes there.
+fn has_no_trash(file: &Location) -> bool {
+    let path = file.path.as_local();
+    cfg!(windows) && path.is_some_and(|path| !fm_platform::is_fixed_disk(path))
 }
 
 fn set(found: &Mutex<[Found; 2]>, index: usize, change: impl FnOnce(&mut Found)) {
@@ -153,6 +166,10 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, _out: &mut ScreenOut) {
         });
         drop(found);
         check(ui, &mut question.for_all, &t!("conflict-for-all"));
+        if question.no_trash.load(Ordering::Relaxed) {
+            let text = Text::new(t!("conflict-no-trash"));
+            ui.add(text.role(TextRole::Secondary).wrap());
+        }
     });
     let choice = match pressed {
         None => return,
@@ -205,4 +222,21 @@ fn texture(ctx: &Context, picture: &PixelBuf) -> TextureHandle {
         _ => ColorImage::from_rgba_premultiplied(size, &bytes),
     };
     ctx.load_texture("conflict", image, TextureOptions::LINEAR)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use fm_core::VPath;
+
+    use super::*;
+
+    #[test]
+    fn a_share_has_no_trash() {
+        let at = |path: &str| Location {
+            place: fm_core::PlaceId::LOCAL,
+            path: VPath::local(path),
+            member: None,
+        };
+        assert!(has_no_trash(&at(r"\\server\photos\a.jpg")));
+    }
 }

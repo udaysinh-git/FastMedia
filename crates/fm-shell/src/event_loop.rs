@@ -809,6 +809,7 @@ impl App {
                     window.state.dirty |= Dirty::CHROME;
                 }
             }
+            PlatformEvent::DrivesChanged => crate::places::look_again(),
             PlatformEvent::MediaKey(key) => {
                 self.system
                     .press(key, &mut self.windows, &self.shared.engine);

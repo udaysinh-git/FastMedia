@@ -63,6 +63,8 @@ pub(crate) struct Panels {
     painter: Option<ThumbPainter>,
     /// Drawn in the pass of egui.
     ready: Arc<Mutex<Option<ThumbDraw>>>,
+    /// The user drags the edge of the info panel to here.
+    info_width: Cell<Option<f32>>,
     /// Of the thumbnails in `ready`.
     revision: Option<u64>,
 }
@@ -190,6 +192,9 @@ pub(crate) fn step(window: &mut WindowState, size: [f32; 2], scale: f32, step: S
     };
     let panels = &mut viewer.panels;
     panels.scale = scale;
+    if let Some(width) = panels.info_width.take() {
+        panels.edges.set_info_width(width);
+    }
     let done = panels.edges.step(&EdgeCx {
         now,
         step,
@@ -243,6 +248,10 @@ pub(super) fn show(
             });
             if pin.clicked() {
                 out.commands.push(pin_command("info"));
+            }
+            if let Some(width) = edge::info_handle(ui, shown.rect) {
+                panels.info_width.set(Some(width));
+                ui.ctx().request_repaint();
             }
         });
     }

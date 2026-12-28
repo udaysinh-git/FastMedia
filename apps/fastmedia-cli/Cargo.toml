@@ -9,11 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-default = ["avif", "jxl", "tiff", "exr", "archive", "worker"]
-avif = ["fm-engine/avif"]
-jxl = ["fm-engine/jxl"]
-tiff = ["fm-engine/tiff"]
-exr = ["fm-engine/exr"]
+default = ["archive", "worker"]
 archive = ["fm-engine/archive"]
 worker = ["fm-engine/worker"]
 

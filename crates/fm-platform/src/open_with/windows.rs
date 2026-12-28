@@ -68,19 +68,33 @@ fn ask(path: &Path) -> io::Result<()> {
     }
 }
 
+pub(super) fn open_page(address: &str) -> io::Result<()> {
+    let _com = Com::start()?;
+    let address: Vec<u16> = address.encode_utf16().chain([0]).collect();
+    run(&mut SHELLEXECUTEINFOW {
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpFile: address.as_ptr(),
+        ..Default::default()
+    })
+}
+
 /// The usual action of an item. It is named by its list and not by its path, since `ShellExecute`
 /// runs `notes.exe` when it is asked for `notes`.
 fn execute(item: &Item) -> io::Result<()> {
-    let mut about = SHELLEXECUTEINFOW {
-        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+    run(&mut SHELLEXECUTEINFOW {
         // The thread ends after the call.
         fMask: SEE_MASK_IDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
-        nShow: SW_SHOWNORMAL,
         lpIDList: item.0.cast(),
         ..Default::default()
-    };
-    // SAFETY: the structure has its size, and the list in it lives until the call returns.
-    if unsafe { ShellExecuteExW(&mut about) } != 0 {
+    })
+}
+
+/// What `about` points to has to live until the end of the call.
+fn run(about: &mut SHELLEXECUTEINFOW) -> io::Result<()> {
+    about.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    about.nShow = SW_SHOWNORMAL;
+    // SAFETY: the structure has its size, and both callers own what it points to.
+    if unsafe { ShellExecuteExW(about) } != 0 {
         return Ok(());
     }
     // SAFETY: reads a number of this thread.

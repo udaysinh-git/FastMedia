@@ -249,6 +249,27 @@ fn a_button_belongs_to_who_got_the_press() {
 }
 
 #[test]
+fn a_tap_on_a_panel_is_no_click_on_the_picture() {
+    let mut desk = Desk::new(IMAGE);
+    let touch = |phase| {
+        WindowEvent::Touch(winit::event::Touch {
+            device_id: DeviceId::dummy(),
+            phase,
+            location: PhysicalPosition::new(100.0, 100.0),
+            force: None,
+            id: 1,
+        })
+    };
+    desk.over_panel = true;
+    desk.event(touch(TouchPhase::Started));
+    assert_eq!(kinds(&desk.event(touch(TouchPhase::Ended))), []);
+    desk.over_panel = false;
+    desk.event(touch(TouchPhase::Started));
+    let click = PointerKind::Click(MouseButton::Left);
+    assert_eq!(kinds(&desk.event(touch(TouchPhase::Ended))), [click]);
+}
+
+#[test]
 fn a_hold_starts_by_the_timer_and_only_over_pictures() {
     let mut desk = Desk::new(IMAGE);
     desk.move_to(100.0, 100.0);

@@ -536,6 +536,10 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     if cx.window.mode != Mode::Browser {
         fetch::show(&ctx, cx, &item, region);
     }
+    if cx.window.mode != Mode::Browser {
+        crate::files::progress::over(&ctx, cx, region, out);
+    }
+    overlay::drop_hint(&ctx, cx);
     crate::files::show(ui, cx, out);
     places::show(ui, cx, out);
     let look = &cx.window.viewer.look;
@@ -859,6 +863,14 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
             let set = window.set.and_then(|set| cx.engine.snapshot(set))?;
             set.store.location(id.slot)
         });
+        let settings = &window.settings;
+        let has_moved = viewer.pages.resume(crate::keep::is_loaded(), |location| {
+            remember::document_place(cx.engine, settings, id, location)
+        });
+        if has_moved {
+            viewer.shown = None;
+            window.dirty |= Dirty::CHROME;
+        }
         // The engine has not heard of the turned page yet.
         let page = viewer.pages.page_of(id);
         item = item.filter(|view| view.surface.is_none_or(|key| key.page == page));

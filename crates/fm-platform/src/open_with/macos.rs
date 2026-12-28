@@ -15,6 +15,10 @@ pub(super) fn open(path: &Path) -> io::Result<()> {
     run_open([path])
 }
 
+pub(super) fn open_page(address: &str) -> io::Result<()> {
+    run_open([address])
+}
+
 /// The system has no dialog that opens a file, but one that chooses a program.
 pub(super) fn choose_program(path: &Path) -> io::Result<()> {
     let answer = Command::new("/usr/bin/osascript")

@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use egui::{
-    Area, CursorIcon, Id, Order, Rect, Response, Role, ScrollArea, Sense, Shape, Stroke,
+    Area, Context, CursorIcon, Id, Order, Rect, Response, Role, ScrollArea, Sense, Shape, Stroke,
     StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use fm_config::Sidebar;
@@ -43,6 +43,16 @@ pub(crate) fn width(window: f32) -> f32 {
 
 pub(crate) fn is_over(window: f32) -> bool {
     window < WIDE
+}
+
+/// Whether a row has the focus, so that the arrows go to the next one.
+pub(crate) fn has_focus(ctx: &Context) -> bool {
+    let focused = ctx.memory(|memory| memory.focused());
+    focused.is_some() && ctx.data(|data| data.get_temp(focused_row())) == focused
+}
+
+fn focused_row() -> Id {
+    Id::unique("focused row of the sidebar")
 }
 
 /// `room` is the space between header and status bar.
@@ -275,6 +285,9 @@ impl Row<'_> {
             None => self.name.to_owned(),
         };
         response.widget_info(|| WidgetInfo::selected(Role::Button, true, self.selected, &spoken));
+        if response.has_focus() {
+            ui.data_mut(|data| data.insert_temp(focused_row(), response.id));
+        }
         let pressed = self.selected || response.is_pointer_button_down_on();
         let state = if pressed {
             ControlState::Pressed
@@ -359,4 +372,22 @@ fn arc(ui: &Ui, cx: &ScreenCx<'_>, since: Instant, at: egui::Pos2) {
     let stroke = Stroke::new(1.5, cx.theme.color.text_secondary);
     ui.painter().add(Shape::line(points.collect(), stroke));
     ui.ctx().request_repaint_after(Duration::from_millis(33));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_focused_row_takes_the_arrows() {
+        let ctx = Context::default();
+        let (row, button) = (Id::unique("a row"), Id::unique("a button"));
+        assert!(!has_focus(&ctx));
+        ctx.data_mut(|data| data.insert_temp(focused_row(), row));
+        assert!(!has_focus(&ctx));
+        ctx.memory_mut(|memory| memory.request_focus(row));
+        assert!(has_focus(&ctx));
+        ctx.memory_mut(|memory| memory.request_focus(button));
+        assert!(!has_focus(&ctx));
+    }
 }

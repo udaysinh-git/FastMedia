@@ -3,11 +3,13 @@
 
 use std::collections::HashMap;
 
+use fm_config::FilePlace;
 use fm_core::{ItemId, Location};
 use fm_engine::ItemView;
 use fm_ui::t;
 
 use super::moves::To;
+use crate::keep;
 
 #[derive(Debug, Default)]
 pub(crate) struct Pages {
@@ -18,6 +20,10 @@ pub(crate) struct Pages {
     /// 0 until the file has told.
     count: u32,
     left_at: HashMap<Location, u32>,
+    /// It was looked up where the file was left the last time.
+    asked: bool,
+    /// What is kept of the file from one run to the next.
+    kept: Option<FilePlace>,
 }
 
 impl Pages {
@@ -34,6 +40,8 @@ impl Pages {
             let left_at = self.location.as_ref().and_then(|at| self.left_at.get(at));
             self.page = left_at.copied().unwrap_or(0);
             self.count = 0;
+            self.asked = false;
+            self.kept = None;
         }
         match view.pages {
             Some(count) => self.count = count,
@@ -41,6 +49,29 @@ impl Pages {
             None if view.error.is_some() && self.count == 0 && self.page > 0 => self.set(0),
             None => {}
         }
+    }
+
+    /// Goes to the page of the last run. `is_ready` when the program knows what it has kept, which
+    /// can be later than the first file. Returns whether the page is another one now.
+    pub fn resume(
+        &mut self,
+        is_ready: bool,
+        find: impl FnOnce(&Location) -> Option<FilePlace>,
+    ) -> bool {
+        if self.asked || !is_ready {
+            return false;
+        }
+        self.asked = true;
+        let Some(location) = &self.location else {
+            return false;
+        };
+        self.kept = find(location);
+        let page = self.kept.as_ref().and_then(|kept| kept.page);
+        let Some(page) = page.filter(|_| !self.left_at.contains_key(location)) else {
+            return false;
+        };
+        self.page = page;
+        true
     }
 
     /// The page of an item to show.
@@ -94,6 +125,11 @@ impl Pages {
         self.page = page;
         if let Some(location) = &self.location {
             self.left_at.insert(location.clone(), page);
+        }
+        if let Some(kept) = &mut self.kept {
+            kept.page = Some(page).filter(|page| *page > 0);
+            let place = kept.clone();
+            keep::change(|state| state.progress.note(place));
         }
     }
 
@@ -152,5 +188,29 @@ mod tests {
         assert_eq!((pages.page_of(item(2)), pages.text(item(2))), (0, None));
         show(&mut pages, 1, 3);
         assert_eq!(pages.page_of(item(1)), 1);
+    }
+
+    #[test]
+    fn a_document_opens_where_the_last_run_has_left_it() {
+        let kept = |page| {
+            move |_: &Location| {
+                Some(FilePlace {
+                    page: Some(page),
+                    ..FilePlace::default()
+                })
+            }
+        };
+        let mut pages = Pages::default();
+        show(&mut pages, 1, 9);
+        assert!(!pages.resume(false, kept(4)), "the state is not read yet");
+        assert!(pages.resume(true, kept(4)));
+        assert_eq!(pages.page_of(item(1)), 4);
+        assert!(!pages.resume(true, kept(7)), "only once");
+        // What the user does in this window is newer.
+        assert!(pages.turn(item(1), To::Next));
+        show(&mut pages, 2, 9);
+        show(&mut pages, 1, 9);
+        assert!(!pages.resume(true, kept(4)));
+        assert_eq!(pages.page_of(item(1)), 5);
     }
 }

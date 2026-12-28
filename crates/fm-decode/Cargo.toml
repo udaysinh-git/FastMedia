@@ -13,12 +13,6 @@ publish.workspace = true
 default = ["documents"]
 # Comic archives and PDF.
 documents = ["dep:blake3", "dep:hayro", "dep:sevenz-rust2", "dep:unrar-rs"]
-avif = []
-jxl = []
-tiff = []
-exr = []
-extra-formats = []
-heic-rust = []
 
 [dependencies]
 fm-core.workspace = true

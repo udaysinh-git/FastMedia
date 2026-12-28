@@ -64,6 +64,9 @@ struct Shared {
     /// Of the open windows, to wake them.
     contexts: Vec<Context>,
     is_read: bool,
+    /// A thread looks at the disks, and another change has come since it began.
+    is_looking: bool,
+    looks_again: bool,
     local: Arc<[LocalPlace]>,
     saved: Arc<[Connection]>,
     /// By the id of the connection.
@@ -159,6 +162,41 @@ pub(crate) fn read(engine: &Engine) {
     });
     if let Err(error) = read {
         tracing::error!(%error, "cannot read the places");
+    }
+}
+
+/// Reads the disks again, after one has come or gone.
+pub(crate) fn look_again() {
+    {
+        let mut all = shared();
+        // The first look is not done, or nobody has seen the list so far.
+        if !all.is_read || std::mem::replace(&mut all.is_looking, true) {
+            all.looks_again = all.is_looking;
+            return;
+        }
+    }
+    let look = || {
+        loop {
+            let places = local::find(|_| {});
+            let mut all = shared();
+            let has_changed = *all.local != *places;
+            if has_changed {
+                all.local = places.into();
+            }
+            let again = std::mem::take(&mut all.looks_again);
+            all.is_looking = again;
+            drop(all);
+            if has_changed {
+                wake();
+            }
+            if !again {
+                return;
+            }
+        }
+    };
+    if let Err(error) = spawn("drives", look) {
+        shared().is_looking = false;
+        tracing::warn!(%error, "cannot look at the disks");
     }
 }
 

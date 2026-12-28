@@ -185,6 +185,11 @@ impl Bus {
 
     /// Sends a call and waits until it is answered.
     pub fn call(&mut self, call: &Call<'_>) -> io::Result<()> {
+        self.ask(call).map(|_| ())
+    }
+
+    /// The same for a call with an answer that counts. Returns its values.
+    pub fn ask(&mut self, call: &Call<'_>) -> io::Result<Vec<u8>> {
         self.serial += 1;
         self.send(&call.write(self.serial), call.file)?;
         loop {
@@ -193,7 +198,7 @@ impl Bus {
                 continue;
             }
             match message.kind {
-                ANSWER => return Ok(()),
+                ANSWER => return Ok(message.values),
                 ERROR => return Err(io::Error::other(message.error.unwrap_or_default())),
                 _ => {}
             }

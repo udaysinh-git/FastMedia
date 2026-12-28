@@ -14,6 +14,8 @@ pub(super) const ROWS: &[Setting] = &[
     toggle("documents.cover_alone", true),
     toggle("documents.crop_margins", false),
     toggle("documents.dark_page", false),
-    toggle("documents.resume", true).applies(Applies::NextFile),
+    toggle("documents.resume", true)
+        .applies(Applies::NextFile)
+        .wired(),
     toggle("documents.archives", true).applies(Applies::NextFile),
 ];
