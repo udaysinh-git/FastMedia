@@ -19,8 +19,8 @@ use fm_core::{
 use crate::section::{Area, INPUT, Section};
 use crate::system::{self, Guard, Pipe};
 use crate::wire::{
-    Answer, Ask, FilmAsk, Given, Reply, Request, WireFile, WireLimits, WireTarget, receive, send,
-    short, version,
+    Answer, Ask, FilmAsk, Given, Reply, Request, WireError, WireFile, WireLimits, WireTarget,
+    receive, send, short, version,
 };
 
 /// How long a worker stays without work.
@@ -449,7 +449,7 @@ impl Lease {
             });
         }
         let result = match answer {
-            Ok(answer) => take(answer, &worker.section),
+            Ok(answer) => take(*answer, &worker.section),
             Err(error) => match (error.error(&worker.section), failure) {
                 (DecodeError::Source(_), Some(error)) => Err(error),
                 (error, _) => Err(error),
@@ -564,7 +564,7 @@ impl Worker {
         &mut self,
         request: &Request,
         mut read: impl FnMut(u64, &mut [u8]) -> Result<usize, ()>,
-    ) -> io::Result<(Duration, Result<Answer, crate::wire::WireError>)> {
+    ) -> io::Result<(Duration, Result<Box<Answer>, WireError>)> {
         send(&mut *self.pipe.write, request)?;
         let mut part = Vec::new();
         loop {

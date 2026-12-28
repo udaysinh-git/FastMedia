@@ -189,7 +189,7 @@ fn work(service: &dyn Service, line: &Arc<Line>, desk: &Desk) -> io::Result<()> 
         let answer = job.answer(request.ask, &mut session, &ctx, &mut writer);
         session.is_live.store(false, Ordering::Relaxed);
         desk.put(None);
-        let answer = answer.map_err(|error| writer.error(error));
+        let answer = answer.map(Box::new).map_err(|error| writer.error(error));
         let waited = session.waited().saturating_sub(before);
         let busy = start.elapsed().saturating_sub(waited);
         let busy = u64::try_from(busy.as_micros()).unwrap_or(u64::MAX);

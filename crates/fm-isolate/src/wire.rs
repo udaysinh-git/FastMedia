@@ -72,7 +72,7 @@ pub enum Reply {
     Done {
         /// Microseconds, without the waits for the file.
         busy: u64,
-        answer: Result<Answer, WireError>,
+        answer: Result<Box<Answer>, WireError>,
     },
 }
 
