@@ -311,7 +311,7 @@ cmp "$corpus/a.jpg" acts/1.jpg
 cmp "$corpus/../crates/fm-video/tests/long.mp4" acts/2.mp4
 cmp "$corpus/../crates/fm-video/tests/long.mp4" kept-files/2.mp4
 cmp "$corpus/../crates/fm-video/tests/long.mp3" kept-files/3.mp3
-if [ "$(ls acts acts-song kept-files | tr '\n' ' ')" != "acts: 1.jpg 2.mp4 4.png 5.jpg  acts-song:  kept-files: 2.mp4 3.mp3 " ]; then
+if [ "$(ls acts acts-song kept-files | tr '\n' ' ')" != "acts: 1.jpg 2.mp4 4.png 5.jpg  acts-song:  kept-files: 2.mp4 3.mp3 4.png " ]; then
   ls -AR acts acts-song kept-files
   exit 1
 fi
