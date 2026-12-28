@@ -1,26 +1,24 @@
 //! A random order in which each item comes once before any comes back.
 
 use std::collections::HashSet;
-use std::hash::{BuildHasher as _, RandomState};
-
-use fm_core::ItemId;
+use std::hash::{BuildHasher as _, Hash, RandomState};
 
 #[derive(Debug)]
-pub(super) struct Shuffle {
+pub(super) struct Shuffle<T> {
     /// What was shown, oldest first.
-    seen: Vec<ItemId>,
+    seen: Vec<T>,
     /// The present one in `seen`.
     at: usize,
     state: u64,
 }
 
-impl Default for Shuffle {
+impl<T: Copy + Eq + Hash> Default for Shuffle<T> {
     fn default() -> Self {
         Self::new(RandomState::new().hash_one(0_u8))
     }
 }
 
-impl Shuffle {
+impl<T: Copy + Eq + Hash> Shuffle<T> {
     fn new(seed: u64) -> Self {
         Self {
             seen: Vec::new(),
@@ -30,7 +28,7 @@ impl Shuffle {
     }
 
     /// Tells which item is there now, however it came.
-    pub fn note(&mut self, now: ItemId) {
+    pub fn note(&mut self, now: T) {
         if self.seen.get(self.at) == Some(&now) {
             return;
         }
@@ -45,8 +43,8 @@ impl Shuffle {
     }
 
     /// The one after the present one. `around` starts anew when all have been there.
-    pub fn next(&mut self, all: &[ItemId], around: bool) -> Option<ItemId> {
-        let is_known = |item: &&ItemId| all.contains(item);
+    pub fn next(&mut self, all: &[T], around: bool) -> Option<T> {
+        let is_known = |item: &&T| all.contains(item);
         if let Some(next) = self.seen.get(self.at + 1).filter(is_known) {
             return Some(*next);
         }
@@ -63,14 +61,13 @@ impl Shuffle {
     }
 
     /// The one that was there before.
-    // For the queue of batch 5.
-    #[allow(dead_code)]
-    pub fn previous(&self, all: &[ItemId]) -> Option<ItemId> {
+    #[cfg_attr(not(feature = "video"), allow(dead_code))]
+    pub fn previous(&self, all: &[T]) -> Option<T> {
         let before = self.seen.get(self.at.checked_sub(1)?);
         before.copied().filter(|item| all.contains(item))
     }
 
-    fn pick(&mut self, all: &[ItemId]) -> Option<ItemId> {
+    fn pick(&mut self, all: &[T]) -> Option<T> {
         let seen: HashSet<_> = self.seen.iter().collect();
         let left: Vec<_> = all.iter().filter(|item| !seen.contains(item)).collect();
         if left.is_empty() {
@@ -88,7 +85,7 @@ impl Shuffle {
 
 #[cfg(test)]
 mod tests {
-    use fm_core::SetId;
+    use fm_core::{ItemId, SetId};
 
     use super::*;
 

@@ -558,7 +558,7 @@ These follow mpv, with exceptions listed after the table.
 | Z, X | Subtitle delay minus, plus 0.1 s |
 | # | Next audio track |
 | Ctrl+Plus, Ctrl+Minus | Audio delay plus, minus 0.1 s |
-| L, Shift+L | A-B loop point, loop file |
+| L, Shift+L | A-B loop point, repeat off, file, folder |
 | S | Save the current frame as an image |
 | O | Show time and progress |
 | Y | Lyrics (audio) |

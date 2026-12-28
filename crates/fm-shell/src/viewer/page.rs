@@ -39,7 +39,7 @@ pub fn show(
     let viewer = &cx.window.viewer;
     #[cfg(feature = "video")]
     if viewer.film.kind() == Some(fm_core::MediaKind::Audio) && item.error.is_none() {
-        super::audio::show(ctx, cx, facts, region);
+        super::audio::show(ctx, cx, facts, region, out);
         return;
     }
     let page = match &item.error {

@@ -40,6 +40,16 @@ cmd-playback-set-speed = Set the speed
 cmd-playback-set-audio = Choose an audio track
 cmd-playback-set-subtitle = Choose a subtitle track
 cmd-playback-set-device = Choose the sound device
+cmd-playback-next = Next song
+cmd-playback-previous = Previous song
+cmd-playback-repeat = Repeat
+cmd-playback-shuffle = Shuffle
+cmd-playback-enqueue = Add to the queue
+cmd-playback-close = Stop the music
+cmd-playback-play-queued = Play a file of the queue
+cmd-playback-unqueue = Take a file out of the queue
+cmd-playback-move-queued = Move a file in the queue
+cmd-playback-open-queued = Open the next file of the queue
 
 # The controller
 playback-position = Position

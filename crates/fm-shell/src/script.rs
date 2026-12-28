@@ -39,6 +39,7 @@
 //! | `drop <path>` | a file from another program falls on the window |
 //! | `expect subtitles "<text>"` | the chosen track, or `off` |
 //! | `expect slideshow "<text>"` | `on`, `paused` or `off` |
+//! | `expect music "<name>"` | the song that plays while the browser is open |
 //! | `keep`, `kept` | notes the place in the grid, and checks that it is the same |
 //! | `shot <path>` | writes the frame as a PNG file |
 
@@ -170,6 +171,8 @@ enum What {
     Device,
     /// `on`, `paused` or `off`.
     Slideshow,
+    /// The file of the song that plays in the browser.
+    Music,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -465,6 +468,7 @@ fn step(line: &str) -> Option<Step> {
                 "canvas" => What::Canvas,
                 "device" => What::Device,
                 "slideshow" => What::Slideshow,
+                "music" => What::Music,
                 _ => return None,
             };
             let text = text.trim().strip_prefix('"')?.strip_suffix('"')?;
@@ -550,6 +554,8 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
             "hidden".into()
         }),
         #[cfg(feature = "video")]
+        What::Music => crate::viewer::queue::music_file(&window.viewer),
+        #[cfg(feature = "video")]
         What::Playback => window.viewer.film.playback().map(|now| {
             if now.is_playing() {
                 "playing".into()
@@ -575,7 +581,7 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
             now.map(|now| format!("{:.0}", now.volume))
         }
         #[cfg(not(feature = "video"))]
-        What::Playback | What::Time | What::Volume => None,
+        What::Playback | What::Time | What::Volume | What::Music => None,
         What::Dialog => Some(window.places.shown().into()),
         What::Tested => window.places.tested().map(Into::into),
         What::Place => {

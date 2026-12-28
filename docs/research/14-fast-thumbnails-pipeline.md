@@ -338,11 +338,11 @@ Both read from one ring of 4,096 events in `fm-core/src/trace.rs`: item, stage, 
 
 | Key | Label | Default | Choices | Note |
 | --- | --- | --- | --- | --- |
-| `browser.thumbs_ahead` | Prepare thumbnails ahead | `near` | Off `off`, The open folder and those around it `near`, Also my places `places` | `off` still prepares the open folder |
+| `browser.thumbs_ahead` | Prepare thumbnails ahead | `near` | Off `off`, The open folder and those around it `near`, Also my places `places` | `off` still prepares the open folder. The page calls the choices Only the open folder, The folders around it too, My places too |
 | `browser.thumbs_ahead_folders` | Folders to prepare | empty | List of folders | Shown with `places` |
 | `performance.thumbs_ahead_power` | Prepare on | `mains` | Mains power only `mains`, Battery above 50% too `battery` | `performance.battery` from 10 wins when it is on |
 | `performance.thumb_threads` | Thumbnails made at the same time | `0`, automatic | 1 to 16 | Advanced |
-| `storage.thumbnails_mb` | Space for thumbnails | 4096, at most 5% of the free space | 100 MB to 50 GB, no limit | Exists with 1024 and has no effect today |
+| `storage.thumbnails_mb` | Space for thumbnails | 4096, at most 5% of the free space | 100 MB to 50 GB, no limit | A value that somebody has chosen is taken as it is |
 | `storage.folder` | Folder for the cache | empty | A folder | Planned in 10 |
 | `privacy.private_folders` | Private folders | empty | List | Planned in 10. The pack writer has to ask it |
 
@@ -465,6 +465,40 @@ Read on 2026-12-28.
 
 `fastmedia --bench-window <folder>` opens a real window, opens the folder with the command that a double click uses, and looks at each frame until every visible cell has its picture. Then it leaves the folder, opens it again and scrolls 180 rows down and up. Cold means an empty store, warm a new process with the store of the cold one. The file cache of the system is not emptied.
 
+### Folders that were read ahead (T7)
+
+`fastmedia --bench-window <folder> --ahead` opens the folder above, waits until the work in the background has ended, and then times the first visit to the folder. Run [52232695000](https://github.com/udaysinh-git/FastMedia/actions/runs/52232695000) on 28 December 2026, median of three passes, 1,000 JPEGs of 2 MP, in milliseconds:
+
+| First visit to a folder of 1,000 pictures | Target | Linux | Windows | macOS |
+| --- | --- | --- | --- | --- |
+| Every cell shows something | 33 | 179 | 43 | 23 |
+| Every cell sharp | 50 | 179 | 43 | 52 |
+| The same folder after a restart, sharp | 50 | 202 | 48 | 72 |
+| Never seen, sharp | | 658 | 403 | 198 |
+
+| Cost of the 1,000 pictures | Linux | Windows | macOS |
+| --- | --- | --- | --- |
+| Work of one thread, waits for the disk included | 6.6 s | 8.5 s | 8.1 s |
+| Read from the pictures | 749 MB | 749 MB | 749 MB |
+| Written to the store, tiny and 160 | 20 MB | 20 MB | 20 MB |
+
+The 50 ms for sharp are met on Windows and missed by 2 ms on macOS, the 33 ms for something are met on macOS and missed by 10 ms on Windows. Something and sharp are the same frame on Windows and Linux, since the folder appears with its stored pictures. Linux waits for its software adapter in the second frame, as below.
+
+What is built:
+
+- The order is the rest of the open folder, the first screen of each folder on screen, all of those, up to 64 folders beside the open one with the newest first, the one above, and with `places` the pinned and recent folders and the added ones with four levels below them. The first three start after half a second without input, the others after 5 s.
+- One folder at a time, two after 60 s of rest. Without being opened, a folder gives at most 2,000 files. A round ends after 256 folders or 20,000 files, and another folder has to be opened for the next one.
+- A scroll, a click, an opened picture, a film or a file operation cancels the work. It goes on later with the files that the store does not have, which the listing and the index of the store tell without opening a file.
+- It pauses on a battery, with less than a sixteenth of the memory free, and stops when the store has 80% of its limit.
+- Tiny and the size of the grid are stored, 320 at most.
+- Folders on servers are read only when they are added in the settings, and only while a folder of the same server is open. Films and folder tiles on servers are left out.
+- `privacy.private_folders`, cloud files that are not on this computer, removable disks, links to folders, and on macOS Desktop, Documents and Downloads are left out unless they are opened or added.
+- On Windows and macOS the threads run in the background mode of the system. On Linux they have a nice value of 15, which counts for the processor only.
+
+Not built: the load of other programs and full screen programs are not looked at, a press or a rest of the pointer on a folder loads nothing, there is no button "Prepare thumbnails now", and recent folders have no limit of 30 days.
+
+`bench.yml` fails when the median of a warm open, of a first visit after the work ahead, or of a cold JPEG is above the number in `.github/bench-limits.json`. Those are about twice the medians of this run.
+
 ### After T1, T4, T5 and T6
 
 Two runs of `bench.yml` on 28 December 2026, [52217658655](https://github.com/udaysinh-git/FastMedia/actions/runs/52217658655) and [52221414038](https://github.com/udaysinh-git/FastMedia/actions/runs/52221414038), on the same runners and with the same window. Each run gives the median of three passes, and the table has both, in milliseconds. Before stands for the range of the four runs below. The generated files of 24 MP have the 160 x 120 preview that cameras write, those of 2 MP have none.
@@ -515,7 +549,7 @@ What was built:
 - Copies happen before the layout, so a frame draws what it has copied. They stop after about 1 ms, except in the first 200 ms of a folder. The first copy fills its whole layer, so wgpu has less to clear.
 - The interface takes in the events of the engine once for each frame, and thumbnails outside of the screen start no pass.
 
-Not measured: an opened picture while thumbnails are made (at most 5 ms slower), the first open after a restart, 10,000 and 100,000 items, a scale of 200%, and all of it on a computer with a GPU. Thumbnail threads run at normal priority. Reading folders ahead of the user is T7, and the settings and the limits in CI are T8.
+Not measured: an opened picture while thumbnails are made (at most 5 ms slower), the first open after a restart, 10,000 and 100,000 items, a scale of 200%, and all of it on a computer with a GPU. Thumbnail threads run at normal priority.
 
 ### Before
 
