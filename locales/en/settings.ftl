@@ -255,6 +255,15 @@ set-browser-folder-thumbnails-remote-about = Looks into every folder on screen.
 set-browser-folder-thumbnails-remote-words = network
 set-browser-video-frame-at = Frame of a video
 set-browser-video-frame-at-about = How far into a video its thumbnail is taken.
+set-browser-thumbs-ahead = Prepare thumbnails ahead
+set-browser-thumbs-ahead-about = Makes them while you do nothing, so a folder is ready when you open it.
+set-browser-thumbs-ahead-off = Only the open folder
+set-browser-thumbs-ahead-near = The folders around it too
+set-browser-thumbs-ahead-places = My places too
+set-browser-thumbs-ahead-words = background index cache preview
+set-browser-thumbs-ahead-folders = Folders to prepare
+set-browser-thumbs-ahead-folders-about = With those inside them. Used when "My places too" is chosen above. Add the address of a server folder to prepare it while you are connected.
+set-browser-thumbs-ahead-folders-words = background index server
 set-browser-exact-thumbs = Always make thumbnails from the full picture
 set-browser-exact-thumbs-about = Slower. Turn on when cameras store a wrong small picture in the file.
 set-browser-exact-thumbs-words = embedded exif
@@ -833,7 +842,7 @@ set-transfers-notify-words = notification
 # Storage
 set-section-storage = Storage
 set-storage-thumbnails-mb = Space for thumbnails
-set-storage-thumbnails-mb-about = They are made again when needed.
+set-storage-thumbnails-mb-about = They are made again when needed. The usual value never takes more than 5% of the free space.
 set-storage-thumbnails-mb-0 = No limit
 set-storage-thumbnails-mb-words = cache disk
 set-storage-thumbnails-days = Remove thumbnails not used for
@@ -893,6 +902,11 @@ set-performance-video-thumbs-about = More needs a fast processor.
 set-performance-battery = Do less on battery
 set-performance-battery-about = Makes no thumbnails ahead of time and prepares one picture.
 set-performance-battery-words = power
+set-performance-thumbs-ahead-power = Prepare thumbnails on
+set-performance-thumbs-ahead-power-about = On a battery nothing is prepared while "Do less on battery" is on.
+set-performance-thumbs-ahead-power-mains = Mains power only
+set-performance-thumbs-ahead-power-battery = Battery above 50% too
+set-performance-thumbs-ahead-power-words = laptop background
 
 # Keyboard and mouse
 set-section-input = Keyboard and mouse

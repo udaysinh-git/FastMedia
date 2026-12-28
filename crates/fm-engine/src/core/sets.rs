@@ -17,7 +17,7 @@ use crate::{Command, Event, OpId, SetChange, is_remote_file};
 pub(crate) struct Set {
     pub snapshot: Arc<SetSnapshot>,
     pub source: ListSource,
-    view: FolderView,
+    pub view: FolderView,
     run: u64,
     work: SetWork,
     /// The command that waits for the first entries. Until then nobody knows the set.
@@ -37,6 +37,10 @@ impl Set {
     /// The interface does not know it yet.
     pub fn is_opening(&self) -> bool {
         self.opening.is_some()
+    }
+
+    pub fn is_listing(&self) -> bool {
+        matches!(self.work, SetWork::Listing(_))
     }
 
     pub fn stop(&self) {

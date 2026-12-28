@@ -49,6 +49,7 @@ impl Core {
         for set in sets {
             self.list(set);
         }
+        self.index_again(changed);
     }
 
     /// Whether new files of a set wait for [`Core::accept_pending`].

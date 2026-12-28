@@ -5,6 +5,7 @@
 //! a neighbour of the open picture waiting.
 
 mod folder;
+pub(crate) mod index;
 mod job;
 mod known;
 mod net_lane;

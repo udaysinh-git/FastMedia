@@ -199,6 +199,8 @@ pub(crate) struct Config {
     pub reload: Arc<Reload>,
     /// For `Engine::set_thumb_folder`.
     pub thumbs: PathBuf,
+    /// Bytes that it may take.
+    pub thumbs_limit: u64,
 }
 
 impl Config {
@@ -217,11 +219,12 @@ impl Config {
             tracing::warn!(?problem, "keys.toml");
         }
         Self {
-            settings,
             keymap: Arc::new(keymap),
             problems,
             reload,
+            thumbs_limit: crate::ahead::limit(&settings, &paths.cache),
             thumbs: paths.cache.join("thumbs"),
+            settings,
         }
     }
 }
@@ -350,6 +353,7 @@ impl Startup {
         let thumbs = Arc::new(crate::media_thumbs::Maker::default());
         #[cfg(any(feature = "video", feature = "model3d"))]
         engine.set_media_thumbs(thumbs.clone());
+        engine.set_index_host(crate::ahead::HOST);
         // On Linux the engine knows by itself.
         if cfg!(any(windows, target_os = "macos")) {
             engine.set_memory_probe(Arc::new(|| {

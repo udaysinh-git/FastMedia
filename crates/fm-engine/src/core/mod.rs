@@ -26,10 +26,11 @@ use smallvec::{SmallVec, smallvec};
 use crate::front::Outbox;
 use crate::job::{Done, Gpu, Header, Job, JobId, Outside, Stage};
 use crate::memory::Memory;
+use crate::thumbs::index::{Index, IndexDone, IndexHost, IndexJob, IndexRules};
 use crate::thumbs::{Folders, ThumbDone, ThumbJob, Thumbs, TinyBatch};
 use crate::{Command, Event, MediaThumbs, OpId};
 use picture::Picture;
-use sets::Set;
+pub(crate) use sets::Set;
 
 /// Assumed where the system does not tell.
 pub(crate) const USUAL_MEMORY: u64 = 8 << 30;
@@ -56,6 +57,9 @@ pub(crate) enum Input {
     Known(SetId, Option<KnownFolder>),
     MediaThumbs(Arc<dyn MediaThumbs>),
     FolderThumbs(Folders),
+    IndexRules(IndexRules),
+    IndexHost(IndexHost),
+    IndexDone(IndexDone),
     Listed(Run, SetSnapshot),
     ListEnded(Run, Result<(), VfsError>),
     Arranged(Run, SetSnapshot),
@@ -78,6 +82,8 @@ pub(crate) struct Output {
     pub jobs: Vec<(usize, Job)>,
     /// Their slots follow those of the general pool.
     pub thumbs: Vec<(usize, ThumbJob)>,
+    /// Thumbnails that nobody has asked for yet, on threads of their own.
+    pub index: Vec<(usize, IndexJob)>,
     pub lists: Vec<(Run, ListRequest, Cancel)>,
     /// Folders to look up in the store.
     pub known: Vec<(SetId, Location, Arc<dyn ThumbStore>)>,
@@ -142,6 +148,7 @@ pub(crate) struct Core {
     timer: Option<Duration>,
     pub(crate) out: Output,
     pub(crate) thumbs: Thumbs,
+    pub(crate) index: Index,
     watch: watch::State,
 }
 
@@ -175,6 +182,7 @@ impl Core {
             timer: None,
             out: Output::default(),
             thumbs: Thumbs::default(),
+            index: Index::default(),
             watch: watch::State::default(),
         }
     }
@@ -190,6 +198,7 @@ impl Core {
         self.show_opened(now);
         self.fill_tiny();
         self.tell_quiet();
+        self.look_ahead(now);
         self.out.watch = self.folders_to_watch();
         std::mem::take(&mut self.out)
     }
@@ -205,9 +214,15 @@ impl Core {
             job.cancel.cancel();
         }
         self.stop_thumbs();
+        self.stop_index();
         for set in self.sets.values() {
             set.stop();
         }
+    }
+
+    /// Whether a picture for the viewer is being made.
+    pub(crate) fn is_decoding(&self) -> bool {
+        self.jobs.iter().any(Running::is_live)
     }
 
     pub(crate) fn next_id(&mut self) -> u64 {
@@ -222,9 +237,18 @@ impl Core {
     fn take(&mut self, now: Duration, input: Input) {
         match input {
             Input::Command(op, command) => self.command(now, op, command),
-            Input::Demand(view, demand) => self.set_demand(now, view, demand),
+            Input::Demand(view, demand) => {
+                self.acted(now);
+                self.set_demand(now, view, demand);
+            }
             Input::CloseView(view) => self.views.retain(|v| v.id != Some(view)),
-            Input::Tell(event) => self.out.changes.push(event),
+            Input::Tell(event) => {
+                // The disk is busy with files of the user.
+                if matches!(event, Event::FileProgress { .. }) {
+                    self.acted(now);
+                }
+                self.out.changes.push(event);
+            }
             Input::FoldersChanged(folders) => self.folders_changed(&folders),
             Input::Gpu(uploader) => {
                 self.generation += 1;
@@ -254,6 +278,9 @@ impl Core {
             Input::ThumbStore(store) => self.set_thumb_store(store),
             Input::Known(set, folder) => self.store_known(set, folder),
             Input::FolderThumbs(folders) => self.set_folder_thumbs(folders),
+            Input::IndexRules(rules) => self.set_index_rules(rules),
+            Input::IndexHost(host) => self.set_index_host(host),
+            Input::IndexDone(done) => self.index_done(now, done),
             Input::MediaThumbs(media) => self.set_media_thumbs(media),
             Input::Listed(run, snapshot) => self.listed(run, snapshot),
             Input::ListEnded(run, result) => self.list_ended(run, result),

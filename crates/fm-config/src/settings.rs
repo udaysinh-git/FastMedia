@@ -772,7 +772,7 @@ pub struct StorageSettings {
 impl Default for StorageSettings {
     fn default() -> Self {
         Self {
-            thumbnails_mb: 1024,
+            thumbnails_mb: 4096,
         }
     }
 }

@@ -2,6 +2,7 @@
 #![allow(unsafe_code)]
 
 mod awake;
+mod background;
 mod canvas;
 pub mod clipboard;
 mod drag;
@@ -21,6 +22,7 @@ mod wallpaper;
 
 use winit::window::{Window, WindowAttributes};
 
+pub use background::{PowerStatus, background_thread, free_space, is_fixed_disk, power_status};
 pub use canvas::paint_canvas;
 pub use libraries::missing_library;
 pub use memory::{MemoryStatus, memory_status};

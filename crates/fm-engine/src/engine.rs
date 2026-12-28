@@ -21,6 +21,7 @@ use crate::ops::Ops;
 use crate::remotes::{Remotes, Servers, is_remote_url};
 use crate::runtime::{self, Shared};
 use crate::thumbs::Folders;
+use crate::thumbs::index::{IndexHost, IndexRules, IndexStatus, Report};
 use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbHint, ThumbState};
 
 /// Called from any thread when events wait. It must not block, and it must work before the event
@@ -52,6 +53,7 @@ struct Handle {
     remotes: Arc<Remotes>,
     ops: Ops,
     facts: Facts,
+    index: Arc<Report>,
 }
 
 impl Drop for Handle {
@@ -103,6 +105,7 @@ impl Engine {
             outside,
         );
         core.thumb_threads = thumb_threads();
+        let index = Arc::clone(&core.index.report);
         runtime::start(&shared, core);
         let last_op = AtomicU64::new(0);
         Engine {
@@ -112,6 +115,7 @@ impl Engine {
                 remotes,
                 ops: Ops::default(),
                 facts: Facts::default(),
+                index,
             }),
         }
     }
@@ -237,6 +241,21 @@ impl Engine {
     pub fn set_folder_thumbs(&self, mode: FolderThumbs, remote: bool) {
         let folders = Folders { mode, remote };
         self.handle.shared.send(Input::FolderThumbs(folders));
+    }
+
+    /// Which thumbnails are made before anybody asks for them. Before this call and that of
+    /// [`Engine::set_index_host`] none are.
+    pub fn set_index_rules(&self, rules: IndexRules) {
+        self.handle.shared.send(Input::IndexRules(rules));
+    }
+
+    /// What this work has to ask the system.
+    pub fn set_index_host(&self, host: IndexHost) {
+        self.handle.shared.send(Input::IndexHost(host));
+    }
+
+    pub fn index_status(&self) -> IndexStatus {
+        self.handle.index.status()
     }
 
     /// What is inside a folder, once it has been counted. Asking starts the work, and
