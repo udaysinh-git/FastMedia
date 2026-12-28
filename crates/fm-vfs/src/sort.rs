@@ -20,6 +20,34 @@ pub(crate) struct Order {
     pub rank: Arc<[u32]>,
 }
 
+/// Kinds of files that are shown. Folders always are. Empty shows every kind.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Kinds(u16);
+
+impl Kinds {
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn contains(self, kind: MediaKind) -> bool {
+        self.0 & Self::bit(kind) != 0
+    }
+
+    #[must_use]
+    pub fn with(self, kind: MediaKind) -> Self {
+        Self(self.0 | Self::bit(kind))
+    }
+
+    #[must_use]
+    pub fn without(self, kind: MediaKind) -> Self {
+        Self(self.0 & !Self::bit(kind))
+    }
+
+    fn bit(kind: MediaKind) -> u16 {
+        1 << kind as u16
+    }
+}
+
 struct Item {
     slot: u32,
     not_a_folder: bool,
@@ -47,12 +75,16 @@ pub(crate) fn order(store: &dyn StoreView, keys: &Keys, view: &FolderView) -> Or
         if !opened && (hidden || view.media_only && !has_viewer(row.kind)) {
             continue;
         }
+        let is_file = row.kind != MediaKind::Folder;
+        if is_file && !view.kinds.is_empty() && !view.kinds.contains(row.kind) {
+            continue;
+        }
         if !filter.is_empty() && !fold(row.name).contains(&filter) {
             continue;
         }
         items.push(Item {
             slot,
-            not_a_folder: sort.folders_first && row.kind != MediaKind::Folder,
+            not_a_folder: sort.folders_first && is_file,
             value: value(store, slot, &row, sort.key),
         });
     }

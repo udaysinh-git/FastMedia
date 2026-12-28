@@ -2,8 +2,11 @@
 #![allow(unsafe_code)]
 
 mod canvas;
+pub mod clipboard;
+mod drag;
 mod libraries;
 mod memory;
+pub mod open_with;
 mod scale;
 mod strip;
 #[cfg_attr(windows, path = "windows/mod.rs")]

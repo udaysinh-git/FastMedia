@@ -9,7 +9,7 @@ use fm_core::{
 
 use crate::local::LocalStorage;
 use crate::natural::{Keys, fold};
-use crate::sort::{Order, order};
+use crate::sort::{Kinds, Order, order};
 use crate::storage::{Entry, ListOpts, ListPage, Name, Stat, Storage, is_below, is_plain, join};
 use crate::store::{Builder, OPENED};
 
@@ -62,6 +62,8 @@ pub struct FolderView {
     pub sort: Sort,
     /// Part of a name, compared without case. Empty shows everything.
     pub filter: String,
+    /// Shows only these kinds of files, and folders.
+    pub kinds: Kinds,
     /// List the folders below as well. A change needs a new listing, [`arrange`] ignores it.
     pub subfolders: bool,
     pub hidden: bool,
