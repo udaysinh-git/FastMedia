@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use fm_config::{BrowserView, Start};
+use fm_config::{BrowserView, Settings, Start, UserFolder, user_folders};
 use fm_ui::grid::EDGES;
 
 use super::{BrowserState, EDGE, KEYS};
@@ -63,12 +63,31 @@ pub(super) fn first_folder(browser: &BrowserState, window: &WindowState) -> Opti
     if !browser.is_usual {
         return None;
     }
-    let chosen = match &window.settings.browser.start {
+    chosen(&window.settings).or_else(places::first_local)
+}
+
+/// What the settings name.
+fn chosen(settings: &Settings) -> Option<PathBuf> {
+    let folder = match &settings.browser.start {
         Start::StartView => None,
         Start::LastFolder => keep::read(|state| state.last_folder.clone()),
         Start::Folder(folder) => Some(folder.clone()),
     };
-    chosen.map(PathBuf::from).or_else(places::first_local)
+    folder.map(PathBuf::from)
+}
+
+/// The same folder before there is a window, once `state.toml` is read. It can ask the disk, so not
+/// on the interface thread.
+pub(crate) fn at_start(settings: &Settings) -> Option<PathBuf> {
+    let of_the_user = || {
+        let folders = user_folders();
+        [UserFolder::Pictures, UserFolder::Home]
+            .into_iter()
+            .filter_map(|wanted| folders.iter().find(|(folder, _)| *folder == wanted))
+            .map(|(_, path)| path.clone())
+            .find(|path| path.is_dir())
+    };
+    chosen(settings).or_else(of_the_user)
 }
 
 /// Notes the folder on screen, when the next start is going to begin with it.

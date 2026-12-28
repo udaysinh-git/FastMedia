@@ -11,10 +11,6 @@ use fm_core::{
 use crate::natural::Keys;
 use crate::storage::{Name, Stat, is_plain, join, join_text, split};
 
-/// Opened by name and not found by a listing, so no rule hides it. `EntryFlags` has no name for
-/// this bit. It is part of the flags because `arrange` sees only the `StoreView`.
-pub(crate) const OPENED: EntryFlags = EntryFlags::from_bits_retain(1 << 7);
-
 const NO_SIZE: u64 = u64::MAX;
 const NO_DATE: i64 = i64::MIN;
 
@@ -209,13 +205,15 @@ impl Builder {
         Ok(slot)
     }
 
-    /// Another spelling of the same name, so the sort key stays.
+    /// Another name for the same file.
     pub fn respell(&mut self, slot: u32, folder: u32, name: &Name) -> Result<(), VfsError> {
         let store = self.edit();
         let (at, len) = store.push_text(&name.display())?;
         let entry = &mut store.slots[slot as usize];
         (entry.name_at, entry.name_len) = (at, len);
+        entry.folder = folder;
         store.exact.remove(&slot);
+        self.keys.set(slot, &name.display());
         self.set_exact(slot, folder, name);
         Ok(())
     }
@@ -241,12 +239,27 @@ impl Builder {
                 ..old
             };
         }
-        stat.flags |= old.flags & OPENED;
+        stat.flags |= old.flags & EntryFlags::OPENED;
+        // A server gives names only, and a film `a.ts` that somebody has opened stays one.
+        if self.store.place != PlaceId::LOCAL
+            && old.flags.contains(EntryFlags::OPENED)
+            && stat.kind == MediaKind::Other
+        {
+            stat.kind = old.kind;
+        }
         if stat == old {
             return false;
         }
         self.edit().slots[slot as usize].set(stat);
         true
+    }
+
+    pub fn stat(&self, slot: u32) -> Stat {
+        self.store.slots[slot as usize].stat()
+    }
+
+    pub fn set(&mut self, slot: u32, stat: Stat) {
+        self.edit().slots[slot as usize].set(stat);
     }
 
     pub fn delete(&mut self, slot: u32) {

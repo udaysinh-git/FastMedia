@@ -79,6 +79,7 @@ impl Setup {
         let converter = Converter::new(color, layout, has_alpha).unwrap();
         let format = match converter.output() {
             Output::Srgb8 => UploadFormat::Rgba8Srgb,
+            Output::LinearF16 if converter.is_hdr() => UploadFormat::Rgba16FloatHdr,
             Output::LinearF16 => UploadFormat::Rgba16Float,
         };
         let mut rows = vec![0; format.row_bytes(size.width) as usize * size.height as usize];
@@ -260,6 +261,32 @@ fn patches_in_other_colours_are_within_one_step() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn light_above_white_keeps_its_steps() {
+    let Some(mut setup) = setup() else { return };
+    let size = Size::new(16, 16);
+    let mut last = 200;
+    for (id, light) in [1.0_f32, 2.0, 6.0].into_iter().enumerate() {
+        let picture = picture(id as u8, SurfaceStage::Full, size);
+        let color = ColorSource::Cicp {
+            primaries: 1,
+            transfer: 8,
+            matrix: 0,
+            full_range: true,
+        };
+        let pixels = light.to_ne_bytes().repeat(256);
+        setup.upload(picture.key, size, color, Layout::GrayF32, false, &pixels);
+        setup.canvas.set_picture(Some(picture));
+        setup.canvas.view = at([80.0, 60.0], 1.0);
+        let level = setup.draw(false).0.pixel(80, 60)[0];
+        assert!(
+            level > last && level < 255,
+            "{light} is {level} after {last}"
+        );
+        last = level;
     }
 }
 

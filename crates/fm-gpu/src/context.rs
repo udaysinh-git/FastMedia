@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use fm_core::{Mark, Timeline};
 use wgpu::{Adapter, AdapterInfo, Backend, DeviceType, Features, Instance};
 
 use crate::{native, surface};
@@ -417,6 +418,7 @@ fn adapters(
         descriptor = descriptor.with_display_handle(Box::new(display.clone()));
     }
     let instance = Instance::new(descriptor);
+    Timeline::global().mark(Mark::DriversLoaded);
     let mut found: Vec<_> = pollster::block_on(instance.enumerate_adapters(backend.into()))
         .into_iter()
         .map(|adapter| Candidate {
@@ -425,6 +427,7 @@ fn adapters(
             adapter,
         })
         .collect();
+    Timeline::global().mark(Mark::AdaptersFound);
     if found.is_empty() {
         tried.push(format!("{backend:?}: no adapter"));
     }

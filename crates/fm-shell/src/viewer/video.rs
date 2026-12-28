@@ -788,6 +788,7 @@ impl MediaSurface for VideoView {
     fn prepare(&mut self, cx: &mut FrameCx<'_>) -> Next {
         // A frame was drawn, so the item in focus is the one of this view.
         self.moved_on = false;
+        self.player.set_gpu(cx.gpu);
         let playback = self.shape.read(&self.player);
         self.quad = None;
         if playback.size.is_none() || playback.lost {

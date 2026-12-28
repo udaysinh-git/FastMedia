@@ -85,7 +85,58 @@ fn pictures_open_and_all_marks_are_set() {
         assert!(time("preview_ready") <= time("fit_ready"), "{timing}");
         assert!(time("preview_ready") < time("first_present"), "{timing}");
         assert!(time("device_ready") < time("first_present"), "{timing}");
+        assert!(time("main") < time("window_ready"), "{timing}");
+        assert!(time("first_present") <= time("sharp_present"), "{timing}");
     }
+}
+
+/// The first line holds the names of the columns, and each other one a mark with its times.
+fn stages(text: &str) -> Vec<&str> {
+    let lines = text.lines().skip_while(|line| !line.contains("median"));
+    let names = lines.skip(1).filter_map(|line| line.split(' ').next());
+    names.collect()
+}
+
+#[test]
+fn a_start_is_measured_up_to_the_interface_and_the_thumbnails() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("pictures");
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["a.jpg", "b.jpg", "c.png"] {
+        fs::copy(Path::new(CORPUS).join(name), folder.join(name)).unwrap();
+    }
+    let data = dir.path().join("data");
+    fs::create_dir_all(data.join("config")).unwrap();
+    let start = folder.to_str().unwrap().replace('\\', "/");
+    let settings = format!("[browser]\nstart = \"{start}\"\n");
+    fs::write(data.join("config/settings.toml"), settings).unwrap();
+    let measure = |file: Option<&Path>| {
+        let mut args: Vec<&OsStr> = vec!["--bench-start".as_ref(), "--runs".as_ref(), "1".as_ref()];
+        args.extend(["--data-dir".as_ref(), data.as_os_str()]);
+        args.extend(file.map(Path::as_os_str));
+        let (code, text) = run(args);
+        assert_eq!(code, Some(0), "{text}");
+        text
+    };
+    let text = measure(Some(&folder.join("a.jpg")));
+    let names = stages(&text);
+    for name in [
+        "main",
+        "claimed",
+        "sharp_present",
+        "shown",
+        "interface_present",
+    ] {
+        assert!(names.contains(&name), "{name}: {text}");
+    }
+    let text = measure(None);
+    let names = stages(&text);
+    for name in ["listed", "grid_present", "thumbs_present"] {
+        assert!(names.contains(&name), "{name}: {text}");
+    }
+    // An empty frame would hold up the one with the interface.
+    let place = |wanted| names.iter().position(|name| *name == wanted);
+    assert!(place("layers_ready") < place("first_present"), "{text}");
 }
 
 #[test]
@@ -255,6 +306,55 @@ fn a_shutdown_that_hangs_is_ended_and_logged() {
     }
     let (code, text) = quit_a_folder(dir.path(), Duration::from_secs(1), &[]);
     assert_eq!(code, Some(0), "{text}");
+}
+
+/// Three files that end the worker, hang in it or fill its memory, among good ones.
+#[cfg(all(feature = "worker", debug_assertions))]
+#[test]
+fn a_file_that_ends_a_decoder_is_one_failed_thumbnail() {
+    let worker = Path::new(PROGRAM).with_file_name(format!("fm-worker{}", env::consts::EXE_SUFFIX));
+    assert!(worker.is_file(), "build it with --package fm-worker");
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("files");
+    fs::create_dir(&folder).unwrap();
+    for (place, word) in ["abort", "hang", "alloc", "overflow"].iter().enumerate() {
+        let drawing = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"><!-- fastmedia-test:{word} --></svg>"
+        );
+        fs::write(folder.join(format!("{place}.svg")), drawing).unwrap();
+    }
+    let good = [
+        "drawing.svg",
+        "lossy.webp",
+        "photo.jxl",
+        "strips.tif",
+        "a.jpg",
+    ];
+    for name in good {
+        fs::copy(Path::new(CORPUS).join(name), folder.join(name)).unwrap();
+    }
+    let json = dir.path().join("times.json");
+    let (code, text) = run([
+        "--bench-thumbs".as_ref(),
+        folder.as_os_str(),
+        "--no-store".as_ref(),
+        "--json".as_ref(),
+        json.as_os_str(),
+    ]);
+    assert_eq!(code, Some(0), "{text}");
+    let report: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(json).unwrap()).unwrap();
+    let kinds = &report["runs"][0]["types"];
+    for (kind, files, failed) in [("svg", 5, 4), ("webp", 1, 0), ("jxl", 1, 0), ("tif", 1, 0)] {
+        assert_eq!(kinds[kind]["files"], files, "{kind}: {text}");
+        assert_eq!(kinds[kind]["failed"], failed, "{kind}: {text}");
+        let hops = &kinds[kind]["steps_ms"]["worker"]["files"];
+        assert!(
+            hops.as_u64().is_some_and(|count| count > 0),
+            "{kind}: {text}"
+        );
+    }
+    assert!(kinds["jpg"]["steps_ms"]["worker"].is_null(), "{text}");
 }
 
 #[cfg(windows)]

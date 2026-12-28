@@ -1,5 +1,6 @@
 //! Thumbnails: small upright pictures in sRGB with 8 bits and straight alpha.
 
+use fm_color::roll_off;
 use fm_core::tune;
 use std::sync::Arc;
 
@@ -7,8 +8,8 @@ use bytes::Bytes;
 use fm_core::trace::{self, Stage};
 use fm_core::{
     Alpha, Cancel, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, ImageReader,
-    MemorySource, Orientation, PixelBuf, PixelFormat, ReadyFrame, Size, TextureAlpha, UploadError,
-    UploadFormat, UploadLease,
+    MemorySource, Orientation, PixelBuf, PixelFormat, ReadyFrame, Size, Target, TextureAlpha,
+    UploadError, UploadFormat, UploadLease,
 };
 
 use crate::linear::{Linear, Pixel, zeroed};
@@ -69,6 +70,25 @@ pub fn decode_thumb(
         result => result?,
     };
     finish(picture, edge, ctx)
+}
+
+/// Does the part of [`decode_thumb`] that belongs in the process of the decoder, so that few pixels
+/// have to leave it: the picture that `request` asks for, already as small as the thumbnail.
+pub fn decode_small(
+    reader: &mut dyn ImageReader,
+    request: &DecodeReq,
+    ctx: &DecodeCtx,
+) -> Result<Decoded, DecodeError> {
+    let full = reader.info().full_size().long_edge();
+    let mut picture = reader.decode(request, ctx)?;
+    if ctx.limits.thumbnail
+        && let Target::Fit { width, height } = request.target
+        && width.max(height) < full
+    {
+        picture.base = shrink_thumb(&picture.base, width.max(height) / 2, ctx)?;
+        (picture.gain_map, picture.second_eye) = (None, None);
+    }
+    Ok(picture)
 }
 
 /// Reduces the pixels of a thumbnail until the long edge is `edge`. Never enlarges.
@@ -161,6 +181,7 @@ fn rows_to_srgb(
         return Err(DecodeError::damaged("no way to sRGB"));
     };
     let matrix = product(TO_SRGB, to_working);
+    let is_hdr = format == UploadFormat::Rgba16FloatHdr;
     let mut line = zeroed::<Pixel>(size.width as usize)?;
     let row_bytes = from.row_bytes(size.width) as usize;
     let stride = out.stride as usize;
@@ -169,13 +190,17 @@ fn rows_to_srgb(
         decode.decode(from_row, &mut line);
         let texel = row_bytes / line.len();
         for (pixel, bytes) in line.iter_mut().zip(from_row.chunks_exact(texel)) {
-            let [r, g, b, _] = pixel.0;
-            let color = |i: usize| matrix[0][i] * r + matrix[1][i] * g + matrix[2][i] * b;
+            let [mut r, mut g, mut b, _] = pixel.0;
             let alpha = match bytes {
                 [_, _, _, alpha] => f32::from(*alpha) / 255.0,
                 [.., low, high] => half_alpha(u16::from_ne_bytes([*low, *high])),
                 _ => 1.0,
             };
+            // Such pictures use the working primaries.
+            if is_hdr {
+                [r, g, b] = roll_off([r, g, b]);
+            }
+            let color = |i: usize| matrix[0][i] * r + matrix[1][i] * g + matrix[2][i] * b;
             *pixel = Pixel::new([color(0), color(1), color(2), alpha]);
         }
         encode.encode(&line, out);

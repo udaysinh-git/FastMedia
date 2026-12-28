@@ -26,14 +26,22 @@ pub enum DecodeError {
         /// What could be read, the rest is filled.
         partial: Option<Box<Decoded>>,
     },
+    /// Not damaged: a song without a cover, a folder without pictures.
+    #[error("there is no picture in it")]
+    NoPicture,
     #[error("protected by a password")]
     NeedsPassword,
     #[error("needs {needed} bytes, {allowed} are allowed")]
     TooLarge { needed: u64, allowed: u64 },
+    #[error("a side of {side} pixels, {allowed} are allowed")]
+    TooWide { side: u32, allowed: u32 },
     #[error(transparent)]
     OutOfMemory(#[from] AllocError),
     #[error(transparent)]
     Source(VfsError),
+    /// The pixels are fine, but they do not reach the screen.
+    #[error("the graphics card refused the picture: {0}")]
+    Gpu(#[source] BoxError),
     #[error("the decoder crashed")]
     Crashed,
     #[error("the decoder took too long")]

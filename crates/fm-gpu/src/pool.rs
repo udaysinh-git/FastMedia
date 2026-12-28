@@ -64,6 +64,8 @@ pub struct PoolTexture {
     pub size: [u32; 2],
     pub alpha: TextureAlpha,
     pub to_working: Mat3,
+    /// It has light above SDR white.
+    pub is_hdr: bool,
     pub mips: u32,
     /// See [`GpuContext::generation`].
     pub generation: u64,
@@ -272,7 +274,9 @@ impl Uploader for TexturePool {
         }
         let format = match desc.format {
             UploadFormat::Rgba8Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
-            UploadFormat::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
+            UploadFormat::Rgba16Float | UploadFormat::Rgba16FloatHdr => {
+                wgpu::TextureFormat::Rgba16Float
+            }
             other => return Err(UploadError::Gpu(format!("unknown format {other:?}"))),
         };
         // Compiled here, so that the interface thread never waits for it.
@@ -320,6 +324,7 @@ impl Uploader for TexturePool {
                 size: [size.width, size.height],
                 alpha: desc.alpha,
                 to_working: desc.to_working,
+                is_hdr: desc.format == UploadFormat::Rgba16FloatHdr,
                 mips,
                 generation: gpu.generation,
                 revision,

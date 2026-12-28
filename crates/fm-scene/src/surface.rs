@@ -36,6 +36,8 @@ pub enum SourceEncoding {
     SrgbHardware,
     /// `Rgba16Float`, 1.0 is SDR white.
     Linear,
+    /// The same with light above SDR white.
+    LinearHdr,
     /// The shader has to undo the sRGB curve.
     SrgbInShader,
     Pq {
@@ -73,6 +75,8 @@ impl SurfaceStore for TexturePool {
         let found = self.texture(key)?;
         let encoding = if found.view.texture().format().is_srgb() {
             SourceEncoding::SrgbHardware
+        } else if found.is_hdr {
+            SourceEncoding::LinearHdr
         } else {
             SourceEncoding::Linear
         };

@@ -14,7 +14,7 @@ use crate::anim::PngFrames;
 use crate::exif::ExifData;
 use crate::input;
 use crate::profile::{self, MAX_PROFILE, Primaries};
-use crate::rows::{Shape, decode_rows, still};
+use crate::rows::{Shape, decode_rows, spoiled, still};
 
 const FORMAT: FormatId = FormatId::Png;
 
@@ -282,6 +282,7 @@ fn read_interlaced(
 pub(crate) fn map_error(error: DecodingError, ctx: &DecodeCtx) -> DecodeError {
     match error {
         DecodingError::IoError(e) => e.into(),
+        DecodingError::Format(e) => spoiled(e),
         DecodingError::LimitsExceeded => DecodeError::TooLarge {
             // The crate does not say how much it wanted.
             needed: ctx.limits.max_output_bytes.saturating_add(1),

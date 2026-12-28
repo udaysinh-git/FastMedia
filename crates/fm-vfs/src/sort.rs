@@ -8,7 +8,6 @@ use rayon::slice::ParallelSliceMut;
 
 use crate::FolderView;
 use crate::natural::{Keys, fold};
-use crate::store::OPENED;
 
 /// Below this other threads cost more than they save.
 const PARALLEL: usize = 20_000;
@@ -69,7 +68,7 @@ pub(crate) fn order(store: &dyn StoreView, keys: &Keys, view: &FolderView) -> Or
         if row.flags.contains(EntryFlags::DELETED) {
             continue;
         }
-        let opened = row.flags.contains(OPENED);
+        let opened = row.flags.contains(EntryFlags::OPENED);
         only_opened &= opened;
         let hidden = !view.hidden && row.flags.contains(EntryFlags::HIDDEN);
         if !opened && (hidden || view.media_only && !has_viewer(row.kind)) {

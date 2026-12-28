@@ -110,6 +110,8 @@ pub enum UploadFormat {
     Rgba8Srgb,
     /// Linear half floats in the byte order of the machine, 1.0 is SDR white.
     Rgba16Float,
+    /// The same with light above SDR white, which a display without HDR has to press together.
+    Rgba16FloatHdr,
     /// Blocks of 4 x 4 pixels, only for thumbnails. An adapter that cannot read them gets the
     /// pixels, which the lease takes care of.
     Bc7Srgb,
@@ -121,7 +123,7 @@ impl UploadFormat {
     /// Side of the smallest unit that is stored on its own.
     pub const fn block_side(self) -> u32 {
         match self {
-            Self::Rgba8Srgb | Self::Rgba16Float => 1,
+            Self::Rgba8Srgb | Self::Rgba16Float | Self::Rgba16FloatHdr => 1,
             Self::Bc7Srgb | Self::Bc1Srgb => 4,
         }
     }
@@ -129,7 +131,7 @@ impl UploadFormat {
     pub const fn block_bytes(self) -> u32 {
         match self {
             Self::Rgba8Srgb => 4,
-            Self::Rgba16Float | Self::Bc1Srgb => 8,
+            Self::Rgba16Float | Self::Rgba16FloatHdr | Self::Bc1Srgb => 8,
             Self::Bc7Srgb => 16,
         }
     }

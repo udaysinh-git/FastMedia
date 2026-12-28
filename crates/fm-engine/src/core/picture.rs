@@ -7,7 +7,7 @@ use std::time::Duration;
 use fm_cache::Standing;
 use fm_core::{
     DecodeError, Decoded, FormatId, ItemId, Location, Orientation, Quality, Retry, Size,
-    SurfaceKey, TextureClass, UploadError, Version, VfsError, VfsErrorKind,
+    SurfaceKey, TextureClass, UploadError, Version,
 };
 
 use super::{Core, PicId, Running};
@@ -136,7 +136,7 @@ impl Picture {
     pub fn try_again(&mut self) {
         let passing = match self.error.as_deref() {
             Some(DecodeError::Source(error)) => error.kind.retry() != Retry::Never,
-            Some(DecodeError::OutOfMemory(_)) => true,
+            Some(DecodeError::OutOfMemory(_) | DecodeError::Gpu(_)) => true,
             _ => false,
         };
         if passing {
@@ -429,11 +429,7 @@ impl Core {
                     layer.upload_at = Some(Duration::MAX);
                     tracing::warn!(%error, "the picture does not reach the GPU");
                     if !over_budget {
-                        // There is no kind for the GPU in `DecodeError`.
-                        let error = DecodeError::Source(VfsError {
-                            source: Some(error.into()),
-                            ..VfsErrorKind::Other.into()
-                        });
+                        let error = DecodeError::Gpu(error.into());
                         self.failed(id, Stage::Fit(Size::default()), error);
                     }
                 }
@@ -637,14 +633,25 @@ impl Core {
             || differs(have.mtime_ns.map(i128::from), seen.mtime_ns.map(i128::from))
             || matches!((&have.etag, &seen.etag), (Some(a), Some(b)) if a != b);
         if changed {
-            if let Some(job) = self.jobs.iter().find(|job| Some(job.id) == picture.job) {
-                job.cancel.cancel();
-            }
-            self.drop_pixels(id);
-            if let Some(picture) = self.pics.get_mut(&id) {
-                picture.job = None;
-            }
-            self.publish(id);
+            self.start_over(id);
+        }
+    }
+
+    fn start_over(&mut self, id: PicId) {
+        let job = self.pics.get(&id).and_then(|picture| picture.job);
+        if let Some(job) = self.jobs.iter().find(|running| Some(running.id) == job) {
+            job.cancel.cancel();
+        }
+        self.drop_pixels(id);
+        if let Some(picture) = self.pics.get_mut(&id) {
+            picture.job = None;
+        }
+        self.publish(id);
+    }
+
+    pub(super) fn decode_again(&mut self) {
+        for id in self.pics.keys().copied().collect::<Vec<_>>() {
+            self.start_over(id);
         }
     }
 
