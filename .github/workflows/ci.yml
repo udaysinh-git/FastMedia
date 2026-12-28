@@ -5,8 +5,9 @@ on:
     branches: [main]
 permissions:
   contents: read
+# A push to main has a group of its own, since a waiting run is cancelled by the next one of its group.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_INCREMENTAL: 0
@@ -40,6 +41,14 @@ jobs:
           has() { if grep -qE "$1" <<<"$files"; then echo true; else echo false; fi; }
           docs='^docs/|\.md$|^LICENSE-'
           if grep -qvE "$docs" <<<"${files:-README.md}"; then rust=true; else rust=false; fi
+          # When main already has newer code, the run of that newer commit does the builds.
+          if [ "$rust" = true ] && [ "$GITHUB_REF" = refs/heads/main ] && git fetch -q origin main; then
+            newer=$(git diff --name-only HEAD...FETCH_HEAD)
+            if grep -qvE "$docs" <<<"${newer:-README.md}"; then
+              rust=false
+              echo "Not built here: $(git rev-parse FETCH_HEAD) is newer and is built in its own run." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           {
             echo "rust=$rust"
             echo "gpu=$(has '^crates/fm-(3d|canvas|gpu|gpu-test|scene|shell|splat|ui|video)/|^Cargo\.(toml|lock)$|^\.github/')"
