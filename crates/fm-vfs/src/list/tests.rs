@@ -495,6 +495,41 @@ fn filters_and_kinds() {
     assert_eq!(names(&by_kind), expected);
 }
 
+/// The grid has to change within 50 ms of a letter.
+#[test]
+fn a_letter_typed_over_100_000_names_does_not_wait() {
+    let kinds = ["jpg", "png", "mp4", "mp3", "txt"];
+    let names = (0..100_000).map(|n| format!("Picture {n:06} of the trip.{}", kinds[n % 5]));
+    let entries = names.map(|name| file(&name, 1, 1)).collect();
+    let set = last(&Fake::new(entries), &request(None, FolderView::default()));
+    let mut view = FolderView::default();
+    for typed in ["p", "pi", "9", "99", "nothing"] {
+        view.filter = typed.to_owned();
+        let begun = Instant::now();
+        let found = arrange(&set, &view);
+        let took = begun.elapsed();
+        let shown = names_with(typed);
+        assert_eq!(found.len(), shown, "{typed}");
+        // Without optimization it takes many times as long.
+        let limit = if cfg!(debug_assertions) { 3_000 } else { 40 };
+        assert!(took < Duration::from_millis(limit), "{typed}: {took:?}");
+    }
+    view.filter.clear();
+    view.kinds = Kinds::default().with(MediaKind::Video);
+    assert_eq!(arrange(&set, &view).len(), 20_000);
+}
+
+fn names_with(typed: &str) -> usize {
+    match typed {
+        "nothing" => 0,
+        digits if digits.starts_with('9') => {
+            let has = |n: &usize| format!("{n:06}").contains(digits);
+            (0..100_000).filter(has).count()
+        }
+        _ => 100_000,
+    }
+}
+
 /// Two items with a rating between others without one.
 struct Rated(Arc<dyn StoreView>);
 
