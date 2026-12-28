@@ -6,6 +6,7 @@ cmd-playback-seek = Seek
 cmd-playback-seek-exact = Seek exactly
 cmd-playback-scrub-to = Go near a time
 cmd-playback-seek-to = Go to a time
+cmd-playback-show-progress = Show the time
 cmd-playback-start = Go to the start of the file
 cmd-playback-next-frame = Next frame
 cmd-playback-previous-frame = Previous frame

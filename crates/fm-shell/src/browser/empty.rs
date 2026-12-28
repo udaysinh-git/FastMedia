@@ -64,6 +64,22 @@ pub(super) fn message(
     let trail = browser.folder().map(places::trail).unwrap_or_default();
     let name = trail.first().map_or("", |(name, _)| name.as_str());
     let is_remote = browser.folder().is_some_and(|at| remote_url(at).is_some());
+    // The files that were there may still be known.
+    if browser.folder().is_some_and(places::is_removed) {
+        message.icon = Some(icon::WARNING);
+        message.title = t!("browse-drive-removed");
+        let Some(first) = places::first_local() else {
+            return (message, Vec::new());
+        };
+        let name = places::trail(&first).into_iter().next();
+        let name = name.map(|(name, _)| name).unwrap_or_default();
+        message.actions = vec![t!("browse-go-to-folder", name = name)];
+        let open = Command {
+            arg: Some(first.to_string_lossy().into()),
+            ..Command::new("places.open")
+        };
+        return (message, vec![open]);
+    }
     let error = match (&browser.trouble, set.map(|set| &set.state)) {
         (Some(trouble), _) => &trouble.error,
         (None, Some(ListState::Partial(error))) => error,
@@ -80,21 +96,6 @@ pub(super) fn message(
         }
     };
     if !is_remote {
-        if browser.folder().is_some_and(places::is_removed) {
-            message.icon = Some(icon::WARNING);
-            message.title = t!("browse-drive-removed");
-            let Some(first) = places::first_local() else {
-                return (message, Vec::new());
-            };
-            let name = places::trail(&first).into_iter().next();
-            let name = name.map(|(name, _)| name).unwrap_or_default();
-            message.actions = vec![t!("browse-go-to-folder", name = name)];
-            let open = Command {
-                arg: Some(first.to_string_lossy().into()),
-                ..Command::new("places.open")
-            };
-            return (message, vec![open]);
-        }
         if error.kind == VfsErrorKind::PermissionDenied {
             message.icon = Some(icon::LOCK);
             message.title = t!("view-no-permission", name = name);

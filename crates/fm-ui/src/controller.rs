@@ -8,12 +8,11 @@ use egui::{
     Align, CornerRadius, Layout, Rect, Response, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 
-use crate::text::duration;
 use crate::theme::{
     ControlKind, Icon, RING, Surface, TextStyle, Theme, icon, on_surface, radius, size, space,
     surface,
 };
-use crate::timeline::{TimelineEvent, TimelineModel, exact, time_text, timeline, wheel};
+use crate::timeline::{TimelineEvent, TimelineModel, clock, exact, time_text, timeline, wheel};
 use crate::widgets::{
     Button, IconButton, Menu, MenuEntry, NumberField, accent, last_input_was_key, tooltip,
 };
@@ -226,7 +225,8 @@ fn show_track(ui: &mut Ui, track: &Track, rect: Rect, label: f32, out: &mut Cont
     };
     // Room for the longest text of each side, so the line stays where it is while time passes.
     let length = model.length;
-    let side = measure(&ui, &exact(length)).max(measure(&ui, &format!("-{}", duration(length))));
+    let side =
+        measure(&ui, &exact(length)).max(measure(&ui, &format!("-{}", clock(length, length))));
     let ends = 2.0 * (side + space::S8);
     let line = (rect.width() - ends).max(0.0);
 
@@ -256,7 +256,7 @@ fn show_track(ui: &mut Ui, track: &Track, rect: Rect, label: f32, out: &mut Cont
             if other {
                 exact(position)
             } else {
-                duration(position)
+                clock(position, length)
             }
         },
     );
@@ -267,8 +267,8 @@ fn show_track(ui: &mut Ui, track: &Track, rect: Rect, label: f32, out: &mut Cont
         text_id!("playback-length").text().as_str(),
         |other| match (length, other) {
             (Duration::ZERO, _) => String::new(),
-            (_, true) => format!("-{}", duration(length.saturating_sub(position))),
-            (_, false) => duration(length),
+            (_, true) => format!("-{}", clock(length.saturating_sub(position), length)),
+            (_, false) => clock(length, length),
         },
     );
 }

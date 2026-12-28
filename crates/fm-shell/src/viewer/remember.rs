@@ -273,8 +273,8 @@ mod films {
     };
     use fm_core::{GridSource as _, ItemId, MediaKind, Orientation, SetId, tune};
     use fm_engine::Engine;
-    use fm_ui::t;
     use fm_ui::widgets::Notice;
+    use fm_ui::{t, text};
     use fm_video::{Command as Order, Playback, Player, Stage, TrackKind};
 
     use super::super::SyncCx;
@@ -313,6 +313,8 @@ mod films {
         has_volume: bool,
         hush: Hush,
         noted: Option<Instant>,
+        /// Where the file goes on, when that came out only after it was opened.
+        resumed: Option<Duration>,
         /// The chosen device was not there the last time.
         missing: Option<String>,
     }
@@ -362,6 +364,11 @@ mod films {
         let set = engine.snapshot(item.set)?;
         let row = set.row(item)?;
         Some((row.size?, row.mtime_ns))
+    }
+
+    /// What is kept about the file under the name that it had before.
+    fn kept_elsewhere((size, date): (u64, Option<i64>)) -> Option<FilePlace> {
+        keep::read(|state| state.progress.moved(size, date).cloned())
     }
 
     /// Whether the settings allow to keep something about the file.
@@ -444,6 +451,10 @@ mod films {
                     version.map(|(size, _)| size),
                     version.and_then(|(_, date)| date),
                 )
+            });
+            let kept = kept.or_else(|| {
+                keys.as_ref()?;
+                kept_elsewhere(version?)
             });
             let resumes = settings.playback.resume;
             let seconds = kept.as_ref().and_then(|kept| kept.seconds);
@@ -577,7 +588,13 @@ mod films {
             let is_empty = place.is_empty();
             let is_known = keep::read(|state| match state.progress.file(&keys.file) {
                 Some(known) => *known == place,
-                None => is_empty,
+                None => {
+                    let old = place.size.and_then(|size| {
+                        // Under its old name.
+                        state.progress.moved(size, place.date)
+                    });
+                    is_empty && old.is_none()
+                }
             });
             if !is_known {
                 keep::change(|state| state.progress.note(place));
@@ -617,6 +634,18 @@ mod films {
                         to: 0.0,
                         exact: true,
                     });
+                }
+                if open.kept.is_none() && open.start.is_none() && open.keys.is_some() {
+                    open.kept = kept_elsewhere((size, date));
+                    let seconds = open.kept.as_ref().and_then(|kept| kept.seconds);
+                    let start = seconds.filter(|_| open.resumes);
+                    if let Some(seconds) = start {
+                        orders.push(Order::SeekTo {
+                            to: seconds,
+                            exact: true,
+                        });
+                        self.resumed = Duration::try_from_secs_f64(seconds).ok();
+                    }
                 }
             }
             open.follow_tracks(now, cx.now, orders);
@@ -759,6 +788,12 @@ mod films {
         let is_gone = film.places().step(&now, cx, device, &mut orders);
         for order in orders {
             film.order(order);
+        }
+        if let Some(start) = film.places().resumed.take() {
+            let text = t!("playback-resumed", time = text::duration(start));
+            let notice = Notice::new(text).action(t!("playback-start-over"));
+            window.offers.say(notice, Command::new("playback.start"));
+            window.dirty |= Dirty::CHROME;
         }
         if is_gone {
             let notice = Notice::new(t!("playback-device-gone"));

@@ -369,7 +369,7 @@ fn find_place(place: Place, window: &WindowState, engine: &Engine) -> Option<[f3
     let controls = &window.viewer.controls;
     let (rect, part) = match place {
         // A little above the bar, so that nothing is under the pointer.
-        Place::Bottom => return controls.zone().map(|zone| [300.0, zone + 4.0]),
+        Place::Bottom => return controls.zone().map(|zone| [300.0, zone + 2.0]),
         Place::Server(name) => return window.places.row(&name),
         Place::Binding(command) => return window.page.key_button(&command),
         Place::Setting(key) => return window.page.control(&key),

@@ -11,7 +11,7 @@ use super::{
     CommandCx, CommandDef, CommandState, Contexts, MenuPath, Outcome, Repeat, Request, StateCx,
     external, go, menus,
 };
-use crate::browser::{self, KEYS, Way, look};
+use crate::browser::{self, KEYS, Way, cell, look};
 use crate::places;
 use crate::redraw::Dirty;
 use crate::state::Mode;
@@ -149,6 +149,14 @@ pub const COMMANDS: &[CommandDef] = &[
     ),
     // With the side of a cell in points.
     command("browse.size", Repeat::Ignored, None, size, enabled),
+    // With `whole` or `square`.
+    command(
+        "browse.cell",
+        Repeat::Ignored,
+        view(6),
+        cell::choose_shape,
+        cell::shape_state,
+    ),
     command("browse.sort", Repeat::Ignored, None, sort, enabled),
     command(
         "browse.descending",

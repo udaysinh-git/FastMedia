@@ -15,6 +15,7 @@ use fm_video::{Playback, Track, TrackKind};
 use super::controls::button;
 use super::film_picture::Shape;
 
+mod languages;
 mod marks;
 mod picture;
 mod sound;
@@ -45,13 +46,17 @@ pub(super) fn speed_text(speed: f32) -> String {
 }
 
 pub(super) fn track_name(track: &Track) -> String {
-    match (&track.title, &track.language) {
-        (Some(title), Some(language)) => t!(
+    let language = track.language.as_deref();
+    let language = language.and_then(languages::language_name);
+    match (&track.title, language) {
+        // Many files give the language as the title too.
+        (Some(title), Some(language)) if *title != language => t!(
             "playback-track-language",
             title = title.as_str(),
-            language = language.as_str()
+            language = language
         ),
-        (Some(name), None) | (None, Some(name)) => name.clone(),
+        (_, Some(language)) => language,
+        (Some(title), None) => title.clone(),
         (None, None) => t!("playback-track", number = track.id.to_string()),
     }
 }

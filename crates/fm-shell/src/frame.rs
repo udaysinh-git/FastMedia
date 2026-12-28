@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use fm_core::trace::{self, Stage};
 use fm_core::{Mark, Size, Timeline};
 use fm_gpu::{Acquired, FirstPipeline, Rect, SkipReason, TexturePool, wgpu};
-use fm_scene::{FrameCx, Layer, Media, Next, Pane, Scene, ThumbFit, ThumbQuad};
+use fm_scene::{FrameCx, Layer, Media, Next, Pane, Scene, ThumbQuad};
 
 use crate::event_loop::Shared;
 use crate::host::{Below, Visible};
@@ -578,11 +578,10 @@ impl AppWindow {
             .out
             .thumbs
             .iter()
-            .map(|(key, cell)| ThumbQuad {
+            .map(|(key, cell, fit)| ThumbQuad {
                 key: Some(*key),
                 cell: *cell,
-                // The cell has the shape of the picture, up to a pixel.
-                fit: ThumbFit::Cover,
+                fit: *fit,
                 radius: 0.0,
                 opacity: 1.0,
                 placeholder: [r, g, b, a],
@@ -602,7 +601,7 @@ impl AppWindow {
                     ui.host.repaint_browser();
                 } else if browser {
                     // They are in use, so others make room for new ones.
-                    pool.thumb_layers(self.out.thumbs.iter().map(|(key, _)| Some(*key)));
+                    pool.thumb_layers(self.out.thumbs.iter().map(|(key, ..)| Some(*key)));
                 }
                 move |encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView| {
                     painter.draw(context, encoder, target, pool, Some(backdrop), grid, &quads);

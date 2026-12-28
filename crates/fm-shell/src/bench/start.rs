@@ -80,7 +80,7 @@ pub(crate) fn presented(engine: &Engine, demand: Option<&Demand>, out: &ScreenOu
     let Some(range) = range.filter(|range| range.set == first.set) else {
         return;
     };
-    let drawn: HashSet<_> = out.thumbs.iter().map(|(key, _)| *key).collect();
+    let drawn: HashSet<_> = out.thumbs.iter().map(|(key, ..)| *key).collect();
     let is_there = cells
         .iter()
         .all(|(item, _)| match engine.thumb(*item, range.bucket) {

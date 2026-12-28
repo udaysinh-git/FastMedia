@@ -1,0 +1,11 @@
+# Replayed by smoke.sh after sidebar-1.script. The pins are there again, and the tree opens below the
+# pin, which is nearer than the disk.
+wait idle
+wait 3000
+shot sidebar-5-again.png
+move server Two
+press
+wait 50
+release
+wait idle
+expect name "Two"
