@@ -10,6 +10,7 @@ use crate::browser::BrowserState;
 use crate::commands::CommandId;
 use crate::files::WindowFiles;
 use crate::offer::Offers;
+use crate::palette::WindowPalette;
 use crate::places::WindowPlaces;
 use crate::redraw::Dirty;
 use crate::settings::SettingsPage;
@@ -35,6 +36,8 @@ pub struct WindowState {
     pub settings: Arc<Settings>,
     /// The page that shows them, over everything else in the window.
     pub page: SettingsPage,
+    /// The list of all commands, over the page as well.
+    pub palette: WindowPalette,
     /// The picture on its way between the two.
     pub(crate) flights: Flights,
     /// What Esc removes besides full screen and the viewer, in the order in which it was opened.
@@ -63,6 +66,7 @@ impl WindowState {
             offers: Offers::default(),
             settings: Arc::default(),
             page: SettingsPage::default(),
+            palette: WindowPalette::default(),
             flights: Flights::default(),
             layers: Vec::new(),
             full_screen: false,

@@ -3,6 +3,8 @@ cmd-app-new-window = New window
 cmd-app-open = Open files
 cmd-app-open-folder = Open folder
 cmd-app-settings = Settings
+cmd-app-palette = All commands
+cmd-app-keys = Keys of all commands
 cmd-app-quit = Quit
 
 # Menus

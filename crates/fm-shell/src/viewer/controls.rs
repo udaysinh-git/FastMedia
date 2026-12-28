@@ -236,7 +236,7 @@ pub(crate) fn button(command: &'static str, icon: Icon) -> ControlButton {
         command,
         icon,
         title: fm_ui::text::format(&title_id(command), &[]),
-        key: Keymap::standard()
+        key: Keymap::current()
             .keys_of(&Command::new(command))
             .next()
             .map(|key| key.to_string()),

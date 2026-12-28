@@ -17,7 +17,7 @@ const GRACE: Duration = Duration::from_secs(5);
 const LAST: Duration = Duration::from_secs(2);
 /// For changes of the state that are still being written.
 const SAVE: Duration = Duration::from_secs(1);
-/// Exit code of a process that the watchdog has ended.
+/// Exit code of a process that the watchdog has ended, unless there was an error before.
 const STUCK: i32 = 70;
 /// Prints each stage with its time.
 const LOG: &str = "FASTMEDIA_QUIT_LOG";
@@ -32,13 +32,18 @@ type Rescue = Box<dyn FnOnce() + Send>;
 struct Progress {
     begun: Option<Instant>,
     stage: &'static str,
+    /// Why the program ends, if that is an error.
+    problem: Option<String>,
     rescue: Option<Rescue>,
+    gpu_is_left: bool,
 }
 
 static PROGRESS: Mutex<Progress> = Mutex::new(Progress {
     begun: None,
     stage: "not begun",
+    problem: None,
     rescue: None,
+    gpu_is_left: false,
 });
 
 fn progress() -> MutexGuard<'static, Progress> {
@@ -46,8 +51,11 @@ fn progress() -> MutexGuard<'static, Progress> {
 }
 
 /// The program is about to leave the event loop. With `watched` the process ends after [`GRACE`],
-/// whatever still runs then.
-pub(crate) fn begin(watched: bool) {
+/// whatever still runs then. `problem` is the error that the process would have ended with.
+pub(crate) fn begin(watched: bool, problem: Option<String>) {
+    if problem.is_some() {
+        progress().problem = problem;
+    }
     if progress().begun.replace(Instant::now()).is_some() {
         return;
     }
@@ -89,6 +97,19 @@ pub(crate) fn before_the_watchdog(work: impl FnOnce() + Send + 'static) {
     progress().rescue = Some(Box::new(work));
 }
 
+/// The GPU still has work, and nothing may wait for it any more.
+pub(crate) fn leave_gpu() {
+    progress().gpu_is_left = true;
+}
+
+/// The last call of the program. Ends the process here if the GPU was left with work, since the usual
+/// way out runs parts of the driver.
+pub fn finish(code: u8) {
+    if progress().gpu_is_left {
+        fm_platform::end_process(code.into());
+    }
+}
+
 /// Unlike `eprintln`, it does not panic when nobody reads.
 fn print(text: &str) {
     let _ = writeln!(io::stderr(), "fastmedia: {text}");
@@ -96,10 +117,15 @@ fn print(text: &str) {
 
 fn watch() {
     thread::sleep(GRACE);
-    let (stage, rescue) = {
+    let (stage, rescue, problem) = {
         let mut now = progress();
-        (now.stage, now.rescue.take())
+        (now.stage, now.rescue.take(), now.problem.take())
     };
+    // The error comes first, a hang must not hide it.
+    let code = problem.as_ref().map_or(STUCK, |_| 1);
+    if let Some(problem) = problem {
+        print(&problem);
+    }
     let text = format!(
         "the watchdog has ended the process {}, because the shutdown hung for {} s at: {stage}",
         std::process::id(),
@@ -122,7 +148,7 @@ fn watch() {
     while last.as_ref().is_ok_and(|last| !last.is_finished()) && Instant::now() < until {
         thread::sleep(Duration::from_millis(5));
     }
-    fm_platform::end_process(STUCK);
+    fm_platform::end_process(code);
 }
 
 /// Hangs should be rare, so the file only grows by a line for each.

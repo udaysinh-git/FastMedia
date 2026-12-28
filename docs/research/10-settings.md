@@ -292,6 +292,8 @@ A line without a key is the title of a group.
 | `browser.hover_scrub` | Play through videos on hover<br>Moving the pointer across a video shows its frames. | Select | `local` | On this computer `local`, Always `always`, Off `off` | no | none | 08 row 39 | now |
 | | Behaviour | | | | | | | |
 | `browser.open_with` | Open files with<br>How many clicks open a file or folder. | Segments | `double` | Double click `double`, Single click `single` | no | fixed | `browse.open` on `DoubleClick` | now |
+| `browser.thumbs_ahead` | Prepare thumbnails ahead<br>Makes them while you do nothing, so a folder is ready when you open it. | Choice | `near` | Only the open folder `off`, The folders around it too `near`, My places too `places` | no | none | 14 section 7 | now |
+| `browser.thumbs_ahead_folders` | Folders to prepare<br>With those inside them. Also addresses of folders on servers. | List of folders | empty | Up to 100 | no | none | 14 section 7 | now |
 | `browser.watch` | Watch the folder<br>New and deleted files appear by themselves. | Toggle | on |  | no | none | 08 row 5 | now |
 | `browser.tree_follows` | Tree follows the folder<br>The folder on screen is opened in the sidebar. | Toggle | on |  | no | none | 08 row 19 | now |
 | `browser.other_files` | Files FastMedia can't show<br>What a double click does with them. | Select | `system` | Open in their own program `system`, Nothing `ignore` | no | none | 08 row 10 | now |
@@ -451,7 +453,7 @@ A line without a key is the title of a group.
 
 | Key | Shown to the user | Control | Default | Choices or range | File | Code | Used by, or where the value is now | Applies |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `storage.thumbnails_mb` | Space for thumbnails<br>They are made again when needed. | Slider with stops | 1 GB | 100 MB to 20 GB, No limit | no | fixed | `FileThumbs::USUAL_LIMIT`, set in `engine.rs` 126 | now |
+| `storage.thumbnails_mb` | Space for thumbnails<br>They are made again when needed. The usual value never takes more than 5% of the free space. | Slider with stops | 4 GB | 100 MB to 50 GB, No limit | no | fixed | `FileThumbs::USUAL_LIMIT`, set in `engine.rs` 126 | now |
 | `storage.thumbnails_days` | Remove thumbnails not used for | Select | `0` | Never `0`, 30 days, 90 days, 1 year | no | none | 08 batch V | now |
 | `storage.folder` | Folder for thumbnails and server files<br>Needs a drive that is always there. | Folder | empty | A folder. Empty uses the usual one | no | fixed | `Paths::cache` | start |
 | `storage.logs_days` | Keep the log for | Select | `7` | 1 day, 7 days, 30 days, No log `0` | no | none | No log file is written yet (bug 41) | start |
@@ -476,6 +478,7 @@ A line without a key is the title of a group.
 | `performance.gpu_memory_mb` | Graphics memory for pictures | Slider with stops | Automatic | Automatic `0`, 128 MB to 2 GB | no | fixed | `fm-gpu/src/pool.rs`: at most 512 MB | now |
 | `performance.threads` | Pictures decoded at the same time | Slider | Automatic | Automatic `0`, 1 to 16 | no | fixed | `general_threads` in `engine.rs` 242: 2 to 6 | start |
 | `performance.video_thumbs` | Video thumbnails made at the same time | Slider | 2 | 1 to 4 | no | fixed | `MEDIA_JOBS` in `engine/thumbs/mod.rs` 26 | now |
+| `performance.thumbs_ahead_power` | Prepare thumbnails on<br>On a battery nothing is prepared while "Do less on battery" is on. | Choice | `mains` | Mains power only `mains`, Battery above 50% too `battery` | no | none | 14 section 7 | now |
 | `performance.battery` | Do less on battery<br>Makes no thumbnails ahead of time and prepares one picture. | Toggle | on |  | no | none | No call exists in `fm-platform` | now |
 
 ### Keyboard and mouse
@@ -528,7 +531,7 @@ The first wiring batch should take these, because users notice them and the valu
 | Hardware decoding `auto-copy` | `fm-video/src/player.rs` 44 | `playback.hardware` |
 | Pointer, strip and controls hide after 2 s, one constant | `viewer/mod.rs` 59, `viewer/controls.rs` 24 | `viewer.hide_pointer`, `playback.hide_controls` |
 | Seek 5 s and 60 s, volume 2% | `default_keys.toml`, `viewer/video.rs` | `playback.short_step`, `playback.long_step`, `playback.volume_step` |
-| Thumbnail store 1 GB, server files 5 GB | `fm-cache/src/thumbs.rs` 73, `fm-vfs/src/remote/originals.rs` 27 | `storage.thumbnails_mb`, `remote.cache_mb` |
+| Thumbnail store 4 GB, server files 5 GB | `fm-cache/src/thumbs.rs` 73, `fm-vfs/src/remote/originals.rs` 27 | `storage.thumbnails_mb`, `remote.cache_mb` |
 | 3 pictures ahead, 2 behind | `engine/policy.rs` | `viewer.preload` |
 | A sixteenth of the memory, 512 MB of graphics memory | `fm-cache/src/memory.rs` 151, `fm-gpu/src/pool.rs` | `performance.memory_mb`, `performance.gpu_memory_mb` |
 | Connect 10 s, answer 20 s | `fm-net/src/copyparty.rs`, `sftp.rs` | `remote.connect_seconds`, `remote.answer_seconds` |
@@ -642,14 +645,14 @@ What it lists:
 | Typed | Shows |
 | --- | --- |
 | Nothing | The 5 commands used last that can run now, a line, then the commands of the screen in menu order: 5 for the media type, then the browser or viewer |
-| Text | Commands of the current contexts, then commands of other contexts, then settings, then places and pinned folders |
+| Text | Commands of the current contexts, then settings, then places and pinned folders, then commands of other contexts with the reason why they do not run here. Commands that are only planned come last |
 | `@` | Places, servers, pinned and recent folders |
 | `/` | Files and folders of the current folder, from the list in memory. "Search below this folder" is the last row |
 | `:` and a number | Goes to that position, `:120` for item 120 |
 
-- A command with choices gets one row per choice when text is typed ("Sort by size") and one row with `>` when the field is empty. Enter or Right opens the choices as a second list, Backspace in an empty field goes back. `CommandDef` gets `choices: Choices::{None, Fixed(&[(arg, TextId)]), Hidden}`. `Hidden` is for commands such as `nav.go_to` and `playback.scrub_to` that mean nothing without a value. Those with `state` `Checked` show a check mark at the left.
+- A command with choices gets one row per choice when text is typed ("Sort by size") and one row with `>` when the field is empty. Enter or Right opens the choices as a second list, Backspace in an empty field goes back. The table is in `commands/choices.rs`. Hidden are commands such as `nav.go_to` and `playback.scrub_to` that mean nothing without a value. Those with `state` `Checked` show a check mark at the left.
 - Settings: a toggle shows On or Off and Enter flips it with the palette still open. One with choices opens them as the second list. A slider or list opens the settings page at that row.
-- Commands that cannot run come last inside their group, in `text.muted`, with the reason from `CommandState::Disabled` in place of the key. Enter on one keeps the palette open.
+- A title that only has the letters in order comes after all better finds. Commands that cannot run come last inside their group, in `text.muted`, with the reason from `CommandState::Disabled` in place of the key. Enter on one keeps the palette open.
 - The key at the right is the first one of `Keymap::keys_of` in the active context, as plain `figure` text. The context stands beside the name only when it is another one.
 - Matching ignores case and accents, in the language of the program and in English. For each typed word, in this order: whole title, start of the title, start of a word, first letters of words (`nsf` finds Next subtitle file), letters in order with at most 3 gaps. The letters found are in `text` and the rest of the title in `text.secondary`. A title in which a typed word does not occur in any of these ways is left out. Typing mistakes are not guessed.
 - Ties: commands that run now, then used recently, then the order of the registry. The list never reorders itself after the answer to a keystroke is drawn.

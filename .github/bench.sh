@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: bench.sh <program> <files of bench-files.py>
-# Measures the thumbnails of a folder of each kind and of a mixed one. Speed never fails this.
+# Measures the thumbnails of a folder of each kind and of a mixed one. bench-limits.sh looks at the times.
 set -euo pipefail
 
 program=$1
@@ -38,7 +38,7 @@ copies heic-12mp 12
 copies heic-12mp-tiles 12
 copies jpg-24mp-plain 60
 copies jpg-12mp-plain 60
-for film in "$work"/film-*; do copies "$(basename "$film")" 10; done
+for film in "$work"/{film,phone}-*; do copies "$(basename "$film")" 10; done
 
 mkdir -p "$work/song" "$work/corpus" "$work/mixed"
 for number in $(seq 1 20); do cp "$here/../crates/fm-video/tests/song.mp3" "$work/song/$number.mp3"; done
@@ -68,6 +68,28 @@ for folder in "$work"/*; do
   esac
 done
 measure mixed-640 mixed --size 640
+
+# A folder as people have them: a thousand pictures, most of them from a camera or a phone.
+mkdir "$work/pictures"
+# many <folder> <count>
+many() {
+  local first number
+  for first in "$work/$1"/a.*; do
+    for number in $(seq 1 "$2"); do
+      # Another name for the same bytes, since the disks of the runners are small.
+      ln "$first" "$work/pictures/$number-$1.${first##*.}"
+    done
+  done
+}
+many jpg-12mp-plain 350
+many jpg-12mp 150
+many jpg-24mp-plain 150
+many jpg-2mp 150
+many heic-12mp-tiles 100
+many png-2mp 60
+many webp-8mp 40
+measure pictures pictures --runs 2
+for threads in 1 2 3 4; do measure "pictures-$threads" pictures --threads "$threads"; done
 measure mixed-one-thread mixed --threads 1
 measure jpg-24mp-one-thread jpg-24mp --threads 1
 measure jpg-24mp-160 jpg-24mp --size 160
@@ -81,6 +103,12 @@ for folder in thousand jpg-24mp mixed; do
   "$program" --bench-window "$work/$folder" --runs 3 --json "$out/window-$folder.json" | cat ||
     echo "no window for $folder"
 done
+
+# The first visit to a folder that was read while the one above it was open.
+mkdir -p "$work/ahead/photos"
+cp -R "$work/thousand" "$work/ahead/photos/thousand"
+"$program" --bench-window "$work/ahead/photos/thousand" --ahead --runs 3 --json "$out/window-ahead.json" | cat ||
+  echo "no window for the work ahead"
 
 # storage.thumbnails_mb limits the store: the same work with the default and with 1 MB.
 mkdir -p "$work/empty"
@@ -122,6 +150,13 @@ rm -rf "$work"
       | "| " + (map(tostring) | join(" | ")) + " |"
     ' "$json" | tr -d '\r'
   done
+  echo
+  echo "| made ahead | thumbnails | busy ms | thread ms | MB read | store MB |"
+  echo "| --- | --- | --- | --- | --- | --- |"
+  if [ -e "$out/window-ahead.json" ]; then
+    jq -r '.passes[] | [.pass, .index.made, .index.busy_ms, .index.thread_ms, (.index.media_bytes / 1e5 | round / 10),
+      (.index.store_bytes / 1e5 | round / 10)] | "| " + (map(tostring) | join(" | ")) + " |"' "$out/window-ahead.json" | tr -d '\r'
+  fi
   echo
   echo "Files without a thumbnail:"
   echo

@@ -21,7 +21,7 @@ pub(crate) mod look;
 mod memory;
 pub(crate) mod menu;
 pub(crate) mod morph;
-mod path;
+pub(crate) mod path;
 mod preview;
 mod regions;
 mod scrub;

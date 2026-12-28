@@ -25,7 +25,9 @@ use crate::commands::{self, Command, CommandCx, Contexts, Outcome, Request};
 use crate::event_loop::{Shared, ShellError};
 use crate::files;
 use crate::host::EguiHost;
-use crate::input::{RouteCx, Routed, Router};
+#[cfg(feature = "automation")]
+use crate::input::Chord;
+use crate::input::{Heard, Keymap, Mods, RouteCx, Routed, Router};
 use crate::media::{Handled, PointerKind, ViewCx};
 use crate::present::{FrameLog, Screen};
 use crate::redraw::{Dirty, Timer, Timers};
@@ -269,7 +271,21 @@ impl AppWindow {
         options.canvas_color(self.state.full_screen, &self.theme)
     }
 
-    /// The settings were changed on their page or in their file. Keys follow at the next start.
+    /// A page or the palette lies over the picture and the grid.
+    fn is_covered(&self) -> bool {
+        self.state.page.is_open() || self.state.palette.is_open()
+    }
+
+    /// Input of a script, straight to the interface.
+    #[cfg(feature = "automation")]
+    pub fn type_events(&mut self, events: Vec<egui::Event>) {
+        if let Some(ui) = &mut self.ui {
+            ui.input.egui_input_mut().events.extend(events);
+            self.state.dirty |= Dirty::CHROME;
+        }
+    }
+
+    /// The settings were changed on their page or in their file. The keys have a file of their own.
     pub fn settings_changed(&mut self, settings: &Settings) {
         let old = std::mem::replace(&mut self.state.settings, Arc::new(settings.clone()));
         let (looks, before) = (&settings.appearance, &old.appearance);
@@ -414,6 +430,14 @@ impl AppWindow {
     }
 
     fn contexts(&self) -> Contexts {
+        if self.state.palette.is_open() {
+            return Contexts::EVERYWHERE;
+        }
+        self.contexts_below()
+    }
+
+    /// Those of the screen, also while the palette is open.
+    pub fn contexts_below(&self) -> Contexts {
         if self.state.page.is_open() {
             // No arrow and no letter turns the picture below.
             return Contexts::EVERYWHERE;
@@ -548,10 +572,15 @@ impl AppWindow {
             }
             _ => {}
         }
+        if self.listen(event) {
+            return;
+        }
         let is_key = matches!(event, WindowEvent::KeyboardInput { .. });
         let asks = is_key && (self.state.places.asks() || self.state.files.asks());
-        let (on_page, held) = (self.state.page.is_open(), self.router.modifiers());
+        let on_page = self.is_covered();
+        let held = self.router.modifiers();
         let wants_keys = asks
+            || self.state.page.listens()
             || self
                 .ui
                 .as_ref()
@@ -572,6 +601,49 @@ impl AppWindow {
         self.serve(engine, routed, now);
     }
 
+    /// Hands a key to the field that waits for one, which knows media keys, the number pad and the
+    /// Windows key only from here. Returns whether nobody else may have the event.
+    fn listen(&mut self, event: &WindowEvent) -> bool {
+        if !self.state.page.listens() {
+            return false;
+        }
+        let heard = match event {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => self.router.hear(event),
+            // In the dialog they have to be pressed inside the box, which egui knows.
+            WindowEvent::MouseInput { state, button, .. }
+                if state.is_pressed()
+                    && *button != MouseButton::Left
+                    && self.state.page.hears_mouse() =>
+            {
+                Heard::button(*button, Mods::new(self.router.modifiers()))
+            }
+            _ => return false,
+        };
+        if let Some(heard) = heard {
+            self.state.page.hear(heard);
+            self.state.dirty |= Dirty::CHROME;
+        }
+        true
+    }
+
+    /// The user has other keys now.
+    pub fn set_keymap(&mut self, keymap: Arc<Keymap>) {
+        self.router.set_keymap(keymap);
+        self.state.dirty |= Dirty::CHROME | Dirty::MEDIA;
+    }
+
+    /// Runs what a key means, for a script.
+    #[cfg(feature = "automation")]
+    pub fn press_chord(&mut self, engine: &Engine, chord: Chord, now: Instant) {
+        let contexts = self.contexts();
+        let command = self.router.meaning(chord, contexts);
+        self.run(engine, command.into_iter().collect(), now);
+    }
+
     /// The time the router has asked for has come.
     pub fn tick(&mut self, engine: &Engine) {
         let now = Instant::now();
@@ -585,7 +657,7 @@ impl AppWindow {
         egui_wants_keys: bool,
         ask: impl FnOnce(&mut Router, &RouteCx<'_>) -> Routed,
     ) -> Routed {
-        let browser = self.shows_browser() || self.state.page.is_open();
+        let browser = self.shows_browser() || self.is_covered();
         let cx = RouteCx {
             contexts: self.contexts(),
             regions: &self.out.regions,
@@ -604,7 +676,7 @@ impl AppWindow {
 
     fn serve(&mut self, engine: &Engine, routed: Routed, now: Instant) {
         for event in &routed.pointer {
-            if self.state.page.is_open() {
+            if self.is_covered() {
                 if event.kind == PointerKind::Click(MouseButton::Back) {
                     self.run(engine, vec![Command::new("window.back")], now);
                 }
@@ -713,7 +785,8 @@ impl AppWindow {
     /// Gives the event to egui, and asks for a pass only when the interface can change by it. A
     /// pointer that moves over the picture costs no layout.
     fn feed(&mut self, event: &WindowEvent) {
-        let browser = self.shows_browser() || self.state.page.is_open();
+        let covered = self.is_covered();
+        let browser = self.shows_browser() || covered;
         let Some(ui) = &mut self.ui else { return };
         let before = ui.input.egui_input().events.len();
         // In a field they belong to its text, and elsewhere to the commands.
@@ -740,7 +813,7 @@ impl AppWindow {
         };
         if wanted {
             self.state.dirty |= Dirty::CHROME;
-            if browser && !self.state.page.is_open() {
+            if browser && !covered {
                 self.state.dirty |= Dirty::BROWSER;
             }
         } else {

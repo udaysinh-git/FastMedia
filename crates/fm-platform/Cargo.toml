@@ -16,6 +16,9 @@ thiserror.workspace = true
 tracing.workspace = true
 winit.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Foundation",
@@ -55,7 +58,7 @@ windows-sys = { workspace = true, features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { workspace = true, features = ["image-data", "wayland-data-control"] }
 libloading.workspace = true
-rustix = { workspace = true, features = ["net", "process"] }
+rustix = { workspace = true, features = ["fs", "net", "process"] }
 wayland-client.workspace = true
 wayland-protocols.workspace = true
 x11rb.workspace = true

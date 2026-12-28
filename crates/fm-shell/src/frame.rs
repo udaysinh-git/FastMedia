@@ -388,9 +388,14 @@ impl AppWindow {
         let ends = self.strip_ends();
         let on_page = self.state.page.is_open();
         let in_browser = self.shows_browser() && !on_page;
+        let below = self.contexts_below();
+        let mut palette = std::mem::take(&mut self.state.palette);
+        // While the pass runs, parts of the state are elsewhere.
+        palette.prepare(&self.state, engine, below, self.router.keymap());
         let mut page = std::mem::take(&mut self.state.page);
         let Some(ui) = &mut self.ui else {
             self.state.page = page;
+            self.state.palette = palette;
             return;
         };
         // They remember what was pressed, and everything else only reads the state.
@@ -436,6 +441,7 @@ impl AppWindow {
             } else {
                 viewer::draw(ui, &cx, out);
             }
+            palette.draw(ui.ctx());
             let above = cx.window.viewer.controls.height();
             pressed = pressed.or(notices.show(ui.ctx(), above));
         });
@@ -452,6 +458,7 @@ impl AppWindow {
             self.state.dirty |= Dirty::CHROME;
         }
         self.state.page = page;
+        self.state.palette = palette;
         ui.input.handle_platform_output(&self.window, pass.platform);
         match pass.again {
             Some(Duration::ZERO) => {
@@ -475,6 +482,7 @@ impl AppWindow {
         let mut commands = std::mem::take(&mut self.out.commands);
         commands.extend(pressed.and_then(|event| self.state.offers.pressed(event)));
         self.run(engine, commands, now);
+        self.serve_palette(engine, now);
     }
 
     /// Paints the layers that have changed, prepares the media and records the final pass.

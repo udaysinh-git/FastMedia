@@ -204,7 +204,7 @@ fn entry(cx: &StateCx<'_>, command: Command, title: Option<String>) -> MenuEntry
 
 /// The key in the browser. The viewer has other keys for some of the same commands.
 fn key_of(command: &Command) -> Option<String> {
-    let keymap = Keymap::standard();
+    let keymap = Keymap::current();
     let contexts = Contexts::BROWSER | Contexts::EVERYWHERE;
     let mut keys = keymap.keys_of(command).filter(|key| {
         let found = keymap.find(contexts, &[*key]);

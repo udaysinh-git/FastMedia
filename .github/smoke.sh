@@ -157,6 +157,15 @@ if grep -q 'ratings' settings-data/config/settings.toml; then
   exit 1
 fi
 echo "The script changed settings on their page"
+rm -rf palette-data
+limited 300 "$program" --script "$(dirname "$script")/palette.script" --data-dir palette-data pictures
+grep -q 'browse.sort size' palette-data/config/state.toml
+echo "The script ran commands from the palette"
+rm -rf keys-data
+limited 300 "$program" --script "$(dirname "$script")/keys.script" --data-dir keys-data pictures/1.jpg
+limited 300 "$program" --script "$(dirname "$script")/keys-again.script" --data-dir keys-data pictures/1.jpg
+grep -q 'F9.*view.info' keys-data/config/keys.toml
+echo "The script changed keys, also for the next start"
 rm -rf start-data
 mkdir -p start-data/config
 start=$PWD/pictures
@@ -231,6 +240,15 @@ printf '[slideshow]\nseconds = 1\nloop = false\nfade_ms = 200\n' >shows/config/s
 limited 300 "$program" --script "$(dirname "$script")/slideshow.script" --data-dir shows slides/1.jpg
 echo "The script watched a slideshow"
 
+rm -rf songs
+mkdir -p songs
+for number in 1 2 3; do
+  cp "$corpus/../crates/fm-video/tests/song.mp3" "songs/$number.mp3"
+done
+cp "$corpus/a.jpg" songs/4.jpg
+limited 300 "$program" --script "$(dirname "$script")/queue.script" --data-dir data songs/1.mp3
+echo "The script heard three songs"
+
 rm -rf models
 mkdir -p models
 cp "$corpus/models/"*.{glb,stl,ply,obj,mtl} models
@@ -275,6 +293,24 @@ limited 300 "$program" --script sidebar-1.script --data-dir side deep/One/Two/Th
 limited 300 "$program" --script "$(dirname "$script")/sidebar-2.script" --data-dir side deep/One/Two/Three/Four/Five
 tr -d '\n' <side/config/state.toml | grep -q 'pinned = .*deep.*deep/One/Two.*deep/Other'
 echo "The script used the tree and the pins of the sidebar"
+
+# With a quote in front of a path that has a space, `~` and an address. Nothing listens on port 1.
+rm -rf going
+mkdir -p "going/Vol 1" "going/vol 2" "going/Vol 10"
+cp "$corpus/a.jpg" "going/Vol 1/one.jpg"
+cp "$corpus/a.jpg" "going/vol 2/two.jpg"
+cp "$corpus/a.jpg" "going/Vol 10/ten.jpg"
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  going=$(cygpath -w "$PWD/going")
+  home=$(cygpath -w "$USERPROFILE" | sed 's|\\| / |g; s|: / |:\\ / |')
+else
+  going=$PWD/going
+  home="/${HOME//\// / }"
+fi
+sed "s|@going@|${going//\\/\\\\}|; s|@home@|${home//\\/\\\\}|" "$(dirname "$script")/going.script" >going.script
+limited 300 "$program" --script going.script --data-dir data "going/Vol 1"
+grep -q 'Vol 10' data/config/state.toml
+echo "The script went to folders by path"
 
 # Last, since the windows of other programs stay in front.
 rm -rf outside bin opened.txt

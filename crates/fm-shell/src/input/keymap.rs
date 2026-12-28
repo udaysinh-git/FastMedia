@@ -1,7 +1,7 @@
 //! Which command a key or mouse gesture means in which context.
 
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use fm_config::Keys;
 
@@ -11,7 +11,7 @@ use crate::commands::{self, Command, Contexts, Repeat};
 const DEFAULT: &str = include_str!("default_keys.toml");
 
 /// The sections of a key file.
-const CONTEXTS: [(&str, Contexts); 11] = [
+pub(crate) const CONTEXTS: [(&str, Contexts); 11] = [
     ("tool", Contexts::TOOL),
     ("slideshow", Contexts::SLIDESHOW),
     ("compare", Contexts::COMPARE),
@@ -29,6 +29,8 @@ const CONTEXTS: [(&str, Contexts); 11] = [
 /// whole after a change.
 #[derive(Clone, Debug, Default)]
 pub struct Keymap {
+    /// What `user` was made from.
+    keys: Keys,
     user: Vec<Entry>,
     defaults: Vec<Entry>,
 }
@@ -40,6 +42,19 @@ struct Entry {
     /// Empty when the user has taken the key away.
     commands: Vec<Bound>,
 }
+
+/// A key that does something, for the list of keys.
+#[derive(Clone, Copy, Debug)]
+pub struct Line<'a> {
+    pub context: Contexts,
+    pub chord: Chord,
+    pub commands: &'a [Bound],
+    /// The user has set it.
+    pub is_own: bool,
+}
+
+/// The one that all windows use. `None` for the defaults.
+static CURRENT: RwLock<Option<Arc<Keymap>>> = RwLock::new(None);
 
 /// A command that exists, with what the router has to know about it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -81,11 +96,28 @@ impl Keymap {
             .clone()
     }
 
+    /// The keys that count now, for buttons and menus that show them.
+    pub fn current() -> Arc<Self> {
+        let current = CURRENT.read().unwrap_or_else(PoisonError::into_inner);
+        current.clone().unwrap_or_else(Self::standard)
+    }
+
+    /// The router of each window has to get it too.
+    pub fn set_current(keymap: Arc<Self>) {
+        *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Some(keymap);
+    }
+
+    /// What the user has changed.
+    pub fn keys(&self) -> &Keys {
+        &self.keys
+    }
+
     /// Puts the bindings of the user above the defaults. A line with a problem does not count,
     /// except for conflicts.
     pub fn with_user(keys: &Keys) -> (Self, Vec<Problem>) {
         let mut problems = Vec::new();
         let map = Self {
+            keys: keys.clone(),
             user: layer(keys, &registered, &mut problems),
             defaults: Self::standard().defaults.clone(),
         };
@@ -96,6 +128,7 @@ impl Keymap {
     fn default_with(find: &dyn Fn(&str) -> Option<Bound>) -> Self {
         let keys = Keys::parse("default_keys.toml", DEFAULT).0;
         Self {
+            keys: Keys::default(),
             user: Vec::new(),
             defaults: layer(&keys, find, &mut Vec::new()),
         }
@@ -134,6 +167,40 @@ impl Keymap {
         // Esc ends a slideshow, but S starts it.
         entries.sort_by_key(|entry| entry.context == Contexts::SLIDESHOW);
         entries.into_iter().map(|entry| entry.chord)
+    }
+}
+
+impl Keymap {
+    /// Every key that does something, those of the user first.
+    pub fn lines(&self) -> impl Iterator<Item = Line<'_>> {
+        let hidden = |entry: &Entry| {
+            let mut user = self.user.iter();
+            user.any(|mine| mine.context == entry.context && mine.chord == entry.chord)
+        };
+        let user = self.user.iter().map(|entry| (entry, true));
+        let defaults = self.defaults.iter().filter(move |entry| !hidden(entry));
+        let all = user.chain(defaults.map(|entry| (entry, false)));
+        all.filter(|(entry, _)| !entry.commands.is_empty())
+            .map(|(entry, is_own)| Line {
+                context: entry.context,
+                chord: entry.chord,
+                commands: &entry.commands,
+                is_own,
+            })
+    }
+
+    /// The key that runs the command there, with those of the keyboard before the wheel.
+    pub fn key_in(&self, command: &Command, contexts: Contexts) -> Option<Chord> {
+        let mut keys = self.keys_of(command).filter(|key| {
+            let found = self.find(contexts, &[*key]);
+            found.iter().any(|bound| bound.command == *command)
+        });
+        let first = keys.next()?;
+        let is_wheel = |key: &Chord| key.trigger.is_wheel();
+        if !is_wheel(&first) {
+            return Some(first);
+        }
+        Some(keys.find(|key| !is_wheel(key)).unwrap_or(first))
     }
 }
 
@@ -279,6 +346,7 @@ pub(super) mod tests {
         assert_eq!(messages, [""; 0]);
         let mut problems = Vec::new();
         let map = Keymap {
+            keys: keys.clone(),
             user: layer(&keys, &any, &mut problems),
             defaults: full().defaults.clone(),
         };

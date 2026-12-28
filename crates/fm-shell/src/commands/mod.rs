@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod browse;
+pub(crate) mod choices;
 mod def;
 pub mod edit;
 pub mod external;
