@@ -1,0 +1,35 @@
+# Replayed by smoke.sh in target/smoke with a copy of a.jpg, 640 x 480.
+wait idle
+expect size "640 x 480"
+run image.rotate_right
+wait idle
+expect size "480 x 640"
+shot edit-1-turned.png
+run edit.save
+wait 3000
+wait idle
+expect size "480 x 640"
+shot edit-2-saved.png
+
+run edit.crop
+run edit.crop angle 8
+wait idle
+shot edit-3-straighten.png
+run edit.crop angle 0
+run edit.crop ratio 2
+wait idle
+shot edit-4-square.png
+run edit.apply
+wait idle
+shot edit-5-cropped.png
+run edit.save
+wait 3000
+wait idle
+expect size "480 x 480"
+shot edit-6-saved.png
+
+run image.flip_vertical
+wait idle
+run edit.discard
+wait idle
+shot edit-7-discarded.png

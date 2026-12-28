@@ -64,6 +64,7 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
     super::subtitle_room::follow(window, cx, wake);
     #[cfg(feature = "video")]
     super::queue::follow(window, cx, wake);
+    tools::follow(window, cx, wake);
     episodes::follow(window, cx, wake);
     slideshow::follow(window, cx, wake);
 }

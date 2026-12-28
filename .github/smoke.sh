@@ -231,6 +231,18 @@ printf '[slideshow]\nseconds = 1\nloop = false\nfade_ms = 200\n' >shows/config/s
 limited 300 "$program" --script "$(dirname "$script")/slideshow.script" --data-dir shows slides/1.jpg
 echo "The script watched a slideshow"
 
+rm -rf edits
+mkdir -p edits
+cp "$corpus/a.jpg" edits/1.jpg
+limited 300 "$program" --script "$(dirname "$script")/edit.script" --data-dir data edits/1.jpg
+cmp "$corpus/a.jpg" edits/1.jpg.bak
+[ "$(ls -A edits | wc -l)" -eq 2 ] || {
+  ls -lA edits
+  echo "A save has left a file behind"
+  exit 1
+}
+echo "The script turned, cut and saved a picture"
+
 rm -rf models
 mkdir -p models
 cp "$corpus/models/"*.{glb,stl,ply,obj,mtl} models
