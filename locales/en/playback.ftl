@@ -35,6 +35,7 @@ cmd-playback-subtitle-look = Change the look of the subtitles
 cmd-playback-set-subtitle-delay = Set the subtitle delay
 cmd-playback-loop-file = Repeat the file
 cmd-playback-loop-point = Set a point of the A-B loop
+cmd-playback-copy-frame = Copy this picture
 cmd-playback-set-speed = Set the speed
 cmd-playback-set-audio = Choose an audio track
 cmd-playback-set-subtitle = Choose a subtitle track

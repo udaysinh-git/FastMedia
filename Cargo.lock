@@ -1947,7 +1947,9 @@ dependencies = [
  "fm-net",
  "fm-testkit",
  "fm-vfs",
+ "jpeg-encoder",
  "objc2-foundation 0.3.2",
+ "png",
  "rustix 1.1.7",
  "smallvec",
  "tempfile",
@@ -2086,9 +2088,11 @@ dependencies = [
  "tracing",
  "wayland-client",
  "wayland-protocols",
+ "windows",
  "windows-sys 0.61.2",
  "winit",
  "x11rb",
+ "zbus",
 ]
 
 [[package]]
@@ -3349,6 +3353,12 @@ dependencies = [
  "getrandom 0.4.4",
  "libc",
 ]
+
+[[package]]
+name = "jpeg-encoder"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
 
 [[package]]
 name = "js-sys"
@@ -6006,6 +6016,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "signal-hook-registry"
+version = "1.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+dependencies = [
+ "errno",
+ "libc",
+]
+
+[[package]]
 name = "signature"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6500,8 +6520,10 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
+ "tracing",
  "windows-link 0.101.0",
 ]
 
@@ -7892,6 +7914,8 @@ dependencies = [
  "ordered-stream",
  "serde",
  "serde_repr",
+ "tokio",
+ "tracing",
  "uds_windows",
  "uuid",
  "windows-sys 0.101.0",
@@ -7900,6 +7924,7 @@ dependencies = [
  "zbus_utils",
  "zcheapstr",
  "zocket",
+ "zoter",
  "zruntime",
 ]
 
@@ -8063,6 +8088,17 @@ checksum = "17f93525a9098423fbb5e6106aec63a65c00ef72ead7e25b8c494b68ba6ce66c"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "zoter"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f443372a23cd604c033c0ada0ac496fab76f72d77bc994ab6a25b71a293bb71b"
+dependencies = [
+ "libc",
+ "tracing",
+ "zocket",
 ]
 
 [[package]]

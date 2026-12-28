@@ -56,6 +56,11 @@ impl FramePlayer {
         (self.clock.index(), self.clock.frames.count())
     }
 
+    /// The pixels on screen. `None` before the first frame is there.
+    pub fn current(&self) -> Option<Arc<ReadyFrame>> {
+        self.clock.shown().cloned()
+    }
+
     /// Goes some frames forward or back and stays there.
     pub fn step(&mut self, by: i64) {
         self.clock.step(by);

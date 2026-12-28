@@ -9,6 +9,7 @@ mod libraries;
 mod media_keys;
 mod memory;
 pub mod open_with;
+pub mod picture_clip;
 mod print;
 mod process;
 mod scale;
@@ -19,12 +20,14 @@ mod strip;
 mod system;
 mod time;
 mod usual;
-mod wallpaper;
+pub mod wallpaper;
 
 use winit::window::{Window, WindowAttributes};
 
+pub use awake::{Awake, KeepAwake};
 pub use canvas::paint_canvas;
 pub use libraries::missing_library;
+pub use media_keys::{Cover, MediaKey, MediaPanel, NowPlaying};
 pub use memory::{MemoryStatus, memory_status};
 pub use process::end_process;
 pub use scale::expected_scale;
