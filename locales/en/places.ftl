@@ -61,6 +61,7 @@ places-host = Host
 places-port = Port
 places-https = Use HTTPS
 places-read-only = Read only: change nothing on the server
+places-keep-nothing = Keep no files of this server on this computer
 places-no-https = Not encrypted. Others in the same network can read the password and the files.
 places-public-no-https = Not encrypted, and the way to this server goes over the internet. Everybody on that way can read the password and the files. Use HTTPS if the server has it.
 places-folder = Folder

@@ -9,6 +9,7 @@ mod control;
 mod keys;
 mod page;
 mod search;
+mod storage;
 pub(crate) mod usual;
 
 use std::collections::HashMap;
@@ -72,6 +73,9 @@ pub struct SettingsPage {
     entry: Option<(&'static str, Option<usize>, String)>,
     asks_reset: bool,
     keys: keys::KeyList,
+    storage: storage::Storage,
+    /// The disk was asked since the section was opened.
+    is_counted: bool,
     picked: Picked,
     index: Option<search::Index>,
     /// For the event loop, after the pass.

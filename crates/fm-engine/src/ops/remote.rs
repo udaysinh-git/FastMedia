@@ -5,6 +5,7 @@
 //! transfer waits for it. Everything else fails at once, since nobody knows whether a change was
 //! done when its answer is missing.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
@@ -44,6 +45,7 @@ pub(super) fn concerns(op: &FileOp) -> bool {
         FileOp::RenameMany { items } => items.iter().any(|(item, _)| is_one(item)),
         FileOp::NewFolder { parent, items, .. } => is_one(parent) || items.iter().any(is_one),
         FileOp::Transfer { items, to, .. } => is_one(to) || items.iter().any(is_one),
+        FileOp::KeepOffline { folder } => is_one(folder),
         FileOp::Undo => false,
     }
 }
@@ -89,6 +91,17 @@ pub(super) fn run(
             let to = Side::of(to, remotes)?;
             transfer(items, &to, *how, remotes, cx, report)
         }
+        FileOp::KeepOffline { folder } => match Side::of(folder, remotes)? {
+            Side::There(storage, root) => {
+                let mut work = Work::new(Transfer::Copy, cx, report);
+                let kept = work.keep(&storage, &root);
+                if kept.is_err() {
+                    storage.end_keeping(&root, None);
+                }
+                kept
+            }
+            Side::Here(_) => Err(VfsErrorKind::Unsupported.into()),
+        },
         FileOp::Undo => Err(VfsErrorKind::Unsupported.into()),
     }
 }
@@ -133,6 +146,14 @@ impl From<&fs::Metadata> for Found {
 }
 
 impl Found {
+    fn version(&self) -> Version {
+        Version {
+            size: Some(self.size),
+            mtime_ns: self.mtime_ns,
+            etag: None,
+        }
+    }
+
     /// Servers keep whole seconds, and some disks only every second one.
     fn is_same(&self, other: &Self) -> bool {
         const APART: u64 = 2_000_000_000;
@@ -258,14 +279,8 @@ impl Side {
                 let mut all = Vec::new();
                 storage.list(folder, ListOpts { stats: true }, cancel, &mut |page| {
                     for entry in page.entries {
-                        let path = match &entry.name {
-                            Name::Text(name) => child(folder, name),
-                            Name::Bytes(name) => {
-                                let folder = folder.as_bytes();
-                                let folder = folder.strip_suffix(b"/").unwrap_or(folder);
-                                VPath::remote([folder, b"/", name].concat())
-                            }
-                            Name::Native(_) => continue,
+                        let Some(path) = below(folder, &entry.name) else {
+                            continue;
                         };
                         all.push((Self::There(Arc::clone(storage), path), entry.stat.into()));
                     }
@@ -455,15 +470,7 @@ fn transfer(
             ..VfsErrorKind::ReadOnly.into()
         });
     }
-    let mut work = Work {
-        cx,
-        report,
-        how,
-        state: FileProgress::default(),
-        begun: Instant::now(),
-        told: None,
-        for_all: None,
-    };
+    let mut work = Work::new(how, cx, report);
     let items: Vec<(&Location, Side)> = outermost(items)
         .into_iter()
         .map(|item| Ok((item, Side::of(item, remotes)?)))
@@ -534,7 +541,107 @@ struct Work<'a, 'b> {
     for_all: Option<Choice>,
 }
 
-impl<'b> Work<'_, 'b> {
+/// A name in a folder of a server.
+fn below(folder: &VPath, name: &Name) -> Option<VPath> {
+    match name {
+        Name::Text(name) => Some(child(folder, name)),
+        Name::Bytes(name) => {
+            let folder = folder.as_bytes();
+            let folder = folder.strip_suffix(b"/").unwrap_or(folder);
+            Some(VPath::remote([folder, b"/", name].concat()))
+        }
+        Name::Native(_) => None,
+    }
+}
+
+impl<'a, 'b> Work<'a, 'b> {
+    fn new(how: Transfer, cx: &'a OpCx<'b>, report: &'a mut FileReport) -> Self {
+        Self {
+            cx,
+            report,
+            how,
+            state: FileProgress::default(),
+            begun: Instant::now(),
+            told: None,
+            for_all: None,
+        }
+    }
+
+    /// Brings everything below `root` to its place on this computer. What is there already stays.
+    fn keep(&mut self, storage: &Arc<RemoteStorage>, root: &VPath) -> Result<(), VfsError> {
+        storage.keep_folder(root)?;
+        let mut belongs = HashSet::new();
+        let mut files = Vec::new();
+        let mut folders = vec![root.clone()];
+        let mut is_whole = true;
+        while let Some(folder) = folders.pop() {
+            self.check()?;
+            let listed = self.wait(|cx| {
+                let mut all = Vec::new();
+                storage.list(&folder, ListOpts { stats: true }, cx.cancel, &mut |page| {
+                    all.extend(page.entries);
+                    Ok(())
+                })?;
+                Ok(all)
+            });
+            let entries = match listed {
+                Ok(entries) => entries,
+                Err(error) if is_over(&error) || folder == *root => return Err(error),
+                Err(error) => {
+                    is_whole = false;
+                    self.fail(storage, folder, error);
+                    continue;
+                }
+            };
+            belongs.insert(storage.keep_listing(root, &folder, &entries)?);
+            for entry in entries {
+                let Some(path) = below(&folder, &entry.name) else {
+                    continue;
+                };
+                if entry.stat.kind != MediaKind::Folder {
+                    let about = Found::from(entry.stat);
+                    self.state.total += 1;
+                    self.state.bytes_left += about.size;
+                    files.push((path, about));
+                } else if !entry.stat.flags.contains(EntryFlags::SYMLINK) {
+                    // A link could lead back to where it is.
+                    folders.push(path);
+                }
+            }
+        }
+        for (path, about) in files {
+            self.check()?;
+            let left = self.state.bytes_left.saturating_sub(about.size);
+            let to = storage.keep_path(root, &path, &about.version());
+            let to = to.ok_or(VfsErrorKind::Unsupported)?;
+            belongs.insert(to.clone());
+            let is_there = fs::metadata(&to).is_ok_and(|there| there.len() == about.size);
+            let kept = if is_there {
+                Ok(())
+            } else {
+                let part = to.with_extension("part");
+                self.fill(storage, &path, &about, &part)
+                    .and_then(|()| fs::rename(&part, &to).map_err(|error| failed(&to, error)))
+            };
+            match kept {
+                Ok(()) => self
+                    .report
+                    .created
+                    .push(Side::There(Arc::clone(storage), path).location()),
+                Err(error) if is_over(&error) => return Err(error),
+                Err(error) => self.fail(storage, path, error),
+            }
+            self.done(left);
+        }
+        storage.end_keeping(root, is_whole.then_some(&belongs));
+        Ok(())
+    }
+
+    fn fail(&mut self, storage: &Arc<RemoteStorage>, path: VPath, error: VfsError) {
+        let at = Side::There(Arc::clone(storage), path).location();
+        self.report.failed.push((at, error.into()));
+    }
+
     fn tell(&mut self, at_once: bool) {
         let is_due = self.told.is_none_or(|told| told.elapsed() >= TELL);
         if at_once || is_due && self.begun.elapsed() >= QUIET {
@@ -933,11 +1040,7 @@ impl<'b> Work<'_, 'b> {
         part: &Path,
     ) -> Result<(), VfsError> {
         let wrong = |error| failed(part, error);
-        let version = Version {
-            size: Some(about.size),
-            mtime_ns: about.mtime_ns,
-            etag: None,
-        };
+        let version = about.version();
         let source = storage.open_ranged(path, Some(&version), self.cx.cancel)?;
         let mut options = File::options();
         let file = options.create(true).truncate(false).write(true).open(part);
@@ -983,11 +1086,7 @@ impl<'b> Work<'_, 'b> {
         to: &VPath,
         replace: bool,
     ) -> Result<Side, VfsError> {
-        let version = Version {
-            size: Some(about.size),
-            mtime_ns: about.mtime_ns,
-            etag: None,
-        };
+        let version = about.version();
         let (file, size, mtime_ns): (Arc<dyn ByteSource>, _, _) = match from {
             Side::Here(path) => {
                 let disk = Disk::open(path)?;
@@ -1045,11 +1144,7 @@ fn part(storage: &RemoteStorage, path: &VPath, about: &Found, folder: &Path) -> 
         path: path.clone(),
         member: None,
     };
-    let version = Version {
-        size: Some(about.size),
-        mtime_ns: about.mtime_ns,
-        etag: None,
-    };
+    let version = about.version();
     let key = SourceKey::new(b"download", &from, &version);
     let name: String = key.0[..8]
         .iter()

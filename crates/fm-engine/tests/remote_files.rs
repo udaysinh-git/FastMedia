@@ -570,3 +570,102 @@ fn an_upload_goes_on_where_it_was_cut() {
     assert!((60..75).contains(&sent), "{sent} requests");
     desk.close();
 }
+
+/// Bytes of all files below a folder.
+fn on_disk(folder: &Path) -> u64 {
+    let entries = fs::read_dir(folder).into_iter().flatten();
+    let sizes = entries.map(|entry| {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            on_disk(&entry.path())
+        } else {
+            entry.metadata().unwrap().len()
+        }
+    });
+    sizes.sum()
+}
+
+/// A folder that stays opens without its server, also after other files have filled the space for
+/// kept files. The numbers on the storage page are those of the disk.
+#[test]
+fn a_folder_kept_offline_opens_without_its_server() {
+    let (Some(mut server), Some(other)) = (Server::copyparty(DESK), Server::copyparty_as_webdav())
+    else {
+        return;
+    };
+    let data = tempfile::tempdir().unwrap();
+    Desk::new(&server, "keep", data.path()).close();
+    let folder = server.disk.join("keep");
+    fs::create_dir_all(folder.join("below")).unwrap();
+    let files: Vec<_> = (0..14).map(|at| noise(900 << 10, at + 40)).collect();
+    fs::write(folder.join("a.jpg"), &files[0]).unwrap();
+    fs::write(folder.join("below/b.jpg"), &files[1]).unwrap();
+    fs::create_dir_all(server.disk.join("fill")).unwrap();
+    for (at, bytes) in files.iter().enumerate() {
+        fs::write(server.disk.join(format!("fill/{at}.jpg")), bytes).unwrap();
+    }
+
+    let proxy = SlowProxy::new(DESK, Duration::from_millis(1)).unwrap();
+    server.connection.port = proxy.port();
+    let desk = Desk::new(&server, "fill", data.path());
+    let base = desk
+        .engine
+        .servers()
+        .at(&server.connection.url(b"/desk"))
+        .unwrap();
+    let keep = below(&base, "keep");
+    let report = desk.run(FileOp::KeepOffline {
+        folder: keep.clone(),
+    });
+    good(&report);
+    assert_eq!(report.created.len(), 2);
+    fm_core::tune::ORIGINALS_MB.set(8.0);
+    let servers = desk.engine.servers();
+    let cancel = fm_core::Cancel::new();
+    for (at, bytes) in files.iter().enumerate() {
+        let file = desk.there(&format!("{at}.jpg"));
+        assert!(servers.read_whole(&file, 1 << 30, &cancel).unwrap() == *bytes);
+    }
+    desk.close();
+    // The same files over another protocol are another place.
+    let desk = Desk::new(&other, "fill", data.path());
+    for at in 0..2 {
+        let file = desk.there(&format!("{at}.jpg"));
+        desk.engine
+            .servers()
+            .read_whole(&file, 1 << 30, &cancel)
+            .unwrap();
+    }
+    let servers = desk.engine.servers();
+    let connections = [&server.connection, &other.connection];
+    let sizes = |of: &dyn Fn(&Connection) -> u64| connections.map(of);
+    let kept = sizes(&|connection| servers.kept(connection));
+    let offline = sizes(&|connection| servers.kept_offline(connection));
+    let cache = data.path().join("data/cache");
+    let near = |told: u64, name: &[&str]| {
+        let there: u64 = name.iter().map(|name| on_disk(&cache.join(name))).sum();
+        assert!(told.abs_diff(there) <= there / 100, "{told} of {there}");
+    };
+    near(kept.iter().sum(), &["originals", "listings"]);
+    near(offline.iter().sum(), &["offline"]);
+    assert!(kept.iter().all(|size| *size > 0), "{kept:?}");
+    assert!(offline[0] > 2 * (900 << 10) && offline[1] == 0);
+    servers.forget_files(&server.connection).unwrap();
+    assert_eq!(servers.kept(&server.connection), 0);
+    assert_eq!(servers.kept(&other.connection), kept[1]);
+    assert_eq!(servers.kept_offline(&server.connection), offline[0]);
+    desk.close();
+
+    proxy.cut(true);
+    server.base = "/desk/keep".into();
+    server.disk = folder;
+    let desk = Desk::new(&server, "below", data.path());
+    let servers = desk.engine.servers();
+    let read = |file: &Location| servers.read_whole(file, 1 << 30, &cancel).unwrap();
+    assert!(read(&desk.there("b.jpg")) == files[1]);
+    assert!(servers.is_here(&desk.there("b.jpg")) || servers.is_offline_folder(&desk.there));
+    servers.drop_offline(&keep).unwrap();
+    assert_eq!(servers.kept_offline(&server.connection), 0);
+    assert!(!servers.is_offline_folder(&desk.there));
+    desk.close();
+}

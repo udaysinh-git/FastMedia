@@ -363,6 +363,28 @@ impl PackThumbs {
         }
     }
 
+    pub fn limit(&self) -> u64 {
+        self.shared.limit
+    }
+
+    /// Bytes on the disk. Reads all of it.
+    pub fn size(&self) -> u64 {
+        let inside = |path: PathBuf| children(&path);
+        let packs = children(&self.shared.root).flat_map(|(path, _)| inside(path));
+        let files = packs.flat_map(|(path, _)| inside(path));
+        files.map(|(_, about)| about.len()).sum()
+    }
+
+    /// Removes all thumbnails. Returns false when another process has the store, which would go on
+    /// with what it knows.
+    pub fn clear(&self) -> bool {
+        let is_ours = self.shared.may_write(true);
+        if is_ours {
+            self.shared.make_room(0);
+        }
+        is_ours
+    }
+
     pub fn disk_work(&self) -> DiskWork {
         let counts = &self.shared.counts;
         DiskWork {
@@ -455,7 +477,7 @@ impl ThumbStore for PackThumbs {
             Err(error) => tracing::debug!(%error, "cannot store a thumbnail"),
         }
         if shared.is_full() {
-            Shared::later(shared, Shared::make_room);
+            Shared::later(shared, |shared| shared.make_room(shared.limit / 10 * 9));
         }
     }
 
@@ -672,8 +694,8 @@ impl Shared {
         self.set_total(&mut state, total);
     }
 
-    /// Deletes files until a tenth of the space is free.
-    fn make_room(&self) {
+    /// Deletes files until at most `goal` bytes are left.
+    fn make_room(&self, goal: u64) {
         let mut packs: Vec<(SystemTime, PathBuf)> = children(&self.root)
             .filter(|(_, about)| about.is_dir())
             .flat_map(|(path, _)| children(&path))
@@ -687,7 +709,6 @@ impl Shared {
         packs.sort_unstable();
         let size = |path: &Path| children(path).map(|(_, about)| about.len()).sum::<u64>();
         let mut total: u64 = packs.iter().map(|(_, path)| size(path)).sum();
-        let goal = self.limit / 10 * 9;
         for (_, dir) in &packs {
             for tier in Tier::ALL.into_iter().rev() {
                 if total <= goal {

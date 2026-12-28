@@ -58,6 +58,9 @@ pub enum FileOp {
         to: Location,
         how: Transfer,
     },
+    /// Brings a folder of a server with all that is in it to this computer, where it stays. Done
+    /// again it brings what is new. `Servers::drop_offline` ends it.
+    KeepOffline { folder: Location },
     /// Takes back the last operation that can be undone.
     Undo,
 }
@@ -154,6 +157,7 @@ impl FileReport {
             FileOp::Rename { item, .. } => Some(item),
             FileOp::RenameMany { items } => items.first().map(|(item, _)| item),
             FileOp::NewFolder { parent, .. } => Some(parent),
+            FileOp::KeepOffline { folder } => Some(folder),
             FileOp::Undo => None,
         };
         if let Some(at) = at.filter(|_| !self.cancelled) {
@@ -181,6 +185,7 @@ fn run(
         } => rename::new_folder(parent, name, items, cx, report),
         FileOp::RenameMany { items } => batch_rename::rename(items, cx, report),
         FileOp::Transfer { items, to, how } => copy::transfer(items, to, *how, cx, report),
+        FileOp::KeepOffline { .. } => Err(VfsErrorKind::Unsupported.into()),
         FileOp::Undo => journal::undo(cx, report),
     }
 }

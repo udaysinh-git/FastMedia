@@ -25,6 +25,8 @@ pub(super) struct Form {
     pub https: bool,
     /// Nothing on the server is changed from here.
     pub read_only: bool,
+    /// No file of this server stays on this computer.
+    pub keeps_nothing: bool,
     pub name: String,
     pub host: String,
     pub port: String,
@@ -161,6 +163,7 @@ impl Form {
             options,
             shelf: None,
             read_only: shown.read_only,
+            keeps_nothing: !shown.cache_files,
             port,
             key_file: key_file.unwrap_or_default().into_owned(),
             name: shown.name,
@@ -284,6 +287,7 @@ impl Form {
             connection.cache_files = old.cache_files;
         }
         connection.read_only = self.read_only;
+        connection.cache_files = !self.keeps_nothing;
         connection.approve(old.and_then(|old| old.approved().cloned()));
         if let Some(old) = &self.old {
             connection.replaces(old);
@@ -414,7 +418,7 @@ impl Removal {
         let (to, of) = (Arc::clone(&kept), connection.clone());
         let started = spawn("servers", move || {
             // Only this thread sets it.
-            let _ = to.set(servers.kept(&of));
+            let _ = to.set(servers.kept(&of) + servers.kept_offline(&of));
             wake();
         });
         if let Err(error) = started {

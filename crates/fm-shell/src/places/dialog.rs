@@ -5,7 +5,9 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use egui::{Id, Key, ScrollArea, Ui};
+use fm_config::Connection;
 use fm_core::{Cause, Certificate, Challenge, Trust, tune};
+use fm_engine::Servers;
 use fm_ui::t;
 use fm_ui::text::file_size;
 use fm_ui::theme::{ControlKind, TextRole, TextStyle};
@@ -374,6 +376,7 @@ fn rows(ui: &mut Ui, form: &mut Form, is_new: bool, wish: &mut Wish) {
             }
             Row::ReadOnly => {
                 check(ui, &mut form.read_only, &t!("places-read-only"));
+                check(ui, &mut form.keeps_nothing, &t!("places-keep-nothing"));
             }
         }
     }
@@ -627,7 +630,7 @@ fn show_remove(
             if let Err(error) = servers.remove(&known) {
                 tracing::warn!(error, "cannot remove a connection");
             }
-            if with_files && let Err(error) = servers.forget_files(&known) {
+            if with_files && let Err(error) = forget(&servers, &known) {
                 tracing::warn!(error, "cannot remove the files of a server");
             }
         }
@@ -638,6 +641,12 @@ fn show_remove(
         tracing::error!(%error, "cannot remove a connection");
     }
     Next::Close
+}
+
+/// All that this computer has of a server.
+fn forget(servers: &Servers, connection: &Connection) -> Result<(), String> {
+    servers.forget_files(connection)?;
+    servers.forget_offline(connection)
 }
 
 /// The connection works all the same, but only until the program ends.

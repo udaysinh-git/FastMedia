@@ -21,7 +21,9 @@ use fm_ui::widgets::{
 use fm_ui::{t, text};
 
 use super::search::Index;
-use super::{ABOUT, CHANGED, RESTART, SettingsPage, Values, control, is_free, keys, values};
+use super::{
+    ABOUT, CHANGED, RESTART, SettingsPage, Values, control, is_free, keys, storage, values,
+};
 use crate::commands::{Command, Request};
 use crate::places;
 use crate::screen::{ScreenCx, ScreenOut};
@@ -336,6 +338,14 @@ fn contents(
             let name = SECTIONS.get(page.section).map(|section| section.name);
             if name == Some("input") && !is_search {
                 y = keys::draw(ui, cx, page, start.x, y, rest.width());
+            }
+            if name == Some("storage") && !is_search {
+                y = storage::draw(ui, cx, page, [start.x, y, rest.width()]);
+            } else {
+                page.is_counted = false;
+            }
+            if name == Some("servers") && !is_search {
+                y = storage::trusted(ui, cx, [start.x, y, rest.width()]);
             }
             if page.section == ABOUT && !is_search {
                 y = about(ui, &row, page, start.x, y, rest.width());

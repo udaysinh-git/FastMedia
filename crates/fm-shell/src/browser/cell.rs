@@ -2,9 +2,9 @@
 
 use egui::{Rect, Ui};
 use fm_core::tune;
-use fm_core::{GridSource as _, ItemId, MediaKind, SetSnapshot};
+use fm_core::{GridSource as _, ItemId, MediaKind, PlaceId, SetSnapshot};
 use fm_ui::grid::{CellFill, CellLook, Marks, kind_icon};
-use fm_ui::theme::size;
+use fm_ui::theme::{icon, size};
 
 use super::BrowserState;
 use crate::files;
@@ -75,11 +75,33 @@ fn changed(ns: i64) -> Option<String> {
 /// only looks things up.
 pub(super) fn finish(cx: &ScreenCx<'_>, set: &SetSnapshot, item: ItemId, look: &mut CellLook) {
     look.length = cx.engine.duration(item).map(fm_ui::text::duration);
+    look_at_server(cx, set, item, look);
     if files::has_cut() {
         look.dim |= set
             .store
             .location(item.slot)
             .is_some_and(|at| files::is_cut(&at));
+    }
+}
+
+/// A sign for files of a server that are on this computer.
+fn look_at_server(cx: &ScreenCx<'_>, set: &SetSnapshot, item: ItemId, look: &mut CellLook) {
+    let Some(at) = set.store.location(item.slot) else {
+        return;
+    };
+    if at.place == PlaceId::LOCAL {
+        return;
+    }
+    let servers = cx.engine.servers();
+    if set
+        .row(item)
+        .is_some_and(|row| row.kind == MediaKind::Folder)
+    {
+        if servers.is_offline_folder(&at) {
+            look.sign = Some(icon::PUSH_PIN);
+        }
+    } else if servers.is_here(&at) {
+        look.sign = Some(icon::CLOUD_CHECK);
     }
 }
 

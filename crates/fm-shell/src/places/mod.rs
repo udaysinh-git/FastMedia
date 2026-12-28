@@ -184,6 +184,20 @@ pub(crate) fn shift(engine: &Engine, connection: Connection, up: bool) {
     }
 }
 
+/// Forgets the host key or certificate of a server that the user has approved.
+pub(crate) fn distrust(engine: &Engine, connection: Connection) {
+    let servers = engine.servers();
+    let done = spawn("servers", move || {
+        if let Err(error) = servers.distrust(&connection) {
+            tracing::warn!(error, "cannot forget the key of a server");
+        }
+        list_servers(&servers);
+    });
+    if let Err(error) = done {
+        tracing::error!(%error, "cannot forget the key of a server");
+    }
+}
+
 /// Not on the interface thread.
 fn list_servers(servers: &Servers) {
     match servers.list() {

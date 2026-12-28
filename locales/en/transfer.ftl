@@ -71,3 +71,17 @@ share-left-days = { $count } days left
 share-over = Ended
 share-has-password = With a password
 share-cannot = This server can't make links
+
+# Folders of servers that stay on this computer.
+offline-done = { $count ->
+    [one] { $name } is offline: 1 file
+   *[other] { $name } is offline: { $count } files
+}
+offline-stopped = { $name } is only partly offline. Keep it offline again to go on.
+offline-failed = { $count ->
+    [one] 1 file of { $name } could not be fetched
+   *[other] { $count } files of { $name } could not be fetched
+}
+offline-dropped = { $name } is no longer kept offline
+offline-only-servers = Only for a folder on a server that may keep files here
+offline-not-kept = This folder is not kept offline

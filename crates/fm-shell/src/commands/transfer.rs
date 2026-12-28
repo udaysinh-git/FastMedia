@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use fm_config::UserFolder;
-use fm_core::{Location, PlaceId, VPath};
-use fm_engine::{Command as ToEngine, FileOp, Transfer};
+use fm_core::{GridSource as _, Location, MediaKind, PlaceId, VPath};
+use fm_engine::{Command as ToEngine, Engine, FileOp, Transfer};
 use fm_platform::clipboard::{self, Files};
 use fm_ui::widgets::Notice;
 use fm_ui::{TextId, t, text_id};
@@ -14,8 +14,10 @@ use super::media::clip;
 use super::{Command, CommandCx, CommandDef, CommandState, Contexts, Outcome, StateCx};
 use crate::args::remote_url;
 use crate::files::{self, done, targets, unfinished};
+use crate::places;
 use crate::redraw::Dirty;
-use crate::state::Mode;
+use crate::startup::spawn;
+use crate::state::{Mode, WindowState};
 
 /// Also for the file in the viewer.
 const BOTH: Contexts = Contexts::BROWSER.union(Contexts::VIEWER);
@@ -25,6 +27,8 @@ const SAME_FOLDER: TextId = text_id!("transfer-same-folder");
 const NO_DOWNLOADS: TextId = text_id!("transfer-no-downloads");
 const OPEN_FIRST: TextId = text_id!("transfer-open-first");
 const NONE_LEFT: TextId = text_id!("transfer-none-left");
+const ONLY_SERVERS: TextId = text_id!("offline-only-servers");
+const NOT_KEPT: TextId = text_id!("offline-not-kept");
 /// For files that were dropped on a folder of a server.
 pub(crate) const DROPPED: &str = "dropped";
 
@@ -48,6 +52,31 @@ pub const COMMANDS: &[CommandDef] = &[
     ),
     // Into the folder for downloads.
     command("files.save_copy", BOTH, save_copy, enabled),
+    // Of a server: the chosen folder, or the open one.
+    command(
+        "files.keep_offline",
+        Contexts::BROWSER,
+        |cx| match server_folder(cx.window, cx.engine) {
+            Some(folder) => {
+                files::send(cx.window, cx.engine, FileOp::KeepOffline { folder });
+                Outcome::Done
+            }
+            None => Outcome::Refused(ONLY_SERVERS),
+        },
+        |cx| match server_folder(cx.window, cx.engine) {
+            Some(folder) if cx.engine.servers().may_keep(&folder) => CommandState::Enabled,
+            _ => CommandState::Disabled(ONLY_SERVERS),
+        },
+    ),
+    command(
+        "files.drop_offline",
+        Contexts::BROWSER,
+        drop_offline,
+        |cx| match server_folder(cx.window, cx.engine) {
+            Some(folder) if cx.engine.servers().is_offline_folder(&folder) => CommandState::Enabled,
+            _ => CommandState::Disabled(NOT_KEPT),
+        },
+    ),
     command("files.cancel", BOTH, cancel, is_running),
     command("files.pause", BOTH, pause, can_pause),
     command("files.resume", BOTH, resume, has_unfinished),
@@ -60,6 +89,41 @@ fn at(path: impl Into<PathBuf>) -> Location {
         path: VPath::local(path.into()),
         member: None,
     }
+}
+
+/// The folder of a server that a command is about.
+fn server_folder(window: &WindowState, engine: &Engine) -> Option<Location> {
+    let set = done::shown(window, engine)?;
+    let mut chosen = window.browser.grid.selection.items();
+    let folder = match (chosen.next(), chosen.next()) {
+        (None, _) => done::folder(window, engine)?,
+        (Some(item), None) if set.row(item)?.kind == MediaKind::Folder => {
+            set.store.location(item.slot)?
+        }
+        _ => return None,
+    };
+    (folder.place != PlaceId::LOCAL && folder.member.is_none()).then_some(folder)
+}
+
+fn drop_offline(cx: &mut CommandCx<'_>) -> Outcome {
+    let Some(folder) = server_folder(cx.window, cx.engine) else {
+        return Outcome::Refused(NOT_KEPT);
+    };
+    let servers = cx.engine.servers();
+    let text = t!("offline-dropped", name = done::name_of(&folder));
+    let dropped = spawn("servers", move || {
+        if let Err(error) = servers.drop_offline(&folder) {
+            tracing::warn!(error, "cannot remove a kept folder");
+        }
+        places::wake();
+    });
+    if let Err(error) = dropped {
+        tracing::error!(%error, "cannot remove a kept folder");
+        return Outcome::Ignored;
+    }
+    cx.window.viewer.say(Notice::new(text));
+    cx.window.dirty |= Dirty::BROWSER;
+    Outcome::Done
 }
 
 fn put(cx: &mut CommandCx<'_>, cut: bool) -> Outcome {

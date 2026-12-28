@@ -5,7 +5,7 @@ use fm_config::{Connection, Connections, Paths, Protocol};
 use fm_core::{
     Cancel, Location, MediaKind, PlaceId, SourceKey, VPath, Version, VfsError, VfsErrorKind,
 };
-use fm_vfs::{Listings, Originals, Remote, RemoteStorage};
+use fm_vfs::{Listings, Offline, Originals, Remote, RemoteStorage};
 
 use crate::access::{self, Access, AskTrust, Keeper, Secret};
 
@@ -14,6 +14,7 @@ pub struct Net {
     keeper: Arc<Keeper>,
     originals: Arc<Originals>,
     listings: Arc<Listings>,
+    offline: Arc<Offline>,
     /// Passwords that were given for this session, by the key of the connection.
     secrets: Mutex<HashMap<String, Secret>>,
 }
@@ -42,6 +43,7 @@ impl Net {
     pub fn new(paths: Paths) -> Self {
         let folder = paths.cache.join("originals");
         let listings = paths.cache.join("listings");
+        let offline = paths.cache.join("offline");
         Self {
             keeper: Arc::new(Keeper {
                 paths,
@@ -51,6 +53,7 @@ impl Net {
             }),
             originals: Arc::new(Originals::following_settings(folder)),
             listings: Arc::new(Listings::new(listings)),
+            offline: Arc::new(Offline::new(offline)),
             secrets: Mutex::default(),
         }
     }
@@ -126,7 +129,28 @@ impl Net {
         access::forget(&connection.key()).map_err(|error| SaveError::KeyStore(error.to_string()))
     }
 
-    /// Bytes of opened files that this computer keeps of a server. Reads the disk.
+    /// Folders that stay on this computer.
+    pub fn offline(&self) -> &Offline {
+        &self.offline
+    }
+
+    /// Forgets which host key or certificate the user has approved. The next session asks again.
+    pub fn distrust(&self, connection: &Connection) -> Result<(), String> {
+        let id = connection.id();
+        let approved = self.keeper.approved.lock();
+        let mut approved = approved.unwrap_or_else(PoisonError::into_inner);
+        approved.remove(&id);
+        drop(approved);
+        self.keeper.change(|saved| {
+            if let Some(mut known) = saved.get(&id).cloned() {
+                known.approve(None);
+                saved.set(known);
+            }
+        })
+    }
+
+    /// Bytes of opened files that this computer keeps of a server, without the folders that stay.
+    /// Reads the disk.
     pub fn kept(&self, connection: &Connection) -> u64 {
         let place = Self::place(connection);
         self.originals.size_of(place) + self.listings.size_of(place)
@@ -162,6 +186,7 @@ impl Net {
         let listings = connection.cache_files.then(|| Arc::clone(&self.listings));
         Ok(RemoteStorage::new(remote, originals)
             .with_listings(listings)
+            .with_offline(connection.cache_files.then(|| Arc::clone(&self.offline)))
             .with_read_only(connection.read_only))
     }
 

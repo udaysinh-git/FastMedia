@@ -372,6 +372,57 @@ impl Servers {
         forgotten.map_err(|error| error.to_string())
     }
 
+    /// Bytes of the folders of a server that stay on this computer. Reads the disk.
+    pub fn kept_offline(&self, connection: &Connection) -> u64 {
+        let place = Net::place(connection);
+        self.0.net().offline().size_of(place)
+    }
+
+    /// These folders. Reads the disk.
+    pub fn offline_folders(&self, connection: &Connection) -> Vec<Location> {
+        let place = Net::place(connection);
+        let folders = self.0.net().offline().folders(place).into_iter();
+        let folders = folders.map(|path| Location {
+            place,
+            path,
+            member: None,
+        });
+        folders.collect()
+    }
+
+    /// Removes a folder that [`FileOp::KeepOffline`] has brought. Writes to the disk.
+    pub fn drop_offline(&self, folder: &Location) -> Result<(), String> {
+        let removed = self.0.net().offline().remove(folder.place, &folder.path);
+        removed.map_err(|error| error.to_string())
+    }
+
+    /// Removes all of a server.
+    pub fn forget_offline(&self, connection: &Connection) -> Result<(), String> {
+        let forgotten = self.0.net().offline().forget(Net::place(connection));
+        forgotten.map_err(|error| error.to_string())
+    }
+
+    /// Whether this folder or one above it stays on this computer. Never blocks.
+    pub fn is_offline_folder(&self, folder: &Location) -> bool {
+        let storage = self.0.storage_of(folder);
+        storage.is_some_and(|storage| storage.is_kept(&folder.path))
+    }
+
+    /// Whether a file of a server is on this computer. Never blocks.
+    pub fn is_here(&self, file: &Location) -> bool {
+        let storage = self.0.storage_of(file);
+        storage.is_some_and(|storage| storage.is_here(&file.path))
+    }
+
+    /// Forgets the approved host key or certificate, and asks for it again. Writes to the disk.
+    pub fn distrust(&self, connection: &Connection) -> Result<(), String> {
+        self.0.net().distrust(connection)?;
+        let mut connection = connection.clone();
+        connection.approve(None);
+        self.0.renew(&connection);
+        Ok(())
+    }
+
     /// For this session only. An open place logs in with it again.
     pub fn set_password(&self, connection: &Connection, password: String) {
         let secret = Secret::new(password);
@@ -642,6 +693,34 @@ impl Servers {
     }
 
     pub fn forget_files(&self, _: &Connection) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn kept_offline(&self, _: &Connection) -> u64 {
+        0
+    }
+
+    pub fn offline_folders(&self, _: &Connection) -> Vec<Location> {
+        Vec::new()
+    }
+
+    pub fn drop_offline(&self, _: &Location) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn forget_offline(&self, _: &Connection) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn is_offline_folder(&self, _: &Location) -> bool {
+        false
+    }
+
+    pub fn is_here(&self, _: &Location) -> bool {
+        false
+    }
+
+    pub fn distrust(&self, _: &Connection) -> Result<(), String> {
         Ok(())
     }
 

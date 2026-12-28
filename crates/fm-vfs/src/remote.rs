@@ -3,12 +3,14 @@
 
 mod blocks;
 mod listings;
+mod offline;
 mod originals;
 #[cfg(test)]
 mod tests;
 mod write;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::thread;
@@ -22,9 +24,11 @@ use fm_core::{
 
 pub use blocks::BlockFile;
 pub use listings::Listings;
+pub use offline::Offline;
 pub use originals::Originals;
 pub use write::{NewShare, RemoteWrite, Share, Upload};
 
+use crate::open::{LocalFile, open_kept};
 use crate::storage::{Caps, Entry, ListOpts, ListPage, Name, Stat, Storage, join};
 
 /// Files up to this size are fetched whole when they are opened, as local ones are.
@@ -197,6 +201,7 @@ pub struct RemoteStorage {
     remote: Arc<Noted>,
     originals: Option<Arc<Originals>>,
     listings: Option<Arc<Listings>>,
+    offline: Option<Arc<Offline>>,
     /// The user wants nothing changed in this place.
     read_only: bool,
     /// When the server has told last what is in a folder.
@@ -220,6 +225,7 @@ impl RemoteStorage {
             }),
             originals,
             listings: None,
+            offline: None,
             read_only: false,
             checked: Mutex::default(),
             known: Mutex::default(),
@@ -231,6 +237,19 @@ impl RemoteStorage {
     #[must_use]
     pub fn with_listings(self, listings: Option<Arc<Listings>>) -> Self {
         Self { listings, ..self }
+    }
+
+    /// Has the folders that stay on this computer. Reads the disk.
+    #[must_use]
+    pub fn with_offline(self, offline: Option<Arc<Offline>>) -> Self {
+        let place = self.remote.place();
+        if let Some(offline) = &offline {
+            offline.look(place);
+        }
+        if let Some(originals) = &self.originals {
+            originals.look(place);
+        }
+        Self { offline, ..self }
     }
 
     /// Refuses every change before anything is sent.
@@ -306,6 +325,76 @@ impl RemoteStorage {
         }
     }
 
+    /// Begins to keep a folder on this computer. Refused when nothing of this place may stay here,
+    /// and when a folder above it is kept already.
+    pub fn keep_folder(&self, folder: &VPath) -> Result<(), VfsError> {
+        let offline = self.offline.as_ref();
+        let offline = offline.ok_or_else(|| self.error(folder, VfsErrorKind::Unsupported))?;
+        let place = self.remote.place();
+        if offline.has(place, folder) && !offline.folders(place).contains(folder) {
+            return Err(self.error(folder, VfsErrorKind::AlreadyExists));
+        }
+        Ok(offline.begin(place, folder)?)
+    }
+
+    /// Keeps what is in a folder below `root`, and says in which file.
+    pub fn keep_listing(
+        &self,
+        root: &VPath,
+        folder: &VPath,
+        entries: &[Entry],
+    ) -> Result<PathBuf, VfsError> {
+        let offline = self.offline.as_ref();
+        let offline = offline.ok_or_else(|| self.error(folder, VfsErrorKind::Unsupported))?;
+        Ok(offline.put_listing(self.remote.place(), root, folder, entries)?)
+    }
+
+    /// Where a file below `root` belongs. `None` when nothing may stay here.
+    pub fn keep_path(&self, root: &VPath, path: &VPath, version: &Version) -> Option<PathBuf> {
+        let offline = self.offline.as_ref()?;
+        let name = offline::name_of(&self.key(path, version));
+        Some(offline.dir(self.remote.place(), root).join(name))
+    }
+
+    /// `now` has every file that belongs to the folder, when all of it could be read.
+    pub fn end_keeping(&self, root: &VPath, now: Option<&HashSet<PathBuf>>) {
+        let Some(offline) = &self.offline else { return };
+        match now {
+            Some(now) => offline.end(self.remote.place(), root, now),
+            None => offline.pause(self.remote.place()),
+        }
+    }
+
+    /// Whether the user wants to have this folder, or one above it, on this computer.
+    pub fn is_kept(&self, folder: &VPath) -> bool {
+        let offline = self.offline.as_ref();
+        offline.is_some_and(|offline| offline.has(self.remote.place(), folder))
+    }
+
+    /// Whether a file that was listed is on this computer. Does not touch the disk.
+    pub fn is_here(&self, path: &VPath) -> bool {
+        let Some(version) = lock(&self.known).get(path).cloned() else {
+            return false;
+        };
+        let (place, key) = (self.remote.place(), self.key(path, &version));
+        let originals = self.originals.as_ref();
+        originals.is_some_and(|originals| originals.has(place, &key))
+            || self.offline_path(path, &key).is_some()
+    }
+
+    fn offline_path(&self, path: &VPath, key: &SourceKey) -> Option<PathBuf> {
+        let offline = self.offline.as_ref()?;
+        offline.file(self.remote.place(), path, key)
+    }
+
+    /// The file of a folder that is kept.
+    fn offline_file(&self, path: &VPath, version: &Version) -> Option<LocalFile> {
+        let kept = self.offline_path(path, &self.key(path, version))?;
+        let open = |kept: &Path| open_kept(kept, version.clone());
+        let file = open(&kept).inspect_err(|error| tracing::debug!(%error, "a kept file is gone"));
+        file.ok().filter(|file| file.len() == version.size)
+    }
+
     /// Whether the last request did not reach the server.
     pub fn is_offline(&self) -> bool {
         self.remote.is_offline.load(Ordering::Relaxed)
@@ -350,13 +439,29 @@ impl RemoteStorage {
         if let Some(version) = lock(&self.known).get(path) {
             return Ok(version.clone());
         }
-        let stat = retrying(cancel, || self.remote.stat(path, cancel))?;
+        let stat = match retrying(cancel, || self.remote.stat(path, cancel)) {
+            Err(error) if error.kind.retry() == Retry::AfterReconnect => {
+                return self.kept_version(path).ok_or(error);
+            }
+            stat => stat?,
+        };
         if stat.kind == MediaKind::Folder {
             return Err(self.error(path, VfsErrorKind::IsAFolder));
         }
         let version = version(&stat);
         lock(&self.known).insert(path.clone(), version.clone());
         Ok(version)
+    }
+
+    /// Of a file in a folder that is kept.
+    fn kept_version(&self, path: &VPath) -> Option<Version> {
+        let end = path.as_bytes().iter().rposition(|byte| *byte == b'/')?;
+        let folder = VPath::remote(&path.as_bytes()[..end.max(1)]);
+        let offline = self.offline.as_ref()?;
+        let (entries, _) = offline.listing(self.remote.place(), &folder)?;
+        let mut entries = entries.iter();
+        let entry = entries.find(|entry| join(&folder, &entry.name) == *path)?;
+        Some(version(&entry.stat))
     }
 
     fn error(&self, path: &VPath, kind: VfsErrorKind) -> VfsError {
@@ -431,6 +536,13 @@ impl RemoteStorage {
         {
             return Ok(Arc::new(MemorySource::new(bytes).with_version(version)));
         }
+        if let Some(kept) = self.offline_file(path, &version) {
+            if size > WHOLE {
+                return Ok(Arc::new(kept));
+            }
+            let bytes = whole(&kept, size, cancel)?;
+            return Ok(Arc::new(MemorySource::new(bytes).with_version(version)));
+        }
         let file = self.blocks(path, &version)?;
         if size > WHOLE {
             return Ok(file);
@@ -474,8 +586,11 @@ impl Storage for RemoteStorage {
     }
 
     fn known_list(&self, folder: &VPath) -> Option<Vec<Entry>> {
-        let listings = self.listings.as_ref()?;
-        let (entries, time) = listings.get(self.remote.place(), folder)?;
+        let place = self.remote.place();
+        let listings = self.listings.as_ref();
+        let kept = listings.and_then(|listings| listings.get(place, folder));
+        let kept = kept.or_else(|| self.offline.as_ref()?.listing(place, folder));
+        let (entries, time) = kept?;
         // What the server has said in this session is newer.
         if self.checked(folder).is_none_or(|checked| checked <= time) {
             self.note_folder(folder, &entries, time);
@@ -508,6 +623,9 @@ impl Storage for RemoteStorage {
             Some(version) => version.clone(),
             None => self.version(path, cancel)?,
         };
+        if let Some(kept) = self.offline_file(path, &version) {
+            return Ok(Arc::new(kept));
+        }
         Ok(self.blocks(path, &version)?)
     }
 
@@ -518,6 +636,10 @@ impl Storage for RemoteStorage {
         edge: u32,
         cancel: &Cancel,
     ) -> Result<Bytes, VfsError> {
+        // The file itself is nearer.
+        if kind != MediaKind::Folder && self.is_kept(path) && self.is_here(path) {
+            return Err(self.error(path, VfsErrorKind::Unsupported));
+        }
         let ask = || self.remote.thumbnail(path, kind, edge, cancel);
         match ask() {
             // The server had closed the connection.
@@ -536,6 +658,19 @@ impl Storage for RemoteStorage {
     ) -> Result<(), VfsError> {
         self.remote.thumbnails(folder, names, edge, cancel, each)
     }
+}
+
+fn whole(file: &LocalFile, size: u64, cancel: &Cancel) -> Result<Vec<u8>, VfsError> {
+    let mut bytes = vec![0; size as usize];
+    let mut there = 0;
+    while there < bytes.len() {
+        let read = file.read_at(there as u64, &mut bytes[there..], cancel)?;
+        if read == 0 {
+            return Err(VfsErrorKind::Changed.into());
+        }
+        there += read;
+    }
+    Ok(bytes)
 }
 
 fn version(stat: &Stat) -> Version {

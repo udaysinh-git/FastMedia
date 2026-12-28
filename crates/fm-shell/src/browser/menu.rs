@@ -129,6 +129,8 @@ fn of_items(cx: &StateCx<'_>, chosen: usize, kind: Option<MediaKind>) -> Vec<Men
         entry("files.copy_to"),
         entry("files.move_to"),
         entry("files.save_copy"),
+        entry("files.keep_offline"),
+        entry("files.drop_offline"),
         entry("files.share"),
         MenuEntry::Line,
     ]);

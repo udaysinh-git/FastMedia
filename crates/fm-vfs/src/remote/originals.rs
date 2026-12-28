@@ -1,4 +1,5 @@
 use fm_core::tune;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -11,6 +12,7 @@ use bytes::Bytes;
 use fm_core::{PlaceId, SourceKey};
 
 use super::lock;
+use super::offline::name_of;
 
 /// Files from servers on the local disk, 01 section 6.2. The date of a file says when it was used
 /// last. The folder belongs to this cache alone.
@@ -22,6 +24,8 @@ pub struct Originals {
     limit: Option<u64>,
     /// Bytes in the folder. `None` until the first file is added.
     total: Mutex<Option<u64>>,
+    /// The names of the files of a place, for those that were looked at.
+    names: Mutex<HashMap<PlaceId, HashSet<String>>>,
     parts: AtomicU64,
 }
 
@@ -32,6 +36,7 @@ impl Originals {
             folder: folder.into(),
             limit: Some(limit),
             total: Mutex::default(),
+            names: Mutex::default(),
             parts: AtomicU64::new(0),
         }
     }
@@ -54,8 +59,27 @@ impl Originals {
     }
 
     pub(super) fn path(&self, place: PlaceId, key: &SourceKey) -> PathBuf {
-        let name: String = key.0.iter().map(|byte| format!("{byte:02x}")).collect();
-        self.of(place).join(name)
+        self.of(place).join(name_of(key))
+    }
+
+    /// Reads the disk, so that [`Self::has`] knows the files of a place.
+    pub(super) fn look(&self, place: PlaceId) {
+        let mut names = lock(&self.names);
+        names.entry(place).or_insert_with(|| self.names_of(place));
+    }
+
+    fn names_of(&self, place: PlaceId) -> HashSet<String> {
+        let files = fs::read_dir(self.of(place)).into_iter().flatten().flatten();
+        files
+            .filter_map(|file| file.file_name().into_string().ok())
+            .collect()
+    }
+
+    /// Whether a file is there. Does not touch the disk.
+    pub(super) fn has(&self, place: PlaceId, key: &SourceKey) -> bool {
+        let names = lock(&self.names);
+        let names = names.get(&place);
+        names.is_some_and(|names| names.contains(&name_of(key)))
     }
 
     /// Bytes that are kept of one place. Reads the disk.
@@ -70,6 +94,7 @@ impl Originals {
         let mut total = lock(&self.total);
         // The next file counts the rest.
         *total = None;
+        lock(&self.names).insert(place, HashSet::new());
         match fs::remove_dir_all(self.of(place)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             result => result,
@@ -102,6 +127,9 @@ impl Originals {
         if let Err(error) = self.write(&self.path(place, key), bytes) {
             tracing::debug!(%error, "cannot keep a file from a server");
             return;
+        }
+        if let Some(names) = lock(&self.names).get_mut(&place) {
+            names.insert(name_of(key));
         }
         let mut total = lock(&self.total);
         let sum = match *total {
@@ -156,11 +184,14 @@ impl Originals {
                 sum -= size;
             }
         }
+        for (place, names) in &mut *lock(&self.names) {
+            *names = self.names_of(*place);
+        }
         sum
     }
 }
 
-fn private_folder(folder: &Path) -> io::Result<()> {
+pub(super) fn private_folder(folder: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

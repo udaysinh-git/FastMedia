@@ -974,3 +974,20 @@ set-advanced-log-level-warn = Problems
 set-advanced-log-level-info = Normal
 set-advanced-log-level-debug = Everything
 set-advanced-log-level-words = debug
+
+# What is on the disk, below the rows of Storage.
+storage-in-use = In use
+storage-counting = Counting
+storage-of = { $size } of { $limit }
+storage-thumbnails = Thumbnails
+storage-files = Files from servers
+storage-offline = { $size } kept offline
+storage-offline-folder = Kept offline from { $server }
+storage-clear = Clear
+storage-clear-all = Clear all
+storage-remove = Remove
+
+# Below the rows of Servers.
+trusted-title = Trusted servers
+trusted-none = No server with a key or certificate that you accepted
+trusted-forget = Forget

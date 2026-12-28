@@ -155,6 +155,22 @@ pub(super) fn done(window: &mut WindowState, engine: &Engine, report: &FileRepor
             }
             want(window, engine, report.created.clone(), true, None);
         }
+        FileOp::KeepOffline { folder } => {
+            let name = name_of(folder);
+            if report.cancelled {
+                say(window, t!("offline-stopped", name = name));
+            } else if report.failed.is_empty() {
+                let count = report.created.len();
+                say(window, t!("offline-done", name = name, count = count));
+            } else {
+                let count = report.failed.len();
+                fail(
+                    window,
+                    t!("offline-failed", name = name, count = count),
+                    report,
+                );
+            }
+        }
         FileOp::Undo => undone(window, engine, report),
         FileOp::Transfer { to, how, .. } => transferred(window, engine, report, to, *how),
         _ => {}

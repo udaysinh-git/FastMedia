@@ -445,7 +445,7 @@ mod tests {
             port: 3923,
             folder: "photos".into(),
         };
-        assert_eq!(network.servers(), [nas.clone()]);
+        assert_eq!(network.servers(), std::slice::from_ref(&nas));
         network.hear(&records(0), now);
         assert_eq!(network.servers(), []);
         network.hear(&records(120), now);

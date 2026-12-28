@@ -56,6 +56,7 @@ struct Handle {
     ops: Ops,
     facts: Facts,
     index: Arc<Report>,
+    thumbs: Mutex<Option<Arc<PackThumbs>>>,
 }
 
 impl Drop for Handle {
@@ -119,6 +120,7 @@ impl Engine {
                 ops: Ops::default(),
                 facts: Facts::default(),
                 index,
+                thumbs: Mutex::default(),
             }),
         }
     }
@@ -147,8 +149,16 @@ impl Engine {
     /// belongs to the engine alone. Above `limit` bytes the thumbnails of the folders that were not
     /// opened for the longest time go.
     pub fn set_thumb_folder(&self, folder: impl Into<PathBuf>, limit: u64) {
-        let store = PackThumbs::new(folder, limit);
-        self.handle.shared.send(Input::ThumbStore(Arc::new(store)));
+        let store = Arc::new(PackThumbs::new(folder, limit));
+        let kept = self.handle.thumbs.lock();
+        *kept.unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&store));
+        self.handle.shared.send(Input::ThumbStore(store));
+    }
+
+    /// The thumbnails on the disk, to count or remove them on another thread.
+    pub fn thumb_store(&self) -> Option<Arc<PackThumbs>> {
+        let kept = self.handle.thumbs.lock();
+        kept.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Who makes the thumbnails of films. Without one they have none.
