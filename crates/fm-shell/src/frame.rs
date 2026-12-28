@@ -196,7 +196,9 @@ impl AppWindow {
                 plate: self.theme.color.panel.to_array(),
             };
             transition::sync(&mut self.state, &cx);
+            // The viewer does not move the grid behind it.
             let rest = self.state.browser.rests_at();
+            let rest = rest.filter(|_| self.shows_browser());
             self.timers
                 .put(Timer::Viewer, wake.into_iter().chain(rest).min());
             self.set_title();

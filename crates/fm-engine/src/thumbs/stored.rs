@@ -39,7 +39,18 @@ pub(super) fn run(job: &ThumbJob, files: &[StoredFile]) -> ThumbDone {
             maker: Maker::Decoder,
             ..job.clone()
         };
-        match of_file.stored(&file.version, tier) {
+        if fm_core::trace::is_on() {
+            let name = file.location.path.to_string_lossy().into();
+            fm_core::trace::set_subject(Some(name));
+        }
+        let mut span = fm_core::trace::span(fm_core::trace::Stage::Thumb);
+        let stored = of_file.stored(&file.version, tier);
+        if stored.is_none() {
+            // Another job makes it.
+            span.fail(&"cancelled");
+        }
+        drop(span);
+        match stored {
             Some(stored) => {
                 let key = thumb_key(&file.location, &file.version, job.bucket);
                 let desc = thumb_desc(key, stored.size, stored.has_alpha);

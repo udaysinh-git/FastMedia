@@ -597,6 +597,8 @@ fn a_changed_file_does_not_show_its_old_picture() {
     let (set, folder, store) = opening.out.known.remove(0);
     opening.list();
     opening.step(2, vec![Input::Known(set, store.known(&folder))]);
+    // The first screen has had its time to come from the store.
+    opening.step(20, Vec::new());
     let hint = |slot| opening.front.hint(ItemId { set, slot }, ThumbBucket::Px160);
     assert!(hint(5).is_some());
     assert_eq!(hint(3), None);
