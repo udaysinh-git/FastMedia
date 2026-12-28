@@ -50,7 +50,8 @@ fn entry(action: ControlAction, title: String) -> Entry {
         ..Command::new(action.command)
     };
     let key = Keymap::current().keys_of(&command).next();
-    let key = key.map(|key| key.to_string());
+    // Digits are named after their place on the keyboard.
+    let key = key.map(|key| key.to_string().replace("Digit", ""));
     let entry = MenuEntry::item(action, title);
     match key {
         Some(key) => entry.key(key),
