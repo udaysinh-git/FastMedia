@@ -27,9 +27,12 @@ cp "$corpus/a.jpg" "$album/1.jpg"
 cp "$corpus/b.jpg" "$album/2.jpg"
 cp "$corpus/c.png" "$album/3.png"
 cp "$corpus/../crates/fm-video/tests/clip.mp4" "$album/4.mp4"
+printf '1\n00:00:00,000 --> 00:00:30,000\nHello\n' >"$album/4.de.srt"
 cp "$corpus/a.jpg" photos/cover.jpg
 # Two places in one server cannot share a folder.
 cp -r photos holiday
+# A model with a list of materials beside it.
+cp "$corpus"/models/house.{mtl,obj} photos/
 chmod -R a+rX corpus photos holiday
 
 secret() {

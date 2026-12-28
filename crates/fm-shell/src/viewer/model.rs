@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use fm_3d::{GpuModel, Lighting, Look, ModelSurface, RenderError, Renderer, Shading};
 use fm_config::Settings;
-use fm_core::{Cancel, DecodeError, FormatId, GridSource as _, ItemId, MediaKind};
-use fm_engine::{Engine, ItemView};
+use fm_core::{Cancel, DecodeError, FormatId, GridSource as _, ItemId, Location, MediaKind, VPath};
+use fm_engine::{Engine, ItemView, Servers};
 use fm_gpu::{GpuContext, Rect, wgpu};
 use fm_model::glam::{Vec2, Vec3};
 use fm_model::{Orbit, Scene, Unit, UpAxis, Warning, notch, size_text};
@@ -56,6 +56,40 @@ pub(crate) struct Models {
     parked: Option<Box<dyn MediaView>>,
     /// Their files are not wanted any more.
     ending: Vec<JoinHandle<()>>,
+}
+
+/// Where a model comes from.
+#[derive(Clone)]
+struct Origin {
+    path: PathBuf,
+    /// Set for a file on a server, whose path there is `path`.
+    server: Option<(Servers, Location)>,
+}
+
+impl Origin {
+    fn read(&self, cancel: &Cancel) -> Result<Scene, DecodeError> {
+        let Some((servers, at)) = &self.server else {
+            return fm_model::open(&self.path, cancel);
+        };
+        let read = |at: &Location| Ok(servers.read_whole(at, tune::MODEL_MB.bytes(), cancel)?);
+        let path = at.path.to_string_lossy();
+        let (folder, name) = path.rsplit_once('/').unwrap_or_default();
+        let beside = |name: &str| {
+            let mut parts: Vec<&str> = folder.split('/').collect();
+            for part in name.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => drop(parts.pop()),
+                    part => parts.push(part),
+                }
+            }
+            read(&Location {
+                path: VPath::remote(parts.join("/")),
+                ..at.clone()
+            })
+        };
+        fm_model::load(name, &read(at)?, &fm_model::Beside(&beside), cancel)
+    }
 }
 
 struct Open {
@@ -551,12 +585,12 @@ impl ModelStage {
         self.frame(viewport);
     }
 
-    fn start(&mut self, gpu: &GpuContext, path: PathBuf, wake: Option<Wake>) {
+    fn start(&mut self, gpu: &GpuContext, origin: Origin, wake: Option<Wake>) {
         let (send, answer) = channel();
         let cancel = Cancel::new();
         let (gpu, stop, renderer) = (gpu.clone(), cancel.clone(), self.renderer.take());
         let work = move || {
-            let load = AssertUnwindSafe(|| load(&gpu, renderer, &path, &stop));
+            let load = AssertUnwindSafe(|| load(&gpu, renderer, &origin, &stop));
             let loaded = catch_unwind(load).unwrap_or(Err(DecodeError::Crashed));
             // Nobody waits any more when this fails.
             let _ = send.send(loaded);
@@ -610,11 +644,12 @@ impl ModelStage {
 fn load(
     gpu: &GpuContext,
     renderer: Option<Arc<Renderer>>,
-    path: &std::path::Path,
+    origin: &Origin,
     cancel: &Cancel,
 ) -> Result<Loaded, DecodeError> {
     let begun = Instant::now();
-    let scene = fm_model::open(path, cancel)?;
+    let path = &origin.path;
+    let scene = origin.read(cancel)?;
     let read = begun.elapsed();
     for warning in &scene.warnings {
         tracing::info!(?warning, path = %path.display(), "a model is not complete");
@@ -674,23 +709,36 @@ pub(super) fn leave(viewer: &mut ViewerState) {
 type Stamp = (Option<u64>, Option<i64>);
 
 /// The file in focus when it is a model.
-fn wanted(window: &WindowState, engine: &Engine) -> Option<(ItemId, PathBuf, Stamp)> {
+fn wanted(window: &WindowState, engine: &Engine) -> Option<(ItemId, Origin, Stamp)> {
     let item = window.focus.filter(|_| window.mode != Mode::Browser)?;
     let set = engine.snapshot(window.set?)?;
     let row = set.row(item).filter(|row| row.kind == MediaKind::Model)?;
     let at = set.store.location(item.slot)?;
-    let path = at.path.as_local().filter(|_| at.member.is_none())?;
-    Some((item, path.to_owned(), (row.size, row.mtime_ns)))
+    if at.member.is_some() {
+        return None;
+    }
+    let origin = match at.path.as_local() {
+        Some(path) => Origin {
+            path: path.to_owned(),
+            server: None,
+        },
+        None => Origin {
+            path: at.path.to_string_lossy().into_owned().into(),
+            server: Some((engine.servers(), at)),
+        },
+    };
+    Some((item, origin, (row.size, row.mtime_ns)))
 }
 
 /// Shows what is in focus. Returns false when that is no model.
 pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     let wanted = wanted(window, cx.engine);
     let viewer = &mut window.viewer;
-    let Some((item, path, stamp)) = wanted else {
+    let Some((item, origin, stamp)) = wanted else {
         leave(viewer);
         return false;
     };
+    let path = origin.path.clone();
     let is_model = |view: &dyn MediaView| view.kind() == MediaKind::Model;
     let has_view = viewer.view.as_ref().is_some_and(|view| is_model(&**view));
     let known = viewer.model.open.as_mut().filter(|open| {
@@ -737,7 +785,7 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
         let view = ModelView {
             stage: Rc::clone(&stage),
             surface: ModelSurface::default(),
-            path: path.clone(),
+            origin,
             wake: viewer.model.wake.clone(),
             wheel: Some(cx.now),
             moved_on: false,
@@ -799,7 +847,7 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
 struct ModelView {
     stage: Rc<RefCell<ModelStage>>,
     surface: ModelSurface,
-    path: PathBuf,
+    origin: Origin,
     wake: Option<Wake>,
     /// The last notch that belonged to the way here.
     wheel: Option<Instant>,
@@ -916,7 +964,7 @@ impl MediaSurface for ModelView {
         let mut stage = self.stage.borrow_mut();
         if matches!(stage.phase, Phase::Waiting) {
             stage.gpu = Some(cx.gpu.clone());
-            stage.start(cx.gpu, self.path.clone(), self.wake.clone());
+            stage.start(cx.gpu, self.origin.clone(), self.wake.clone());
         }
         let model = match &stage.phase {
             Phase::Ready(loaded) => Some(Arc::clone(&loaded.model)),

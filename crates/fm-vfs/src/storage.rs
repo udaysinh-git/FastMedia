@@ -29,6 +29,11 @@ pub trait Storage: Send + Sync {
         page: &mut dyn FnMut(ListPage) -> Result<(), VfsError>,
     ) -> Result<(), VfsError>;
 
+    /// What was in a folder the last time, without asking the server.
+    fn known_list(&self, _folder: &VPath) -> Option<Vec<Entry>> {
+        None
+    }
+
     /// Follows links. A link that leads nowhere has neither size nor date.
     fn stat(&self, path: &VPath, cancel: &Cancel) -> Result<Stat, VfsError>;
 

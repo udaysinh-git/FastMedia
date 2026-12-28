@@ -78,8 +78,8 @@ struct State {
     /// When the last seek began. Until its end the playback has the position it leads to, or a
     /// timeline would jump back for a moment.
     seeking: Option<Instant>,
-    /// What [`PROTOCOL`] opens next, with its address.
-    source: Option<(Vec<u8>, OpenSource)>,
+    /// What [`PROTOCOL`] opens, with its address: the film first, then the files beside it.
+    sources: Vec<(Vec<u8>, OpenSource)>,
 }
 
 impl Shared {
@@ -103,6 +103,16 @@ impl Shared {
         }
     }
 
+    /// Takes the film of [`PROTOCOL`] and keeps the files that were lent for it.
+    fn lend(&self, film: Option<(Vec<u8>, OpenSource)>) {
+        let mut state = self.lock();
+        let mut sources: Vec<_> = film.into_iter().collect();
+        let own = format!("{PROTOCOL}://{}/", state.serial).into_bytes();
+        let beside = state.sources.drain(..);
+        sources.extend(beside.filter(|(name, _)| name.starts_with(&own)));
+        state.sources = sources;
+    }
+
     fn is_current(&self, serial: u64) -> bool {
         self.lock().serial == serial
     }
@@ -117,7 +127,7 @@ impl Player {
                 serial: 0,
                 handle: None,
                 seeking: None,
-                source: None,
+                sources: Vec::new(),
             }),
             exchange: Arc::default(),
             wake,
@@ -166,6 +176,16 @@ impl Player {
             source: Some(open),
         };
         self.send(Message::Load(serial, file));
+    }
+
+    /// An address for a command such as `sub-add`, with a file that `open` reads. It counts for the
+    /// file that is open now, and mpv shows the end of it as the name.
+    pub fn lend(&self, name: &str, open: OpenSource) -> Vec<u8> {
+        let mut state = self.shared.lock();
+        let (serial, number) = (state.serial, state.sources.len());
+        let address = format!("{PROTOCOL}://{serial}/{number}/{name}").into_bytes();
+        state.sources.push((address.clone(), open));
+        address
     }
 
     /// Closes the file. The player stays ready for the next one.
