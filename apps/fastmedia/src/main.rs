@@ -31,13 +31,15 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(args) {
-        Ok(()) => ExitCode::SUCCESS,
+    let code = match run(args) {
+        Ok(()) => 0,
         Err(error) => {
             eprintln!("fastmedia: {error}");
-            ExitCode::FAILURE
+            1
         }
-    }
+    };
+    shutdown::finish(code);
+    ExitCode::from(code)
 }
 
 fn run(args: Args) -> Result<(), ShellError> {
