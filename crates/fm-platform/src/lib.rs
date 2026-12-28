@@ -9,6 +9,7 @@ mod libraries;
 mod media_keys;
 mod memory;
 pub mod open_with;
+pub mod picture_clip;
 mod print;
 mod scale;
 mod strip;
@@ -17,12 +18,14 @@ mod strip;
 #[cfg_attr(not(any(windows, target_os = "macos")), path = "linux/mod.rs")]
 mod system;
 mod time;
-mod wallpaper;
+pub mod wallpaper;
 
 use winit::window::{Window, WindowAttributes};
 
+pub use awake::{Awake, KeepAwake};
 pub use canvas::paint_canvas;
 pub use libraries::missing_library;
+pub use media_keys::{Cover, MediaKey, MediaPanel, NowPlaying};
 pub use memory::{MemoryStatus, memory_status};
 pub use scale::expected_scale;
 pub use strip::{
