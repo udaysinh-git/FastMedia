@@ -1,0 +1,44 @@
+# Replayed by smoke.sh in target/smoke, which puts the paths in. going/ holds "Vol 1", "vol 2" and
+# "Vol 10" with one picture in each.
+wait idle
+expect mode "browser"
+run browse.move first
+expect name "one.jpg"
+# To the last folder in natural order, where it stays.
+run browse.next_folder
+wait 2000
+wait idle
+run browse.move first
+expect name "two.jpg"
+run browse.next_folder
+wait 2000
+wait idle
+run browse.move first
+expect name "ten.jpg"
+run browse.next_folder
+wait 2000
+shot 35-last-folder.png
+expect name "ten.jpg"
+run browse.previous_folder
+wait 2000
+wait idle
+run browse.move first
+expect name "two.jpg"
+
+run browse.edit_path
+wait 500
+shot 36-path-field.png
+run browse.dismiss
+run browse.edit_path "@going@/Vol 10"
+wait 2000
+wait idle
+run browse.move first
+expect name "ten.jpg"
+run places.go
+wait 1000
+shot 37-go-to.png
+run browse.dismiss
+run browse.edit_path ~
+expect folder "@home@"
+run browse.edit_path sftp://nobody@127.0.0.1:1/a/
+expect folder "127.0.0.1 / a"

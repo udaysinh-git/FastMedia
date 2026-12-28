@@ -502,7 +502,7 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     if !is_known || !has_view {
         // It would put its own view back.
         #[cfg(feature = "video")]
-        super::video::leave(viewer);
+        super::video::step_aside(viewer);
         let old = viewer.model.open.as_ref().map(|open| {
             let stage = open.stage.borrow();
             let renderer = match &stage.phase {

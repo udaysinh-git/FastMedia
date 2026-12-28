@@ -205,8 +205,10 @@ named!(RawDetail {
 });
 
 named!(
-    /// At the end of a film or a song.
+    /// At the end of a film or a song. With `SongsGoOn` the next song starts by itself, and a film
+    /// stops unless it was put into the queue.
     AtEnd {
+        SongsGoOn = "songs_go_on",
         NextSameKind = "next_same_kind",
         Stop = "stop",
         RepeatFile = "repeat_file",
