@@ -40,7 +40,7 @@ one() {
   local file=$out/marks/$1.$3.$5.$4.json picture=()
   [ "$5" = folder ] || picture=("$(mixed "$out/pictures/1-a.jpg")")
   [ "$3" = warm ] || forget
-  "$2" --measure-start "$(mixed "$file")" --data-dir "$(mixed "$out/data-$1")" -- ${picture[@]+"${picture[@]}"} | cat
+  "$2" --measure-start "$(mixed "$file")" -- ${picture[@]+"${picture[@]}"} | cat
   [ -s "$file" ] || {
     echo "$1, $3, $5: the start has left no marks"
     exit 1
@@ -49,7 +49,9 @@ one() {
 }
 
 for index in "${!names[@]}"; do
-  data=$out/data-${names[index]}
+  # As in the zip file: the folder beside the program holds the settings and the thumbnails.
+  data=$(dirname "${programs[index]}")/data
+  rm -rf "$data"
   mkdir -p "$data/config"
   printf '[browser]\nstart = "%s"\n' "$(mixed "$out/pictures")" >"$data/config/settings.toml"
   # Fills the store of thumbnails.
