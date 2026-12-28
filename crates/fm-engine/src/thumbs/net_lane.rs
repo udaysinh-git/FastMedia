@@ -378,6 +378,10 @@ impl Core {
             else {
                 continue;
             };
+            if self.server_job(&location, MediaKind::Image).is_none() {
+                // A photo on this machine is decoded like all others, however large it is.
+                continue;
+            }
             let id = JobId(self.next_id());
             let cancel = Cancel::new();
             self.thumbs.running.push(Running {

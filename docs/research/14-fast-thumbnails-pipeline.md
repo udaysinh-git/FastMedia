@@ -465,6 +465,60 @@ Read on 2026-12-28.
 
 `fastmedia --bench-window <folder>` opens a real window, opens the folder with the command that a double click uses, and looks at each frame until every visible cell has its picture. Then it leaves the folder, opens it again and scrolls 180 rows down and up. Cold means an empty store, warm a new process with the store of the cold one. The file cache of the system is not emptied.
 
+### After T1, T4, T5 and T6
+
+Two runs of `bench.yml` on 28 December 2026, [52217658655](https://github.com/udaysinh-git/FastMedia/actions/runs/52217658655) and [52221414038](https://github.com/udaysinh-git/FastMedia/actions/runs/52221414038), on the same runners and with the same window. Each run gives the median of three passes, and the table has both, in milliseconds. Before stands for the range of the four runs below. The generated files of 24 MP have the 160 x 120 preview that cameras write, those of 2 MP have none.
+
+| Case | Target | Linux, before | Linux | Windows, before | Windows | macOS, before | macOS |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Warm, every cell shows something, 1,000 JPEGs of 2 MP | 33 | 182 to 273 | 196, 236 | 106 to 309 | 36, 59 | 52 to 62 | 22, 29 |
+| Warm, every cell sharp, same folder | 50 | 182 to 273 | 196, 236 | 106 to 309 | 36, 59 | 52 to 62 | 37, 40 |
+| Warm, every cell sharp, 60 JPEGs of 24 MP | 50 | 185 to 315 | 196, 240 | 300 | 41, 58 | 53 to 81 | 27, 33 |
+| Back to the folder before, 2 MP, something | 17 | 143 to 226 | 13, 16 | 55 to 118 | 31, 36 | 31 to 38 | 8, 9 |
+| Back to the folder before, 2 MP, sharp | 17 | 143 to 226 | 13, 16 | 55 to 118 | 31, 36 | 31 to 38 | 31, 36 |
+| Never seen, plates, 2 MP | 17 to 33 | 20 to 24 | 29, 36 | 41 to 61 | 39, 69 | 19 to 31 | 15, 51 |
+| Never seen, every cell shows something, 24 MP | 150 | 2,200 to 3,400 | 446, 514 | 1,700 | 75, 137 | 1,100 to 1,300 | 77, 80 |
+| Never seen, every cell sharp, 24 MP | 600 | 2,200 to 3,400 | 446, 514 | 1,700 | 75, 137 | 1,100 to 1,300 | 77, 80 |
+| Never seen, every cell sharp, 2 MP | | 1,000 to 1,500 | 1,060, 1,271 | 600 to 900 | 365, 582 | 400 to 500 | 358, 365 |
+
+What is met:
+
+- macOS: something and sharp in a folder that was open before, and both numbers for a folder of 24 MP that was never seen. Going back shows something in time, and all is sharp after 31 to 36 ms where 17 were wanted.
+- Windows: both numbers for a folder that was never seen. Sharp in a warm folder was met in one run of two. Something in a warm folder missed its 33 ms by 3 ms in the better run, and going back takes one frame on a runner that shows about 30 a second.
+- Linux: going back, and sharp in a folder that was never seen. The warm open and the 150 ms are missed by far.
+- Plates of a new folder were later than 33 ms in both runs on Windows and in one of two on Linux and macOS.
+
+On Linux a warm open is two frames. The program spends 7 ms on the second one, from the copies to the submit, and then the present waits about 180 ms for the software adapter. The bench now writes down the steps of its slowest frame, which shows this. It happens once or twice in each pass and not again for the same pictures. The cause inside of the adapter is not known. A test that drew one thumbnail with the same adapter did not show it. Whether a Linux computer with a GPU reaches the targets has to be measured on one.
+
+In cells of 160 texels, which is what the window of the bench has, the preview of a camera has all the texels that the cell asks for, so something and sharp are the same moment at 24 MP. Larger cells first show the preview and then the photo. That case was not timed.
+
+The next table is from the first of the two runs.
+
+| A warm open of the 2 MP folder | Goal in CI | Linux | Windows | macOS |
+| --- | --- | --- | --- | --- |
+| Files of the store opened | at most 4 | 3 | 3 | 3 |
+| Media files opened | 0 | 2 | 0 | 2 |
+| Work of the decode threads | | 14 ms | 14 ms | 13 ms |
+| Copy to the GPU in one frame, 95th percentile | | 0.9 ms | 0.5 ms | 2.5 ms |
+| Passes of egui until all is sharp | at most 4 | 2 | 2 | 3 |
+| Frames | | 2 | 2 | 3 |
+| Wakes of the interface | at most 1 for each frame | 3 | 5 | 6 |
+
+The media files were opened for their previews before the index of the store had answered (bug 332). After these runs the first jobs were made to wait for the index, so the two runs do not show that. Wakes are still above their goal: the command itself, the timers and the events of the window count too.
+
+What was built:
+
+- The open command brings the first screen with it, and the engine reads the index of the store beside the listing. The folder appears when the index has answered, or after 15 ms. The true shapes and the tiny pictures are in its first frame. When the sharp pictures of that screen come from the store within 10 ms, the first frame has them too.
+- Stored thumbnails are read up to 16 at a time and go to the GPU in one copy. 150 ms after the screen is complete, the rows around it follow, up to 32 MB.
+- Photos that were never seen show the preview from their first 128 KB before any of them is decoded.
+- A scroll tells its speed and direction. Above 4 screens a second no file is opened, and above 2 only those near the place where the scroll is about to end. A test flings over 5,000 items and opens none on the way.
+- Copies happen before the layout, so a frame draws what it has copied. They stop after about 1 ms, except in the first 200 ms of a folder. The first copy fills its whole layer, so wgpu has less to clear.
+- The interface takes in the events of the engine once for each frame, and thumbnails outside of the screen start no pass.
+
+Not measured: an opened picture while thumbnails are made (at most 5 ms slower), the first open after a restart, 10,000 and 100,000 items, a scale of 200%, and all of it on a computer with a GPU. Thumbnail threads run at normal priority. Reading folders ahead of the user is T7, and the settings and the limits in CI are T8.
+
+### Before
+
 First numbers from four runs of `bench.yml` on 28 December 2026, with the packs of T1 in place: [52200590677](https://github.com/udaysinh-git/FastMedia/actions/runs/52200590677), [52202126593](https://github.com/udaysinh-git/FastMedia/actions/runs/52202126593), [52206644725](https://github.com/udaysinh-git/FastMedia/actions/runs/52206644725) and [52211628227](https://github.com/udaysinh-git/FastMedia/actions/runs/52211628227). Each run gives the median of three passes, and the table has the lowest and the highest of these medians. 2 thumbnails are made at a time. Times run from the command to the end of the frame that shows it, before the screen does. The window has 20 visible cells on Linux and 12 on the other two, not the 54 of section 1, so an open here has less to do. Linux and Windows draw with a software adapter, macOS with the virtual GPU of the runner.
 
 | Case | Target | Linux | Windows | macOS |

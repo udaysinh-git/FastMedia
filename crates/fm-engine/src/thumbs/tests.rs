@@ -489,12 +489,13 @@ fn a_known_folder_opens_with_shapes_and_tiny_pictures() {
     let mut opening = opening();
     let (set, folder, store) = opening.out.known.remove(0);
     let listed = opening.list();
-    let first = &listed.thumbs[0].1.location.path;
-    assert!(first.to_string_lossy().ends_with("15.jpg"), "{first:?}");
+    assert!(listed.thumbs.is_empty(), "the store may have them");
     assert!(!opening.is_open(), "the index is about to come");
 
     let known = store.known(&folder);
     let out = opening.step(2, vec![Input::Known(set, known)]);
+    let first = &out.thumbs[0].1.location.path;
+    assert!(first.to_string_lossy().ends_with("15.jpg"), "{first:?}");
     assert_eq!(out.tiny[0].pictures.len(), 100);
     assert!(!opening.is_open(), "the sharp pictures are about to come");
     opening.step(12, Vec::new());
@@ -521,7 +522,7 @@ fn a_known_folder_opens_with_sharp_pictures_when_they_are_quick() {
     let mut jobs = opening.list().thumbs;
     assert!(!jobs.is_empty() && !opening.is_open());
     let mut read = HashSet::new();
-    let mut rounds = 0;
+    let (mut rounds, mut now) = (0, 3);
     while !jobs.is_empty() {
         rounds += 1;
         assert!(rounds < 100, "it reads for ever");
@@ -536,7 +537,13 @@ fn a_known_folder_opens_with_sharp_pictures_when_they_are_quick() {
             let done = super::stored::run(job, files);
             inputs.push(Input::ThumbDone(done));
         }
-        jobs = opening.step(3, inputs).thumbs;
+        jobs = opening.step(now, inputs).thumbs;
+        if jobs.is_empty() && now == 3 {
+            // The rows further away are read when the screen has been complete for a while.
+            assert!(read.len() < 100);
+            now = 300;
+            jobs = opening.step(now, Vec::new()).thumbs;
+        }
         if rounds == 1 {
             assert!(opening.is_open());
             for slot in 10..20 {
@@ -550,7 +557,7 @@ fn a_known_folder_opens_with_sharp_pictures_when_they_are_quick() {
     assert_eq!(read.len(), 100, "the folder is small enough for the GPU");
     // Those beside the screen come without a word.
     opening.events.clear();
-    opening.step(4, Vec::new());
+    opening.step(301, Vec::new());
     assert!(opening.events.is_empty());
     let demand = demand(1, set, 90..100, ThumbBucket::Px160);
     opening.step(5, vec![Input::Demand(ViewId(1), Box::new(demand))]);
@@ -598,7 +605,8 @@ fn a_fling_opens_no_files() {
 #[test]
 fn a_folder_does_not_wait_long_for_the_store() {
     let mut opening = opening();
-    opening.list();
+    // No file is opened either, since the store may have its picture.
+    assert!(opening.list().thumbs.is_empty());
     assert!(!opening.is_open());
     let timer = opening.core.timer().unwrap();
     assert!(timer < Duration::from_millis(20));
@@ -621,4 +629,15 @@ fn a_changed_file_does_not_show_its_old_picture() {
     assert!(hint(5).is_some());
     assert_eq!(hint(3), None);
     assert_eq!(hint(4), None);
+}
+
+/// The start of a large photo shows its preview, and the photo itself follows.
+#[test]
+fn a_photo_of_many_megabytes_does_not_stay_a_preview() {
+    let (folder, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut photo = corpus_bytes("b.jpg");
+    photo.resize(9 << 20, 0);
+    std::fs::write(folder.path().join("large.jpg"), photo).unwrap();
+    let made = make_all(folder.path(), cache.path());
+    assert_eq!(made, [("large.jpg".into(), Some(Size::new(240, 320)))]);
 }

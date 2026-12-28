@@ -187,6 +187,7 @@ impl Core {
         }
         self.schedule(now);
         self.schedule_thumbs();
+        self.read_nearby(now);
         self.show_opened(now);
         self.fill_tiny();
         self.tell_quiet();
