@@ -7,7 +7,7 @@ use std::time::Duration;
 use fm_cache::Standing;
 use fm_core::{
     DecodeError, Decoded, FormatId, ItemId, Location, Orientation, Quality, Retry, Size,
-    SurfaceKey, TextureClass, UploadError, Version,
+    SurfaceKey, TextureClass, UploadError, Version, VfsError, VfsErrorKind,
 };
 
 use super::{Core, PicId, Running};
@@ -136,7 +136,7 @@ impl Picture {
     pub fn try_again(&mut self) {
         let passing = match self.error.as_deref() {
             Some(DecodeError::Source(error)) => error.kind.retry() != Retry::Never,
-            Some(DecodeError::OutOfMemory(_) | DecodeError::Gpu(_)) => true,
+            Some(DecodeError::OutOfMemory(_)) => true,
             _ => false,
         };
         if passing {
@@ -429,7 +429,11 @@ impl Core {
                     layer.upload_at = Some(Duration::MAX);
                     tracing::warn!(%error, "the picture does not reach the GPU");
                     if !over_budget {
-                        let error = DecodeError::Gpu(error.into());
+                        // There is no kind for the GPU in `DecodeError`.
+                        let error = DecodeError::Source(VfsError {
+                            source: Some(error.into()),
+                            ..VfsErrorKind::Other.into()
+                        });
                         self.failed(id, Stage::Fit(Size::default()), error);
                     }
                 }

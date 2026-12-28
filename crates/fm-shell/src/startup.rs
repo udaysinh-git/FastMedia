@@ -899,9 +899,7 @@ fn describe(error: &DecodeError) -> String {
         DecodeError::Unsupported { detail, .. } => {
             format!("FastMedia cannot show this file ({detail})")
         }
-        DecodeError::TooLarge { .. } | DecodeError::TooWide { .. } => {
-            "the picture is too large".into()
-        }
+        DecodeError::TooLarge { .. } => "the picture is too large".into(),
         other => other.to_string(),
     }
 }

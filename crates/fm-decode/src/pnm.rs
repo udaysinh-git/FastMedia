@@ -357,6 +357,6 @@ mod tests {
             assert!(matches!(result, Err(DecodeError::Damaged { .. })));
         }
         let huge = decode(&Pnm, b"P5 99999999999 1 255 \0".to_vec(), Target::Full);
-        assert!(matches!(huge, Err(DecodeError::TooWide { .. })));
+        assert!(matches!(huge, Err(DecodeError::TooLarge { .. })));
     }
 }

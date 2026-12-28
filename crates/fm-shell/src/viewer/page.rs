@@ -224,16 +224,6 @@ fn page(error: &DecodeError, item: &ItemView, facts: &Facts) -> Page {
             let title = t!("view-needs-codec");
             page(icon::FILE, title, about(Some(error.to_string())), &[])
         }
-        DecodeError::TooWide { .. } => {
-            let detail = Some(error.to_string());
-            page(icon::WARNING, t!("view-too-wide"), about(detail), &[])
-        }
-        DecodeError::Gpu(error) => page(
-            icon::WARNING,
-            t!("view-gpu-refused"),
-            about(Some(error.to_string())),
-            &[Action::Reload, Action::Copy],
-        ),
         DecodeError::TooLarge { .. } | DecodeError::OutOfMemory(_) => {
             // The sizes help when they differ in the text, too.
             let sizes = match error {
@@ -305,18 +295,6 @@ mod tests {
         assert_eq!(
             title(&unsupported, "README", false),
             ("FastMedia can't open this file".into(), 0)
-        );
-        let wide = fm_core::Limits::for_open().check_side(fm_core::Size::new(2_000_000, 1));
-        assert_eq!(
-            title(&wide.unwrap_err(), "a.png", false),
-            (
-                "This picture has more pixels in a row than FastMedia can show".into(),
-                0
-            )
-        );
-        assert_eq!(
-            title(&DecodeError::Gpu("no room".into()), "a.png", false),
-            ("The graphics card can't take this picture".into(), 2)
         );
         let damaged = DecodeError::damaged("the file ends too early");
         assert_eq!(

@@ -703,6 +703,6 @@ mod tests {
         let huffman = open(file([5, 5], 1, 3, b"", &[0; 8]));
         assert!(matches!(huffman, Err(DecodeError::Unsupported { .. })));
         let lowest = open(file([1, i32::MIN], 24, 0, b"", &[0; 8]));
-        assert!(matches!(lowest, Err(DecodeError::TooWide { .. })));
+        assert!(matches!(lowest, Err(DecodeError::TooLarge { .. })));
     }
 }
