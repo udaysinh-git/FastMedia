@@ -41,6 +41,8 @@ const ALIVE: Duration = Duration::from_secs(30);
 const PIECE: u32 = 32 << 10;
 /// Reads on their way at the same time.
 const READS: usize = 64;
+/// Requests for the next names of a folder. A server gives about 100 with each answer.
+const PAGES: usize = 16;
 /// Links that are followed at the same time.
 const LINKS: usize = 32;
 /// Rounds of questions that a server may ask during a login.
@@ -456,7 +458,11 @@ impl Sftp {
 }
 
 /// The entries of a folder, with what its links lead to.
-async fn entries(raw: Arc<RawSftpSession>, folder: Vec<u8>) -> Result<Vec<Entry>, VfsError> {
+async fn entries(
+    raw: Arc<RawSftpSession>,
+    folder: Vec<u8>,
+    most_pages: usize,
+) -> Result<Vec<Entry>, VfsError> {
     let handle = raw.opendir(folder.clone()).await.map_err(sftp_error)?;
     let open = Open {
         raw: Arc::clone(&raw),
@@ -464,12 +470,30 @@ async fn entries(raw: Arc<RawSftpSession>, folder: Vec<u8>) -> Result<Vec<Entry>
     };
     let mut entries = Vec::new();
     let mut links = Vec::new();
-    loop {
-        let files = match raw.readdir(open.handle.clone()).await {
+    let mut pages = JoinSet::new();
+    let mut is_done = false;
+    let ask = |pages: &mut JoinSet<_>| {
+        let (raw, handle) = (Arc::clone(&raw), open.handle.clone());
+        pages.spawn(async move { raw.readdir(handle).await });
+    };
+    ask(&mut pages);
+    while let Some(page) = pages.join_next().await {
+        let files = match page.map_err(lost_task)? {
             Ok(page) => page.files,
-            Err(SftpError::Status(status)) if status.status_code == StatusCode::Eof => break,
+            Err(SftpError::Status(status)) if status.status_code == StatusCode::Eof => {
+                is_done = true;
+                continue;
+            }
+            // Servers that end a folder in their own way may do so only for the requests that
+            // come after the last name.
+            Err(_) if is_done => continue,
             Err(error) => return Err(sftp_error(error)),
         };
+        // Most folders end with the second answer. A long one is asked for in larger and larger
+        // steps.
+        while !is_done && pages.len() < most_pages.min(entries.len() / 25 + 2) {
+            ask(&mut pages);
+        }
         for file in files {
             let name = file.filename.as_bytes();
             if matches!(name, b"" | b"." | b"..") || name.contains(&b'/') {
@@ -558,14 +582,10 @@ async fn range(
         raw: Arc::clone(&raw),
         handle: handle.await.map_err(sftp_error)?.handle,
     };
-    let about = raw.fstat(open.handle.clone()).await.map_err(sftp_error)?;
-    let now = describe(b"", &about.attrs);
-    if now.kind == MediaKind::Folder {
-        return Err(VfsErrorKind::IsAFolder.into());
-    }
-    if now.size != known.size || now.mtime_ns != known.mtime_ns {
-        return Err(VfsErrorKind::Changed.into());
-    }
+    // Asked together with the bytes, which are thrown away when the file is another one.
+    let mut about = JoinSet::new();
+    let (session, handle) = (Arc::clone(&raw), open.handle.clone());
+    about.spawn(async move { session.fstat(handle).await });
     let mut starts = (0..len).step_by(PIECE as usize);
     let mut asked = JoinSet::new();
     let mut whole = BytesMut::zeroed(len as usize);
@@ -585,6 +605,16 @@ async fn range(
         let Some(answer) = asked.join_next().await else {
             break;
         };
+        if let Some(about) = about.join_next().await {
+            let about = about.map_err(lost_task)?.map_err(sftp_error)?;
+            let now = describe(b"", &about.attrs);
+            if now.kind == MediaKind::Folder {
+                return Err(VfsErrorKind::IsAFolder.into());
+            }
+            if now.size != known.size || now.mtime_ns != known.mtime_ns {
+                return Err(VfsErrorKind::Changed.into());
+            }
+        }
         let (start, len, bytes) = answer.map_err(lost_task)?;
         let bytes = bytes?;
         if bytes.len() != len as usize {
@@ -619,7 +649,16 @@ impl Remote for Sftp {
 
     fn list(&self, folder: &VPath, cancel: &Cancel) -> Result<Vec<Entry>, VfsError> {
         self.with(folder, cancel, async |raw| {
-            entries(raw, on_server(folder)).await
+            match entries(Arc::clone(&raw), on_server(folder), PAGES).await {
+                // Perhaps a server that takes one request at a time.
+                Err(error)
+                    if matches!(error.kind, VfsErrorKind::Other | VfsErrorKind::Protocol) =>
+                {
+                    tracing::debug!(%error, "a folder is read again in single steps");
+                    entries(raw, on_server(folder), 1).await
+                }
+                result => result,
+            }
         })
     }
 

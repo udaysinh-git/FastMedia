@@ -18,6 +18,7 @@ use fm_decode::{
 use crate::job::{Bench, Gpu, JobId, Stage, output_bytes, scaled};
 use crate::policy::PREFETCH_INPUT;
 use crate::thumbs::folder::FolderJob;
+use crate::thumbs::net_lane::{self, ServerJob};
 use crate::{MediaThumbs, media_thumbs};
 
 #[derive(Clone)]
@@ -39,6 +40,10 @@ pub(crate) enum Maker {
     Decoder,
     Media(Arc<dyn MediaThumbs>, MediaKind),
     Folder(FolderJob),
+    /// A server, or the file when that has none.
+    Server(ServerJob),
+    /// These files of a folder on a server, for the store only.
+    Ahead(Vec<(Location, Version)>),
 }
 
 pub(crate) struct ThumbDone {
@@ -69,7 +74,7 @@ enum Found {
 }
 
 /// One tier in blocks, as the GPU and the store take it.
-struct Level {
+pub(crate) struct Level {
     tier: Tier,
     size: Size,
     blocks: Vec<u8>,
@@ -106,6 +111,11 @@ pub(crate) fn run(job: &ThumbJob, bench: &Bench) -> ThumbDone {
 }
 
 fn make(job: &ThumbJob, bench: &Bench) -> Result<(ThumbOutcome, Option<Duration>), DecodeError> {
+    if let Maker::Ahead(files) = &job.maker {
+        net_lane::run_ahead(job, files, bench)?;
+        // Nothing for the screen yet.
+        return Ok((ThumbOutcome::Cancelled, None));
+    }
     let ready = |key| ThumbOutcome::Ready(key, job.gpu.generation);
     // The length of a film is in the store, not on the GPU.
     if matches!(job.maker, Maker::Decoder)
@@ -117,7 +127,13 @@ fn make(job: &ThumbJob, bench: &Bench) -> Result<(ThumbOutcome, Option<Duration>
     }
     let tier = Tier::of(job.bucket);
     let (version, found) = job.find(tier, bench)?;
-    let key = job.key(&version);
+    let mut key = job.key(&version);
+    if let (Maker::Server(_), Found::Made(picture)) = (&job.maker, &found)
+        && picture.pixels.size().long_edge() < job.bucket.edge().min(picture.full_size.long_edge())
+    {
+        // A preview that is too small for the cell. The next job makes a better one.
+        key.stage = SurfaceStage::Thumb(ThumbBucket::Px160);
+    }
     let is_there = job.gpu.uploader.resident(&key);
     match found {
         Found::Stored(stored) => {
@@ -179,6 +195,7 @@ impl ThumbJob {
     fn find(&self, tier: Tier, bench: &Bench) -> Result<(Version, Found), DecodeError> {
         let listed = match &self.maker {
             Maker::Folder(folder) => folder.version(self),
+            Maker::Server(server) => server.version(self),
             _ => self.version.clone(),
         };
         let listed = listed.filter(is_exact);
@@ -195,16 +212,17 @@ impl ThumbJob {
         let (version, picture) = match &self.maker {
             Maker::Decoder => {
                 let most = PREFETCH_INPUT;
-                let source = bench
-                    .outside
-                    .open_thumb(&self.location, most, &self.cancel)?;
+                let source = bench.outside.open(&self.location, most, &self.cancel)?;
                 let version = source.version().clone();
                 if listed.as_ref() != Some(&version)
                     && let Some(stored) = self.stored(&version, tier)
                 {
                     return Ok((version, Found::Stored(stored)));
                 }
-                (version, self.decoded(&source, source_tier, bench)?)
+                let path = self.location.path.to_string_lossy();
+                let name = path.rsplit(['/', '\\']).next();
+                let picture = self.decoded(&source, name, most, source_tier, bench)?;
+                (version, picture)
             }
             Maker::Media(media, kind) => {
                 let version = match listed {
@@ -226,11 +244,16 @@ impl ThumbJob {
                 let version = folder.version(self).unwrap_or_default();
                 (version, folder.make(self, source_tier, bench)?)
             }
+            Maker::Server(server) => {
+                let version = listed.unwrap_or_default();
+                (version, server.make(self, source_tier, bench)?)
+            }
+            Maker::Ahead(_) => return Err(DecodeError::damaged("many files at once")),
         };
         Ok((version, Found::Made(picture)))
     }
 
-    fn stored(&self, version: &Version, tier: Tier) -> Option<StoredThumb> {
+    pub fn stored(&self, version: &Version, tier: Tier) -> Option<StoredThumb> {
         let store = self.store.as_ref().filter(|_| is_exact(version))?;
         let _span = trace::span(Step::StoreRead);
         store.get(&self.location, version, tier)
@@ -249,7 +272,7 @@ impl ThumbJob {
     }
 
     /// Keeps every tier for which the picture has enough pixels. `ready` is one of them.
-    fn store(&self, version: &Version, picture: &Picture, ready: Option<Level>) {
+    pub fn store(&self, version: &Version, picture: &Picture, ready: Option<Level>) {
         let Some(store) = self.store.as_ref().filter(|_| is_exact(version)) else {
             return;
         };
@@ -291,16 +314,17 @@ impl ThumbJob {
         store.put(&self.location, version, &thumb);
     }
 
-    fn decoded(
+    /// Reads at most `most_input` bytes at once.
+    pub fn decoded(
         &self,
         source: &Arc<dyn ByteSource>,
+        name: Option<&str>,
+        most_input: u64,
         tier: Tier,
         bench: &Bench,
     ) -> Result<Picture, DecodeError> {
         let mut limits = Limits::for_thumbnail();
-        limits.max_input_bytes = PREFETCH_INPUT;
-        let path = self.location.path.to_string_lossy();
-        let name = path.rsplit(['/', '\\']).next();
+        limits.max_input_bytes = most_input;
         let ctx = DecodeCtx::new(&self.cancel, &limits);
         let reading = trace::span(Step::Header);
         let mut opened = fm_decode::open(source, name, &ctx)?;

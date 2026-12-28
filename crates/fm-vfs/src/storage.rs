@@ -6,8 +6,10 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use fm_core::{
     ByteSource, Cancel, EntryFlags, Location, MediaKind, PlaceId, VPath, Version, VfsError,
+    VfsErrorKind,
 };
 
 /// The reading half of `Storage` in 01 section 10.1, as blocking calls. They run on listing and
@@ -49,15 +51,30 @@ pub trait Storage: Send + Sync {
         self.open(path, u64::MAX, cancel)
     }
 
-    /// For a thumbnail. A server can answer with a small picture that it has made itself. The
-    /// version is always the one of the file.
-    fn open_thumb(
+    /// A small picture file that a server has made of a file or folder, with a long edge of about
+    /// `edge`. `Unsupported` when it has none. Then the caller decides whether the file itself is
+    /// worth its bytes.
+    fn server_thumb(
         &self,
-        path: &VPath,
-        max_bytes: u64,
-        cancel: &Cancel,
-    ) -> Result<Arc<dyn ByteSource>, VfsError> {
-        self.open(path, max_bytes, cancel)
+        _path: &VPath,
+        _kind: MediaKind,
+        _edge: u32,
+        _cancel: &Cancel,
+    ) -> Result<Bytes, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    /// Many of them for files of one folder with one request. Calls `each` with the place of a name
+    /// in `names`. Names that it is not called for need `server_thumb`, also after an error.
+    fn server_thumbs(
+        &self,
+        _folder: &VPath,
+        _names: &[Name],
+        _edge: u32,
+        _cancel: &Cancel,
+        _each: &mut dyn FnMut(usize, Bytes),
+    ) -> Result<(), VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
     }
 }
 

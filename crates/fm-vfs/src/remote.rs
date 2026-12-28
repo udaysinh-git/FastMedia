@@ -20,12 +20,10 @@ use fm_core::{
 pub use blocks::BlockFile;
 pub use originals::Originals;
 
-use crate::storage::{Caps, Entry, ListOpts, ListPage, Stat, Storage, join};
+use crate::storage::{Caps, Entry, ListOpts, ListPage, Name, Stat, Storage, join};
 
 /// Files up to this size are fetched whole when they are opened, as local ones are.
 const WHOLE: u64 = 64 << 20;
-/// Smaller files are fetched whole instead of asking the server for a thumbnail.
-const SMALL: u64 = 512 << 10;
 const PAGE: usize = 1_000;
 /// Files whose version is remembered.
 const KNOWN: usize = 200_000;
@@ -61,8 +59,26 @@ pub trait Remote: Send + Sync {
         cancel: &Cancel,
     ) -> Result<Bytes, VfsError>;
 
-    /// A picture file that the server has made. `Unsupported` when it has none for this file.
-    fn thumbnail(&self, _path: &VPath, _cancel: &Cancel) -> Result<Bytes, VfsError> {
+    /// See [`Storage::server_thumb`].
+    fn thumbnail(
+        &self,
+        _path: &VPath,
+        _kind: MediaKind,
+        _edge: u32,
+        _cancel: &Cancel,
+    ) -> Result<Bytes, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    /// See [`Storage::server_thumbs`].
+    fn thumbnails(
+        &self,
+        _folder: &VPath,
+        _names: &[Name],
+        _edge: u32,
+        _cancel: &Cancel,
+        _each: &mut dyn FnMut(usize, Bytes),
+    ) -> Result<(), VfsError> {
         Err(VfsErrorKind::Unsupported.into())
     }
 }
@@ -266,25 +282,30 @@ impl Storage for RemoteStorage {
         Ok(self.blocks(path, &version)?)
     }
 
-    fn open_thumb(
+    fn server_thumb(
         &self,
         path: &VPath,
-        max_bytes: u64,
+        kind: MediaKind,
+        edge: u32,
         cancel: &Cancel,
-    ) -> Result<Arc<dyn ByteSource>, VfsError> {
-        if self.remote.caps().server_thumbs {
-            let version = self.version(path, cancel)?;
-            if version.size.is_some_and(|size| size > SMALL) {
-                match self.remote.thumbnail(path, cancel) {
-                    Ok(bytes) => {
-                        return Ok(Arc::new(MemorySource::new(bytes).with_version(version)));
-                    }
-                    Err(error) if error.kind == VfsErrorKind::Cancelled => return Err(error),
-                    Err(error) => tracing::debug!(%error, "the server has no thumbnail"),
-                }
-            }
+    ) -> Result<Bytes, VfsError> {
+        let ask = || self.remote.thumbnail(path, kind, edge, cancel);
+        match ask() {
+            // The server had closed the connection.
+            Err(error) if error.kind == VfsErrorKind::ConnectionLost => ask(),
+            result => result,
         }
-        self.open(path, max_bytes, cancel)
+    }
+
+    fn server_thumbs(
+        &self,
+        folder: &VPath,
+        names: &[Name],
+        edge: u32,
+        cancel: &Cancel,
+        each: &mut dyn FnMut(usize, Bytes),
+    ) -> Result<(), VfsError> {
+        self.remote.thumbnails(folder, names, edge, cancel, each)
     }
 }
 

@@ -113,7 +113,7 @@ impl Running {
 
 pub(crate) struct Core {
     canvas: Size,
-    outside: Arc<dyn Outside>,
+    pub(crate) outside: Arc<dyn Outside>,
     /// Slots of the general pool.
     pub(crate) general: usize,
     cache: DecodedCache,
