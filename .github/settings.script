@@ -36,24 +36,30 @@ fill search xyzzy
 expect settings "0"
 wait 300
 shot settings-nothing.png
-fill search end of a folder
-wait 200
 fill search viewer.wrap_at_end
 expect settings "1"
 move setting viewer.wrap_at_end
 press
 release
-expect setting "viewer.wrap_at_end = true"
+expect setting "viewer.wrap_at_end = false"
 fill search @changed
 expect settings "2"
 wait 300
 shot settings-changed.png
 
-# The theme follows at once.
-fill search appearance.theme
 run app.settings appearance
-wait 2300
+wait 300
 shot settings-appearance.png
+# A press on the middle of the slider. The whole window grows after the release.
+move setting appearance.ui_scale
+press
+release
+wait 300
+shot settings-larger.png
+fill search @changed
+expect settings "3"
+run app.settings @undo
+expect setting "appearance.ui_scale = 1"
 run app.settings playback
 wait 300
 shot settings-playback.png

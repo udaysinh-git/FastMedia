@@ -122,7 +122,7 @@ echo "The script saw a folder with files of every kind"
 rm -rf settings-data
 limited 300 "$program" --script "$(dirname "$script")/settings.script" --data-dir settings-data pictures
 grep -qx 'names = false' settings-data/config/settings.toml
-grep -qx 'wrap_at_end = true' settings-data/config/settings.toml
+grep -qx 'wrap_at_end = false' settings-data/config/settings.toml
 if grep -q 'ratings' settings-data/config/settings.toml; then
   echo "A setting that was reset is still in the file"
   exit 1
