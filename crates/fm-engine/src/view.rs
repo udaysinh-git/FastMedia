@@ -31,6 +31,15 @@ pub struct ItemView {
     pub error: Option<Arc<DecodeError>>,
 }
 
+/// What the store remembers of a thumbnail that is still on its way.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct ThumbHint {
+    /// In texels, up to one of them on each side.
+    pub size: Size,
+    /// A tiny picture to be stretched over the cell. The renderer may not have it yet.
+    pub tiny: Option<SurfaceKey>,
+}
+
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum ThumbState {
     /// Not there yet. The grid draws the plate of the kind.

@@ -6,25 +6,34 @@
 
 mod folder;
 mod job;
+mod known;
 mod net_lane;
+mod stored;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use fm_cache::ThumbStore;
 use fm_core::{
-    Cancel, DemandMode, Direction, EntryFlags, GridSource, ItemId, MediaKind, SetId, SetSnapshot,
-    SurfaceKey, SurfaceStage, ThumbBucket, Version,
+    Cancel, DemandMode, Direction, EntryFlags, GridSource, ItemId, ListState, MediaKind, Row,
+    SetId, SetSnapshot, SurfaceKey, SurfaceStage, ThumbBucket, Version,
 };
 
-use crate::core::Core;
-use crate::job::JobId;
+use crate::core::{Core, View};
+use crate::job::{Gpu, JobId};
 use crate::{Event, MediaThumbs, ThumbState};
 pub(crate) use folder::Folders;
 pub(crate) use job::{Maker, Picture, ThumbDone, ThumbJob, ThumbOutcome, run};
+use job::{is_exact, thumb_key};
+pub(crate) use known::{KnownSet, Memory, TinyBatch};
 
+/// Screens per second from which on no file is opened for a cell that is about to leave.
+const FAST: f32 = 2.0;
+/// Seconds in which a scroll covers the way to where it is expected to end.
+const LANDING: f32 = 0.1;
 /// Models and folders. More of them would only wait for the same disk.
 const SLOW_JOBS: usize = 2;
 
@@ -41,8 +50,17 @@ pub(crate) struct Thumbs {
     answers: Arc<net_lane::Answers>,
     /// Fetched from servers before they come into view, or tried.
     ahead: HashSet<Wanted>,
-    /// Photos on servers that show the small preview of their camera.
+    /// Photos that show the small preview of their camera.
     soft: HashSet<Wanted>,
+    /// The renderer has dropped tiny pictures. They come back with the next demand.
+    tiny_gone: bool,
+    /// Photos without a preview in their first bytes.
+    no_head: HashSet<Wanted>,
+    /// The index of the store names them, but they could not be read.
+    not_stored: HashSet<Wanted>,
+    visible: HashSet<Wanted>,
+    /// Ready while no window showed them, so nobody was told.
+    quiet: HashSet<Wanted>,
 }
 
 struct Known {
@@ -63,16 +81,30 @@ enum State {
 struct Running {
     id: JobId,
     wanted: Wanted,
+    /// All that a read from the store brings.
+    also: Vec<Wanted>,
     slot: usize,
     pace: Pace,
     cancel: Cancel,
     version: Option<Version>,
 }
 
+impl Running {
+    /// It is going to bring this one.
+    fn is_about(&self, wanted: &Wanted) -> bool {
+        let is_it = self.wanted == *wanted || self.also.contains(wanted);
+        is_it && !self.cancel.is_cancelled() && self.pace != Pace::Ahead
+    }
+}
+
 /// What a job shares its slots with.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 enum Pace {
     Picture,
+    /// Many at once from the store.
+    Stored,
+    /// The first bytes of a photo.
+    Head,
     Film,
     /// Models and folders.
     Slow,
@@ -89,6 +121,8 @@ impl Pace {
     fn of(maker: &Maker) -> Self {
         match maker {
             Maker::Decoder => Self::Picture,
+            Maker::Stored(_) => Self::Stored,
+            Maker::Head => Self::Head,
             Maker::Media(_, MediaKind::Video | MediaKind::Audio) => Self::Film,
             Maker::Media(..) | Maker::Folder(_) => Self::Slow,
             Maker::Server(server) if server.is_film() => Self::ServerFilm,
@@ -119,101 +153,212 @@ impl Core {
         let wanted = self.wanted_thumbs();
         let current: HashSet<Wanted> = wanted.iter().map(|(_, wanted)| *wanted).collect();
         for job in &self.thumbs.running {
-            if !job.pace.is_net() && !current.contains(&job.wanted) {
+            // A read from the store is over before it could be stopped.
+            let is_wanted = match job.pace {
+                Pace::Stored => self.sets.contains_key(&job.wanted.0.set),
+                _ => current.contains(&job.wanted),
+            };
+            if !job.pace.is_net() && !is_wanted {
                 job.cancel.cancel();
             }
         }
         let Some(gpu) = self.gpu.clone() else {
             return;
         };
-        let browses = self
-            .views
-            .iter()
-            .any(|view| view.demand.mode == DemandMode::Browser);
+        let is_browser = |view: &View| view.demand.mode == DemandMode::Browser;
+        let opens = self.sets.values().any(|set| set.memory.first.is_some());
+        let browses = opens || self.views.iter().any(is_browser);
         let threads = if browses {
-            self.general
+            self.thumb_threads
         } else {
             self.general.saturating_sub(1).max(1)
         };
+        self.take_resident(&wanted, &gpu);
+        let all = wanted.iter().map(|(_, wanted)| *wanted);
+        self.read_stored(all, threads, &gpu);
+        let visible = wanted.iter().filter(|(lane, _)| *lane == 0);
+        let visible: Vec<Wanted> = visible.map(|(_, wanted)| *wanted).collect();
+        self.look_at_heads(&visible, threads, &gpu);
+
         // Next to a film that plays, one is enough.
         let plays = self.views.iter().any(|view| view.demand.media_playing);
         let most = |pace: Pace| match pace {
-            Pace::Picture => threads,
             Pace::Film | Pace::Slow if plays => 1,
             // Each takes one thread. The last slot is for the pictures between them.
             Pace::Film => threads.saturating_sub(1).max(SLOW_JOBS).min(threads),
             Pace::Slow => SLOW_JOBS.min(threads),
+            Pace::Picture | Pace::Stored | Pace::Head => threads,
             // `Room` counts them.
             Pace::ServerPicture | Pace::ServerFilm | Pace::Ahead | Pace::Sharp => usize::MAX,
         };
         let mut room = self.net_room(|wanted| current.contains(wanted), browses);
-        let visible = wanted.iter().filter(|(lane, _)| *lane == 0);
-        let visible: Vec<Wanted> = visible.map(|(_, wanted)| *wanted).collect();
+        let mut is_calm = true;
         for (lane, wanted) in wanted {
-            let (item, bucket) = wanted;
-            if self.thumbs.known.contains_key(&wanted) {
-                continue;
+            // The preview of a camera is on screen, and the picture itself follows.
+            let is_soft = lane == 0 && self.thumbs.soft.contains(&wanted);
+            match self.thumbs.known.get(&wanted).map(|known| known.state) {
+                None => {}
+                Some(State::Ready(_)) if is_soft => {}
+                Some(_) => continue,
             }
             let running = &self.thumbs.running;
-            let is_live = |job: &&Running| {
-                job.wanted == wanted && !job.cancel.is_cancelled() && job.pace != Pace::Ahead
-            };
-            if let Some(job) = running.iter().find(is_live) {
+            if let Some(job) = running.iter().find(|job| job.is_about(&wanted)) {
+                is_calm = false;
                 room.waits |= lane == 0 && job.pace.is_net();
                 continue;
             }
-            let Some(set) = self.sets.get(&item.set) else {
+            if self.is_stored(&wanted) || !self.has_version(wanted.0) {
+                is_calm = false;
+                continue;
+            }
+            let Some(set) = self.sets.get(&wanted.0.set) else {
                 continue;
             };
-            let Some(maker) = self.maker(&set.snapshot, item) else {
+            let Some(maker) = self.maker(&set.snapshot, wanted.0) else {
                 continue;
             };
             let pace = Pace::of(&maker);
-            let mut slots = if pace.is_net() {
+            if is_soft && pace.is_net() {
+                continue;
+            }
+            is_calm = false;
+            let slots = if pace.is_net() {
                 self.net_slots()
             } else {
-                self.general + 1..=self.general + threads
+                self.thumb_slots(threads)
             };
-            let Some(slot) = slots.find(|slot| running.iter().all(|job| job.slot != *slot)) else {
+            let Some(slot) = self.thumb_slot(slots) else {
                 continue;
             };
             // The pictures behind this one do not wait for it. A cancelled one still counts.
             if running.iter().filter(|job| job.pace == pace).count() >= most(pace) {
                 continue;
             }
-            let store = &set.snapshot.store;
-            let (Some(location), version) = (store.location(item.slot), store.version(item.slot))
-            else {
-                continue;
-            };
             if pace.is_net() && !room.take(lane > 0, pace) {
                 continue;
             }
-            let id = JobId(self.next_id());
-            let cancel = Cancel::new();
-            self.thumbs.running.push(Running {
-                id,
-                wanted,
-                slot,
-                pace,
-                cancel: cancel.clone(),
-                version: version.clone(),
-            });
-            let job = ThumbJob {
-                id,
-                location,
-                version,
-                bucket,
-                cancel,
-                gpu: gpu.clone(),
-                store: self.thumbs.store.clone(),
-                maker,
-            };
-            self.out.thumbs.push((slot, job));
+            self.start_thumb(wanted, slot, maker, &gpu);
         }
         if browses && !room.waits {
             self.sharpen(&visible, &gpu);
             self.fetch_ahead(&gpu);
+        }
+        if browses && is_calm {
+            self.read_nearby(&gpu);
+        }
+    }
+
+    fn thumb_slots(&self, threads: usize) -> RangeInclusive<usize> {
+        self.general + 1..=self.general + threads
+    }
+
+    fn thumb_slot(&self, mut slots: RangeInclusive<usize>) -> Option<usize> {
+        let running = &self.thumbs.running;
+        slots.find(|slot| running.iter().all(|job| job.slot != *slot))
+    }
+
+    fn start_thumb(&mut self, wanted: Wanted, slot: usize, maker: Maker, gpu: &Gpu) {
+        let (item, bucket) = wanted;
+        let Some(set) = self.sets.get(&item.set) else {
+            return;
+        };
+        let store = &set.snapshot.store;
+        let (Some(location), version) = (store.location(item.slot), store.version(item.slot))
+        else {
+            return;
+        };
+        let id = JobId(self.next_id());
+        let cancel = Cancel::new();
+        let also = match &maker {
+            Maker::Stored(files) => files.iter().map(|file| file.wanted).collect(),
+            _ => Vec::new(),
+        };
+        self.thumbs.running.push(Running {
+            id,
+            wanted,
+            also,
+            slot,
+            pace: Pace::of(&maker),
+            cancel: cancel.clone(),
+            version: version.clone(),
+        });
+        let job = ThumbJob {
+            id,
+            location,
+            version,
+            bucket,
+            cancel,
+            gpu: gpu.clone(),
+            store: self.thumbs.store.clone(),
+            maker,
+        };
+        self.out.thumbs.push((slot, job));
+    }
+
+    /// False while a listing has still to find out size and date. Then the store cannot be asked,
+    /// and only the file itself would tell.
+    fn has_version(&self, item: ItemId) -> bool {
+        let Some(set) = self.sets.get(&item.set) else {
+            return false;
+        };
+        let version = set.snapshot.store.version(item.slot);
+        let is_listing = matches!(set.snapshot.state, ListState::Listing { .. });
+        !is_listing || version.as_ref().is_some_and(is_exact)
+    }
+
+    /// A folder that was open a moment ago still has its pictures on the GPU.
+    fn take_resident(&mut self, wanted: &[(u8, Wanted)], gpu: &Gpu) {
+        for (_, wanted) in wanted {
+            if self.thumbs.known.contains_key(wanted) {
+                continue;
+            }
+            let (item, bucket) = *wanted;
+            let Some(set) = self.sets.get(&item.set) else {
+                continue;
+            };
+            let store = &set.snapshot.store;
+            // The others have a length too, or are named in another way.
+            let kind = set.snapshot.row(item).map(|row| row.kind);
+            if kind.is_some_and(is_decoded)
+                && let Some(version) = store.version(item.slot).filter(is_exact)
+                && let Some(location) = store.location(item.slot)
+                && let key = thumb_key(&location, &version, bucket)
+                && gpu.uploader.resident(&key)
+            {
+                self.know(*wanted, State::Ready(key), Some(version));
+            }
+        }
+    }
+
+    /// The previews of cameras, for photos that were never seen. Each costs a few kilobytes of the
+    /// file, so the whole screen has one before the first photo is decoded.
+    fn look_at_heads(&mut self, visible: &[Wanted], threads: usize, gpu: &Gpu) {
+        for wanted in visible {
+            let thumbs = &self.thumbs;
+            if thumbs.known.contains_key(wanted)
+                || thumbs.no_head.contains(wanted)
+                || thumbs.running.iter().any(|job| job.is_about(wanted))
+                || self.is_stored(wanted)
+                || !self.has_version(wanted.0)
+            {
+                continue;
+            }
+            let Some(set) = self.sets.get(&wanted.0.set) else {
+                continue;
+            };
+            let is_photo = |row: Row<'_>| {
+                let is_small = row.size.is_some_and(|size| size < net_lane::SMALL_JPEG);
+                row.kind == MediaKind::Image && !is_small && job::is_jpeg(Some(row.name))
+            };
+            if !set.snapshot.row(wanted.0).is_some_and(is_photo)
+                || !matches!(self.maker(&set.snapshot, wanted.0), Some(Maker::Decoder))
+            {
+                continue;
+            }
+            let Some(slot) = self.thumb_slot(self.thumb_slots(threads)) else {
+                return;
+            };
+            self.start_thumb(*wanted, slot, Maker::Head, gpu);
         }
     }
 
@@ -222,55 +367,72 @@ impl Core {
     fn wanted_thumbs(&mut self) -> Vec<(u8, Wanted)> {
         let mut wanted = Vec::new();
         let mut hopeless = Vec::new();
-        for view in &self.views {
-            let nav = view.demand.nav;
-            for range in &view.demand.visible {
-                let Some(set) = self.sets.get(&range.set) else {
+        let mut visible = HashSet::new();
+        for (range, nav) in self.shown_ranges() {
+            let Some(set) = self.sets.get(&range.set) else {
+                continue;
+            };
+            let snapshot = &set.snapshot;
+            let len = snapshot.len();
+            let end = range.items.end.min(len);
+            let start = range.items.start.min(end);
+            let screen = end - start;
+            // Where the grid is when a file that is opened now is decoded.
+            let way = (nav.items_per_second * LANDING) as usize;
+            let (from, to) = match nav.direction {
+                Direction::Forward => ((start + way).min(len), (end + way).min(len)),
+                Direction::Backward => (start.saturating_sub(way), end.saturating_sub(way)),
+            };
+            let is_fast = nav.items_per_second > FAST * screen as f32;
+            let landing = if is_fast { from..to } else { start..end };
+            let middle = landing.start + landing.len() / 2;
+            let below = (end..(end + screen).min(len)).map(|at| (at, at - end));
+            let above = (start.saturating_sub(screen)..start).map(|at| (at, start - at));
+            let (down, up) = match nav.direction {
+                Direction::Forward => (1, 2),
+                Direction::Backward => (2, 1),
+            };
+            let mut places: Vec<(u8, usize, usize)> = (start..end)
+                .chain(landing.clone().filter(|at| !(start..end).contains(at)))
+                .map(|at| (0, at.abs_diff(middle), at))
+                .collect();
+            // The rows around it are gone before their thumbnails are there.
+            if !nav.held && !is_fast {
+                places.extend(below.map(|(at, distance)| (down, distance, at)));
+                places.extend(above.map(|(at, distance)| (up, distance, at)));
+            }
+            places.sort_unstable();
+            for (lane, _, at) in places {
+                let Some(item) = snapshot.item_at(at) else {
                     continue;
                 };
-                let snapshot = &set.snapshot;
-                let end = range.items.end.min(snapshot.len());
-                let start = range.items.start.min(end);
-                let screen = end - start;
-                let middle = start + screen / 2;
-                let below = (end..(end + screen).min(snapshot.len())).map(|at| (at, at - end));
-                let above = (start.saturating_sub(screen)..start).map(|at| (at, start - at));
-                let (down, up) = match nav.direction {
-                    Direction::Forward => (1, 2),
-                    Direction::Backward => (2, 1),
+                let Some(row) = snapshot.row(item) else {
+                    continue;
                 };
-                let mut places: Vec<(u8, usize, usize)> = (start..end)
-                    .map(|at| (0, at.abs_diff(middle), at))
-                    .collect();
-                // The rows around it are gone before their thumbnails are there.
-                if !nav.held {
-                    places.extend(below.map(|(at, distance)| (down, distance, at)));
-                    places.extend(above.map(|(at, distance)| (up, distance, at)));
+                let entry = (item, range.bucket);
+                if (start..end).contains(&at) {
+                    visible.insert(entry);
                 }
-                places.sort_unstable();
-                for (lane, _, at) in places {
-                    let Some(item) = snapshot.item_at(at) else {
-                        continue;
-                    };
-                    let Some(row) = snapshot.row(item) else {
-                        continue;
-                    };
-                    let absent = EntryFlags::PLACEHOLDER | EntryFlags::DELETED;
-                    let entry = (item, range.bucket);
-                    let can_make = self.maker(snapshot, item).is_some();
-                    if can_make && !row.flags.intersects(absent) {
+                let absent = EntryFlags::PLACEHOLDER | EntryFlags::DELETED;
+                let can_make = self.maker(snapshot, item).is_some();
+                if can_make && !row.flags.intersects(absent) {
+                    // Files are not opened for cells that are about to leave.
+                    let stays = !nav.held && landing.contains(&at);
+                    if stays || lane > 0 || self.is_stored(&entry) {
                         wanted.push((lane, entry));
-                    } else if !self.thumbs.known.contains_key(&entry) {
-                        hopeless.push(entry);
                     }
+                } else if !self.thumbs.known.contains_key(&entry) {
+                    hopeless.push(entry);
                 }
             }
         }
         // Stable, so the first view wins among equals.
         wanted.sort_by_key(|(lane, _)| *lane);
+        self.thumbs.visible = visible;
         for entry in hopeless {
             self.know(entry, State::Failed, None);
         }
+        self.tell_quiet();
         wanted
     }
 
@@ -322,8 +484,28 @@ impl Core {
             State::NoRoom => return,
         };
         self.out.changes.thumbs.insert(wanted, shown);
-        let set = wanted.0.set;
-        self.out.changes.push(Event::ThumbsReady { set });
+        self.thumbs.quiet.insert(wanted);
+    }
+
+    /// Wakes the interface when a thumbnail on screen has changed. Those beside it are found when
+    /// they come into view, and those of a folder that opens come with the folder.
+    pub(crate) fn tell_quiet(&mut self) {
+        let Thumbs { quiet, visible, .. } = &mut self.thumbs;
+        let mut sets = HashSet::new();
+        quiet.retain(|wanted| {
+            let set = wanted.0.set;
+            let Some(open) = self.sets.get(&set) else {
+                return false;
+            };
+            let tell = visible.contains(wanted) && !open.is_opening();
+            if tell {
+                sets.insert(set);
+            }
+            !tell
+        });
+        for set in sets {
+            self.out.changes.push(Event::ThumbsReady { set });
+        }
     }
 
     pub(crate) fn thumb_done(&mut self, done: ThumbDone) {
@@ -335,12 +517,18 @@ impl Core {
         if !self.sets.contains_key(&job.wanted.0.set) {
             return;
         }
+        if job.pace == Pace::Stored {
+            self.store_read(&job, done.more);
+            return;
+        }
+        let is_soft = self.thumbs.soft.contains(&job.wanted);
         let state = match done.outcome {
+            ThumbOutcome::NoPreview => {
+                self.thumbs.no_head.insert(job.wanted);
+                return;
+            }
             ThumbOutcome::Ready(key, generation) => {
-                let here = |gpu: &crate::job::Gpu| {
-                    gpu.generation == generation && gpu.uploader.resident(&key)
-                };
-                if !self.gpu.as_ref().is_some_and(here) {
+                if !self.is_on_gpu(&key, generation) {
                     return;
                 }
                 if key.stage == SurfaceStage::Thumb(job.wanted.1) {
@@ -361,6 +549,10 @@ impl Core {
             ThumbOutcome::Cancelled => return,
             // The next job knows more than one that nobody wanted any more.
             ThumbOutcome::Failed if job.cancel.is_cancelled() => return,
+            ThumbOutcome::Failed if is_soft => {
+                self.thumbs.soft.remove(&job.wanted);
+                return;
+            }
             ThumbOutcome::Failed => State::Failed,
         };
         if let Some(duration) = done.duration {
@@ -374,10 +566,14 @@ impl Core {
     pub(crate) fn retry_thumbs(&mut self) {
         let known = &mut self.thumbs.known;
         known.retain(|_, known| known.state != State::NoRoom);
+        if std::mem::take(&mut self.thumbs.tiny_gone) {
+            self.forget_tiny();
+        }
     }
 
     /// The renderer has dropped these textures.
     pub(crate) fn thumbs_evicted(&mut self, keys: &[SurfaceKey]) {
+        self.thumbs.tiny_gone |= keys.iter().any(|key| key.stage == SurfaceStage::Tiny);
         let keys: HashSet<&SurfaceKey> = keys.iter().collect();
         for (wanted, known) in &mut self.thumbs.known {
             if matches!(known.state, State::Ready(key) if keys.contains(&key)) {
@@ -391,6 +587,7 @@ impl Core {
     /// The device has changed or is gone.
     pub(crate) fn forget_thumb_textures(&mut self) {
         self.forget_thumbs(|_, known| known.state != State::Failed);
+        self.forget_tiny();
     }
 
     /// Tries again where nothing could be made.
@@ -402,6 +599,9 @@ impl Core {
         self.thumbs.known.retain(|(item, _), _| item.set != set);
         self.thumbs.ahead.retain(|(item, _)| item.set != set);
         self.thumbs.soft.retain(|(item, _)| item.set != set);
+        self.thumbs.no_head.retain(|(item, _)| item.set != set);
+        self.thumbs.not_stored.retain(|(item, _)| item.set != set);
+        self.thumbs.quiet.retain(|(item, _)| item.set != set);
         self.out
             .changes
             .thumbs
