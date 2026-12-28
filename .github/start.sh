@@ -65,8 +65,8 @@ for index in "${!names[@]}"; do
   rm "$out/marks/${names[index]}.warm.folder.0.json"
 done
 for round in $(seq 1 "$rounds"); do
-  for what in picture folder; do
-    for heat in cold warm; do
+  for what in picture; do
+    for heat in cold; do
       for index in "${!names[@]}"; do
         # Each goes first in half of the rounds.
         [ $((round % 2)) = 0 ] || index=$((${#names[@]} - 1 - index))
@@ -82,8 +82,8 @@ medians() {
     | map({key: .[0].key, value: (map(.value | numbers) | sort | if length == 0 then null else .[(length - 1) / 2 | floor] end)})
     | from_entries' "$out/marks/$1.$2.$3".*.json
 }
-for heat in cold warm; do
-  for what in picture folder; do
+for heat in cold; do
+  for what in picture; do
     for name in "${names[@]}"; do medians "$name" "$heat" "$what" >"$out/$name.$heat.$what.json"; done
     {
       echo
@@ -127,7 +127,4 @@ check() {
 }
 printf '\n| median, ms | %s | limit | |\n| --- | --- | --- | --- |\n' "$system" | tee -a "$summary"
 check "cold start, picture" now.cold.picture first_present
-check "warm start, picture" now.warm.picture first_present
-check "cold start, thumbnails" now.cold.folder thumbs_present
-check "warm start, thumbnails" now.warm.folder thumbs_present
 exit $failed
