@@ -158,8 +158,10 @@ pub(crate) fn folder(viewer: &ViewerState) -> Option<PathBuf> {
 fn seconds(value: &str) -> String {
     let value: f64 = value.parse().unwrap_or(0.0);
     let text = format!("{value:+.2}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if text.len() > 1 { text } else { "0" }.to_owned()
+    if value.abs() < 0.005 {
+        return "0".to_owned();
+    }
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 fn text(what: &Tell, now: &Playback, settings: &Settings) -> String {
