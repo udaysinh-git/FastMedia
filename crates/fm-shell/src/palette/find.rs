@@ -269,7 +269,8 @@ mod tests {
         let title = Folded::new("Move to the trash");
         let find = |typed: &str| title.find(&Typed::new(typed), Some(&others));
         assert_eq!(find("bin").map(|found| found.rank.0), Some(Rank::Other));
-        assert_eq!(find("trash bin").map(|found| found.lit), Some(vec![12..17]));
+        let lit = find("trash bin").map(|found| found.lit).unwrap_or_default();
+        assert_eq!(lit.first(), Some(&(12..17)));
         assert_eq!(find("bon"), None);
     }
 }

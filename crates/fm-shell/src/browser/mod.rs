@@ -796,7 +796,7 @@ fn mark_place(window: &mut WindowState, engine: &Engine) {
 }
 
 /// Keeps the item in focus on screen when the order changes.
-fn follow_focus(window: &mut WindowState) {
+pub(crate) fn follow_focus(window: &mut WindowState) {
     window.browser.restore = Some(Restore::default());
 }
 

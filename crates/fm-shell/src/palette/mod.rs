@@ -503,12 +503,17 @@ impl Facts {
                 _ => (1, false, false, REMEMBERED),
             };
             let is_loose = hit.rank.0 == Rank::Letters;
-            let key = (is_planned, is_loose, group, is_off, hit.rank, used, order);
+            // The whole title is what was meant, wherever it works.
+            let is_part = hit.rank.0 != Rank::Whole;
+            let key = (
+                is_planned, is_loose, is_part, group, is_off, hit.rank, used, order,
+            );
             found.push((key, of_entry(entry, hit.lit)));
         }
         for (order, (rank, hit)) in ranked_places(typed, false).into_iter().enumerate() {
             let is_loose = rank.0 == Rank::Letters;
-            let key = (false, is_loose, 2, false, rank, REMEMBERED, order);
+            let is_part = rank.0 != Rank::Whole;
+            let key = (false, is_loose, is_part, 2, false, rank, REMEMBERED, order);
             found.push((key, hit));
         }
         found.sort_by_key(|(key, _)| *key);

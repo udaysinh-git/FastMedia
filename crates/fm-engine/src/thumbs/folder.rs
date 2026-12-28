@@ -1,7 +1,7 @@
 //! The thumbnail of a folder: its cover, or the first pictures and films in it, in a plain frame
 //! with the tab of a folder.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::UNIX_EPOCH;
 use std::{fs, path};
 
@@ -32,6 +32,12 @@ const TRIES: usize = 8;
 /// Of the frame. In the middle between the canvas of the dark and of the light theme.
 const FRAME: [u8; 4] = [0x6e, 0x6e, 0x6e, 0xff];
 
+/// Is another one in each run.
+static SESSION: LazyLock<u128> = LazyLock::new(|| {
+    let since = UNIX_EPOCH.elapsed();
+    since.map_or(0, |since| since.as_nanos())
+});
+
 /// What the user has chosen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Folders {
@@ -55,6 +61,8 @@ pub(crate) struct FolderJob {
     media: Option<Arc<dyn MediaThumbs>>,
     /// The place is a server that makes thumbnails of the files.
     pub server: Option<Arc<Answers>>,
+    /// See `Thumbs::changed`.
+    pub changed: Option<u64>,
 }
 
 impl Folders {
@@ -73,6 +81,7 @@ impl Folders {
             mode: self.mode,
             media: media.cloned(),
             server: None,
+            changed: None,
         })
     }
 }
@@ -94,10 +103,15 @@ impl FolderJob {
     pub fn version(&self, job: &ThumbJob) -> Option<Version> {
         let listed = job.version.as_ref().and_then(|version| version.mtime_ns);
         let own = || modified(job.location.path.as_local()?);
-        let mode = match self.mode {
+        let mut mode = match self.mode {
             FolderThumbs::Cover => "folder cover 1",
             _ => "folder 1",
-        };
+        }
+        .to_owned();
+        if let Some(changed) = self.changed {
+            // The next run does not find it and makes the tile once more.
+            mode = format!("{mode} {} {changed}", *SESSION);
+        }
         Some(Version {
             size: Some(0),
             mtime_ns: Some(listed.or_else(own)?),
