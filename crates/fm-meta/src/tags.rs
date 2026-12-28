@@ -645,7 +645,7 @@ mod tests {
         .concat();
         let size = frames.len() as u32;
         let size = [21, 14, 7, 0].map(|shift| (size >> shift & 0x7F) as u8);
-        let mut file = [b"ID3\x03\0\0", &size[..], &frames].concat();
+        let mut file = [&b"ID3\x03\0\0"[..], &size, &frames].concat();
         // 128 kbit/s at 44.1 kHz without padding: 417 bytes.
         let mut frame = vec![0xFF, 0xFB, 0x90, 0x00];
         frame.resize(417, 0);
@@ -662,7 +662,7 @@ mod tests {
         info[10..18].copy_from_slice(&bits.to_be_bytes());
         let block = |kind: u8, data: &[u8]| {
             let size = (data.len() as u32).to_be_bytes();
-            [&[kind], &size[1..], data].concat()
+            [&[kind][..], &size[1..], data].concat()
         };
         let last = block(0x84, &vorbis_comments());
         let file = [b"fLaC".to_vec(), block(0, &info), last].concat();

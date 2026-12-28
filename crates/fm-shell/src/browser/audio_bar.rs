@@ -133,7 +133,7 @@ mod song {
         let time = |time| Text::new(duration(time)).style(TextStyle::Figure);
         ui.add(time(length).role(TextRole::Secondary));
         // As wide as the longest text, so the line stays where it is while time passes.
-        let galley = TextStyle::Figure.line(&*duration(length), color.text, f32::INFINITY);
+        let galley = TextStyle::Figure.line(duration(length), color.text, f32::INFINITY);
         let side = ui.painter().layout_job(galley).size().x.ceil() + space::S16;
         let room = ui.available_rect_before_wrap();
         let place = Rect::from_min_max(

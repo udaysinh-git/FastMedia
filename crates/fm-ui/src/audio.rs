@@ -127,7 +127,7 @@ pub fn queue(
                 if is_playing {
                     icon::MUSIC_NOTE.paint(ui.painter(), first, size::ICON_ROW, ink);
                 } else {
-                    let line = TextStyle::Figure.line(&number.to_string(), faint, f32::INFINITY);
+                    let line = TextStyle::Figure.line(number.to_string(), faint, f32::INFINITY);
                     let galley = ui.painter().layout_job(line);
                     let at = Align2::CENTER_CENTER.anchor_size(first, galley.size());
                     ui.painter().galley(at.min, galley, faint);
@@ -147,7 +147,7 @@ pub fn queue(
                     removed = button.clicked();
                     right = place.left() - space::S8;
                 } else if let Some(length) = length {
-                    let line = TextStyle::Figure.line(&duration(length), faint, f32::INFINITY);
+                    let line = TextStyle::Figure.line(duration(length), faint, f32::INFINITY);
                     let galley = ui.painter().layout_job(line);
                     let at = Align2::RIGHT_CENTER.anchor_size(pos2(right, middle), galley.size());
                     right = at.left() - space::S8;
