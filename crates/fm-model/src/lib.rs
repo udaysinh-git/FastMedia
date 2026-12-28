@@ -23,7 +23,7 @@ use fm_core::{Cancel, DecodeError, FormatId, sniff, tune};
 
 pub use anim::{Bend, Bent, Clip, Pose, Rig};
 pub use camera::{Orbit, Ray, Touch, notch};
-pub use files::{Files, Folder};
+pub use files::{Beside, Files, Folder, ReadBeside};
 pub use glam;
 pub use measure::{Unit, length_text, size_text};
 pub use scene::{

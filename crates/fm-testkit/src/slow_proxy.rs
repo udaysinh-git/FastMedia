@@ -3,7 +3,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub struct Traffic {
     pub connections: usize,
     pub most_connections: usize,
+    /// Now.
+    pub open_connections: usize,
     /// Method and path of each HTTP request, in the order of their arrival.
     pub requests: Vec<String>,
     /// From the server.
@@ -27,6 +29,8 @@ struct Seen {
     most: AtomicUsize,
     requests: Mutex<Vec<String>>,
     bytes: AtomicU64,
+    is_cut: AtomicBool,
+    clients: Mutex<Vec<TcpStream>>,
 }
 
 /// Runs until the process ends.
@@ -46,6 +50,12 @@ impl SlowProxy {
         thread::spawn(move || {
             for client in listener.incoming().flatten() {
                 let seen = Arc::clone(&shared);
+                if seen.is_cut.load(Ordering::SeqCst) {
+                    continue;
+                }
+                if let Ok(client) = client.try_clone() {
+                    seen.clients().push(client);
+                }
                 thread::spawn(move || {
                     seen.connections.fetch_add(1, Ordering::Relaxed);
                     let open = seen.open.fetch_add(1, Ordering::Relaxed) + 1;
@@ -63,14 +73,31 @@ impl SlowProxy {
         self.port
     }
 
+    /// Ends all connections, as a server does that goes, and lets nobody in until `false`.
+    pub fn cut(&self, is_cut: bool) {
+        self.seen.is_cut.store(is_cut, Ordering::SeqCst);
+        for client in self.seen.clients().drain(..) {
+            if is_cut {
+                let _ = client.shutdown(Shutdown::Both);
+            }
+        }
+    }
+
     pub fn traffic(&self) -> Traffic {
         let requests = self.seen.requests.lock();
         Traffic {
             connections: self.seen.connections.load(Ordering::Relaxed),
             most_connections: self.seen.most.load(Ordering::Relaxed),
+            open_connections: self.seen.open.load(Ordering::Relaxed),
             requests: requests.unwrap_or_else(PoisonError::into_inner).clone(),
             bytes: self.seen.bytes.load(Ordering::Relaxed),
         }
+    }
+}
+
+impl Seen {
+    fn clients(&self) -> std::sync::MutexGuard<'_, Vec<TcpStream>> {
+        self.clients.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

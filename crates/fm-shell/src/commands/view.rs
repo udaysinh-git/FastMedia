@@ -242,6 +242,8 @@ pub const COMMANDS: &[CommandDef] = &[
             let Some(set) = cx.window.set else {
                 return Outcome::Ignored;
             };
+            #[cfg(feature = "video")]
+            cx.window.viewer.film.try_again();
             cx.engine.send(EngineCommand::Refresh { set });
             cx.window.dirty |= Dirty::CHROME;
             Outcome::Done

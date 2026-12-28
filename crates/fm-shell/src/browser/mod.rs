@@ -122,6 +122,10 @@ pub struct BrowserState {
     begun: bool,
     /// The last set that has told how its server is doing.
     marked: Option<(SetId, u64)>,
+    /// The server on screen, and how often it has come back.
+    returned: Option<(String, u64)>,
+    /// The folder that did not open is asked for again in the next pass.
+    asks_again: bool,
     /// What the listing still has to find.
     restore: Option<Restore>,
     /// The revision of the set in the last frame.
@@ -663,6 +667,7 @@ pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], sc
         window.dirty = Dirty::all();
     }
     mark_place(window, engine);
+    follow_server(window, engine);
     send_view(window, engine);
     usual::keep_last(window);
     if std::mem::take(&mut window.browser.arrived) {
@@ -795,6 +800,35 @@ fn mark_place(window: &mut WindowState, engine: &Engine) {
     }
 }
 
+/// Loads again what the window shows when its server is back.
+fn follow_server(window: &mut WindowState, engine: &Engine) {
+    let set = window.set.and_then(|set| engine.snapshot(set));
+    let in_browser = window.mode == Mode::Browser;
+    let trouble = window.browser.trouble.is_some() && in_browser;
+    let folder = if trouble {
+        window.browser.folder().map(Path::to_owned)
+    } else {
+        set.as_ref().and_then(|set| {
+            let location = set.store.location(set.item_at(0)?.slot)?;
+            places::url_of(engine, &location)
+        })
+    };
+    let Some(folder) = folder.filter(|folder| remote_url(folder).is_some()) else {
+        window.browser.returned = None;
+        return;
+    };
+    let is_back = places::follow(engine, &folder, &mut window.browser.returned);
+    if !is_back || window.browser.pending.is_some() {
+        return;
+    }
+    if trouble {
+        window.browser.asks_again = true;
+    } else if let Some(set) = window.set {
+        engine.send(EngineCommand::Refresh { set });
+    }
+    window.dirty |= Dirty::CHROME | Dirty::BROWSER | Dirty::MEDIA;
+}
+
 /// Keeps the item in focus on screen when the order changes.
 pub(crate) fn follow_focus(window: &mut WindowState) {
     window.browser.restore = Some(Restore::default());
@@ -889,6 +923,9 @@ pub(crate) fn draw(
     focus: &mut Option<ItemId>,
     out: &mut ScreenOut,
 ) {
+    if std::mem::take(&mut browser.asks_again) {
+        out.commands.push(Command::new("places.retry"));
+    }
     // Nothing of the window belongs to a picture.
     out.regions.canvas = Some(Rect::new(0.0, 0.0, 0.0, 0.0));
     let window = ui.ctx().content_rect();

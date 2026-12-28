@@ -2,14 +2,16 @@
 //! of it: retries, versions, the block cache and the disk cache are the same for all of them.
 
 mod blocks;
+mod listings;
 mod originals;
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use bytes::Bytes;
 use fm_core::{
@@ -18,6 +20,7 @@ use fm_core::{
 };
 
 pub use blocks::BlockFile;
+pub use listings::Listings;
 pub use originals::Originals;
 
 use crate::storage::{Caps, Entry, ListOpts, ListPage, Name, Stat, Storage, join};
@@ -27,6 +30,8 @@ const WHOLE: u64 = 64 << 20;
 const PAGE: usize = 1_000;
 /// Files whose version is remembered.
 const KNOWN: usize = 200_000;
+/// Folders whose time is remembered.
+const CHECKED: usize = 10_000;
 const RETRIES: [Duration; 3] = [
     Duration::from_millis(500),
     Duration::from_secs(1),
@@ -83,6 +88,91 @@ pub trait Remote: Send + Sync {
     }
 }
 
+/// Notes after each request whether the server can be reached.
+struct Noted {
+    remote: Arc<dyn Remote>,
+    is_offline: AtomicBool,
+}
+
+impl Noted {
+    fn note<T>(&self, result: Result<T, VfsError>) -> Result<T, VfsError> {
+        match &result {
+            Err(error) if error.kind == VfsErrorKind::Offline => {
+                self.is_offline.store(true, Ordering::Relaxed);
+            }
+            // These say nothing about the server.
+            Err(error)
+                if matches!(
+                    error.kind,
+                    VfsErrorKind::Cancelled | VfsErrorKind::TimedOut | VfsErrorKind::ConnectionLost
+                ) => {}
+            _ => self.is_offline.store(false, Ordering::Relaxed),
+        }
+        result
+    }
+}
+
+impl Remote for Noted {
+    fn place(&self) -> PlaceId {
+        self.remote.place()
+    }
+
+    fn caps(&self) -> Caps {
+        self.remote.caps()
+    }
+
+    fn tuning(&self) -> Tuning {
+        self.remote.tuning()
+    }
+
+    fn list(&self, folder: &VPath, cancel: &Cancel) -> Result<Vec<Entry>, VfsError> {
+        self.note(self.remote.list(folder, cancel))
+    }
+
+    fn stat(&self, path: &VPath, cancel: &Cancel) -> Result<Stat, VfsError> {
+        self.note(self.remote.stat(path, cancel))
+    }
+
+    fn read(
+        &self,
+        path: &VPath,
+        known: &Version,
+        offset: u64,
+        len: u32,
+        cancel: &Cancel,
+    ) -> Result<Bytes, VfsError> {
+        self.note(self.remote.read(path, known, offset, len, cancel))
+    }
+
+    // Many servers make none, and then these ask nobody.
+    fn thumbnail(
+        &self,
+        path: &VPath,
+        kind: MediaKind,
+        edge: u32,
+        cancel: &Cancel,
+    ) -> Result<Bytes, VfsError> {
+        match self.remote.thumbnail(path, kind, edge, cancel) {
+            Err(error) if error.kind == VfsErrorKind::Unsupported => Err(error),
+            result => self.note(result),
+        }
+    }
+
+    fn thumbnails(
+        &self,
+        folder: &VPath,
+        names: &[Name],
+        edge: u32,
+        cancel: &Cancel,
+        each: &mut dyn FnMut(usize, Bytes),
+    ) -> Result<(), VfsError> {
+        match self.remote.thumbnails(folder, names, edge, cancel, each) {
+            Err(error) if error.kind == VfsErrorKind::Unsupported => Err(error),
+            result => self.note(result),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Tuning {
     /// Reading this many bytes too many is cheaper than another request.
@@ -93,8 +183,11 @@ pub struct Tuning {
 
 /// A [`Storage`] over any [`Remote`].
 pub struct RemoteStorage {
-    remote: Arc<dyn Remote>,
+    remote: Arc<Noted>,
     originals: Option<Arc<Originals>>,
+    listings: Option<Arc<Listings>>,
+    /// When the server has told last what is in a folder.
+    checked: Mutex<HashMap<VPath, SystemTime>>,
     /// From the last listings, so that opening a file costs no request of its own.
     known: Mutex<HashMap<VPath, Version>>,
     /// All readers of one version share its blocks.
@@ -108,10 +201,54 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl RemoteStorage {
     pub fn new(remote: Arc<dyn Remote>, originals: Option<Arc<Originals>>) -> Self {
         Self {
-            remote,
+            remote: Arc::new(Noted {
+                remote,
+                is_offline: AtomicBool::new(false),
+            }),
             originals,
+            listings: None,
+            checked: Mutex::default(),
             known: Mutex::default(),
             open: Mutex::default(),
+        }
+    }
+
+    /// Keeps what the folders hold.
+    #[must_use]
+    pub fn with_listings(self, listings: Option<Arc<Listings>>) -> Self {
+        Self { listings, ..self }
+    }
+
+    /// Whether the last request did not reach the server.
+    pub fn is_offline(&self) -> bool {
+        self.remote.is_offline.load(Ordering::Relaxed)
+    }
+
+    /// When the server has told last what is in a folder. `None` for one that was not listed.
+    pub fn checked(&self, folder: &VPath) -> Option<SystemTime> {
+        lock(&self.checked).get(folder).copied()
+    }
+
+    /// One small request, which is not repeated.
+    pub fn probe(&self, folder: &VPath, cancel: &Cancel) -> Result<(), VfsError> {
+        self.remote.stat(folder, cancel).map(drop)
+    }
+
+    fn note_folder(&self, folder: &VPath, entries: &[Entry], time: SystemTime) {
+        let mut checked = lock(&self.checked);
+        if checked.len() >= CHECKED {
+            checked.clear();
+        }
+        checked.insert(folder.clone(), time);
+        drop(checked);
+        let mut known = lock(&self.known);
+        if known.len() + entries.len() > KNOWN {
+            known.clear();
+        }
+        for entry in entries.iter().filter(|e| e.stat.kind != MediaKind::Folder) {
+            if entry.stat.is_complete() {
+                known.insert(join(folder, &entry.name), version(&entry.stat));
+            }
         }
     }
 
@@ -163,7 +300,8 @@ impl RemoteStorage {
         let Some(len) = version.size else {
             return Err(self.error(path, VfsErrorKind::Protocol));
         };
-        let file = BlockFile::new(Arc::clone(&self.remote), path.clone(), version.clone(), len);
+        let remote = Arc::clone(&self.remote) as Arc<dyn Remote>;
+        let file = BlockFile::new(remote, path.clone(), version.clone(), len);
         let file = Arc::new(file);
         open.insert(key, Arc::downgrade(&file));
         Ok(file)
@@ -202,7 +340,7 @@ impl RemoteStorage {
         let originals = self.originals.as_ref().filter(|_| keep);
         let key = self.key(path, &version);
         if let Some(bytes) =
-            originals.and_then(|originals| originals.get(self.remote.place(), &key, size))
+            originals.and_then(|originals| originals.get(self.remote.place(), &key, Some(size)))
         {
             return Ok(Arc::new(MemorySource::new(bytes).with_version(version)));
         }
@@ -235,16 +373,10 @@ impl Storage for RemoteStorage {
         page: &mut dyn FnMut(ListPage) -> Result<(), VfsError>,
     ) -> Result<(), VfsError> {
         let mut entries = retrying(cancel, || self.remote.list(folder, cancel))?;
-        {
-            let mut known = lock(&self.known);
-            if known.len() + entries.len() > KNOWN {
-                known.clear();
-            }
-            for entry in entries.iter().filter(|e| e.stat.kind != MediaKind::Folder) {
-                if entry.stat.is_complete() {
-                    known.insert(join(folder, &entry.name), version(&entry.stat));
-                }
-            }
+        let now = SystemTime::now();
+        self.note_folder(folder, &entries, now);
+        if let Some(listings) = &self.listings {
+            listings.put(self.remote.place(), folder, &entries, now);
         }
         while entries.len() > PAGE {
             let rest = entries.split_off(PAGE);
@@ -252,6 +384,16 @@ impl Storage for RemoteStorage {
             entries = rest;
         }
         page(ListPage { entries })
+    }
+
+    fn known_list(&self, folder: &VPath) -> Option<Vec<Entry>> {
+        let listings = self.listings.as_ref()?;
+        let (entries, time) = listings.get(self.remote.place(), folder)?;
+        // What the server has said in this session is newer.
+        if self.checked(folder).is_none_or(|checked| checked <= time) {
+            self.note_folder(folder, &entries, time);
+        }
+        Some(entries)
     }
 
     fn stat(&self, path: &VPath, cancel: &Cancel) -> Result<Stat, VfsError> {

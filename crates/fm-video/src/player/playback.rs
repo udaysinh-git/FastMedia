@@ -1,6 +1,7 @@
 //! What the interface knows about the player.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,6 +22,12 @@ pub struct Playback {
     pub position: Duration,
     /// `None` while it is unknown, and for live streams.
     pub duration: Option<Duration>,
+    /// The parts of a file from a server that are here, in whole seconds. Empty for local files.
+    pub cached: Vec<Range<Duration>>,
+    /// Nothing moves because the bytes that come next are not here yet.
+    pub waits: bool,
+    /// The server did not come back in time. The file has to be opened again.
+    pub lost: bool,
     /// Displayed size of the video before `orientation` is applied. `None` for sound alone.
     pub size: Option<[u32; 2]>,
     /// To be applied when a frame is drawn, since the frames are not turned.
@@ -115,7 +122,7 @@ impl Playback {
 
     /// Time passes and nothing stands still.
     pub fn is_playing(&self) -> bool {
-        self.stage == Stage::Ready && !self.paused && !self.ended
+        self.stage == Stage::Ready && !self.paused && !self.ended && !self.lost
     }
 
     /// The size on screen at 100%, after the turn.

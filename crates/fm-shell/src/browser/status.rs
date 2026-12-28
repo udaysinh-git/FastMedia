@@ -1,7 +1,7 @@
 //! The bar below the grid: position, count and what is chosen.
 
 use egui::{Align2, Rect, Role, Sense, Ui, WidgetInfo, pos2};
-use fm_core::{GridSource as _, ItemId, ListState, SetSnapshot};
+use fm_core::{GridSource as _, ItemId, ListState, SetSnapshot, VPath};
 use fm_ui::t;
 use fm_ui::text::{counter, file_size};
 use fm_ui::theme::{TextStyle, space};
@@ -23,7 +23,22 @@ pub(super) fn show(
     let color = &cx.theme.color;
     ui.painter().rect_filled(area, 0.0, color.panel);
     let area = progress::show(ui, cx, area, out);
-    if let Some(text) = browser.target().and_then(places::status) {
+    let is_old = |state: &ListState| !matches!(state, ListState::Complete);
+    let folder = || {
+        let set = set.filter(|set| browser.pending.is_none() && is_old(&set.state))?;
+        set.store.location(set.item_at(0)?.slot)
+    };
+    let checked = folder().and_then(|mut at| {
+        // The folder of the first file, which is the one on screen unless it shows folders below.
+        let path = at.path.as_bytes();
+        let end = path.iter().rposition(|byte| *byte == b'/')?;
+        at.path = VPath::remote(&path[..end.max(1)]);
+        places::checked(cx.engine, &at)
+    });
+    let status = browser.target().and_then(places::status);
+    let texts: Vec<String> = [checked, status].into_iter().flatten().collect();
+    if !texts.is_empty() {
+        let text = texts.join("   ");
         let line = TextStyle::Figure.line(&*text, color.text_secondary, f32::INFINITY);
         let galley = ui.painter().layout_job(line);
         let right = pos2(area.right() - space::S16, area.center().y);

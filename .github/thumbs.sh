@@ -7,6 +7,7 @@
 #   /mixed    pictures, a film, a song, folders, and names that are hard to write down
 #   /plain    the same without thumbnails, and a film of 50 MB
 #   /private  a copy of /mixed for an account, whose password ends with the runner
+#   /films    a film of 90 seconds with subtitles beside it, for crates/fm-shell/tests/server_film.rs
 # On Linux it also makes two folders for the SFTP server of servers.sh: 60 of the photos, each with a
 # preview of 160 x 120 as a camera writes it, and 10,000 empty files.
 set -euo pipefail
@@ -34,7 +35,11 @@ bin=venv/bin
 [ -d "$bin" ] || bin=venv/Scripts
 "$bin/python" -m pip install --quiet "copyparty==$version" Pillow
 
-mkdir -p shots cold mixed/album mixed/empty
+mkdir -p shots cold mixed/album mixed/empty films/subs
+ffmpeg -hide_banner -loglevel error -nostdin -y -f lavfi \
+  -i "testsrc2=size=640x360:rate=24:duration=90,noise=alls=30:allf=t" -pix_fmt yuv420p -g 48 \
+  -c:v libx264 -preset ultrafast -b:v 2M -maxrate 2M -bufsize 2M -movflags +faststart films/film.mp4
+printf '1\n00:00:01,000 --> 00:01:20,000\nHello\n' | tee films/film.srt films/film.de.srt >films/subs/late.srt
 "$bin/python" - <<'PY'
 from PIL import Image, ImageDraw
 
@@ -94,7 +99,7 @@ echo "::add-mask::$password"
   {
     printf '[global]\n  i: 127.0.0.1\n  p: 3930\n  http-only\n  e2dsa\n  e2ts\n'
     printf '[accounts]\n  viewer: %s\n' "$password"
-    for name in shots cold mixed; do
+    for name in shots cold mixed films; do
       printf '[/%s]\n  %s/%s\n  accs:\n    r: *\n' "$name" "$work" "$name"
     done
     printf '[/plain]\n  %s/plain\n  accs:\n    r: *\n  flags:\n    dthumb\n' "$work"
