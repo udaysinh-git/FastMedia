@@ -4,4 +4,5 @@
 mod adjust;
 mod crop;
 mod draw;
-mod encode;
+pub(crate) mod encode;
+pub(crate) mod pixels;

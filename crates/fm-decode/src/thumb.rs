@@ -6,7 +6,8 @@ use bytes::Bytes;
 use fm_core::trace::{self, Stage};
 use fm_core::{
     Alpha, Cancel, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, ImageReader,
-    MemorySource, Orientation, PixelBuf, PixelFormat, Size, UploadError, UploadFormat, UploadLease,
+    MemorySource, Orientation, PixelBuf, PixelFormat, ReadyFrame, Size, TextureAlpha, UploadError,
+    UploadFormat, UploadLease,
 };
 
 use crate::linear::{Linear, Pixel, zeroed};
@@ -105,27 +106,47 @@ fn fitted(size: Size, edge: u32) -> Size {
 }
 
 /// Applies the profile. Colours outside of sRGB are cut off.
-fn to_srgb(pixels: &PixelBuf, ctx: &DecodeCtx) -> Result<PixelBuf, DecodeError> {
+pub fn to_srgb(pixels: &PixelBuf, ctx: &DecodeCtx) -> Result<PixelBuf, DecodeError> {
     let prepared = Prepared::new(pixels)?;
     let mut rows = Rows::default();
     prepared.write(pixels, &mut rows, ctx.cancel)?;
-    let from = match prepared.format {
+    let form = (prepared.format, prepared.to_working);
+    rows_to_srgb(&rows.0, pixels.size(), form, pixels.alpha)
+}
+
+/// The same for one picture of an animation.
+pub fn frame_to_srgb(frame: &ReadyFrame) -> Result<PixelBuf, DecodeError> {
+    let alpha = match frame.alpha {
+        TextureAlpha::Opaque => Alpha::Opaque,
+        TextureAlpha::Premultiplied => Alpha::Straight,
+    };
+    let form = (frame.format, frame.to_working);
+    rows_to_srgb(&frame.rows, frame.size, form, alpha)
+}
+
+fn rows_to_srgb(
+    rows: &[u8],
+    size: Size,
+    (format, to_working): (UploadFormat, [[f32; 3]; 3]),
+    alpha: Alpha,
+) -> Result<PixelBuf, DecodeError> {
+    let from = match format {
         UploadFormat::Rgba8Srgb => PixelFormat::Rgba8,
         _ => PixelFormat::Rgba16F,
     };
-    let mut out = PixelBuf::new(PixelFormat::Rgba8, pixels.size(), pixels.alpha)?;
+    let mut out = PixelBuf::new(PixelFormat::Rgba8, size, alpha)?;
     out.color_assumed = false;
     // The rows are premultiplied, so the first step must not do it again.
     let decode = Linear::new(from, Alpha::Opaque, &ColorInfo::Srgb);
-    let encode = Linear::new(PixelFormat::Rgba8, pixels.alpha, &ColorInfo::Srgb);
+    let encode = Linear::new(PixelFormat::Rgba8, alpha, &ColorInfo::Srgb);
     let (Some(decode), Some(encode)) = (decode, encode) else {
         return Err(DecodeError::damaged("no way to sRGB"));
     };
-    let matrix = product(TO_SRGB, prepared.to_working);
-    let mut line = zeroed::<Pixel>(pixels.width as usize)?;
-    let row_bytes = from.row_bytes(pixels.width) as usize;
+    let matrix = product(TO_SRGB, to_working);
+    let mut line = zeroed::<Pixel>(size.width as usize)?;
+    let row_bytes = from.row_bytes(size.width) as usize;
     let stride = out.stride as usize;
-    let lines = rows.0.chunks_exact(row_bytes);
+    let lines = rows.chunks_exact(row_bytes);
     for (from_row, out) in lines.zip(out.bytes_mut().chunks_exact_mut(stride)) {
         decode.decode(from_row, &mut line);
         let texel = row_bytes / line.len();

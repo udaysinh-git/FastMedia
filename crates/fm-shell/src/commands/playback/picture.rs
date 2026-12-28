@@ -2,6 +2,8 @@
 
 use fm_config::Settings;
 
+use super::once;
+use crate::commands::media::clip;
 use crate::commands::{CommandDef, Contexts, not_yet};
 
 /// Properties of mpv whose value `Playback::watched` has.
@@ -20,7 +22,7 @@ pub(super) fn properties(settings: &Settings) -> Vec<(&'static str, String)> {
 pub(super) const COMMANDS: &[CommandDef] = &[
     // With `plain` without subtitles.
     not_yet("playback.save_frame", Contexts::PLAYBACK),
-    not_yet("playback.copy_frame", Contexts::PLAYBACK),
+    once("playback.copy_frame", clip::copy_film_frame),
     not_yet("playback.crop_bars", Contexts::PLAYBACK),
     not_yet("playback.aspect", Contexts::PLAYBACK),
     not_yet("playback.deinterlace", Contexts::PLAYBACK),

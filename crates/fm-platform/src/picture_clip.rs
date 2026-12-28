@@ -369,3 +369,32 @@ mod system {
         })
     }
 }
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    /// One test, since there is only one clipboard.
+    #[test]
+    fn a_picture_comes_back_from_the_clipboard() {
+        let picture = Picture {
+            width: 2,
+            height: 1,
+            rgba: &[255, 0, 0, 255, 0, 0, 255, 128],
+            png: b"stands for a file",
+        };
+        put(&picture).unwrap();
+        let Some(Pasted::File { extension, bytes }) = take().unwrap() else {
+            panic!("nothing is there");
+        };
+        assert_eq!(extension, "png");
+        // Windows gives memory in steps of 16 bytes.
+        assert!(bytes.starts_with(picture.png));
+
+        let copied = mark();
+        assert!(add(&picture, copied).unwrap());
+        if cfg!(windows) {
+            assert!(!add(&picture, copied).unwrap(), "it has changed since then");
+        }
+    }
+}

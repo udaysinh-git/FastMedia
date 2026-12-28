@@ -14,6 +14,7 @@ use fm_decode::Animation;
 use fm_vfs::{FolderView, ListRequest, ListSource};
 
 use crate::core::{Core, Input, USUAL_MEMORY};
+use crate::edit::pixels::Original;
 use crate::folder_facts::{Facts, FolderFacts};
 use crate::job::{Bench, Outside, Rates, RealOutside};
 use crate::memory::{DecodeBudget, MemoryProbe, system_memory};
@@ -292,6 +293,12 @@ impl Engine {
         let open =
             move |max_bytes, cancel: &Cancel| Ok(outside.open(&location, max_bytes, cancel)?);
         Animation::start(name, open, max_side, wake)
+    }
+
+    /// The picture of a file for other programs. `page` counts from 0.
+    pub fn original(&self, location: Location, page: u32) -> Original {
+        let outside = Arc::clone(&self.handle.shared.bench.outside);
+        Original::new(outside, location, page)
     }
 
     /// Appends all waiting events to `out`. The interface calls it once at the start of a frame.

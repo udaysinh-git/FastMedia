@@ -1,7 +1,7 @@
 //! Keeps the computer and its screen on while something plays.
 
 /// What must stay on.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Awake {
     /// The system sleeps when it wants to.
     #[default]

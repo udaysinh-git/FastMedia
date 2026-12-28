@@ -30,6 +30,7 @@ use crate::redraw::{Dirty, Timer, Timers};
 use crate::screen::{ScreenOut, StripEnds};
 use crate::startup::{Config, Layers, Mailbox, Message};
 use crate::state::{Layer, Mode, WindowState};
+use crate::system;
 use crate::transition::{self, Flying};
 use crate::viewer::{self, canvas_region, strip_layout, tools};
 
@@ -389,6 +390,9 @@ impl AppWindow {
         if let Some(frame) = &mut self.frame
             && frame.event(&self.window, event)
         {
+            return;
+        }
+        if system::has_come(event) {
             return;
         }
         let now = Instant::now();

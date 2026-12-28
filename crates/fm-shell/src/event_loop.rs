@@ -266,6 +266,8 @@ impl Shell {
         for window in &mut app.windows {
             viewer::remember::closing(&mut window.state.viewer);
         }
+        // Before the window that the media panel belongs to.
+        app.system = System::default();
         app.windows.clear();
         app.shared.gpu = None;
         app.threads.drain(..).for_each(leave);
@@ -618,6 +620,10 @@ impl App {
                     window.state.dirty |= Dirty::CHROME;
                 }
             }
+            PlatformEvent::MediaKey(key) => {
+                self.system
+                    .press(key, &mut self.windows, &self.shared.engine);
+            }
             _ => {}
         }
     }
@@ -789,7 +795,7 @@ impl App {
                 return Ok(());
             }
         }
-        self.system.follow(&self.windows);
+        self.system.follow(&mut self.windows, &self.shared.sink);
         let now = Instant::now();
         let drawing = self.windows.iter().any(AppWindow::wants_frame);
         let mut next = self.windows.iter().filter_map(|w| w.timers.next()).min();

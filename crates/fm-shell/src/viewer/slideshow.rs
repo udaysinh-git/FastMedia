@@ -129,6 +129,11 @@ pub(crate) fn is_on(window: &WindowState) -> bool {
     window.viewer.parts.slideshow.run.is_some()
 }
 
+pub(crate) fn runs(window: &WindowState) -> bool {
+    let run = &window.viewer.parts.slideshow.run;
+    run.as_ref().is_some_and(|run| !run.paused)
+}
+
 /// Starts or stops it. Returns whether the window has to fill the screen now.
 pub(crate) fn toggle(window: &mut WindowState) -> bool {
     window.dirty |= Dirty::CHROME | Dirty::MEDIA;
