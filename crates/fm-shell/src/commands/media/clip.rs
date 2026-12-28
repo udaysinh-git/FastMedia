@@ -150,7 +150,7 @@ pub(crate) fn join_files(cx: &mut CommandCx<'_>) {
     {
         // The file still has all of it, and it would win in most programs.
         let is_part = matches!(&shown, Shown::File(_, edit) if edit.crop.is_some());
-        let mark = Some(picture_clip::mark()).filter(|_| !is_part);
+        let mark = (!is_part).then(picture_clip::mark);
         copy(&Reply::to(cx.window), move || shown.read(), mark);
     }
     cx.window.viewer.controls.tell(t!("clip-copied"), cx.now);

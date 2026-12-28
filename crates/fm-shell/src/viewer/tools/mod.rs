@@ -76,7 +76,7 @@ impl State {
     pub(crate) fn part(&self, item: ItemId) -> Option<Crop> {
         let open = self.crop.as_ref().filter(|tool| tool.item == item);
         match open {
-            Some(tool) => Some(tool.crop).filter(|_| !tool.is_all()),
+            Some(tool) => (!tool.is_all()).then_some(tool.crop),
             None => self.crops.get(&item).copied(),
         }
     }
