@@ -1,5 +1,7 @@
 # The settings page over a folder: sections, search, a toggle, a reset and the way back.
 wait idle
+# The folder can be read before the first frame is there.
+wait 2000
 shot settings-before.png
 run app.settings
 expect section "general"
