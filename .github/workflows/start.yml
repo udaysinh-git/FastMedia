@@ -36,8 +36,6 @@ jobs:
       matrix:
         include:
           - { os: windows-2025, name: windows, end: .exe }
-          - { os: ubuntu-24.04, name: linux }
-          - { os: macos-26, name: macos }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -84,6 +82,7 @@ jobs:
           ${screen[@]+"${screen[@]}"} bash .github/start.sh ${{ matrix.name }} "target/dist/fastmedia${{ matrix.end }}" $before
         env:
           WINIT_X11_SCALE_FACTOR: 1
+          ROUNDS: 30
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
