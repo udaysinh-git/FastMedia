@@ -770,6 +770,7 @@ pub(crate) fn build_layers(
             let compositor = Compositor::new(&context, &shaders, format)?;
             let canvas = ImageCanvas::new(&context, &shaders, format)?;
             let thumbs = ThumbPainter::new(&context, &shaders)?;
+            thumbs.warm_up(&context);
             let renderers = Renderers::new(&context);
             let ctx = ctx.map(|ctx| {
                 let ctx = ctx.unwrap_or_else(|| host::prepare(&theme));

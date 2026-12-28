@@ -93,6 +93,7 @@ fn compressed_thumbnails_look_the_same_on_every_adapter() {
         }
         gpu.caps.bc = bc;
         let mut painter = ThumbPainter::new(&gpu, &library).unwrap();
+        painter.warm_up(&gpu);
         let hooks = PoolHooks {
             wake: Arc::new(|| {}),
             evicted: Arc::new(|_| {}),
