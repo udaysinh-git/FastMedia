@@ -12,7 +12,7 @@ pub mod files;
 pub mod go;
 pub mod image;
 pub mod marks;
-mod media;
+pub(crate) mod media;
 pub mod model;
 pub mod nav;
 pub mod panes;

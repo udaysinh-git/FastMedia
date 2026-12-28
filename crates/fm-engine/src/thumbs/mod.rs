@@ -12,6 +12,7 @@ mod stored;
 #[cfg(test)]
 mod tests;
 
+use fm_core::tune;
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -19,8 +20,8 @@ use std::time::Duration;
 
 use fm_cache::ThumbStore;
 use fm_core::{
-    Cancel, DemandMode, Direction, EntryFlags, GridSource, ItemId, ListState, MediaKind, Row,
-    SetId, SetSnapshot, SurfaceKey, SurfaceStage, ThumbBucket, Version,
+    Cancel, DemandMode, Direction, EntryFlags, GridSource, ItemId, ListState, Location, MediaKind,
+    Row, SetId, SetSnapshot, SurfaceKey, SurfaceStage, ThumbBucket, Version,
 };
 
 use crate::core::{Core, View};
@@ -83,6 +84,8 @@ pub(crate) struct Thumbs {
     folders: Folders,
     kinds: ThumbKinds,
     known: HashMap<Wanted, Known>,
+    /// How often something inside these folders was seen to change. Their date does not tell.
+    changed: HashMap<Location, u64>,
     running: Vec<Running>,
     answers: Arc<net_lane::Answers>,
     /// Fetched from servers before they come into view, or tried.
@@ -225,6 +228,9 @@ impl Core {
         let most = |pace: Pace| match pace {
             Pace::Film | Pace::Slow if plays => 1,
             // Each takes one thread. The last slot is for the pictures between them.
+            Pace::Film if tune::VIDEO_THUMBS.is_on() => {
+                (tune::VIDEO_THUMBS.get() as usize).min(threads)
+            }
             Pace::Film => threads.saturating_sub(1).max(SLOW_JOBS).min(threads),
             Pace::Slow => SLOW_JOBS.min(threads),
             Pace::Picture | Pace::Stored | Pace::Head => threads,
@@ -375,6 +381,9 @@ impl Core {
     /// The previews of cameras, for photos that were never seen. Each costs a few kilobytes of the
     /// file, so the whole screen has one before the first photo is decoded.
     fn look_at_heads(&mut self, visible: &[Wanted], threads: usize, gpu: &Gpu) {
+        if tune::EXACT_THUMBS.is_on() {
+            return;
+        }
         for wanted in visible {
             let thumbs = &self.thumbs;
             if thumbs.known.contains_key(wanted)
@@ -493,7 +502,8 @@ impl Core {
         }
         let media = self.thumbs.media.as_ref();
         if kind == MediaKind::Folder {
-            let job = self.thumbs.folders.job(&location, media)?;
+            let mut job = self.thumbs.folders.job(&location, media)?;
+            job.changed = self.thumbs.changed.get(&location).copied();
             return Some(Maker::Folder(job));
         }
         folder::media_for(media, &location, kind)
@@ -672,13 +682,47 @@ impl Core {
             matches!((old.size, new.size), (Some(a), Some(b)) if a != b)
                 || matches!((old.mtime_ns, new.mtime_ns), (Some(a), Some(b)) if a != b)
         };
-        self.forget_thumbs(|(item, _), known| {
+        self.renew_thumbs(|(item, _), old| {
             item.set == set
-                && known.version.as_ref().is_some_and(|old| {
+                && old.is_some_and(|old| {
                     let new = store.version(item.slot);
                     new.is_some_and(|new| differs(old, &new))
                 })
         });
+    }
+
+    /// Makes the tiles of these folders again.
+    pub(crate) fn folder_thumbs_changed(&mut self, folders: &[Location]) {
+        if !self.thumbs.folders.are_on() {
+            return;
+        }
+        for folder in folders {
+            *self.thumbs.changed.entry(folder.clone()).or_default() += 1;
+        }
+        let running = self.thumbs.running.iter().map(|job| job.wanted.0);
+        let items = self.thumbs.known.keys().map(|(item, _)| *item);
+        let is_changed = |item: &ItemId| {
+            let snapshot = &self.sets.get(&item.set)?.snapshot;
+            let row = snapshot.row(*item)?;
+            let is_folder = row.kind == MediaKind::Folder;
+            Some(is_folder && folders.contains(&snapshot.store.location(item.slot)?))
+        };
+        let changed = items.chain(running);
+        let changed: HashSet<ItemId> = changed
+            .filter(|item| is_changed(item) == Some(true))
+            .collect();
+        self.renew_thumbs(|(item, _), _| changed.contains(item));
+    }
+
+    /// The old ones stay on screen until the new ones are there.
+    fn renew_thumbs(&mut self, which: impl Fn(&Wanted, Option<&Version>) -> bool) {
+        for job in &self.thumbs.running {
+            if which(&job.wanted, job.version.as_ref()) {
+                job.cancel.cancel();
+            }
+        }
+        let known = &mut self.thumbs.known;
+        known.retain(|wanted, known| !which(wanted, known.version.as_ref()));
     }
 
     fn forget_thumbs(&mut self, which: impl Fn(&Wanted, &Known) -> bool) {

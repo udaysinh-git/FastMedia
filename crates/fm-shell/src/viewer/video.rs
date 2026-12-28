@@ -120,7 +120,7 @@ impl Film {
     }
 
     /// What plays. A file of a server has its address here.
-    pub(super) fn file(&self) -> Option<&Path> {
+    pub fn file(&self) -> Option<&Path> {
         self.item.as_ref().map(|(_, file)| file.as_path())
     }
 

@@ -457,6 +457,11 @@ impl ViewerState {
         self.model.correct(item, view);
     }
 
+    /// How the stored pixels of the picture on screen are turned, by the file and by the user.
+    pub(crate) fn orientation(&self) -> Orientation {
+        self.stage.borrow().camera.view().orient
+    }
+
     /// Turns or flips the picture on screen. Nothing is written to the file.
     pub(crate) fn turn(&mut self, turn: Orientation) -> bool {
         let Some(item) = self.shown.filter(|_| self.has_picture()) else {

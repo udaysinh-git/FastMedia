@@ -1,3 +1,4 @@
+use fm_core::tune;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,6 +15,7 @@ use fm_decode::Animation;
 use fm_vfs::{FolderView, ListRequest, ListSource};
 
 use crate::core::{Core, Input, USUAL_MEMORY};
+use crate::edit::pixels::Original;
 use crate::folder_facts::{Facts, FolderFacts};
 use crate::job::{Bench, Outside, Rates, RealOutside};
 use crate::memory::{DecodeBudget, MemoryProbe, system_memory};
@@ -315,6 +317,12 @@ impl Engine {
         Animation::start(name, open, max_side, wake)
     }
 
+    /// The picture of a file for other programs. `page` counts from 0.
+    pub fn original(&self, location: Location, page: u32) -> Original {
+        let outside = Arc::clone(&self.handle.shared.bench.outside);
+        Original::new(outside, location, page)
+    }
+
     /// Appends all waiting events to `out`. The interface calls it once at the start of a frame.
     pub fn drain(&self, out: &mut Vec<Event>) {
         self.handle.shared.drain(out);
@@ -337,6 +345,9 @@ impl Engine {
 fn thumb_threads() -> usize {
     if let Some(workers) = fm_core::trace::workers() {
         return workers;
+    }
+    if tune::THREADS.is_on() {
+        return (tune::THREADS.get() as usize).max(1);
     }
     let logical = thread::available_parallelism().map_or(4, usize::from);
     logical.saturating_sub(2).clamp(2, 12)

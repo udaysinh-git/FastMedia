@@ -37,6 +37,8 @@ fm-meta.workspace = true
 fm-model = { workspace = true, optional = true }
 arc-swap.workspace = true
 crossbeam-channel.workspace = true
+jpeg-encoder.workspace = true
+png.workspace = true
 smallvec.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

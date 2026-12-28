@@ -203,6 +203,7 @@ if grep -q kept remembered/config/progress.toml; then
   exit 1
 fi
 echo "The script found a film where it was left"
+grep -A9 "^\[viewer\]" remembered/config/state.toml | grep -q "^width"
 limited 300 "$program" --script "$(dirname "$script")/morph-film.script" --data-dir data films
 echo "The script flew a video between the grid and the viewer"
 

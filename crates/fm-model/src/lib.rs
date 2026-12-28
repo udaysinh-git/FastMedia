@@ -19,9 +19,9 @@ mod texture;
 
 use std::path::Path;
 
-use fm_core::{Cancel, DecodeError, FormatId, sniff};
+use fm_core::{Cancel, DecodeError, FormatId, sniff, tune};
 
-pub use camera::{Orbit, Ray};
+pub use camera::{Orbit, Ray, notch};
 pub use files::{Files, Folder};
 pub use glam;
 pub use scene::{
@@ -30,7 +30,9 @@ pub use scene::{
 };
 
 /// Larger files are refused.
-const MAX_FILE: u64 = 1 << 30;
+fn max_file() -> u64 {
+    tune::MODEL_MB.bytes()
+}
 /// Of all meshes of a file together.
 const MAX_VERTICES: usize = 60_000_000;
 const MAX_INDICES: usize = 300_000_000;
@@ -39,7 +41,7 @@ const CHECK_EVERY: usize = 1 << 14;
 
 /// Reads a model and the files that belong to it.
 pub fn open(path: &Path, cancel: &Cancel) -> Result<Scene, DecodeError> {
-    let bytes = files::read(path, MAX_FILE, cancel)?;
+    let bytes = files::read(path, max_file(), cancel)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let folder = Folder::new(path.parent().unwrap_or(Path::new("")), cancel);
     load(&name, &bytes, &folder, cancel)

@@ -11,6 +11,7 @@ mod sets;
 mod tests;
 mod watch;
 
+use fm_core::tune;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,7 +21,7 @@ use fm_core::{
     Cancel, Demand, DemandMode, FocusItem, FocusNeed, ItemId, Location, Nav, SetId, SetSnapshot,
     Size, SourceKey, SurfaceKey, TextureClass, Uploader, VfsError, ViewId,
 };
-use fm_vfs::{FolderView, ListRequest};
+use fm_vfs::{FolderView, ListRequest, Watched};
 use smallvec::{SmallVec, smallvec};
 
 use crate::front::Outbox;
@@ -42,6 +43,10 @@ pub(crate) enum Input {
     Tell(Event),
     /// Something in these folders is different.
     FoldersChanged(Vec<Location>),
+    /// Files with another name now, before and after. Comes before `FoldersChanged`.
+    Renamed(Vec<(Location, Location)>),
+    /// The user has made these here, so they never wait for him.
+    OwnFiles(Vec<Location>),
     Gpu(Arc<dyn Uploader>),
     GpuLost,
     Evicted(Vec<SurfaceKey>),
@@ -86,7 +91,7 @@ pub(crate) struct Output {
     pub tiny: Vec<TinyBatch>,
     pub arrange: Vec<(Run, Arc<SetSnapshot>, FolderView)>,
     /// All folders to watch, when they are other ones than before.
-    pub watch: Option<Vec<Location>>,
+    pub watch: Option<Vec<Watched>>,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
@@ -227,6 +232,8 @@ impl Core {
             Input::CloseView(view) => self.views.retain(|v| v.id != Some(view)),
             Input::Tell(event) => self.out.changes.push(event),
             Input::FoldersChanged(folders) => self.folders_changed(&folders),
+            Input::Renamed(files) => self.renamed(files),
+            Input::OwnFiles(files) => self.own_files(&files),
             Input::Gpu(uploader) => {
                 self.generation += 1;
                 self.gpu = Some(Gpu {
@@ -258,7 +265,10 @@ impl Core {
             Input::ThumbKinds(kinds) => self.set_thumb_kinds(kinds),
             Input::MediaThumbs(media) => self.set_media_thumbs(media),
             Input::Listed(run, snapshot) => self.listed(run, snapshot),
-            Input::ListEnded(run, result) => self.list_ended(run, result),
+            Input::ListEnded(run, result) => {
+                self.list_ended(run, result);
+                self.list_once_more(run.set);
+            }
             Input::Arranged(run, snapshot) => self.arranged(run, snapshot),
         }
     }
@@ -266,7 +276,11 @@ impl Core {
     fn measured(&mut self, memory: Memory) {
         self.memory = memory.total;
         if !self.fixed_capacity {
-            self.cache.set_capacity(budget_for(memory.total));
+            let capacity = match tune::MEMORY_MB.bytes() {
+                0 => budget_for(memory.total),
+                chosen => chosen,
+            };
+            self.cache.set_capacity(capacity);
         }
         self.cache.check_pressure(memory.available, memory.total);
     }

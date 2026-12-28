@@ -22,4 +22,4 @@ pub use peek::{Peeked, peek};
 pub use remote::{BlockFile, Originals, Places, Remote, RemoteStorage, Tuning};
 pub use sort::Kinds;
 pub use storage::{Caps, Entry, ListOpts, ListPage, Name, Stat, Storage};
-pub use watch::Watcher;
+pub use watch::{Changes, Watched, Watcher};

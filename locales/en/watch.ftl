@@ -4,3 +4,4 @@ watch-new =
         [one] { $count } new item
        *[other] { $count } new items
     }
+watch-nothing = No new items
