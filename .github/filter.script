@@ -1,0 +1,38 @@
+# Replayed by smoke.sh in target/smoke with the folder mixed/ in the window: a picture, a film, a
+# song, a model and the folders album, empty and holiday.
+wait idle
+run browse.sidebar off
+run browse.move last
+wait idle
+expect name "song.mp3"
+expect selected "1"
+keep
+
+run browse.filter o
+wait idle
+wait 2000
+shot filter-1-name.png
+# The song is not among the films, and it has the focus again afterwards.
+run browse.filter_kind videos
+wait idle
+expect selected "0"
+shot filter-2-kind.png
+run browse.dismiss
+wait idle
+expect selected "1"
+kept
+
+run browse.filter nothing has this name
+wait idle
+shot filter-3-nothing.png
+run browse.dismiss
+wait idle
+kept
+
+run browse.subfolders
+wait idle
+wait 5000
+shot filter-4-subfolders.png
+run browse.subfolders
+wait idle
+kept
