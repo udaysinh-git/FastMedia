@@ -31,6 +31,7 @@ fm-engine = { path = "crates/fm-engine" }
 fm-gpu = { path = "crates/fm-gpu" }
 fm-scene = { path = "crates/fm-scene" }
 fm-canvas = { path = "crates/fm-canvas" }
+fm-ffmpeg-sys = { path = "crates/fm-ffmpeg-sys" }
 fm-mpv-sys = { path = "crates/fm-mpv-sys" }
 fm-video = { path = "crates/fm-video" }
 fm-3d = { path = "crates/fm-3d" }

@@ -1,0 +1,17 @@
+[package]
+name = "fm-ffmpeg-sys"
+description = "Binding to the libraries of FFmpeg, loaded at run time."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+libloading.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -22,6 +22,9 @@ struct Locked {
     url: String,
     size: u64,
     sha256: String,
+    /// How many folders around the files of the archive are left out.
+    #[serde(default)]
+    strip: u32,
 }
 
 pub fn run(set: Option<String>) -> Result<(), String> {
@@ -37,6 +40,14 @@ pub fn libmpv() -> Option<&'static str> {
     match (env::consts::OS, env::consts::ARCH) {
         ("windows", "x86_64") => Some("libmpv-windows-x64"),
         ("windows", "aarch64") => Some("libmpv-windows-arm64"),
+        _ => None,
+    }
+}
+
+/// The set with the libraries of FFmpeg, as for [`libmpv`].
+pub fn ffmpeg() -> Option<&'static str> {
+    match (env::consts::OS, env::consts::ARCH) {
+        ("windows", "x86_64") => Some("ffmpeg-windows-x64"),
         _ => None,
     }
 }
@@ -77,7 +88,8 @@ pub fn fetch(set: &str) -> Result<PathBuf, String> {
             .arg("-xf")
             .arg(&archive)
             .arg("-C")
-            .arg(&folder),
+            .arg(&folder)
+            .arg(format!("--strip-components={}", locked.strip)),
     )?;
     fs::remove_file(&archive).map_err(|e| at(&archive, &e))?;
     fs::write(&stamp, &locked.sha256).map_err(|e| at(&stamp, &e))?;
@@ -156,6 +168,7 @@ mod tests {
             url: "test".into(),
             size: 3,
             sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+            strip: 0,
         };
         assert_eq!(check(&file, &locked), Ok(()));
         locked.size = 4;
@@ -170,7 +183,11 @@ mod tests {
     fn the_lock_file_has_the_windows_libraries() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let lock = fs::read_to_string(root.join(LOCK)).unwrap();
-        for set in ["libmpv-windows-x64", "libmpv-windows-arm64"] {
+        for set in [
+            "libmpv-windows-x64",
+            "libmpv-windows-arm64",
+            "ffmpeg-windows-x64",
+        ] {
             assert_eq!(find(&lock, set).unwrap().sha256.len(), 64);
         }
         assert!(find(&lock, "other").is_err());

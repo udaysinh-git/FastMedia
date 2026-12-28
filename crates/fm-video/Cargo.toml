@@ -12,6 +12,7 @@ publish.workspace = true
 fm-core.workspace = true
 fm-gpu.workspace = true
 fm-scene.workspace = true
+fm-ffmpeg-sys.workspace = true
 fm-mpv-sys.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

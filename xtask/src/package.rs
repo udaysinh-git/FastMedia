@@ -19,6 +19,15 @@ const TEXTS: &[&str] = &[
     "LICENSE-unrar-rs",
 ];
 
+/// The version of the build in native/lock.toml. The filters and devices of FFmpeg stay out.
+const FFMPEG: &[&str] = &[
+    "avcodec-63.dll",
+    "avformat-63.dll",
+    "avutil-61.dll",
+    "swresample-7.dll",
+    "swscale-10.dll",
+];
+
 pub fn run() -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -45,6 +54,15 @@ pub fn run() -> Result<(), String> {
         copy_into(&folder.join("libmpv-2.dll"), &stage)?;
         let licence = stage.join("LICENSE-libmpv");
         fs::copy(folder.join("LICENSE.GPL"), &licence).map_err(|e| at(&licence, &e))?;
+    }
+
+    if let Some(set) = native::ffmpeg() {
+        let folder = native::fetch(set)?;
+        for library in FFMPEG {
+            copy_into(&folder.join("bin").join(library), &stage)?;
+        }
+        let licence = stage.join("LICENSE-ffmpeg");
+        fs::copy(folder.join("LICENSE"), &licence).map_err(|e| at(&licence, &e))?;
     }
 
     let packaging = root.join("packaging");

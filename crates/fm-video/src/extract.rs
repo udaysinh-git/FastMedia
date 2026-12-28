@@ -450,7 +450,7 @@ fn int(handle: &Handle, name: &str) -> Option<i64> {
 }
 
 /// `size` with a long edge of `edge` or less.
-fn fitted(size: Size, edge: u32) -> Size {
+pub(crate) fn fitted(size: Size, edge: u32) -> Size {
     let long = u64::from(size.long_edge());
     if long <= u64::from(edge) {
         return size;

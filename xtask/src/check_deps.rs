@@ -47,6 +47,7 @@ const GPU_OR_UI: &[&str] = &[
 ];
 
 const MAY_USE_UNSAFE: &[&str] = &[
+    "fm-ffmpeg-sys",
     "fm-gpu",
     "fm-instance",
     "fm-isolate",

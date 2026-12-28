@@ -18,6 +18,17 @@ url = "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.
 size = 47456595
 sha256 = "839e0f93492f2d4e66e6f2db3058000158de5935a4606863d419f5934d183932"
 
+# The libraries of FFmpeg for thumbnails. A new major version needs its table in
+# crates/fm-ffmpeg-sys/src/layout.rs. Second source: https://github.com/BtbN/FFmpeg-Builds
+[[file]]
+set = "ffmpeg-windows-x64"
+version = "9.1"
+license = "GPL-3.0-or-later"
+url = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build-shared.zip"
+size = 104990867
+sha256 = "d010a19b78d5eae62dca8d4c7f195acd56dae8ed6fb85f72821edd9437da2898"
+strip = 1
+
 [[file]]
 set = "mesa-ci"
 version = "26.2.6"
