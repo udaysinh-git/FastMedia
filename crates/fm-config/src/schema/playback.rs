@@ -9,7 +9,7 @@ pub(super) const ROWS: &[Setting] = &[
     toggle("playback.films_on_gpu", true)
         .applies(Applies::NextFile)
         .wired(),
-    toggle("playback.hdr_on_gpu", false)
+    toggle("playback.hdr_on_gpu", true)
         .needs("playback.films_on_gpu")
         .applies(Applies::NextFile)
         .wired(),

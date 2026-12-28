@@ -379,9 +379,10 @@ fn a_software_gpu_is_not_used_by_itself() {
     }
 }
 
-/// Films in PQ go to main memory before a frame is seen, and the next film is on the GPU again.
+/// With the setting off, HDR films go to main memory before a frame is seen, and the next film is on
+/// the GPU again.
 #[test]
-fn hdr_films_stay_in_main_memory() {
+fn hdr_films_follow_their_setting() {
     let Some(folder) = env::var_os("FM_FILM_CLIPS") else {
         eprintln!("skipped, FM_FILM_CLIPS is not set");
         return;
@@ -393,6 +394,7 @@ fn hdr_films_stay_in_main_memory() {
         return;
     };
     let player = &bench.player;
+    fm_core::tune::HDR_ON_GPU.set(0.0);
     for name in ["hdr-pq.mkv", "hdr-hlg.mkv"] {
         // Not from its beginning, which the change of the way must not forget.
         player.load_at(&file(name), Duration::from_secs(1));
@@ -413,7 +415,6 @@ fn hdr_films_stay_in_main_memory() {
     bench.until("the film", |now| now.stage == Stage::Ready);
     bench.frame_after(0);
     assert_eq!(player.playback().frames, EXPECTED);
-    fm_core::tune::HDR_ON_GPU.set(0.0);
 }
 
 /// The clips of `.github/films.sh`. All hold the same numbers for red, green and blue. Main memory
@@ -496,6 +497,85 @@ fn adapted(color: [u8; 3], matrix: [[f64; 3]; 3]) -> [u8; 3] {
             .sum();
         (sum.clamp(0.0, 1.0).powf(1.0 / 2.4) * 255.0).round() as u8
     })
+}
+
+/// Levels of Report ITU-R BT.2408-7, tables 1 and 2, on the way over the GPU: the grey card has
+/// 26 cd/m2, the white 203, and faces lie between 10 and 110. mpv maps them with the curve of
+/// BT.2390 to a white of 203 cd/m2 and a gamma of 2.2. Up to its knee nothing changes, and from
+/// there on the lights come closer together but do not end in one white.
+#[test]
+fn hdr_films_have_the_usual_levels() {
+    /// In cd/m2, and what the formulas of BT.2390 give for them with a peak of 1000 and of 300.
+    const LEVELS: [(u32, [u8; 2]); 14] = [
+        (1, [23, 23]),
+        (5, [47, 47]),
+        (10, [65, 65]),
+        (26, [100, 100]),
+        (40, [122, 122]),
+        (65, [152, 152]),
+        (85, [172, 172]),
+        (110, [191, 193]),
+        (162, [217, 230]),
+        (203, [228, 248]),
+        (300, [243, 255]),
+        (400, [250, 255]),
+        (600, [254, 255]),
+        (1000, [255, 255]),
+    ];
+    /// The light and the dark skin of the ColorChecker in sRGB.
+    const SKIN: [([u32; 2], [u8; 3]); 2] =
+        [([160, 300], [194, 150, 130]), ([480, 300], [115, 82, 68])];
+
+    let Some(folder) = env::var_os("FM_FILM_CLIPS") else {
+        eprintln!("skipped, FM_FILM_CLIPS is not set");
+        return;
+    };
+    let mut bars = folder;
+    bars.push("-bars");
+    let mut wrong = Vec::new();
+    let mut table = String::from(
+        "\n| HDR clip | patch | GPU | main memory | BT.2390 |\n|---|---|---|---|---|\n",
+    );
+    let files = ["hdr-1000.mkv", "hdr-300.mkv", "hdr-hlg-levels.mkv"];
+    for (column, name) in files.into_iter().enumerate() {
+        let file = Path::new(&bars).join(name);
+        let shown = [Frames::Memory, Frames::Gpu].map(|frames| {
+            let bench = Bench::open(&file, frames, [640, 360])?;
+            let image = bench.still(1.0);
+            Some((image, bench.player.playback().frames))
+        });
+        let [Some((memory, _)), Some((gpu, path))] = shown else {
+            return;
+        };
+        assert_eq!(path, EXPECTED);
+        let mut check = |what: String, at, expected: [u8; 3]| {
+            let [old, new] = [&memory, &gpu].map(|image| around(image, at));
+            table += &format!("| {name} | {what} | {new:?} | {old:?} | {expected:?} |\n");
+            let is_near = (0..3).all(|at| new[at].abs_diff(expected[at]) <= 6);
+            if path == FramePath::Gpu && !is_near {
+                wrong.push(format!("{name} {what}: {new:?}, expected {expected:?}"));
+            }
+        };
+        if name == "hdr-hlg-levels.mkv" {
+            // 38%, 75% and 100% are 26, 203 and 1000 cd/m2 on a screen for HLG.
+            for (x, expected) in [(100, 100), (320, 228), (540, 255)] {
+                check(format!("HLG at {x}"), [x, 180], [expected; 3]);
+            }
+            continue;
+        }
+        for (number, (level, expected)) in (0..).zip(LEVELS) {
+            let at = [number % 7 * 92 + 42, number / 7 * 120 + 58];
+            check(format!("{level} cd/m2"), at, [expected[column]; 3]);
+        }
+        for (at, expected) in SKIN {
+            check("skin".into(), at, expected);
+        }
+    }
+    // CI shows it.
+    let gallery = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/gallery");
+    fs::create_dir_all(&gallery).unwrap();
+    fs::write(gallery.join("film-levels.md"), table).unwrap();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// The mean of some pixels, since codecs and dithering add noise.

@@ -311,7 +311,6 @@ impl Measured {
             FramePath::Memory => "through main memory",
         };
         let fell_back = self.asked == Frames::Gpu && report.path == FramePath::Memory;
-        let is_hdr = matches!(fact(CURVE), "pq" | "hlg");
         let [width, height] = self.size;
         let mut text = String::new();
         let _ = writeln!(
@@ -331,9 +330,6 @@ impl Measured {
             fact(RATE),
             fact(DECODER)
         );
-        if is_hdr && report.path == FramePath::Gpu {
-            text.push_str("                    in the app only with \"Also for HDR videos\" on\n");
-        }
         let _ = writeln!(
             text,
             "frames              {} of {width} x {height} in {:.1} s",

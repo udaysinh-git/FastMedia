@@ -32,7 +32,7 @@ fn is_hdr(curve: &str) -> bool {
 /// What the settings allow on the GPU.
 struct Wanted {
     films: bool,
-    /// The two ways map the brightness differently, and people know the one of main memory.
+    /// The two ways show the brightness differently.
     hdr: bool,
 }
 
@@ -43,7 +43,7 @@ fn refusal(frames: Frames, wanted: Wanted, is_hdr: bool) -> Option<&'static str>
         Frames::Memory => Some("asked for"),
         Frames::Automatic | Frames::AnyGpu if !wanted.films => Some("turned off in the settings"),
         Frames::Automatic | Frames::AnyGpu if is_hdr && !wanted.hdr => {
-            Some("HDR films stay in main memory unless the settings say otherwise")
+            Some("turned off for HDR films in the settings")
         }
         Frames::Automatic | Frames::AnyGpu => None,
     }

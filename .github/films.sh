@@ -54,4 +54,33 @@ bars bt709-10bit bt709 bt709 bt709 tv yuv420p10le
 bars bt2020-limited bt2020nc bt2020 bt2020-10 tv yuv420p10le
 bars hdr-pq bt2020nc bt2020 smpte2084 tv yuv420p10le
 bars hdr-hlg bt2020nc bt2020 arib-std-b67 tv yuv420p10le
+
+# Patches of 1 to 1000 cd/m2 in PQ, seven in a row of 92 x 120 pixels, and under them the light and
+# the dark skin of the ColorChecker below a white of 203 cd/m2. The numbers are the 10 bit codes.
+# patches <name> <most code of a grey> <most cd/m2>
+patches() {
+  at="floor(X/92)+7*floor(Y/120)"
+  luma=0
+  number=0
+  for code in 195 281 327 397 431 472 495 517 552 573 609 636 674 723; do
+    [ "$code" -gt "$2" ] && code=$2
+    luma="$luma+$code*eq($at,$number)"
+    number=$((number + 1))
+  done
+  luma="$luma+gte(Y,240)*if(lt(X,320),478,377)"
+  cb="if(lt(Y,120),512,if(lt(X,160),495,493))"
+  cr="if(lt(Y,120),512,if(lt(X,160),528,530))"
+  "$ffmpeg" -hide_banner -loglevel error -nostdin -y \
+    -f lavfi -i "color=size=640x360:rate=24:duration=2,format=yuv420p10le,geq=lum='$luma':cb='$cb':cr='$cr'" \
+    -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv \
+    -c:v libx265 -preset ultrafast -x265-params "log-level=none:qp=4:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(${3}0000,1):max-cll=$3,203" \
+    "$out-bars/$1.mkv"
+}
+patches hdr-1000 1023 1000
+patches hdr-300 609 300
+# The grey card, white and the brightest light in HLG.
+"$ffmpeg" -hide_banner -loglevel error -nostdin -y \
+  -f lavfi -i "color=size=640x360:rate=24:duration=2,format=yuv420p10le,geq=lum='if(lt(X,213),397,if(lt(X,426),721,940))':cb=512:cr=512" \
+  -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc -color_range tv \
+  -c:v libx264 -preset ultrafast -qp 4 "$out-bars/hdr-hlg-levels.mkv"
 ls -l "$out" "$out-bars"
