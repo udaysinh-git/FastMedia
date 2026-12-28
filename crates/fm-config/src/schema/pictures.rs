@@ -33,9 +33,11 @@ pub(super) const ROWS: &[Setting] = &[
         .look(Look::Segments)
         .applies(Applies::NextFile)
         .wired(),
-    toggle("image.auto_save_rotation", false).group("pictures-saving"),
-    slider("image.jpeg_quality", 92.0, [1.0, 100.0], 1.0, Unit::None),
-    toggle("image.backup", true),
-    toggle("image.keep_dates", false),
+    toggle("image.auto_save_rotation", false)
+        .group("pictures-saving")
+        .wired(),
+    slider("image.jpeg_quality", 92.0, [1.0, 100.0], 1.0, Unit::None).wired(),
+    toggle("image.backup", true).wired(),
+    toggle("image.keep_dates", false).wired(),
     toggle("image.strip_private_data", false),
 ];

@@ -13,3 +13,7 @@ wallpaper-nothing-to-undo = There is no older wallpaper to go back to
 wallpaper-fill = Fill the screen
 wallpaper-fit = Show all of it
 wallpaper-centre = In its own size
+clip-saved = Saved as { $name }
+clip-show = Show
+clip-save-failed = The picture could not be saved
+clip-no-folder = There is no folder for pictures. Choose one in the settings

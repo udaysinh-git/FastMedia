@@ -1,1 +1,26 @@
 # Crop, resize, adjust, save
+cmd-edit-save = Save
+cmd-edit-crop = Crop
+cmd-edit-apply = Apply
+cmd-edit-discard = Discard the changes
+cmd-edit-save-as = Save a copy
+edit-turned-right = Rotated right
+edit-turned-left = Rotated left
+edit-turned-over = Turned upside down
+edit-flipped-across = Flipped horizontally
+edit-flipped-down = Flipped vertically
+edit-turned-and-flipped = Rotated and flipped
+edit-cropped = Cropped to { $width } × { $height }
+edit-discard = Discard
+edit-cancel = Cancel
+edit-ratio = Shape
+edit-ratio-free = Free
+edit-ratio-original = Original
+edit-angle = Straighten
+edit-saved = Saved
+edit-saved-as = Saved as { $name }
+edit-no-picture = There is no picture to change
+edit-nothing = There is nothing to save
+edit-not-allowed = The file is write protected
+edit-disk-full = The disk is full. The old file is unchanged.
+edit-save-failed = The picture could not be saved. The old file is unchanged.

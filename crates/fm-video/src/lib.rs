@@ -14,6 +14,7 @@ mod port;
 mod software;
 mod tone;
 
+pub use crop::{BARS_FOUND, BarFinder, Kept, bars_filter};
 pub use extract::{ExtractError, Extractor, Still};
 pub use extract_ffmpeg::{FilmError, FilmStill, StillTimes, film_still, film_still_from};
 pub use films::Films;
