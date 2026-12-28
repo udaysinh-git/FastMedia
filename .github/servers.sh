@@ -84,7 +84,21 @@ RCLONE_USER=viewer RCLONE_PASS=$dav_password nohup "$work/rclone" serve webdav "
   --addr 127.0.0.1:3940 >"$work/rclone.log" 2>&1 </dev/null &
 wait_for 3940
 
+# One that tells everybody in the network of the runner that it is there. Its folder needs a login.
+start_dir=$PWD
+cd "$work"
+mkdir -p home3929
 {
+  printf '[global]\n  i: 0.0.0.0\n  p: 3929\n  http-only\n  name: fm-party\n  zm\n  zm4\n  zms: d\n'
+  printf '[accounts]\n  viewer: %s\n[/corpus]\n  %s/corpus\n  accs:\n    r: viewer\n' "$(secret)" "$work"
+} >announced.conf
+XDG_CONFIG_HOME="$work/home3929" nohup venv/bin/python -m copyparty -c announced.conf >announced.log 2>&1 </dev/null &
+announced=$!
+cd "$start_dir"
+wait_for 3929
+
+{
+  echo "FM_TEST_ANNOUNCED=$announced"
   echo "FM_TEST_DAV=webdav://viewer@127.0.0.1:3940/corpus"
   echo "FM_TEST_DAV_PASSWORD=$dav_password"
   echo "FM_TEST_DAV_DESK=$work/cloud/desk"

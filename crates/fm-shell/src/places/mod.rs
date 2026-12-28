@@ -7,6 +7,7 @@
 mod again;
 mod dialog;
 mod form;
+mod found;
 mod kinds;
 mod local;
 mod pick;
@@ -35,6 +36,7 @@ use crate::startup::spawn;
 use dialog::Dialog;
 pub(crate) use dialog::{PICKED, show};
 use form::{Form, Login, Removal};
+pub(crate) use found::{Typed, address_of, found, typed};
 pub use local::LocalPlace;
 pub(crate) use local::is_removed;
 #[cfg(feature = "video")]
@@ -68,6 +70,8 @@ struct Shared {
     is_read: bool,
     local: Arc<[LocalPlace]>,
     saved: Arc<[Connection]>,
+    /// Those that announce themselves in the network.
+    found: Arc<[fm_engine::FoundServer]>,
     /// By the id of the connection.
     states: HashMap<String, PlaceState>,
     /// Servers that did not answer, by the same id.
@@ -150,6 +154,7 @@ pub(crate) fn read(engine: &Engine) {
         return;
     }
     let servers = engine.servers();
+    found::look(&servers, false);
     let read = spawn("places", move || {
         // The disks can take long to answer, and the servers do not wait for them.
         list_servers(&servers);
@@ -162,6 +167,20 @@ pub(crate) fn read(engine: &Engine) {
     });
     if let Err(error) = read {
         tracing::error!(%error, "cannot read the places");
+    }
+}
+
+/// Moves a server up or down in the sidebar.
+pub(crate) fn shift(engine: &Engine, connection: Connection, up: bool) {
+    let servers = engine.servers();
+    let moved = spawn("servers", move || {
+        if let Err(error) = servers.shift(&connection, up) {
+            tracing::warn!(error, "cannot save the order of the servers");
+        }
+        list_servers(&servers);
+    });
+    if let Err(error) = moved {
+        tracing::error!(%error, "cannot move a server");
     }
 }
 
@@ -429,8 +448,16 @@ pub struct WindowPlaces {
 }
 
 impl WindowPlaces {
-    pub(crate) fn add(&self) {
-        self.open(Dialog::Form(Box::new(Form::new(None))));
+    /// `address` fills the form.
+    pub(crate) fn add(&self, address: Option<&str>, name: Option<&str>, servers: &Servers) {
+        found::look(servers, true);
+        let mut form = Form::new(None);
+        if let Some(address) = address {
+            address.clone_into(&mut form.host);
+            form.error = form.take_address().err();
+        }
+        name.unwrap_or_default().clone_into(&mut form.name);
+        self.open(Dialog::Form(Box::new(form)));
     }
 
     pub(crate) fn edit(&self, connection: Connection) {

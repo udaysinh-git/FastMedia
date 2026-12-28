@@ -15,6 +15,7 @@ mod copyparty;
 mod dav;
 #[cfg(feature = "copyparty")]
 mod digest;
+mod discover;
 #[cfg(feature = "copyparty")]
 mod http;
 mod net;
@@ -32,6 +33,7 @@ mod x509;
 mod xml;
 
 pub use access::{AskTrust, Secret};
+pub use discover::{Finder, Found};
 pub use net::{Net, SaveError};
 #[cfg(feature = "sftp")]
 pub use sftp::user_of;

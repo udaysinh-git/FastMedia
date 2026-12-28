@@ -37,7 +37,9 @@ pub use message::{Command, Event, Notice, OpId, SetChange};
 pub use ops::{
     Answer, Choice, Conflict, FileOp, FileProgress, FileReport, Transfer, is_valid_name,
 };
-pub use remotes::{AskTrust, Servers, is_remote_file, is_remote_url, ssh_user};
+pub use remotes::{
+    AskTrust, Finder, FoundServer, Servers, is_remote_file, is_remote_url, ssh_user,
+};
 pub use thumbs::ThumbKinds;
 pub use thumbs::index::{IndexHost, IndexPower, IndexRules, IndexScope, IndexStatus};
 pub use view::{ItemView, ThumbHint, ThumbState};

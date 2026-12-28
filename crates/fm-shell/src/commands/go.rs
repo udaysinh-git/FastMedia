@@ -15,7 +15,7 @@ use super::{
 use crate::args::remote_url;
 use crate::browser::{self, Way, path};
 use crate::open::OpenRequest;
-use crate::places;
+use crate::places::{self, Typed};
 use crate::redraw::Dirty;
 use crate::startup::spawn;
 
@@ -122,6 +122,26 @@ fn edit_path(cx: &mut CommandCx<'_>) -> Outcome {
             Outcome::Ignored
         };
     };
+    match places::typed(unquoted(text.trim())) {
+        Some(Typed::Open(folder)) => {
+            path::close(browser);
+            cx.commands.push(Command {
+                arg: Some(folder.to_string_lossy().into()),
+                ..Command::new("places.open")
+            });
+            return Outcome::Done;
+        }
+        // An address of ours opens without a question.
+        Some(Typed::Unknown(address)) if !fm_engine::is_remote_url(&address) => {
+            path::close(browser);
+            cx.commands.push(Command {
+                arg: Some(address.into()),
+                ..Command::new("places.add")
+            });
+            return Outcome::Done;
+        }
+        _ => {}
+    }
     let Some(folder) = read_path(text, browser.folder()) else {
         return Outcome::Refused(NOT_FOUND);
     };

@@ -518,6 +518,17 @@ impl Connections {
     pub fn remove(&mut self, key: &str) {
         self.list.retain(|known| known.key() != key);
     }
+
+    /// One place up or down in the list.
+    pub fn shift(&mut self, key: &str, up: bool) {
+        let Some(at) = self.list.iter().position(|known| known.key() == key) else {
+            return;
+        };
+        let other = if up { at.checked_sub(1) } else { Some(at + 1) };
+        if let Some(other) = other.filter(|other| *other < self.list.len()) {
+            self.list.swap(at, other);
+        }
+    }
 }
 
 #[cfg(test)]

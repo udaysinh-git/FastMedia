@@ -31,8 +31,8 @@ pub(super) const ROWS: &[Setting] = &[
     )
     .applies(Applies::NewConnection)
     .wired(),
-    toggle("remote.find_servers", true),
-    toggle("remote.warn_plain_http", true),
+    toggle("remote.find_servers", true).wired(),
+    toggle("remote.warn_plain_http", true).wired(),
     toggle("remote.use_ssh_agent", true)
         .applies(Applies::NewConnection)
         .wired(),

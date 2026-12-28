@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use egui::{Id, Key, ScrollArea, Ui};
-use fm_core::{Cause, Certificate, Challenge, Trust};
+use fm_core::{Cause, Certificate, Challenge, Trust, tune};
 use fm_ui::t;
 use fm_ui::text::file_size;
 use fm_ui::theme::{ControlKind, TextRole, TextStyle};
@@ -362,7 +362,8 @@ fn rows(ui: &mut Ui, form: &mut Form, is_new: bool, wish: &mut Wish) {
             Row::Secure => {
                 check(ui, &mut form.https, &t!("places-https"));
                 if !form.https {
-                    let (text, role) = if is_public(&form.host) {
+                    let warns = tune::WARN_PLAIN.is_on() && is_public(&form.host);
+                    let (text, role) = if warns {
                         (t!("places-public-no-https"), TextRole::Danger)
                     } else {
                         (t!("places-no-https"), TextRole::Muted)

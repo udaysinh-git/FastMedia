@@ -107,6 +107,12 @@ impl Net {
         }
     }
 
+    /// Moves a saved connection up or down in the list.
+    pub fn shift(&self, connection: &Connection, up: bool) -> Result<(), String> {
+        self.keeper
+            .change(|saved| saved.shift(&connection.key(), up))
+    }
+
     /// Forgets a connection together with its password.
     pub fn remove(&self, connection: &Connection) -> Result<(), SaveError> {
         self.set_password(connection, None);

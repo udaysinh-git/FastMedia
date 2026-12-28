@@ -186,7 +186,8 @@ fn rows(ui: &mut Ui, cx: &ScreenCx<'_>, browser: &BrowserState, out: &mut Screen
     }
     ui.add_space(space::S8);
     title(ui, cx, &t!("places-connections"));
-    for connection in &*places::saved() {
+    let saved = places::saved();
+    for connection in &*saved {
         let id = connection.id();
         let state = places::state(&id);
         let row = Row {
@@ -224,6 +225,14 @@ fn rows(ui: &mut Ui, cx: &ScreenCx<'_>, browser: &BrowserState, out: &mut Screen
             entries.push(MenuEntry::item(with("places.disconnect", &id), title));
         }
         entries.push(MenuEntry::Line);
+        if !std::ptr::eq(connection, &saved[0]) {
+            let title = t!("cmd-places-move_up");
+            entries.push(MenuEntry::item(with("places.move_up", &id), title));
+        }
+        if !std::ptr::eq(connection, &saved[saved.len() - 1]) {
+            let title = t!("cmd-places-move_down");
+            entries.push(MenuEntry::item(with("places.move_down", &id), title));
+        }
         entries.push(MenuEntry::item(
             with("places.remove", &id),
             t!("cmd-places-remove"),
@@ -240,6 +249,24 @@ fn rows(ui: &mut Ui, cx: &ScreenCx<'_>, browser: &BrowserState, out: &mut Screen
     };
     if row.show(ui, cx).clicked() {
         out.commands.push(Command::new("places.add"));
+    }
+    let found = places::found();
+    if found.is_empty() {
+        return;
+    }
+    ui.add_space(space::S8);
+    title(ui, cx, &t!("places-found"));
+    for one in &found {
+        let row = Row {
+            icon: icon::CLOUD,
+            name: &one.name,
+            selected: false,
+            state: None,
+        };
+        if row.show(ui, cx).clicked() {
+            let address = format!("{}\n{}", places::address_of(one), one.name);
+            out.commands.push(with("places.add", &address));
+        }
     }
 }
 

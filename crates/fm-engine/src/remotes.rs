@@ -35,6 +35,23 @@ const PASSWORD: &str = "FASTMEDIA_PASSWORD";
 #[cfg(feature = "net")]
 const HOST_KEY: &str = "FASTMEDIA_HOST_KEY";
 
+#[cfg(feature = "net")]
+pub use fm_net::{Finder, Found as FoundServer};
+
+/// Without a protocol there is nobody to look for.
+#[cfg(not(feature = "net"))]
+pub struct Finder;
+
+#[cfg(not(feature = "net"))]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FoundServer {
+    pub name: String,
+    pub protocol: fm_config::Protocol,
+    pub host: String,
+    pub port: u16,
+    pub folder: String,
+}
+
 /// Whether the SSH configuration of the user has a user name for this host. Reads the disk.
 pub fn ssh_user(host: &str) -> bool {
     #[cfg(feature = "sftp")]
@@ -287,6 +304,20 @@ impl Servers {
     /// In the order of the sidebar. The error is a line for the user.
     pub fn list(&self) -> Result<Vec<Connection>, String> {
         Ok(self.0.net().connections()?.list)
+    }
+
+    /// Moves a saved connection up or down in the list. Writes to the disk.
+    pub fn shift(&self, connection: &Connection, up: bool) -> Result<(), String> {
+        self.0.net().shift(connection, up)
+    }
+
+    /// Looks for servers in the network until the answer is dropped.
+    pub fn find(
+        &self,
+        listen: bool,
+        tell: impl Fn(Vec<FoundServer>) + Send + 'static,
+    ) -> std::io::Result<Finder> {
+        Finder::start(listen, tell)
     }
 
     /// Saves a connection, and the password in the key store of the system. `None` leaves an
@@ -584,6 +615,18 @@ impl Servers {
 
     pub fn list(&self) -> Result<Vec<Connection>, String> {
         Ok(Vec::new())
+    }
+
+    pub fn shift(&self, _: &Connection, _: bool) -> Result<(), String> {
+        Err("this build knows no servers".into())
+    }
+
+    pub fn find(
+        &self,
+        _: bool,
+        _: impl Fn(Vec<FoundServer>) + Send + 'static,
+    ) -> std::io::Result<Finder> {
+        Err(std::io::ErrorKind::Unsupported.into())
     }
 
     pub fn save(&self, _: &Connection, _: Option<String>) -> Result<Option<String>, String> {

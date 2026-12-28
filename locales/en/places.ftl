@@ -4,6 +4,8 @@ cmd-places-open = Open a place
 cmd-places-edit = Edit connection
 cmd-places-remove = Remove
 cmd-places-disconnect = Disconnect
+cmd-places-move_up = Move up
+cmd-places-move_down = Move down
 cmd-places-sign-in = Sign in to this server
 cmd-places-retry = Connect again
 cmd-places-go = Go to a folder
@@ -13,6 +15,7 @@ cmd-places-unpin = Unpin
 # Sidebar
 places-title = Places
 places-connections = Connections
+places-found = Found
 places-home = Home
 places-pictures = Pictures
 places-videos = Videos

@@ -254,3 +254,12 @@ wait 3000
 expect dialog "none"
 expect folder "cloud / corpus"
 shot places-99-cloud.png
+# Typed addresses: a saved server, and one that nobody knows.
+run browse.edit_path nas/photos
+expect folder "nas / photos"
+run browse.edit_path http://me:word@127.0.0.1:3926/corpus/
+expect dialog "form"
+wait 300
+shot places-100-typed.png
+choose cancel
+expect dialog "none"

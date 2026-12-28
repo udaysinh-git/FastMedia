@@ -164,7 +164,7 @@ fn narrow(goals: &mut Vec<Goal>, text: &str) {
         let about = format!("{} {}", goal.name, goal.path).to_lowercase();
         words.iter().all(|word| about.contains(word))
     });
-    if go::read_path(text, None).is_some() {
+    if go::read_path(text, None).is_some() || places::typed(text).is_some() {
         goals.insert(
             0,
             Goal {
