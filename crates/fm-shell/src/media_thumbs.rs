@@ -8,9 +8,6 @@ use fm_engine::{MediaPicture, MediaThumbs};
 
 #[derive(Default)]
 pub(crate) struct Maker {
-    /// Also reads the covers of songs.
-    #[cfg(feature = "video")]
-    films: fm_video::Films,
     #[cfg(feature = "model3d")]
     models: models::Models,
 }
@@ -31,7 +28,7 @@ impl MediaThumbs for Maker {
     ) -> Result<MediaPicture, DecodeError> {
         match kind {
             #[cfg(feature = "video")]
-            MediaKind::Video | MediaKind::Audio => self.film(file, edge, cancel),
+            MediaKind::Video | MediaKind::Audio => fm_engine::film(file, edge, cancel),
             #[cfg(feature = "model3d")]
             MediaKind::Model => self.models.make(file, edge, cancel),
             _ => Err(DecodeError::damaged("nothing makes thumbnails of this")),
@@ -44,24 +41,6 @@ impl Maker {
     #[cfg(feature = "model3d")]
     pub fn set_gpu(&self, gpu: Option<fm_gpu::GpuContext>) {
         self.models.set_gpu(gpu);
-    }
-
-    #[cfg(feature = "video")]
-    fn film(&self, file: &Path, edge: u32, cancel: &Cancel) -> Result<MediaPicture, DecodeError> {
-        use fm_video::ExtractError;
-
-        let still = self.films.still(file, edge, cancel);
-        let still = still.map_err(|error| match error {
-            ExtractError::Cancelled => DecodeError::Cancelled,
-            ExtractError::TimedOut(_) => DecodeError::TimedOut,
-            error => DecodeError::damaged(error.to_string()),
-        })?;
-        Ok(MediaPicture {
-            pixels: still.pixels,
-            orientation: still.orientation,
-            full_size: still.full_size,
-            duration: still.duration,
-        })
     }
 }
 
@@ -78,8 +57,12 @@ mod models {
     use fm_engine::MediaPicture;
     use fm_gpu::GpuContext;
 
-    /// Larger files keep the plate, since all of it has to be read.
-    const MOST_BYTES: u64 = 200 << 20;
+    /// Larger files keep the plate, since all of it has to be read. With little free memory it is
+    /// less, down to `USUAL_BYTES`.
+    const MOST_BYTES: u64 = 1 << 30;
+    const USUAL_BYTES: u64 = 200 << 20;
+    /// Of the free memory: the file, the model in main memory and its copy for the GPU.
+    const PART: u64 = 4;
     const MOST_TRIANGLES: usize = 20_000_000;
     /// Between two looks at `Cancel`.
     const TICK: Duration = Duration::from_millis(10);
@@ -135,8 +118,9 @@ mod models {
             cancel: &Cancel,
         ) -> Result<MediaPicture, DecodeError> {
             let needed = fs::metadata(file)?.len();
-            if needed > MOST_BYTES {
-                let allowed = MOST_BYTES;
+            let free = fm_platform::memory_status().map(|memory| memory.available);
+            let allowed = most_bytes(free);
+            if needed > allowed {
                 return Err(DecodeError::TooLarge { needed, allowed });
             }
             let _turn = self.turn(cancel)?;
@@ -172,6 +156,12 @@ mod models {
         }
     }
 
+    fn most_bytes(free: Option<u64>) -> u64 {
+        free.map_or(USUAL_BYTES, |free| {
+            (free / PART).clamp(USUAL_BYTES, MOST_BYTES)
+        })
+    }
+
     fn refused(error: RenderError) -> DecodeError {
         match error {
             RenderError::Cancelled => DecodeError::Cancelled,
@@ -185,6 +175,14 @@ mod models {
         use fm_testkit::corpus_path;
 
         use super::*;
+
+        #[test]
+        fn large_models_need_free_memory() {
+            assert_eq!(most_bytes(None), 200 << 20);
+            assert_eq!(most_bytes(Some(0)), 200 << 20);
+            assert_eq!(most_bytes(Some(2 << 30)), 512 << 20);
+            assert_eq!(most_bytes(Some(64 << 30)), 1 << 30);
+        }
 
         #[test]
         fn a_model_is_drawn_in_the_middle() {

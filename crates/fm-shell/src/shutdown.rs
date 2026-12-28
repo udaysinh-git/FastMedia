@@ -8,8 +8,9 @@ use std::{env, fs, io, thread};
 
 use fm_config::Paths;
 
-use crate::keep;
 use crate::startup::spawn;
+use crate::viewer::tools::save;
+use crate::{keep, system};
 
 /// From the last window to the end of the process. The waits for single threads are shorter.
 const GRACE: Duration = Duration::from_secs(5);
@@ -36,6 +37,7 @@ struct Progress {
     problem: Option<String>,
     rescue: Option<Rescue>,
     gpu_is_left: bool,
+    is_over: bool,
 }
 
 static PROGRESS: Mutex<Progress> = Mutex::new(Progress {
@@ -44,6 +46,7 @@ static PROGRESS: Mutex<Progress> = Mutex::new(Progress {
     problem: None,
     rescue: None,
     gpu_is_left: false,
+    is_over: false,
 });
 
 fn progress() -> MutexGuard<'static, Progress> {
@@ -102,6 +105,11 @@ pub(crate) fn leave_gpu() {
     progress().gpu_is_left = true;
 }
 
+/// Nothing is left that could hang. Only the user may still read why the program ends.
+pub fn over() {
+    progress().is_over = true;
+}
+
 /// The last call of the program. Ends the process here if the GPU was left with work, since the usual
 /// way out runs parts of the driver.
 pub fn finish(code: u8) {
@@ -117,6 +125,14 @@ fn print(text: &str) {
 
 fn watch() {
     thread::sleep(GRACE);
+    if save::is_writing() {
+        // Slow and no hang. The stages after it get their time again.
+        save::finish(system::SAVES);
+        thread::sleep(GRACE);
+    }
+    if progress().is_over {
+        return;
+    }
     let (stage, rescue, problem) = {
         let mut now = progress();
         (now.stage, now.rescue.take(), now.problem.take())

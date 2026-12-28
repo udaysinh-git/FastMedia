@@ -91,6 +91,7 @@ pub struct Converter {
     /// The source has an alpha channel to multiply with.
     alpha: bool,
     to_working: Mat3,
+    is_hdr: bool,
     work: Work,
 }
 
@@ -142,14 +143,18 @@ impl Converter {
     ) -> Result<Self, ColorError> {
         let (conversion, full_range) = source::read(source)?;
         let alpha = straight_alpha && !layout.is_gray();
+        // Tables end at white, and floats go on above it.
+        let is_float = matches!(layout, Layout::Rgba16F | Layout::GrayF32);
+        let mut is_hdr = is_float;
         let (curves, step) = match conversion {
             Conversion::Matrix { curves, matrix } => {
-                let hdr = curves.iter().any(|c| matches!(c, Curve::Pq | Curve::Hlg));
-                if matches!(layout, Layout::Rgba8 | Layout::Gray8) && !hdr {
+                is_hdr |= curves.iter().any(|c| matches!(c, Curve::Pq | Curve::Hlg));
+                if matches!(layout, Layout::Rgba8 | Layout::Gray8) && !is_hdr {
                     return Ok(Self {
                         layout,
                         alpha,
                         to_working: matrix,
+                        is_hdr: false,
                         work: Work::bytes(&curves, full_range),
                     });
                 }
@@ -161,6 +166,7 @@ impl Converter {
                 (curves, step)
             }
             Conversion::Lut(transform) => {
+                is_hdr = false;
                 let decode = table(&Curve::SRGB, Layout::Gray16, true);
                 let unchanged = [Curve::LINEAR, Curve::LINEAR, Curve::LINEAR];
                 (unchanged, Step::Lut(transform, decode))
@@ -175,6 +181,7 @@ impl Converter {
             layout,
             alpha,
             to_working: IDENTITY,
+            is_hdr,
             work: Work::Linear { values, step },
         })
     }
@@ -184,6 +191,11 @@ impl Converter {
             Work::Bytes { .. } => Output::Srgb8,
             Work::Linear { .. } => Output::LinearF16,
         }
+    }
+
+    /// The result can be brighter than white, see [`roll_off`].
+    pub fn is_hdr(&self) -> bool {
+        self.is_hdr
     }
 
     /// Linear light in the primaries of the result to linear Rec.2020.
@@ -429,6 +441,24 @@ impl Step {
             }
         }
     }
+}
+
+/// Fits light above white into the last fifth of a display without HDR, so that bright parts keep
+/// their steps. `display.wgsl` has the same.
+pub fn roll_off(light: [f32; 3]) -> [f32; 3] {
+    const START: f32 = 0.8;
+    let peak = light.into_iter().fold(0.0, f32::max);
+    if peak <= START {
+        return light;
+    }
+    let room = 1.0 - START;
+    let new_peak = 1.0 - room * room / (peak + room - START);
+    // The brightest colours lose some of their strength, as they do to the eye.
+    let gray = 1.0 - 1.0 / (0.15 * (peak - new_peak) + 1.0);
+    light.map(|v| {
+        let pressed = v * new_peak / peak;
+        pressed + (new_peak - pressed) * gray
+    })
 }
 
 fn multiply(m: &Mat3, [r, g, b, a]: [f32; 4]) -> [f32; 4] {

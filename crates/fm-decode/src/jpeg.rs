@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bytes::Bytes;
+use fm_color::Ink;
 use fm_core::{
     Alpha, ByteSource, ColorInfo, DecodeCtx, DecodeError, DecodeReq, Decoded, Decoder, DecoderCaps,
     DecoderId, FormatId, ImageInfo, ImageReader, Orientation, PixelBuf, PixelFormat, PixelStorage,
@@ -15,7 +16,7 @@ use zune_jpeg::{JpegDecoder, JpegScale};
 
 use crate::exif::ExifData;
 use crate::jpeg_small::{self, Miss};
-use crate::rows::no_regions;
+use crate::rows::{cut_off, no_regions, spoiled};
 use crate::{input, mpf, profile};
 
 const FORMAT: FormatId = FormatId::Jpeg;
@@ -71,6 +72,8 @@ struct JpegReader {
     /// The files of the smaller versions, not checked yet.
     previews: Vec<Bytes>,
     input: ColorSpace,
+    /// For CMYK with a profile.
+    ink: Option<Ink>,
     /// Memory for coefficients that a progressive picture needs at any output size.
     coefficient_bytes: u64,
     lossless: bool,
@@ -117,12 +120,15 @@ impl JpegReader {
         let mut previews =
             index.map_or_else(Vec::new, |(block, at)| mpf::previews(&bytes, block, at));
         previews.extend(exif.thumbnail);
-        // zune-jpeg turns CMYK into RGB by a fixed rule, after which a CMYK profile is wrong.
         let is_cmyk = matches!(input, ColorSpace::CMYK | ColorSpace::YCCK);
-        let profile = decoder.icc_profile().filter(|_| !is_cmyk);
+        let profile = decoder.icc_profile();
+        let ink = { profile.as_deref() }
+            .filter(|_| is_cmyk)
+            .and_then(profile::ink);
         let color = match profile {
+            // Without a good profile zune-jpeg turns the inks into RGB by a fixed rule.
+            _ if is_cmyk => ink.is_some().then_some(ColorInfo::DisplayP3),
             Some(profile) => Some(ColorInfo::icc(profile)),
-            None if is_cmyk => None,
             None if exif.adobe_rgb => profile::adobe_rgb(),
             None => exif.srgb.then_some(ColorInfo::Srgb),
         };
@@ -146,6 +152,7 @@ impl JpegReader {
             },
             previews,
             input,
+            ink,
             coefficient_bytes,
             lossless,
             ends_early: !has_end_marker(&bytes),
@@ -223,6 +230,7 @@ impl JpegReader {
         let (format, output) = match self.input {
             ColorSpace::Luma => (PixelFormat::Gray8, ColorSpace::Luma),
             ColorSpace::RGB => (PixelFormat::Rgba8, ColorSpace::RGB),
+            _ if self.ink.is_some() => (PixelFormat::Rgba8, ColorSpace::CMYK),
             _ => (PixelFormat::Rgba8, ColorSpace::RGBA),
         };
         let rgb_bytes = if expand { size.pixels() * 3 } else { 0 };
@@ -250,6 +258,9 @@ impl JpegReader {
             }
         } else {
             run(pixels.bytes_mut())?;
+        }
+        if let Some(ink) = &self.ink {
+            print(ink, pixels.bytes_mut(), ctx)?;
         }
 
         self.finished(pixels, scale.is_some())
@@ -358,6 +369,24 @@ impl ImageReader for JpegReader {
     }
 }
 
+/// Gives the pixels the colours that the inks have on paper. Files store light, so 0 is full ink.
+fn print(ink: &Ink, pixels: &mut [u8], ctx: &DecodeCtx) -> Result<(), DecodeError> {
+    const PART: usize = 4096;
+    let mut values = [[0.0; 4]; PART];
+    for pixels in pixels.as_chunks_mut::<4>().0.chunks_mut(PART) {
+        ctx.check()?;
+        let values = &mut values[..pixels.len()];
+        for (value, pixel) in values.iter_mut().zip(&*pixels) {
+            *value = pixel.map(|light| f32::from(255 - light) / 255.0);
+        }
+        ink.convert(values);
+        for (pixel, value) in pixels.iter_mut().zip(values) {
+            *pixel = value.map(|v| (v * 255.0).round() as u8);
+        }
+    }
+    Ok(())
+}
+
 /// The checks of `DecodeCtx::check` in a form that zune-jpeg can keep.
 fn stop(ctx: &DecodeCtx) -> impl Fn() -> bool + Send + Sync + 'static {
     let cancel = ctx.cancel.clone();
@@ -391,7 +420,9 @@ fn map_error(error: DecodeErrors, ctx: &DecodeCtx) -> DecodeError {
         DecodeErrors::SofError(detail) if detail.starts_with("Unsupported") => {
             DecodeError::unsupported(FORMAT, detail)
         }
-        other => DecodeError::damaged(other.to_string()),
+        DecodeErrors::ZeroError => DecodeError::damaged("the picture has no pixels"),
+        other if other.is_recoverable_eof() => cut_off(),
+        other => spoiled(other),
     }
 }
 
@@ -750,5 +781,31 @@ mod tests {
         let source = Arc::new(MemorySource::new(corpus_bytes("a.jpg")));
         let reader = ZuneJpeg.open(source, &DecodeCtx::new(&cancel, &limits));
         assert_eq!(reader.unwrap().info().size, Size::new(640, 480));
+    }
+
+    #[test]
+    fn a_print_profile_gives_the_colours() {
+        let file = corpus_bytes("cmyk.jpg");
+        let mut with_profile = file[..2].to_vec();
+        let profile = crate::profile::tests::cmyk_profile();
+        with_profile.extend([0xff, 0xe2]);
+        with_profile.extend((profile.len() as u16 + 16).to_be_bytes());
+        with_profile.extend(b"ICC_PROFILE\0\x01\x01");
+        with_profile.extend(profile);
+        with_profile.extend(&file[2..]);
+        let shown = |file: Vec<u8>| crate::rows::tests::decode(&ZuneJpeg, file, Target::Full);
+        let (plain, printed) = (shown(file).unwrap().base, shown(with_profile).unwrap().base);
+        assert_eq!(
+            (&plain.color, plain.color_assumed),
+            (&ColorInfo::Srgb, true)
+        );
+        assert_eq!(
+            (&printed.color, printed.color_assumed),
+            (&ColorInfo::DisplayP3, false)
+        );
+        assert_ne!(plain.bytes(), printed.bytes());
+        let is_opaque =
+            |pixels: &PixelBuf| pixels.bytes().iter().skip(3).step_by(4).all(|a| *a == 255);
+        assert!(is_opaque(&plain) && is_opaque(&printed));
     }
 }

@@ -42,6 +42,7 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(gpu: &GpuContext, window: Arc<Window>) -> Result<Self, SurfaceError> {
+        crate::dialog::add(&window);
         let size = window.inner_size().into();
         let surface = WindowSurface::new(gpu, window, size, SurfaceOptions::default())?;
         Ok(Self {
@@ -51,6 +52,7 @@ impl Screen {
     }
 
     pub fn acquire(&mut self, gpu: &GpuContext, size: [u32; 2]) -> Acquired {
+        let _step = crate::bench::start::step("acquire");
         self.surface.resize(gpu, size);
         self.surface.acquire(gpu)
     }

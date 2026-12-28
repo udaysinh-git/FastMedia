@@ -1,4 +1,4 @@
-//! Builds `fastmedia` with the `dist` profile and packs it for the current system.
+//! Builds the programs with the `dist` profile and packs it for the current system.
 
 use std::env::consts;
 use std::path::{Path, PathBuf};
@@ -32,8 +32,8 @@ pub fn run() -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("xtask has no parent folder")?;
-    let program = build(root)?;
-    let target = program
+    let programs = build(root)?;
+    let target = programs[0]
         .ancestors()
         .nth(2)
         .ok_or("the program is not in a target folder")?;
@@ -45,7 +45,7 @@ pub fn run() -> Result<(), String> {
     empty_dir(&work)?;
     empty_dir(&out)?;
     empty_dir(&stage)?;
-    for file in TEXTS.iter().map(|text| root.join(text)).chain([program]) {
+    for file in TEXTS.iter().map(|text| root.join(text)).chain(programs) {
         copy_into(&file, &stage)?;
     }
 
@@ -87,13 +87,17 @@ pub fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// Returns the path of the program, which depends on the target folder of the user's Cargo config.
-fn build(root: &Path) -> Result<PathBuf, String> {
+/// `fm-worker` decodes files for `fastmedia`, which looks for it beside itself.
+const PROGRAMS: [&str; 2] = ["fastmedia", "fm-worker"];
+
+/// Returns the paths of the programs, which depend on the target folder of the user's Cargo config.
+fn build(root: &Path) -> Result<[PathBuf; 2], String> {
     let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     command
         .current_dir(root)
         .args(["build", "--locked", "--profile", "dist"])
-        .args(["--package", "fastmedia", "--features", "full"])
+        .args(PROGRAMS.map(|name| format!("--package={name}")))
+        .args(["--features", "fastmedia/full"])
         .arg("--message-format=json-render-diagnostics")
         .env("MACOSX_DEPLOYMENT_TARGET", MIN_MACOS)
         .stderr(Stdio::inherit());
@@ -110,15 +114,18 @@ fn build(root: &Path) -> Result<PathBuf, String> {
     if !output.status.success() {
         return Err(format!("cargo build: {}", output.status));
     }
-    program_path(&String::from_utf8_lossy(&output.stdout))
-        .ok_or_else(|| "cargo build reported no fastmedia program".to_owned())
+    let messages = String::from_utf8_lossy(&output.stdout);
+    let path = |name| {
+        program_path(&messages, name).ok_or_else(|| format!("cargo build reported no {name}"))
+    };
+    Ok([path(PROGRAMS[0])?, path(PROGRAMS[1])?])
 }
 
-fn program_path(messages: &str) -> Option<PathBuf> {
+fn program_path(messages: &str, name: &str) -> Option<PathBuf> {
     messages
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|message| message["target"]["name"] == "fastmedia")
+        .filter(|message| message["target"]["name"] == name)
         .find_map(|message| message["executable"].as_str().map(PathBuf::from))
 }
 
@@ -226,6 +233,8 @@ mod tests {
             {"reason":"compiler-artifact","target":{"name":"other"},"executable":"/t/dist/other"}
             {"reason":"compiler-artifact","target":{"name":"fastmedia"},"executable":"/t/dist/fastmedia"}
             {"reason":"build-finished","success":true}"#;
-        assert_eq!(program_path(messages), Some("/t/dist/fastmedia".into()));
+        let path = |name| program_path(messages, name);
+        assert_eq!(path("fastmedia"), Some("/t/dist/fastmedia".into()));
+        assert_eq!(path("fm-worker"), None);
     }
 }

@@ -9,10 +9,11 @@ use fm_gpu::GpuContext;
 use fm_mpv_sys::Handle;
 use fm_scene::SurfaceFrame;
 
-use crate::port::Exchange;
+use crate::port::{Exchange, FrameReport, Frames};
 
 mod command;
 mod control;
+mod frames;
 mod playback;
 mod stream;
 mod watch;
@@ -219,6 +220,28 @@ impl Player {
         self.shared.exchange.set_target(gpu, size);
     }
 
+    /// Tells the device of the window as early as possible, so that a film can stay on it. The
+    /// frames themselves begin with [`Player::set_output`].
+    pub fn set_gpu(&self, gpu: &GpuContext) {
+        self.shared.exchange.set_gpu(gpu);
+    }
+
+    /// Which way the frames take from the next film on.
+    pub fn set_frames(&self, frames: Frames) {
+        self.shared.exchange.set_frames(frames);
+    }
+
+    /// What the frames of the open file have cost so far.
+    pub fn report(&self) -> FrameReport {
+        self.shared.exchange.report()
+    }
+
+    /// Lets the next frame on the GPU fail, to see how the film goes on.
+    #[doc(hidden)]
+    pub fn break_frames(&self) {
+        self.shared.exchange.break_next();
+    }
+
     /// The newest frame of the open file.
     pub fn frame(&self) -> Option<SurfaceFrame> {
         self.shared.exchange.latest()
@@ -232,6 +255,7 @@ impl Player {
             stage,
             volume: state.playback.volume,
             muted: state.playback.muted,
+            frames: state.playback.frames,
             watched: Arc::clone(&state.playback.watched),
             refused: Arc::clone(&state.playback.refused),
             ..Playback::new()

@@ -686,6 +686,11 @@ fn awaited(window: &WindowState, engine: &Engine) -> Vec<String> {
         need(!viewer.info.is_waiting(), "the info panel");
         need(!viewer.is_moving(), "the camera");
     }
+    #[cfg(any(feature = "video", feature = "model3d"))]
+    need(
+        !crate::commands::media::clip::is_saving(),
+        "a picture that is saved",
+    );
     if !window.dirty.is_empty() {
         waits.push(format!("a frame for {}", window.dirty));
     }

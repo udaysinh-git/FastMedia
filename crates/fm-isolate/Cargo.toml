@@ -10,6 +10,24 @@ publish.workspace = true
 
 [dependencies]
 fm-core.workspace = true
+bytes.workspace = true
+postcard = { workspace = true, features = ["use-std"] }
+serde.workspace = true
+tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs", "mm", "process", "shm", "stdio", "thread"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_JobObjects",
+    "Win32_System_Memory",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
 
 [lints]
 workspace = true

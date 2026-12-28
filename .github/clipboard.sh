@@ -25,6 +25,10 @@ case "$(uname -s)" in
     [[ $found == */desk/a.jpg ]]
     cp desk/to/b.png outside/c.png
     osascript -e "set the clipboard to POSIX file \"$PWD/outside/c.png\""
+    # Tells whose fault it is when the program then pastes nothing.
+    found=$(osascript -e 'POSIX path of (the clipboard as «class furl»)')
+    echo "The clipboard has $found"
+    [[ $found == */outside/c.png ]]
     ;;
   *) exit 0 ;;
 esac

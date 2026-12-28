@@ -1,6 +1,7 @@
 //! ICC profiles for files that describe their colours in another way.
 
-use fm_core::ColorInfo;
+use fm_color::Ink;
+use fm_core::{ColorInfo, tune};
 
 /// Larger profiles are not read. The largest printer profiles have about 4 MB.
 pub const MAX_PROFILE: u64 = 8 << 20;
@@ -8,6 +9,22 @@ pub const MAX_PROFILE: u64 = 8 << 20;
 /// Whether a profile is for pixels of red, green and blue.
 pub fn is_rgb(profile: &[u8]) -> bool {
     profile.get(16..20) == Some(b"RGB ")
+}
+
+/// Whether a profile is for pixels that only have brightness.
+pub fn is_gray(profile: &[u8]) -> bool {
+    profile.get(16..20) == Some(b"GRAY")
+}
+
+/// The conversion for pixels of ink. `None` when the profile is for something else, is damaged, or
+/// when the user does not want profiles.
+pub fn ink(profile: &[u8]) -> Option<Ink> {
+    if profile.get(16..20) != Some(b"CMYK") || !tune::USE_PROFILES.is_on() {
+        return None;
+    }
+    let ink = Ink::new(profile);
+    ink.inspect_err(|error| tracing::warn!(%error, "no colours from the profile"))
+        .ok()
 }
 
 /// CIE xy coordinates of the white point and of the three colours.
@@ -211,8 +228,56 @@ fn text_tag(text: &str) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// A small profile for print: paper is white, cyan is blue, and all other inks are black.
+    pub fn cmyk_profile() -> Vec<u8> {
+        const TAG: usize = 128 + 4 + 12;
+        let mut table = b"mft1\0\0\0\0\x04\x03\x02\0".to_vec();
+        table.extend(
+            [1, 0, 0, 0, 1, 0, 0, 0, 1]
+                .map(|v| fixed(f64::from(v)))
+                .as_flattened(),
+        );
+        let straight: Vec<u8> = (0..=255).collect();
+        (0..4).for_each(|_| table.extend(&straight));
+        for corner in 0..16 {
+            // The first ink changes slowest.
+            table.extend(match corner {
+                0 => [255, 128, 128],
+                8 => [120, 128, 68],
+                _ => [0, 128, 128],
+            });
+        }
+        (0..3).for_each(|_| table.extend(&straight));
+        let mut profile = vec![0; TAG];
+        let mut put =
+            |at: usize, bytes: &[u8]| profile[at..at + bytes.len()].copy_from_slice(bytes);
+        put(0, &((TAG + table.len()) as u32).to_be_bytes());
+        put(8, &[2, 0x40, 0, 0]);
+        put(12, b"prtrCMYKLab ");
+        put(24, &[0x07, 0xea, 0, 1, 0, 1]);
+        put(36, b"acsp");
+        put(68, &xyz_tag(D50)[8..]);
+        put(128, &1_u32.to_be_bytes());
+        put(132, b"A2B0");
+        put(136, &(TAG as u32).to_be_bytes());
+        put(140, &(table.len() as u32).to_be_bytes());
+        profile.extend(table);
+        profile
+    }
+
+    #[test]
+    fn inks_get_the_colours_of_their_profile() {
+        let ink = ink(&cmyk_profile()).unwrap();
+        let mut pixels = [[0.0; 4], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+        ink.convert(&mut pixels);
+        let [white, cyan, black] = pixels;
+        assert!(white.iter().all(|v| *v > 0.97), "{white:?}");
+        assert!(cyan[2] > cyan[0] + 0.2, "{cyan:?}");
+        assert!(black[..3].iter().all(|v| *v < 0.05), "{black:?}");
+    }
 
     #[test]
     fn colorants_match_the_published_ones() {

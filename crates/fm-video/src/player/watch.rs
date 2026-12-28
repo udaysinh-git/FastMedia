@@ -10,6 +10,7 @@ use fm_mpv_sys::{Format, Value};
 
 use super::control::{Control, Session};
 use super::playback::{About, Chapter, StreamFacts, Track, TrackKind};
+use crate::software::Colors;
 
 /// More tracks or chapters than any menu can show.
 const MOST_ENTRIES: i64 = 500;
@@ -123,6 +124,14 @@ impl Control {
     }
 
     pub(super) fn refresh(&self, session: &mut Session) {
+        // Neither is there before mpv has seen a picture.
+        let text = |name| session.mpv.handle().get(name, Format::Text);
+        if let (Value::Text(primaries), Value::Text(gamma)) =
+            (text("video-params/primaries"), text("video-params/gamma"))
+        {
+            let colors = Colors::new(&primaries, &gamma);
+            self.shared.exchange.set_colors(colors);
+        }
         for (number, (name, format)) in (0..).zip(WATCHED) {
             let value = session.mpv.handle().get(name, format);
             self.changed(session, number, &value);

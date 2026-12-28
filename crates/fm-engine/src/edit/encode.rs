@@ -1,6 +1,6 @@
 //! Writes JPEG, PNG, WebP and AVIF. The last two come with batch 20.
 
-use fm_core::{Alpha, DecodeError, PixelBuf, PixelFormat};
+use fm_core::{Alpha, ColorInfo, DecodeError, PixelBuf, PixelFormat};
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
 fn wrong(error: impl std::fmt::Display) -> DecodeError {
@@ -11,7 +11,7 @@ fn check(pixels: &PixelBuf) -> Result<(), DecodeError> {
     if pixels.format == PixelFormat::Rgba8 {
         Ok(())
     } else {
-        Err(wrong("only 8 bits in sRGB can be written"))
+        Err(wrong("only 8 bits can be written"))
     }
 }
 
@@ -39,7 +39,8 @@ pub fn encode_png(pixels: &PixelBuf) -> Result<Vec<u8>, DecodeError> {
     Ok(file)
 }
 
-/// `pixels` are `Rgba8` in sRGB. Transparent ones lie on white.
+/// `pixels` are `Rgba8` in sRGB, or in the space of their profile, which goes into the file.
+/// Transparent ones lie on white.
 pub fn encode_jpeg(pixels: &PixelBuf, quality: u8) -> Result<Vec<u8>, DecodeError> {
     check(pixels)?;
     let side = |side: u32| u16::try_from(side).map_err(|_| wrong("too large for a JPEG file"));
@@ -48,6 +49,9 @@ pub fn encode_jpeg(pixels: &PixelBuf, quality: u8) -> Result<Vec<u8>, DecodeErro
     let mut encoder = Encoder::new(&mut file, quality);
     if quality >= 90 {
         encoder.set_sampling_factor(SamplingFactor::F_1_1);
+    }
+    if let ColorInfo::Icc { profile, .. } = &pixels.color {
+        encoder.add_icc_profile(profile).map_err(wrong)?;
     }
     encoder
         .encode(&opaque(pixels), width, height, ColorType::Rgb)

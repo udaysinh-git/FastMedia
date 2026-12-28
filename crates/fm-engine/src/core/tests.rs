@@ -791,6 +791,20 @@ fn a_changed_file_is_decoded_again() {
 }
 
 #[test]
+fn pictures_are_decoded_again_for_a_setting() {
+    let mut sim = Sim::folder();
+    sim.focus(5);
+    sim.settle();
+    sim.started();
+    sim.step([Input::DecodeAgain]);
+    sim.settle();
+    let started = sim.started();
+    for job in ["preview 5", "fit 5", "full 5"] {
+        assert!(started.iter().any(|name| name == job), "{started:?}");
+    }
+}
+
+#[test]
 fn a_new_order_waits_for_the_one_before() {
     let mut sim = Sim::folder();
     let set = sim.set;
@@ -821,6 +835,29 @@ fn a_new_order_waits_for_the_one_before() {
     assert_eq!(sim.core.sets[&set].snapshot.order.len(), 2);
     sim.step([Input::Listed(new, snapshot(4))]);
     assert_eq!(sim.core.sets[&set].snapshot.order.len(), 4);
+}
+
+#[test]
+fn a_listing_that_was_stopped_keeps_what_it_has() {
+    let mut sim = Sim::folder();
+    let set = sim.set;
+    let view = FolderView {
+        subfolders: true,
+        ..FolderView::default()
+    };
+    sim.step([Input::Command(OpId(2), Command::SetView { set, view })]);
+    let (run, _, cancel) = sim.lists.pop().unwrap();
+    let state = ListState::Listing { found: 30 };
+    let snapshot = |rev| Files::of(0, &names(30)).snapshot(set, rev, state.clone());
+    sim.step([Input::Listed(run, snapshot(9))]);
+    sim.step([Input::Command(OpId(3), Command::StopListing { set })]);
+    assert!(cancel.is_cancelled());
+    sim.step([Input::ListEnded(run, Err(VfsErrorKind::Cancelled.into()))]);
+    let stopped = &sim.core.sets[&set];
+    assert_eq!(stopped.snapshot.order.len(), 30);
+    assert!(stopped.view.subfolders && stopped.is_idle());
+    assert!(matches!(stopped.snapshot.state, ListState::Partial(_)));
+    assert!(sim.lists.is_empty(), "it does not begin again");
 }
 
 #[test]

@@ -43,6 +43,8 @@ struct HdrFile {
     bytes: Bytes,
     pixels: usize,
     width: usize,
+    /// The values are CIE XYZ, else red, green and blue.
+    is_xyz: bool,
 }
 
 fn parse(bytes: Bytes, ctx: &DecodeCtx) -> Result<RowReader<HdrFile>, DecodeError> {
@@ -53,13 +55,12 @@ fn parse(bytes: Bytes, ctx: &DecodeCtx) -> Result<RowReader<HdrFile>, DecodeErro
         at += len + 1;
         Some(rest[..len].trim_ascii())
     };
+    let mut is_xyz = false;
     // The header ends with an empty line.
     loop {
         match line().ok_or_else(cut_off)? {
             b"" => break,
-            b"FORMAT=32-bit_rle_xyze" => {
-                return Err(DecodeError::unsupported(FORMAT, "XYZ colours"));
-            }
+            b"FORMAT=32-bit_rle_xyze" => is_xyz = true,
             _ => {}
         }
     }
@@ -87,6 +88,7 @@ fn parse(bytes: Bytes, ctx: &DecodeCtx) -> Result<RowReader<HdrFile>, DecodeErro
         file: HdrFile {
             pixels: at,
             width: size.width as usize,
+            is_xyz,
             bytes,
         },
     })
@@ -113,6 +115,13 @@ fn parse_shape(line: &[u8]) -> Option<(Size, Orientation)> {
     Some((Size::new(width, height), orientation))
 }
 
+/// XYZ to BT.709. Equal values are white in these files.
+const FROM_XYZ: [[f32; 3]; 3] = [
+    [2.5653, -1.1668, -0.3984],
+    [-1.0221, 1.9783, 0.0438],
+    [0.0747, -0.2519, 1.1772],
+];
+
 /// Red, green and blue with a common exponent.
 type Rgbe = [u8; 4];
 
@@ -130,8 +139,13 @@ impl RowFile for HdrFile {
             let out = out.as_chunks_mut::<2>().0.as_chunks_mut::<4>().0;
             for (out, [r, g, b, exponent]) in out.iter_mut().zip(&row) {
                 let scale = scales[usize::from(*exponent)];
-                let half = |value: u8| to_half(f32::from(value) * scale).to_ne_bytes();
-                *out = [half(*r), half(*g), half(*b), to_half(1.0).to_ne_bytes()];
+                let mut color = [*r, *g, *b].map(|value| f32::from(value) * scale);
+                if self.is_xyz {
+                    let [x, y, z] = color;
+                    color = FROM_XYZ.map(|row| row[0] * x + row[1] * y + row[2] * z);
+                }
+                let [r, g, b] = color.map(|value| to_half(value).to_ne_bytes());
+                *out = [r, g, b, to_half(1.0).to_ne_bytes()];
             }
             Ok(())
         }))
@@ -229,6 +243,27 @@ mod tests {
             .map(|s| from_half(u16::from_ne_bytes(*s)))
             .collect();
         assert_eq!(first, [1.0, 0.5, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn xyz_becomes_red_green_and_blue() {
+        let head = b"#?RADIANCE\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 2\n";
+        // White, then the red of BT.709.
+        let pixels = [128, 128, 128, 129, 129, 65, 5, 128];
+        let file = [&head[..], &pixels].concat();
+        let decoded = decode(&Hdr, file, Target::Full).unwrap();
+        let samples = decoded.base.bytes().as_chunks::<2>().0;
+        let samples: Vec<f32> = { samples.iter() }
+            .map(|s| from_half(u16::from_ne_bytes(*s)))
+            .collect();
+        for white in &samples[..3] {
+            assert!((white - 1.0).abs() < 0.001, "{samples:?}");
+        }
+        assert!(samples[4] > 0.9, "{samples:?}");
+        assert!(
+            samples[5].abs() < 0.03 && samples[6].abs() < 0.03,
+            "{samples:?}"
+        );
     }
 
     #[test]

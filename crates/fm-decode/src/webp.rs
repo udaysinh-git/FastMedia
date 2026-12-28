@@ -1,4 +1,4 @@
-use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom};
+use std::io::BufReader;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -11,8 +11,9 @@ use image_webp::{DecodingError, WebPDecoder};
 
 use crate::anim::WebPFrames;
 use crate::exif::ExifData;
+use crate::input::Checked;
 use crate::profile::{self, MAX_PROFILE};
-use crate::rows::{decode_whole, decoded, no_regions, still};
+use crate::rows::{cut_off, decode_whole, decoded, no_regions, spoiled, still};
 use crate::{coded, input};
 
 const FORMAT: FormatId = FormatId::WebP;
@@ -37,10 +38,26 @@ impl Decoder for WebP {
         src: Arc<dyn ByteSource>,
         ctx: &DecodeCtx,
     ) -> Result<Box<dyn ImageReader>, DecodeError> {
-        let bytes = input::read_whole(&*src, ctx)?;
+        let bytes = without_false_alpha(input::read_whole(&*src, ctx)?);
         let info = read_info(&bytes, ctx)?;
         Ok(Box::new(WebPReader { bytes, info }))
     }
+}
+
+/// Some files announce alpha and have none, which the crate takes for damage. Browsers show them as
+/// opaque.
+fn without_false_alpha(bytes: Bytes) -> Bytes {
+    const FLAGS: usize = 20;
+    const ALPHA: u8 = 0x10;
+    let is_announced =
+        bytes.get(12..16) == Some(b"VP8X") && bytes.get(FLAGS).is_some_and(|f| f & ALPHA != 0);
+    // Alpha has its place in front of the lossy pixels, where this stops.
+    if !is_announced || coded::webp_frame(&bytes).is_none() {
+        return bytes;
+    }
+    let mut bytes = Vec::from(bytes);
+    bytes[FLAGS] &= !ALPHA;
+    bytes.into()
 }
 
 struct WebPReader {
@@ -48,33 +65,11 @@ struct WebPReader {
     info: ImageInfo,
 }
 
-/// Checks the context whenever the decoder needs more of the file. The lossy decoder reads all of
-/// it at the start and cannot be stopped later.
-struct Checked<'a> {
-    file: Cursor<Bytes>,
-    ctx: DecodeCtx<'a>,
-}
-
-impl Read for Checked<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.ctx.check().map_err(io::Error::other)?;
-        self.file.read(buf)
-    }
-}
-
-impl Seek for Checked<'_> {
-    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        self.file.seek(to)
-    }
-}
-
+/// The lossy decoder reads all of the file at the start and cannot be stopped later.
 type Reader<'a> = WebPDecoder<BufReader<Checked<'a>>>;
 
 fn start<'a>(bytes: &Bytes, ctx: &DecodeCtx<'a>) -> Result<Reader<'a>, DecodeError> {
-    let file = Checked {
-        file: Cursor::new(bytes.clone()),
-        ctx: *ctx,
-    };
+    let file = Checked::new(bytes, ctx);
     let mut decoder = WebPDecoder::new(BufReader::new(file)).map_err(|e| map_error(e, ctx))?;
     // Holds for the chunks beside the pixels only.
     decoder.set_memory_limit(MAX_PROFILE as usize);
@@ -207,7 +202,8 @@ pub(crate) fn map_error(error: DecodingError, ctx: &DecodeCtx) -> DecodeError {
     match error {
         DecodingError::IoError(e) => e.into(),
         DecodingError::UnsupportedFeature(detail) => DecodeError::unsupported(FORMAT, detail),
-        other => DecodeError::damaged(other.to_string()),
+        DecodingError::NotEnoughInitData => cut_off(),
+        other => spoiled(other),
     }
 }
 
@@ -217,6 +213,7 @@ mod tests {
     use fm_testkit::corpus_bytes;
 
     use super::*;
+    use crate::rows::tests::decode;
 
     #[test]
     fn a_stopped_decode_is_told_from_damage() {
@@ -231,6 +228,16 @@ mod tests {
         cancel.cancel();
         let stopped = reader.decode(&DecodeReq::FULL, &DecodeCtx::new(&cancel, &limits));
         assert!(matches!(stopped, Err(DecodeError::Cancelled)));
+    }
+
+    #[test]
+    fn alpha_that_is_only_announced_is_left_out() {
+        let mut file = corpus_bytes("lossy-alpha.webp");
+        let at = file.windows(4).position(|name| name == b"ALPH").unwrap();
+        file[at..at + 4].copy_from_slice(b"JUNK");
+        let picture = decode(&WebP, file, Target::Full).unwrap();
+        assert_eq!(picture.base.alpha, Alpha::Opaque);
+        assert_eq!(picture.base.size(), Size::new(97, 61));
     }
 
     #[test]

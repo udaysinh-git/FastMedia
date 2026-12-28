@@ -55,7 +55,8 @@ impl System {
 }
 
 /// How long the end of the program waits for a picture that is being saved.
-const SAVES: Duration = Duration::from_secs(3);
+/// The windows are gone by then, so nobody sees it.
+pub(crate) const SAVES: Duration = Duration::from_secs(20);
 
 impl Drop for System {
     fn drop(&mut self) {
@@ -162,6 +163,15 @@ impl Reply {
         }
     }
 
+    /// For tests without a window.
+    #[cfg(all(test, any(feature = "video", feature = "model3d")))]
+    pub fn to_nobody() -> Self {
+        Self {
+            view: ViewId(0),
+            wake: None,
+        }
+    }
+
     /// Runs on the thread of the event loop, unless the window is closed by then.
     pub fn send(&self, run: impl FnOnce(&mut AppWindow) + Send + 'static) {
         let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -206,7 +216,7 @@ mod panel {
     use fm_core::{Cancel, MediaKind, ViewId};
     use fm_engine::{Wake, encode_png, turned};
     use fm_platform::{Cover, EventSink, MediaPanel, NowPlaying};
-    use fm_video::{Films, Playback, Stage};
+    use fm_video::{Playback, Stage};
 
     use crate::startup::spawn;
     use crate::window::AppWindow;
@@ -345,7 +355,7 @@ mod panel {
     }
 
     fn make_cover(file: &Path) -> io::Result<Cover> {
-        let still = Films::default().still(file, COVER, &Cancel::new());
+        let still = fm_engine::film(file, COVER, &Cancel::new());
         let still = still.map_err(io::Error::other)?;
         let pixels = turned(still.pixels, still.orientation).map_err(io::Error::other)?;
         Cover::new(encode_png(&pixels).map_err(io::Error::other)?)

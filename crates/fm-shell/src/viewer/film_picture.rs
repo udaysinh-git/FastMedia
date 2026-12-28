@@ -31,6 +31,9 @@ const FOLLOW_EVERY: Duration = Duration::from_millis(500);
 const ANSWERS: usize = 4;
 /// When the filter runs and finds nothing in this time, the scene is black.
 const LOOK_FOR: Duration = Duration::from_secs(4);
+/// But never before it was asked so often. There is one question for each frame, and a slow computer
+/// draws only a few in that time.
+const LEAST_LOOKS: u32 = 3 * ANSWERS as u32;
 /// A slow computer needs a while until the filter runs.
 const START_FOR: Duration = Duration::from_secs(12);
 const VF: &str = "vf";
@@ -88,6 +91,7 @@ struct Look {
     /// The first word of the filter, whatever it says.
     answered: Option<Instant>,
     asked: Instant,
+    looks: u32,
 }
 
 /// One film, except for what is said to be for all.
@@ -285,6 +289,7 @@ pub(crate) fn next_bars(window: &mut WindowState, now: Instant) {
                     since: now,
                     answered: None,
                     asked: now,
+                    looks: 0,
                 });
             }
             None
@@ -350,6 +355,7 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
             since: cx.now,
             answered: None,
             asked: cx.now,
+            looks: 0,
         });
     } else if mode == CropBars::Off {
         state.looks = None;
@@ -368,6 +374,7 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
         let is_due = cx.now >= look.asked + every;
         if is_due && (now.is_playing() || !is_automatic) {
             look.asked = cx.now;
+            look.looks += 1;
             let size = stored_size(&now);
             let answer = now.watched.get(BARS_FOUND);
             if answer.is_some_and(|answer| answer.contains("cropdetect")) {
@@ -386,7 +393,7 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
             let end = look
                 .answered
                 .map_or(look.since + START_FOR, |first| first + LOOK_FOR);
-            let is_late = cx.now >= end;
+            let is_late = cx.now >= end && look.looks >= LEAST_LOOKS;
             if is_refused || is_late || found == Some(Kept::ALL) {
                 if found.is_none() {
                     let has_answered = look.answered.is_some();

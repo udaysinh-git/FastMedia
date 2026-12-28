@@ -17,7 +17,7 @@ use fm_core::{
     Cancel, DecodeError, DemandMode, EntryFlags, GridSource, Location, MediaKind, PlaceId, SetId,
     SetSnapshot, ThumbBucket, VPath, Version,
 };
-use fm_vfs::{FolderView, ListRequest, ListSource};
+use fm_vfs::{FolderView, ListRequest, ListSource, OnScreen};
 
 use super::folder::{self, Folders};
 use super::job::{Maker, ThumbJob, is_exact};
@@ -295,6 +295,19 @@ impl ThumbStore for Forward {
 
     fn put(&self, file: &Location, version: &Version, thumb: &NewThumb<'_>) {
         self.with(|store| store.put(file, version, thumb));
+    }
+
+    fn put_nothing(&self, file: &Location, version: &Version) {
+        self.with(|store| store.put_nothing(file, version));
+    }
+
+    fn has_nothing(&self, file: &Location, version: &Version) -> bool {
+        self.with(|store| store.has_nothing(file, version))
+    }
+
+    fn tidy(&self, folder: &Location) {
+        // It lists the folder, and nobody waits for that.
+        self.store.tidy(folder);
     }
 
     fn known(&self, folder: &Location) -> Option<KnownFolder> {
@@ -829,6 +842,9 @@ pub(crate) fn run(job: &IndexJob, bench: &Bench) -> IndexDone {
     done.folders = folders_in(&snapshot);
     if job.most > 0 {
         done.end = job.make_all(&snapshot, bench, &mut done.made);
+        if done.end == End::Complete {
+            job.store.tidy(&job.at);
+        }
     }
     done
 }
@@ -877,6 +893,7 @@ impl IndexJob {
                 ..FolderView::default()
             },
             known: None,
+            visible: OnScreen::default(),
         };
         let mut last = None;
         let publish = &mut |set| last = Some(set);

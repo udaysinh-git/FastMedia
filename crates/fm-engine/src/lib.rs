@@ -12,6 +12,8 @@ mod engine;
 mod fake;
 mod folder_facts;
 mod front;
+#[cfg(feature = "worker")]
+mod isolate;
 mod job;
 mod media_thumbs;
 mod memory;
@@ -31,6 +33,8 @@ pub use edit::pixels::{Original, frame_pixels};
 pub use edit::save::{Edit, SaveOptions};
 pub use engine::{Engine, EngineConfig, Wake};
 pub use folder_facts::FolderFacts;
+#[cfg(feature = "worker")]
+pub use isolate::{film, isolate, isolate_with, use_libmpv};
 pub use media_thumbs::{MediaPicture, MediaThumbs};
 pub use memory::{Memory, MemoryProbe, system_memory};
 pub use message::{Command, Event, Notice, OpId, SetChange};

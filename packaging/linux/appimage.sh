@@ -23,7 +23,7 @@ fetch https://github.com/AppImage/type2-runtime/releases/download/20251108/runti
 chmod +x "$work/appimagetool"
 
 app="$work/AppDir"
-install -Dm755 "$source_dir/fastmedia" "$app/usr/bin/fastmedia"
+install -Dm755 -t "$app/usr/bin" "$source_dir/fastmedia" "$source_dir/fm-worker"
 install -Dm644 "$here/$id.desktop" "$app/usr/share/applications/$id.desktop"
 install -Dm644 "$here/$id.svg" "$app/usr/share/icons/hicolor/scalable/apps/$id.svg"
 install -Dm644 -t "$app/usr/share/licenses/fastmedia" "$source_dir"/LICENSE-*
@@ -38,3 +38,4 @@ ARCH=x86_64 VERSION=$version "$work/appimagetool" --appimage-extract-and-run \
 cd "$work"
 "$appimage" --appimage-extract >/dev/null
 cmp squashfs-root/AppRun "$source_dir/fastmedia"
+cmp squashfs-root/usr/bin/fm-worker "$source_dir/fm-worker"
