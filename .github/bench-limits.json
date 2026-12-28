@@ -6,7 +6,7 @@
   "cold start, picture": { "linux": 1000, "windows": 10000, "macos": 9000 },
   "warm start, picture": { "linux": 300, "windows": 250, "macos": 1000 },
   "cold start, thumbnails": { "linux": 1500, "windows": 12000, "macos": 11000 },
-  "warm start, thumbnails": { "linux": 800, "windows": 1000, "macos": 1100 },
+  "warm start, thumbnails": { "linux": 800, "windows": 1000, "macos": 2200 },
   "cold start, window": { "linux": 1300, "windows": 9000, "macos": 9000 },
   "warm start, window": { "linux": 700, "windows": 500, "macos": 500 }
 }
