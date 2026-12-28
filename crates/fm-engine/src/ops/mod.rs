@@ -318,6 +318,10 @@ fn work(shared: &Shared, queue: &Queue, job: Job) {
     }
     queue.state().known.retain(|(id, ..)| *id != job.id);
     if !report.folders.is_empty() {
+        let moved = report.moved.iter().map(|(_, now)| now);
+        let own = report.created.iter().chain(moved).cloned().collect();
+        shared.send(Input::OwnFiles(own));
+        shared.send(Input::Renamed(report.moved.clone()));
         shared.send(Input::FoldersChanged(report.folders.clone()));
     }
     shared.send(Input::Tell(Event::FilesDone {

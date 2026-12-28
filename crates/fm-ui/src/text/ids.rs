@@ -1766,4 +1766,5 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("viewer-play-animation", &[]),
     ("viewer-zoom", &[]),
     ("watch-new", &["count"]),
+    ("watch-nothing", &[]),
 ];
