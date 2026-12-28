@@ -1,3 +1,4 @@
+use std::fmt;
 use std::time::Instant;
 
 bitflags::bitflags! {
@@ -15,6 +16,12 @@ bitflags::bitflags! {
             | Self::CHROME.bits()
             | Self::GEOMETRY.bits()
             | Self::DISPLAY.bits();
+    }
+}
+
+impl fmt::Display for Dirty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        bitflags::parser::to_writer(self, f)
     }
 }
 

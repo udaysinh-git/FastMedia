@@ -221,6 +221,7 @@ expect dialog "login"
 fill password $FM_TEST_COPYPARTY_PASSWORD
 choose login
 expect dialog "none"
+expect folder "127.0.0.1 / desk"
 expect place "connected"
 wait idle
 drop local/a.jpg

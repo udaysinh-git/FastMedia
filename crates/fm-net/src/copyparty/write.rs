@@ -71,8 +71,8 @@ fn piece_size(size: u64) -> u64 {
 pub(super) fn letters(bytes: &[u8]) -> String {
     const ALL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut text = String::with_capacity(bytes.len() / 3 * 4);
-    for three in bytes.chunks_exact(3) {
-        let number = u32::from_be_bytes([0, three[0], three[1], three[2]]);
+    for [a, b, c] in bytes.as_chunks::<3>().0 {
+        let number = u32::from_be_bytes([0, *a, *b, *c]);
         for shift in [18, 12, 6, 0] {
             text.push(ALL[(number >> shift & 63) as usize].into());
         }

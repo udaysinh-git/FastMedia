@@ -9,6 +9,9 @@ pub const COMMANDS: &[CommandDef] = &[];
 pub const COMMANDS: &[CommandDef] = models::COMMANDS;
 
 #[cfg(feature = "model3d")]
+pub(super) use models::{once, with};
+
+#[cfg(feature = "model3d")]
 mod models {
     use fm_3d::Look;
 
@@ -16,7 +19,7 @@ mod models {
         CommandCx, CommandDef, CommandState, Contexts, Outcome, Repeat, StateCx,
     };
     use crate::redraw::Dirty;
-    use crate::viewer::model::ModelStage;
+    use crate::viewer::model::{ModelStage, light_named, shading_named};
 
     /// Degrees of one press of an arrow key.
     const TURN: f32 = 15.0;
@@ -39,7 +42,10 @@ mod models {
         }
     }
 
-    const fn once(name: &'static str, run: fn(&mut CommandCx<'_>) -> Outcome) -> CommandDef {
+    pub(crate) const fn once(
+        name: &'static str,
+        run: fn(&mut CommandCx<'_>) -> Outcome,
+    ) -> CommandDef {
         command(name, Repeat::Ignored, run)
     }
 
@@ -83,9 +89,7 @@ mod models {
                 _ => return Outcome::Ignored,
             };
             with(cx, |stage, cx| {
-                stage.look.camera.yaw = yaw.to_radians();
-                stage.look.camera.pitch = pitch.to_radians();
-                stage.frame(cx.viewport);
+                stage.view_from(yaw.to_radians(), pitch.to_radians(), cx.viewport);
             })
         }),
         once("model.frame_part", |cx| {
@@ -97,11 +101,24 @@ mod models {
         once("model.reset", |cx| {
             with(cx, |stage, cx| stage.reset(cx.viewport))
         }),
+        // Both take a word of their setting, and without one go on to the next.
         once("model.shading", |cx| {
-            change(cx, |look| look.shading = look.shading.next())
+            let wanted = cx.arg.map(shading_named);
+            if wanted == Some(None) {
+                return Outcome::Ignored;
+            }
+            change(cx, |look| {
+                look.shading = wanted.flatten().unwrap_or(look.shading.next());
+            })
         }),
         once("model.environment", |cx| {
-            change(cx, |look| look.lighting = look.lighting.next())
+            let wanted = cx.arg.map(light_named);
+            if wanted == Some(None) {
+                return Outcome::Ignored;
+            }
+            change(cx, |look| {
+                look.lighting = wanted.flatten().unwrap_or(look.lighting.next());
+            })
         }),
         CommandDef {
             state: |cx| is(cx, |look| look.wireframe),
@@ -131,7 +148,7 @@ mod models {
         }
     }
 
-    fn with(
+    pub(crate) fn with(
         cx: &mut CommandCx<'_>,
         change: impl FnOnce(&mut ModelStage, &CommandCx<'_>),
     ) -> Outcome {
@@ -141,7 +158,8 @@ mod models {
             };
             change(&mut stage, cx);
         }
-        cx.window.dirty |= Dirty::MEDIA;
+        // The bar shows it too.
+        cx.window.dirty |= Dirty::MEDIA | Dirty::CHROME;
         Outcome::Done
     }
 

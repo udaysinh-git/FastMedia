@@ -69,8 +69,10 @@ enum Login {
 
 fn parent(path: &VPath) -> VPath {
     let bytes = path.as_bytes();
-    let end = bytes.iter().rposition(|byte| *byte == b'/');
-    VPath::remote(&bytes[..end.unwrap_or(0).max(1).min(bytes.len())])
+    match bytes.iter().rposition(|byte| *byte == b'/') {
+        Some(end) if end > 0 => VPath::remote(&bytes[..end]),
+        _ => VPath::remote("/"),
+    }
 }
 
 fn method(name: &'static str) -> Method {

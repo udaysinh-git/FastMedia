@@ -316,10 +316,18 @@ fn frame_words(look: &Look, size: [u32; 2], point: f32) -> FrameWords {
         Shading::Checker => 3.0,
     };
     let floor = Vec3::new(middle.x, bounds.min.y, middle.z);
-    let pixels = height / (2.0 * (look.camera.fov * 0.5).tan());
+    let camera = &look.camera;
+    let pixels = height / (2.0 * (camera.fov * 0.5).tan());
+    let (eye, pixels) = if camera.flat {
+        // So far away that all rays are nearly parallel. The shader finds the depth 1 everywhere.
+        let away = camera.axes().2 * (camera.distance + radius) * 1e3;
+        (camera.pivot + away, pixels / camera.distance)
+    } else {
+        (camera.eye(), pixels)
+    };
     let place = |value: Vec3, w: f32| value.extend(w);
     let rows: [Vec4; 10] = [
-        place(look.camera.eye(), mode),
+        place(eye, mode),
         place(rig.key.direction, rig.key.size),
         place(rig.key.color, 0.0),
         place(rig.fill.direction, rig.fill.size),

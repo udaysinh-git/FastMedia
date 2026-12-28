@@ -3,10 +3,12 @@
 arrow-clockwise
 arrow-counter-clockwise
 arrow-left
+arrow-line-up
 arrow-right
 arrow-square-out
 arrow-u-up-left
 arrow-up
+camera
 caret-down
 caret-left
 caret-right
@@ -34,6 +36,7 @@ folder-open
 frame-corners
 gear
 grid-four
+grid-nine
 hard-drive
 image
 info
@@ -49,9 +52,11 @@ pause fill
 play fill
 plugs
 plus
+polygon
 push-pin fill
 repeat
 resize
+ruler
 skip-back
 skip-forward
 sliders-horizontal
@@ -62,6 +67,7 @@ square
 square-split-horizontal
 star fill
 subtitles
+sun
 tag
 trash
 warning

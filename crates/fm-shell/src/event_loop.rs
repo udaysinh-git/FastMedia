@@ -56,6 +56,9 @@ const RETRY_AT_MOST: Duration = Duration::from_secs(5);
 /// For the threads of the engine at the end.
 const SHUTDOWN: Duration = Duration::from_secs(1);
 
+/// As many are listed when a script fails, or at its end with `FASTMEDIA_FRAME_LOG`.
+#[cfg(feature = "automation")]
+const FRAMES: usize = 30;
 /// Until then the window of a script is at rest.
 #[cfg(feature = "automation")]
 const SEND_AFTER: Duration = Duration::from_secs(1);
@@ -1198,6 +1201,9 @@ impl App {
             ScriptStep::Wait(until) => window.timers.put(Timer::Script, until),
             ScriptStep::End(result) => {
                 self.script = None;
+                if result.is_err() || self.options.frame_log {
+                    eprint!("The last frames:\n{}", window.log.last(FRAMES));
+                }
                 if let Err(error) = result {
                     self.result = Err(ShellError::Script(error));
                 }

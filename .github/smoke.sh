@@ -142,7 +142,13 @@ mkdir -p desk/to
 cp "$corpus/a.jpg" desk/a.jpg
 cp "$corpus/c.png" desk/b.png
 cp "$corpus/b.jpg" desk/to/a.jpg
-dd if=/dev/zero of=desk/large.bin bs=1 count=0 seek=3221225472 2>/dev/null
+# The script stops this copy after the picture of its progress. Some runners copy 3 GB before that
+# picture is saved, so there are 12. The file is sparse and takes no room itself.
+: >desk/large.bin
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  fsutil sparse setflag "$(cygpath -w "$PWD/desk/large.bin")"
+fi
+dd if=/dev/zero of=desk/large.bin bs=1 count=0 seek=12884901888 2>/dev/null
 limited 300 "$program" --script "$(dirname "$script")/transfer.script" --data-dir data desk
 rm desk/large.bin
 if [ "$(uname -s)" = Darwin ]; then
@@ -286,6 +292,18 @@ cp "$corpus/c.png" models/z.png
 printf 'glTF\002\000\000\000 cut off' >models/broken.glb
 limited 300 "$program" --script "$(dirname "$script")/model.script" --data-dir data models/a.jpg
 echo "The script looked at 3D models"
+rm -rf measure shots measure-data
+mkdir -p measure measure-data/config
+cp "$corpus/measure/cube.stl" measure
+shots=$PWD/shots
+if command -v cygpath >/dev/null; then
+  shots=$(cygpath -m "$shots")
+fi
+printf '[playback]\nframe_folder = "%s"\n[model]\nshot_size = "4k"\n' "$shots" >measure-data/config/settings.toml
+limited 300 "$program" --script "$(dirname "$script")/model-view.script" --data-dir measure-data measure/cube.stl
+[ "$(sides shots/cube\ view.png | cut -dx -f1)" = 3840 ]
+grep -q 'unit = "mm"' measure-data/config/progress.toml
+echo "The script measured a model and saved a view of it"
 
 rm -rf documents
 mkdir -p documents
