@@ -289,6 +289,12 @@ fn moment(position: std::time::Duration) -> String {
     format!("{hours}-{minutes:02}-{:02}.{thousandths:03}", seconds % 60)
 }
 
+/// For scripts, which end the program after their last step.
+#[cfg(all(feature = "automation", any(feature = "video", feature = "model3d")))]
+pub(crate) fn is_saving() -> bool {
+    crate::viewer::tools::save::is_writing()
+}
+
 /// Writes a new picture on another thread, and offers to show it in its folder.
 #[cfg(any(feature = "video", feature = "model3d"))]
 pub(crate) fn save(
