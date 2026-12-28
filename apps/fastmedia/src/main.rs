@@ -9,10 +9,19 @@ use fm_config::Paths;
 use fm_core::Timeline;
 use fm_instance::{Channel, Claim, Request};
 use fm_shell::open::{OpenRequest, Openings};
-use fm_shell::{Args, Options, Shell, ShellError, Startup, remote_url};
+use fm_shell::{Args, Options, Shell, ShellError, Startup, bench, remote_url};
 
 fn main() -> ExitCode {
     Timeline::global();
+    if let Some(result) = bench::command(env::args_os().skip(1)) {
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("fastmedia: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let args = match Args::parse(env::args_os().skip(1)) {
         Ok(args) => args,
         Err(error) => {
