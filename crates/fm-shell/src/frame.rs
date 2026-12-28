@@ -415,10 +415,10 @@ impl AppWindow {
                 .put(Timer::Ui, again.and_then(|after| now.checked_add(after))),
         }
         self.set_strip();
-        if let Some((steps, keep)) = self.out.resize.take() {
-            if browser::resize(&mut self.state, steps as isize, keep) {
-                browser::keep_view(&self.state.browser);
-            }
+        if let Some((steps, keep)) = self.out.resize.take()
+            && browser::resize(&mut self.state, steps as isize, keep)
+        {
+            browser::keep_view(&self.state.browser);
         }
         for notice in std::mem::take(&mut self.out.notices) {
             self.state.viewer.say(notice);

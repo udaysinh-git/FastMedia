@@ -17,11 +17,9 @@ pub(crate) struct Maker {
 
 impl MediaThumbs for Maker {
     fn takes(&self, kind: MediaKind) -> bool {
-        match kind {
-            MediaKind::Video | MediaKind::Audio => cfg!(feature = "video"),
-            MediaKind::Model => cfg!(feature = "model3d"),
-            _ => false,
-        }
+        let is_film = matches!(kind, MediaKind::Video | MediaKind::Audio);
+        (cfg!(feature = "video") && is_film)
+            || (cfg!(feature = "model3d") && kind == MediaKind::Model)
     }
 
     fn make(

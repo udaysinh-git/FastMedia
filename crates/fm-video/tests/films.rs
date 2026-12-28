@@ -51,7 +51,7 @@ fn check_clip(made: &FilmStill) {
     // Red at the lower left, where the white square never comes.
     let [r, g, b, a] = still.pixels.row(85).as_chunks::<4>().0[5];
     assert!(r > 200 && g < 60 && b < 60 && a == 255, "{r} {g} {b} {a}");
-    let length = still.duration.unwrap().as_secs_f64();
+    let length = still.duration.expect("a length").as_secs_f64();
     assert!((3.9..4.2).contains(&length), "{length}");
 }
 
