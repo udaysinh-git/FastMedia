@@ -314,7 +314,8 @@ impl ImageCanvas {
             0.0
         };
         // Pictures of 8 bits have steps of their own, and at 100% every byte should arrive.
-        let smooth = frame.encoding == SourceEncoding::Linear
+        let is_hdr = frame.encoding == SourceEncoding::LinearHdr;
+        let smooth = (is_hdr || frame.encoding == SourceEncoding::Linear)
             && matches!(cx.display.encoding, Encoding::SrgbCurve);
         let [even, odd] = self.options.background.squares().map(|color| {
             let [r, g, b] = color.map(|c| f32::from(c) / 255.0);
@@ -344,6 +345,7 @@ impl ImageCanvas {
                 .floats(&[lod as f32, sharp as f32, grid as f32])
                 .int((frame.alpha == TextureAlpha::Premultiplied).into())
                 .floats(&[if smooth { self.step } else { 0.0 }])
+                .int(is_hdr.into())
                 .finish(),
         )
     }

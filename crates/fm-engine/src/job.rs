@@ -646,6 +646,9 @@ fn finish(
     }
 }
 
+/// A preview up to this side is hardly ever drawn below its size.
+const SMALL_PREVIEW: u32 = 1024;
+
 fn upload(job: &Job, bench: &Bench, key: SurfaceKey, picture: &Decoded) -> Upload {
     let Some(gpu) = &job.gpu else {
         return Upload::NoGpu;
@@ -658,8 +661,8 @@ fn upload(job: &Job, bench: &Bench, key: SurfaceKey, picture: &Decoded) -> Uploa
     let texture = Texture {
         key,
         pixels: &picture.base,
-        // A preview is drawn larger than it is.
-        mips: key.stage != SurfaceStage::Preview,
+        // Most previews are drawn larger than they are, but some cameras store large ones.
+        mips: key.stage != SurfaceStage::Preview || picture.base.size().long_edge() > SMALL_PREVIEW,
         class: job.class,
     };
     match bench.outside.upload(to, texture, &job.cancel) {

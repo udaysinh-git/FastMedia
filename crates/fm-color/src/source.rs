@@ -57,6 +57,8 @@ fn transfer_curve(code: u8) -> Option<Curve> {
         5 => Curve::gamma(2.8),
         7 => Curve::SMPTE240,
         8 => Curve::LINEAR,
+        9 => Curve::logarithm(2.0),
+        10 => Curve::logarithm(2.5),
         16 => Curve::Pq,
         17 => Curve::parametric(&[2.6, (52.37f32 / 48.0).powf(1.0 / 2.6), 0.0])?,
         18 => Curve::Hlg,

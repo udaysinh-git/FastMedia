@@ -11,5 +11,5 @@ mod ink;
 mod primaries;
 mod source;
 
-pub use convert::{ColorError, ColorSource, Converter, Layout, Mat3, Output};
+pub use convert::{ColorError, ColorSource, Converter, Layout, Mat3, Output, roll_off};
 pub use ink::Ink;

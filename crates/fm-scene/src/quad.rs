@@ -147,13 +147,19 @@ fn picture_words(
         Filter::Smooth | Filter::Rest => (2, 0.0),
     };
     let (encoding, white) = match frame.encoding {
-        SourceEncoding::SrgbHardware | SourceEncoding::Linear => (0, 1.0),
+        SourceEncoding::SrgbHardware | SourceEncoding::Linear | SourceEncoding::LinearHdr => {
+            (0, 1.0)
+        }
         SourceEncoding::SrgbInShader => (1, 1.0),
         SourceEncoding::Pq {
             reference_white_nits,
             ..
         } => (2, reference_white_nits),
     };
+    let is_hdr = matches!(
+        frame.encoding,
+        SourceEncoding::LinearHdr | SourceEncoding::Pq { .. }
+    );
     let zoom = if orient.swaps_axes() {
         [1.0 / down, 1.0 / across]
     } else {
@@ -166,7 +172,7 @@ fn picture_words(
         .int(encoding)
         .int(filter)
         .int((frame.alpha == TextureAlpha::Premultiplied).into())
-        .int(0)
+        .int(is_hdr.into())
 }
 
 /// Along the width and the height of the upright picture.
