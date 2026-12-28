@@ -194,7 +194,7 @@ Problems found during development. They get fixed after the first working build.
 | 188 | Browser | Medium. The list view, the filter field, typing a path, the short look on Space, subfolders, the sidebar and the preview are missing. Their keys do nothing. | M2.7 | Open |
 | 189 | Browser | Medium. The program without a file still shows an empty viewer instead of a start page, and there is no dialog to choose a folder. | M2.7 | Open |
 | 190 | Browser | Low. Files cannot be dragged out of the grid, and there is no context menu. | M2.7 | Open |
-| 191 | Browser | Low. Cell size, sort order and hidden files are not saved, so each window begins with the defaults. | M2.7 | Open |
+| 191 | Browser | Low. Cell size, sort order and hidden files are not saved, so each window begins with the defaults. | M2.7 | Fixed in 093cb62 |
 | 192 | Browser | Low. A trackpad with Ctrl does not change the cell size, only a wheel with notches does. | M2.3 | Open |
 | 193 | Browser | Low. A folder with hidden files only says that it is empty and does not offer to show them. | M2.7 | Open |
 | 194 | Browser | Low. Letters jump to a name by a search through all names on the interface thread, as does the return to a folder. Not measured with 100,000 files. | M2.3 | Open |
@@ -310,4 +310,4 @@ Problems found during development. They get fixed after the first working build.
 | 304 | Thumbnails | Low. The tile of a folder stays old when a file inside changes and the date of the folder does not. Of a folder with more than 512 entries, or 256 on a server, only the first ones that the place names are looked at. | M5 | Open |
 | 305 | Thumbnails | Low. A folder without pictures and a song without a cover are looked at again after each start, because the store does not keep that there is nothing. | M5 | Open |
 | 306 | Thumbnails | Low. A model above 200 MB or 20 million triangles keeps the plate. The buffers and textures beside a model file do not count towards the 200 MB. | M5 | Open |
-| 307 | Build | Low. `fm-shell` does not compile without the features `video` and `model3d`, since `window.rs` uses `waker` in every build. CI does not build it that way. | M5 | Open |
+| 307 | Build | Low. `fm-shell` does not compile without the features `video` and `model3d`, since `window.rs` uses `waker` in every build. CI does not build it that way. | M5 | Fixed in 093cb62 |
