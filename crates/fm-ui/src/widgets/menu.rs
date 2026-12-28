@@ -173,8 +173,8 @@ impl<'a> Menu<'a> {
             .as_ref()
             .is_some_and(|shown| shown.response.should_close())
         {
-            // The popups of a pass count as open until the next one, and a click would go to a menu
-            // that is gone. A slow frame would make that long.
+            // Until the next pass a click would go to a menu that is gone, and a slow frame makes that
+            // long.
             ctx.request_discard("a menu has closed");
         }
         shown.and_then(|shown| shown.inner)

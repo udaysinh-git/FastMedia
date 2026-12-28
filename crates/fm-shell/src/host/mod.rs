@@ -30,6 +30,8 @@ pub struct EguiHost {
     pub keep_browser: bool,
     /// Scale or glyphs have changed since the browser was drawn.
     browser_moved: bool,
+    /// A menu or another popup was open at the end of the last pass.
+    has_popup: bool,
 }
 
 /// The part that belongs to one device. Two renderers, since each has one vertex buffer that is
@@ -116,6 +118,7 @@ impl EguiHost {
             pixels_per_point: 1.0,
             keep_browser: false,
             browser_moved: false,
+            has_popup: false,
         }
     }
 
@@ -194,8 +197,11 @@ impl EguiHost {
     /// Runs one pass of egui. `show` draws the browser into the given `Ui` and everything else into
     /// areas of order `Middle` or higher. egui may call it twice to correct a layout.
     pub fn run(&mut self, input: RawInput, mut show: impl FnMut(&mut egui::Ui)) -> Pass {
+        let mut has_popup = false;
         let mut output = self.ctx.run_ui(input, |ui| {
             show(ui);
+            // Between two passes egui answers for the pass before the last one.
+            has_popup = ui.ctx().any_popup_open();
             let marker = egui::PaintCallback {
                 rect: egui::Rect::NOTHING,
                 callback: Arc::new(Marker),
@@ -205,6 +211,7 @@ impl EguiHost {
             let last = LayerId::new(Order::Background, egui::Id::unique("layer marker"));
             ui.layer_painter(last).add(marker);
         });
+        self.has_popup = has_popup;
         let (browser, chrome) = split(std::mem::take(&mut output.shapes));
         // A new font texture moves the glyphs of shapes that look the same.
         let mut deltas = output.textures_delta.set.values().flatten();
@@ -248,9 +255,7 @@ impl EguiHost {
 
     /// A click elsewhere means something to egui.
     pub fn is_active(&self) -> bool {
-        self.ctx.egui_is_using_pointer()
-            || self.ctx.text_edit_focused()
-            || self.ctx.any_popup_open()
+        self.ctx.egui_is_using_pointer() || self.ctx.text_edit_focused() || self.has_popup
     }
 
     /// Paints the visible layers whose contents have changed. The result has to be submitted before
