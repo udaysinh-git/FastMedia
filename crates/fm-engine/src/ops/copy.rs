@@ -272,6 +272,10 @@ impl<'a, 'b> Work<'a, 'b> {
                         return Ok(None);
                     }
                     Choice::KeepBoth => to = free(wanted, about.is_dir()),
+                    // It would go to the trash together with the folder around it.
+                    Choice::Replace if from.starts_with(&to) => {
+                        return Err(VfsErrorKind::NameNotAllowed.into());
+                    }
                     Choice::Replace => replace = true,
                 }
             }
