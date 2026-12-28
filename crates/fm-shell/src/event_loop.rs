@@ -382,6 +382,12 @@ impl App {
         if let Some(config) = &self.config {
             window.configure(config);
         }
+        if first && fm_platform::cloak(&window.window, true) {
+            // Beside the driver that still loads. The swapchain then has the right size at once.
+            window.cloaked = true;
+            fm_platform::paint_canvas(&window.window, window.canvas());
+            appear(&mut window);
+        }
         window.timers.set(Timer::Show, Instant::now() + SHOW_AFTER);
         self.windows.push(window);
         let count = &self.shared.counters.0.windows;
@@ -1122,19 +1128,9 @@ impl App {
         if !drawn {
             paint(window);
         }
-        if std::mem::take(&mut window.maximize) {
-            window.window.set_maximized(true);
-        }
-        let fills_screen = window.first && was_full_screen();
-        // macOS moves a window to a space of its own only when it is there.
-        if fills_screen && !cfg!(target_os = "macos") {
-            window.set_full_screen(true);
-        }
-        let showing = bench::start::step("set_visible");
-        window.window.set_visible(true);
-        drop(showing);
-        if fills_screen && cfg!(target_os = "macos") {
-            window.set_full_screen(true);
+        // Hidden windows appear here. A window that stays cloaked would be lost.
+        if !window.cloaked || !fm_platform::cloak(&window.window, false) {
+            appear(window);
         }
         window.shown = true;
         Timeline::global().mark(Mark::Shown);
@@ -1385,6 +1381,24 @@ impl App {
             }
             self.quit(event_loop);
         }
+    }
+}
+
+/// Makes a window visible for the system, with the size that it had in the last run.
+fn appear(window: &mut AppWindow) {
+    if std::mem::take(&mut window.maximize) {
+        window.window.set_maximized(true);
+    }
+    let fills_screen = window.first && was_full_screen();
+    // macOS moves a window to a space of its own only when it is there.
+    if fills_screen && !cfg!(target_os = "macos") {
+        window.set_full_screen(true);
+    }
+    let showing = bench::start::step("set_visible");
+    window.window.set_visible(true);
+    drop(showing);
+    if fills_screen && cfg!(target_os = "macos") {
+        window.set_full_screen(true);
     }
 }
 

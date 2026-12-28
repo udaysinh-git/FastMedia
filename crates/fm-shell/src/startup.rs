@@ -356,7 +356,11 @@ pub fn read_first(data_dir: Option<PathBuf>) -> bool {
     let (settings, _) = Settings::load(&paths);
     crate::settings::tune(&settings);
     #[cfg(feature = "video")]
-    fm_video::use_library(settings.text("advanced.libmpv").into());
+    {
+        let libmpv = settings.text("advanced.libmpv");
+        fm_engine::use_libmpv(libmpv.clone());
+        fm_video::use_library(libmpv.into());
+    }
     let first = First {
         preference: match settings.text("performance.gpu").as_str() {
             "low_power" => GpuPreference::PowerSaving,
@@ -379,6 +383,11 @@ pub fn read_first(data_dir: Option<PathBuf>) -> bool {
     // Only the first call counts.
     let _ = FIRST.set(first);
     settings.is_on("general.single_instance")
+}
+
+/// Lets the device take the shaders that an earlier start has compiled. Before [`Startup::new`].
+pub fn keep_shaders(data_dir: Option<PathBuf>) {
+    fm_gpu::keep_shaders(Paths::resolve(data_dir).cache);
 }
 
 /// Where the last window of the run before was.

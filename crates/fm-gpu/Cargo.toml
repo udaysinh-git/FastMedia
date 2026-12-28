@@ -16,6 +16,7 @@ gpu-trace = []
 fm-core.workspace = true
 fm-color.workspace = true
 bcdec_rs.workspace = true
+blake3.workspace = true
 bytemuck.workspace = true
 pollster.workspace = true
 thiserror.workspace = true
@@ -35,6 +36,7 @@ wgpu = { workspace = true, features = ["gles", "vulkan"] }
 
 [dev-dependencies]
 fm-gpu-test.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -16,10 +16,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
 sed -e "s/@VERSION@/$version/" -e "s/@MIN_MACOS@/$min_macos/" "$here/Info.plist" >"$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
-cp "$source_dir/fastmedia" "$app/Contents/MacOS/"
+cp "$source_dir/fastmedia" "$source_dir/fm-worker" "$app/Contents/MacOS/"
 cp "$source_dir"/LICENSE-* "$app/Contents/Resources/"
 
 # Apple Silicon blocks programs without any signature. An ad hoc signature needs no account.
+codesign --force --sign - "$app/Contents/MacOS/fm-worker"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 

@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
-default-members = ["apps/fastmedia"]
-exclude = ["fuzz"]
+default-members = ["apps/fastmedia", "apps/fm-worker"]
+exclude = ["fuzz", "vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -167,6 +167,10 @@ nv-flip = "0.2.0"
 naga = { version = "=30.0.2", features = ["wgsl-in", "glsl-out", "hlsl-out", "msl-out", "spv-out"] }
 wiremock = "0.6.5"
 gungraun = "0.20.2"
+
+# See vendor/README.md.
+[patch.crates-io]
+wgpu-hal = { path = "vendor/wgpu-hal" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -10,12 +10,14 @@ use fm_core::{Mark, Timeline};
 use fm_instance::{Channel, Claim, Request};
 use fm_shell::open::{OpenRequest, Openings};
 use fm_shell::{
-    Args, Options, Shell, ShellError, Startup, bench, log, process_age, read_first, remote_url,
-    show_error, shutdown,
+    Args, Options, Shell, ShellError, Startup, bench, keep_shaders, log, process_age, read_first,
+    remote_url, show_error, shutdown,
 };
 
 fn main() -> ExitCode {
     Timeline::begin(process_age().unwrap_or_default()).mark(Mark::Main);
+    #[cfg(feature = "worker")]
+    fm_engine::isolate();
     if let Some(result) = bench::command(env::args_os().skip(1)) {
         return match result {
             Ok(()) => ExitCode::SUCCESS,
@@ -85,6 +87,9 @@ fn run(args: Args) -> Result<(), ShellError> {
         }
     }
     Timeline::global().mark(Mark::Claimed);
+    if args.data_dir.is_some() || !is_private || args.measure.is_some() {
+        keep_shaders(args.data_dir.clone());
+    }
     // The order matters: the decoder and the GPU work while the event loop starts.
     let mut startup = Startup::new(files, args.exit_after_first_frame)?;
     startup.set_data_dir(args.data_dir.clone());

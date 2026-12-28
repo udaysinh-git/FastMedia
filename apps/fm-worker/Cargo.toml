@@ -12,6 +12,12 @@ publish.workspace = true
 fm-core.workspace = true
 fm-isolate.workspace = true
 fm-decode.workspace = true
+fm-video.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+fm-testkit.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

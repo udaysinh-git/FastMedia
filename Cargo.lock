@@ -1976,11 +1976,13 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "bcdec_rs",
+ "blake3",
  "bytemuck",
  "fm-color",
  "fm-core",
  "fm-gpu-test",
  "pollster",
+ "tempfile",
  "thiserror 2.0.24",
  "tracing",
  "wgpu",
@@ -2014,7 +2016,13 @@ dependencies = [
 name = "fm-isolate"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "fm-core",
+ "postcard",
+ "rustix 1.1.7",
+ "serde",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2214,6 +2222,10 @@ dependencies = [
  "fm-core",
  "fm-decode",
  "fm-isolate",
+ "fm-testkit",
+ "fm-video",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -7338,8 +7350,6 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff"
 dependencies = [
  "android_system_properties",
  "arrayvec",

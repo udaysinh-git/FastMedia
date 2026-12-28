@@ -1,6 +1,7 @@
 [package]
 name = "fastmedia"
 description = "The FastMedia desktop viewer."
+default-run = "fastmedia"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -22,7 +23,7 @@ sftp = ["fm-engine/sftp"]
 extra-formats = ["fm-engine/extra-formats"]
 heic-rust = ["fm-engine/heic-rust"]
 sqlite-system = ["fm-engine/sqlite-system"]
-video = ["fm-shell/video"]
+video = ["worker", "fm-shell/video"]
 model3d = ["fm-shell/model3d"]
 shader-reload = ["fm-shell/shader-reload"]
 gpu-trace = ["fm-shell/gpu-trace"]

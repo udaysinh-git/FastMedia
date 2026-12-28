@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use fm_core::{Alpha, DecodeCtx, ImageInfo, Orientation, PixelBuf, PixelFormat, Size};
 use fm_ffmpeg_sys::{Colors, Library, Scaled, StillCodec, StillDecoder};
@@ -13,6 +13,21 @@ use heifer_isobmff::HeifFile;
 use heifer_isobmff::boxes::{ColorInfo as FileColor, Property};
 
 use crate::thumb::{fitted, turned};
+
+static ALLOWED: AtomicBool = AtomicBool::new(false);
+
+/// From now on this process may give files to the C code of FFmpeg. Only for the worker, which can be
+/// lost.
+pub fn allow_native() {
+    ALLOWED.store(true, Ordering::Relaxed);
+}
+
+fn library() -> Option<&'static Library> {
+    if !cfg!(test) && !ALLOWED.load(Ordering::Relaxed) {
+        return None;
+    }
+    Library::get().ok()
+}
 
 /// Several pictures are decoded at the same time, so one does not take all cores.
 const THREADS: usize = 4;
@@ -23,7 +38,7 @@ pub fn heif(bytes: &[u8], info: &ImageInfo, edge: u32, ctx: &DecodeCtx) -> Optio
     if info.alpha != Alpha::Opaque {
         return None;
     }
-    let library = Library::get().ok()?;
+    let library = library()?;
     let file = HeifFile::parse(bytes).ok()?;
     let id = file.primary_id;
     let turns = turns(&file, id)?;
@@ -170,7 +185,7 @@ pub fn webp(bytes: &[u8], info: &ImageInfo, edge: u32, ctx: &DecodeCtx) -> Optio
         return None;
     }
     let data = webp_frame(bytes)?;
-    let library = Library::get().ok()?;
+    let library = library()?;
     ctx.check().ok()?;
     let mut decoder = StillDecoder::open(library, StillCodec::Vp8, 1).ok()?;
     let colors = Colors {

@@ -41,8 +41,9 @@ function Test-Pictures([string] $Program) {
     if ($missing.ExitCode -eq 0) { throw 'A missing file was opened' }
 }
 
-# Opens a file or folder for some seconds. Only a program that needs the library has it in memory.
-function Test-Library([string] $Program, [string] $Open, [string] $Library) {
+# Opens a file or folder until the program or its worker has the library in memory, and for some
+# seconds after that.
+function Test-Library([string] $Program, [string] $Open, [string] $Library, [string] $In = 'fastmedia') {
     $process = Start-Process $Program "`"$Open`"" -PassThru
     try {
         $deadline = (Get-Date).AddSeconds(60)
@@ -50,8 +51,9 @@ function Test-Library([string] $Program, [string] $Open, [string] $Library) {
             if ($process.HasExited) { throw "The program ended with a video: $($process.ExitCode)" }
             if ((Get-Date) -gt $deadline) { throw "The program does not load $Library for $Open" }
             Start-Sleep -Milliseconds 500
-            $process.Refresh()
-        } until ($process.Modules.ModuleName -contains $Library)
+            # A worker may end while it is looked at.
+            $names = Get-Process $In -ErrorAction Ignore | ForEach-Object { try { $_.Modules.ModuleName } catch { } }
+        } until ($names -contains $Library)
         Start-Sleep -Seconds 5
         if ($process.HasExited) { throw "The program ended with a video: $($process.ExitCode)" }
     }
@@ -67,7 +69,7 @@ function Test-Video([string] $Program) {
     $folder = Join-Path $temp 'films'
     New-Item $folder -ItemType Directory -Force | Out-Null
     Copy-Item $Video $folder
-    Test-Library $Program $folder 'avformat-63.dll'
+    Test-Library $Program $folder 'avformat-63.dll' 'fm-worker'
 }
 
 $temp = Join-Path ([IO.Path]::GetTempPath()) "fastmedia-smoke-$PID"
@@ -77,9 +79,11 @@ Expand-Archive $zip $temp
 $portable = Join-Path $temp $zip.BaseName
 if (-not (Test-Path "$portable\data" -PathType Container)) { throw 'The zip has no data folder' }
 # The runner image has the Visual C++ runtime, so a program that needs it would start here anyway.
-$bytes = [IO.File]::ReadAllBytes("$portable\fastmedia.exe")
-if ([Text.Encoding]::ASCII.GetString($bytes) -match 'VCRUNTIME\d+\w*\.dll') {
-    throw "fastmedia.exe needs $($Matches[0])"
+foreach ($name in 'fastmedia.exe', 'fm-worker.exe') {
+    $bytes = [IO.File]::ReadAllBytes("$portable\$name")
+    if ([Text.Encoding]::ASCII.GetString($bytes) -match 'VCRUNTIME\d+\w*\.dll') {
+        throw "$name needs $($Matches[0])"
+    }
 }
 Test-Pictures "$portable\fastmedia.exe"
 Test-Video "$portable\fastmedia.exe"

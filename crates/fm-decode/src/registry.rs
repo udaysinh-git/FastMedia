@@ -1,5 +1,5 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use fm_core::{
     ByteSource, DecodeCtx, DecodeError, DecodeReq, Decoded, Decoder, DecoderId, FormatId,
@@ -70,6 +70,46 @@ pub struct Opened {
     pub reader: Box<dyn ImageReader>,
 }
 
+/// Formats whose decoders work in another process: C code, unpackers, and code that is large or cannot
+/// be stopped.
+const ISOLATED: &[FormatId] = &[
+    FormatId::Heic,
+    FormatId::Avif,
+    FormatId::WebP,
+    FormatId::Jxl,
+    FormatId::Tiff,
+    FormatId::Exr,
+    FormatId::Psd,
+    FormatId::Svg,
+    FormatId::Pdf,
+    FormatId::Zip,
+    FormatId::Rar,
+    FormatId::SevenZip,
+    FormatId::Tar,
+];
+
+/// The name of the decoder and its reader.
+pub type Away = Result<(String, Box<dyn ImageReader>), DecodeError>;
+
+/// Opens files in another process.
+pub trait Isolation: Send + Sync {
+    /// `None` leaves the file to this process.
+    fn open(
+        &self,
+        src: &Arc<dyn ByteSource>,
+        name_hint: Option<&str>,
+        format: FormatId,
+        ctx: &DecodeCtx,
+    ) -> Option<Away>;
+}
+
+static ISOLATION: OnceLock<Box<dyn Isolation>> = OnceLock::new();
+
+/// From now on [`open`] gives the formats with the largest risk to `with`. Counts once.
+pub fn isolate(with: Box<dyn Isolation>) {
+    let _ = ISOLATION.set(with);
+}
+
 /// Finds the format by content, with the file name as a hint, and reads the header.
 pub fn open(
     src: &Arc<dyn ByteSource>,
@@ -78,6 +118,18 @@ pub fn open(
 ) -> Result<Opened, DecodeError> {
     let head = input::read_head(&**src, ctx)?;
     let sniffed = sniff(&head, name_hint);
+    if ISOLATED.contains(&sniffed.format)
+        && let Some(isolation) = ISOLATION.get()
+        && let Some(opened) = isolation.open(src, name_hint, sniffed.format, ctx)
+    {
+        let (name, reader) = opened?;
+        let known = decoders(sniffed.format).find(|decoder| decoder.id().0 == name);
+        return Ok(Opened {
+            sniffed,
+            decoder: known.ok_or(DecodeError::Crashed)?.id(),
+            reader,
+        });
+    }
     let mut error = DecodeError::unsupported(sniffed.format, "no decoder knows this format");
     for decoder in decoders(sniffed.format) {
         match catch(|| decoder.open(Arc::clone(src), ctx)) {

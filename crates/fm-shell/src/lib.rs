@@ -44,7 +44,7 @@ pub use args::{Args, ArgsError, remote_url};
 pub use event_loop::{Counters, Options, Shell, ShellError, Waker};
 pub use fm_platform::{process_age, show_error};
 pub use redraw::Dirty;
-pub use startup::{Startup, read_first};
+pub use startup::{Startup, keep_shaders, read_first};
 
 /// `#[expect]` fails when a path in `clippy.toml` no longer names the function it should ban.
 #[cfg(test)]

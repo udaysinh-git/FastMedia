@@ -10,7 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 corpus=$here/../corpus
 out=$here/../target/start
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
-rounds=${ROUNDS:-7}
+rounds=${ROUNDS:-11}
 rm -rf "$out"
 mkdir -p "$out/pictures" "$out/marks"
 
@@ -132,4 +132,6 @@ check "cold start, picture" now.cold.picture first_present
 check "warm start, picture" now.warm.picture first_present
 check "cold start, thumbnails" now.cold.folder thumbs_present
 check "warm start, thumbnails" now.warm.folder thumbs_present
+check "cold start, window" now.cold.folder shown
+check "warm start, window" now.warm.folder shown
 exit $failed

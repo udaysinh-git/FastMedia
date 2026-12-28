@@ -98,6 +98,8 @@ pub(crate) struct AppWindow {
     /// Rises with every focus, over all windows.
     pub last_used: u64,
     pub shown: bool,
+    /// Visible for the system, but not on the screen before its first frame.
+    pub cloaked: bool,
     pub occluded: bool,
     /// Shows the picture of `Startup`.
     pub first: bool,
@@ -247,6 +249,7 @@ impl AppWindow {
             title: String::new(),
             last_used: 0,
             shown: false,
+            cloaked: false,
             occluded: false,
             first: false,
             waits: false,
