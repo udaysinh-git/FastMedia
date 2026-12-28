@@ -2034,11 +2034,14 @@ dependencies = [
 name = "fm-model"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "fm-core",
  "fm-decode",
  "glam",
+ "ruzstd",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 

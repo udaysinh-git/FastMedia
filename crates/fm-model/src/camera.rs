@@ -69,6 +69,16 @@ impl Orbit {
         self.distance = radius / (FILLS * half).atan().sin();
     }
 
+    /// Stands at `eye` and turns around the point this far ahead of it.
+    pub fn look(&mut self, eye: Vec3, forward: Vec3, distance: f32) {
+        let forward = forward.normalize_or(Vec3::NEG_Z);
+        self.pivot = eye + forward * distance;
+        self.distance = distance;
+        let most = MAX_PITCH.to_radians();
+        self.pitch = (-forward.y).clamp(-1.0, 1.0).asin().clamp(-most, most);
+        self.yaw = (-forward.x).atan2(-forward.z);
+    }
+
     /// Part of the way to another camera, 0 to 1. Its turn is the shorter one.
     pub fn toward(&self, goal: &Self, part: f32) -> Self {
         use std::f32::consts::{PI, TAU};
@@ -292,6 +302,15 @@ mod tests {
         assert!(project(&camera, Vec3::ZERO).distance(middle) < 1e-3);
         assert!(project(&camera, Vec3::X).x > middle.x);
         assert!(project(&camera, Vec3::Y).y < middle.y);
+    }
+
+    #[test]
+    fn a_camera_stands_where_it_was_put() {
+        let mut camera = Orbit::default();
+        let (eye, forward) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.6, -0.48, 0.64));
+        camera.look(eye, forward, 4.0);
+        assert!(camera.eye().distance(eye) < 1e-5);
+        assert!((camera.pivot - eye).normalize().distance(forward) < 1e-5);
     }
 
     #[test]

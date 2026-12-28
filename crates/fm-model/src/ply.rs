@@ -1,4 +1,5 @@
-//! PLY, text and binary: meshes and point clouds. A file of Gaussian splats is shown as points.
+//! PLY, text and binary: meshes and point clouds. Without the feature `splat` of the program a file
+//! of Gaussian splats is shown as points.
 
 use fm_core::{Cancel, DecodeError};
 
@@ -6,7 +7,7 @@ use crate::mesh::{fan, linear, normals, unorm};
 use crate::{CHECK_EVERY, Material, Mesh, Scene, Topology, UpAxis, Warning, check, check_counts};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     I8,
     U8,
     I16,
@@ -32,6 +33,15 @@ impl Kind {
         })
     }
 
+    pub(crate) fn size(self) -> usize {
+        match self {
+            Self::I8 | Self::U8 => 1,
+            Self::I16 | Self::U16 => 2,
+            Self::I32 | Self::U32 | Self::F32 => 4,
+            Self::F64 => 8,
+        }
+    }
+
     /// The value of a full channel.
     fn full(self) -> f64 {
         match self {
@@ -44,33 +54,33 @@ impl Kind {
     }
 }
 
-struct Property {
-    name: String,
-    kind: Kind,
+pub(crate) struct Property {
+    pub name: String,
+    pub kind: Kind,
     /// The number of values comes first, in this kind.
-    list: Option<Kind>,
+    pub list: Option<Kind>,
 }
 
-struct Element {
-    name: String,
-    count: u64,
-    properties: Vec<Property>,
+pub(crate) struct Element {
+    pub name: String,
+    pub count: u64,
+    pub properties: Vec<Property>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Coding {
+pub(crate) enum Coding {
     Text,
     Little,
     Big,
 }
 
-struct Values<'a> {
-    coding: Coding,
-    rest: &'a [u8],
+pub(crate) struct Values<'a> {
+    pub coding: Coding,
+    pub rest: &'a [u8],
 }
 
 impl Values<'_> {
-    fn next(&mut self, kind: Kind) -> Option<f64> {
+    pub(crate) fn next(&mut self, kind: Kind) -> Option<f64> {
         if self.coding == Coding::Text {
             let word = self.word()?;
             return std::str::from_utf8(word).ok()?.parse().ok();
@@ -213,7 +223,7 @@ pub fn load(bytes: &[u8], cancel: &Cancel) -> Result<Scene, DecodeError> {
     Ok(scene)
 }
 
-fn header(bytes: &[u8]) -> Result<(Vec<Element>, Values<'_>), DecodeError> {
+pub(crate) fn header(bytes: &[u8]) -> Result<(Vec<Element>, Values<'_>), DecodeError> {
     let damaged = |what: &str| DecodeError::damaged(format!("the PLY header {what}"));
     let mut rest = bytes;
     let mut coding = None;

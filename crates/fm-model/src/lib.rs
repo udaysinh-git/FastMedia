@@ -2,6 +2,7 @@
 //!
 //! [`open`] reads a file from disk, [`load`] takes its bytes and asks [`Files`] for the textures
 //! and buffers beside it. Both check the [`Cancel`] often and return an error for a damaged file.
+//! Files of Gaussian splats come in parts, see [`splat`].
 //! What a loader leaves out is in [`Scene::warnings`] or in the log.
 
 mod anim;
@@ -14,6 +15,7 @@ mod mesh;
 mod obj;
 mod ply;
 mod scene;
+pub mod splat;
 mod stl;
 mod texture;
 
