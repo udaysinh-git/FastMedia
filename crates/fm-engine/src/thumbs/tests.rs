@@ -319,6 +319,41 @@ fn rows_that_were_scrolled_past_are_cancelled() {
     assert_eq!(started(&next), expected([508, 509, 510, 511]));
 }
 
+#[test]
+fn a_thread_that_hangs_gets_a_successor() {
+    let canvas = Size::new(1000, 800);
+    let mut core = Core::new(canvas, Some(1 << 20), 4, Arc::new(NoDisk));
+    let files = Files::of(0, &["0.jpg".to_owned()]);
+    let command = Command::OpenFolder {
+        at: files.files[0].0.clone(),
+        view: FolderView::default(),
+        first: None,
+    };
+    let out = core.step(Duration::ZERO, vec![Input::Command(OpId(1), command)]);
+    let run = out.lists[0].0;
+    let demand = demand(1, run.set, 0..1, ThumbBucket::Px320);
+    let out = core.step(
+        Duration::ZERO,
+        vec![
+            Input::Listed(run, files.snapshot(run.set, 2, ListState::Complete)),
+            Input::ListEnded(run, Ok(())),
+            Input::Gpu(Arc::new(HeadlessUploader::new(4096, 1 << 30))),
+            Input::Demand(ViewId(1), Box::new(demand)),
+        ],
+    );
+    let (slot, job) = &out.thumbs[0];
+    let out = core.step(STUCK - Duration::from_millis(1), vec![]);
+    assert!(out.abandoned.is_empty());
+    assert!(core.timer().is_some_and(|timer| timer <= STUCK));
+    let out = core.step(STUCK, vec![]);
+    assert_eq!(out.abandoned, [*slot]);
+    assert!(job.cancel.is_cancelled());
+    // It would only hang again.
+    assert!(out.thumbs.is_empty());
+    let out = core.step(STUCK * 3, vec![]);
+    assert!(out.abandoned.is_empty() && out.thumbs.is_empty());
+}
+
 struct NoFilms;
 
 impl MediaThumbs for NoFilms {
