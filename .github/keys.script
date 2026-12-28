@@ -1,0 +1,54 @@
+# The list of keys: a new key counts at once, a taken one is reported, and one reset brings all back.
+wait idle
+wait 2000
+run app.keys
+expect section "input"
+wait 1000
+shot keys-list.png
+run app.keys view.info
+expect keys "Info panel: I, Alt+Enter"
+wait 700
+move binding view.info
+press
+release
+expect keys "waits"
+wait 500
+shot keys-waits.png
+key F9
+expect keys "free"
+wait 500
+shot keys-free.png
+choose set
+expect keys "Info panel: F9, I, Alt+Enter"
+wait 500
+shot keys-own.png
+run window.back
+expect section "closed"
+chord F9
+expect panels "info"
+chord F9
+expect panels "none"
+
+# Page Down already moves on in every file.
+run app.keys view.info
+wait 700
+move binding view.info
+press
+release
+expect keys "waits"
+key PageDown
+expect keys "conflict"
+wait 500
+shot keys-conflict.png
+choose replace
+expect keys "Info panel: F9, PageDown, I, Alt+Enter"
+run window.back
+expect section "closed"
+chord PageDown
+expect panels "info"
+chord PageDown
+expect panels "none"
+run app.palette info panel
+expect palette "Info panel, F9"
+key Escape
+run app.settings @undo
