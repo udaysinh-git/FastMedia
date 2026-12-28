@@ -1,6 +1,6 @@
 [package]
 name = "fm-net"
-description = "Remote protocols: copyparty, WebDAV, SFTP and later ones."
+description = "Remote protocols: copyparty, WebDAV, SFTP, SMB and later ones."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,6 +21,7 @@ copyparty = [
     "dep:sha2",
 ]
 sftp = ["dep:russh", "dep:russh-sftp"]
+smb = ["dep:smb2"]
 
 [dependencies]
 fm-config.workspace = true
@@ -51,6 +52,7 @@ russh-sftp = { workspace = true, features = ["raw-string"], optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
+smb2 = { workspace = true, optional = true }
 # To share the port on which servers announce themselves.
 socket2 = { workspace = true, features = ["all"] }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

@@ -21,6 +21,7 @@ model3d = ["dep:fm-model"]
 net = ["dep:fm-net"]
 copyparty = ["net", "fm-net/copyparty"]
 sftp = ["net", "fm-net/sftp"]
+smb = ["net", "fm-net/smb"]
 sqlite-system = ["fm-db/sqlite-system"]
 
 [dependencies]

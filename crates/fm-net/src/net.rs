@@ -234,6 +234,8 @@ impl Net {
             Protocol::Webdav | Protocol::Webdavs => Arc::new(crate::dav::Dav::new(place, access)),
             #[cfg(feature = "sftp")]
             Protocol::Sftp => Arc::new(crate::sftp::Sftp::new(place, access)),
+            #[cfg(feature = "smb")]
+            Protocol::Smb => Arc::new(crate::smb::Smb::new(place, access)),
             #[allow(unreachable_patterns)] // Depends on the features.
             _ => {
                 drop(access);

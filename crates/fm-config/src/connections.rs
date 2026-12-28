@@ -24,15 +24,18 @@ pub enum Protocol {
     Webdav,
     /// Over HTTPS.
     Webdavs,
+    /// The shares of Windows and Samba.
+    Smb,
 }
 
 impl Protocol {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Copyparty,
         Self::Copypartys,
         Self::Sftp,
         Self::Webdav,
         Self::Webdavs,
+        Self::Smb,
     ];
 
     pub fn scheme(self) -> &'static str {
@@ -42,6 +45,7 @@ impl Protocol {
             Self::Sftp => "sftp",
             Self::Webdav => "webdav",
             Self::Webdavs => "webdavs",
+            Self::Smb => "smb",
         }
     }
 
@@ -51,6 +55,7 @@ impl Protocol {
             Self::Sftp => 22,
             Self::Webdav => 80,
             Self::Webdavs => 443,
+            Self::Smb => 445,
         }
     }
 
@@ -320,6 +325,7 @@ impl Pasted {
                 let known = known.or(match name {
                     "dav" => Some(Protocol::Webdav),
                     "davs" => Some(Protocol::Webdavs),
+                    "cifs" => Some(Protocol::Smb),
                     _ => None,
                 });
                 let known = known.ok_or(PasteError::Protocol)?;

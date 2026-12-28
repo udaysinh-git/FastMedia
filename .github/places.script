@@ -254,6 +254,22 @@ wait 3000
 expect dialog "none"
 expect folder "cloud / corpus"
 shot places-99-cloud.png
+# The shares of a server are its first folders.
+run places.add
+wait 300
+fill type smb
+fill name shares
+fill host 127.0.0.1
+fill port 4450
+choose browse
+wait 2000
+shot places-98-shares.png
+fill folder public/corpus
+choose save
+wait 3000
+expect dialog "none"
+expect folder "shares / public / corpus"
+shot places-99-share.png
 # Typed addresses: a saved server, and one that nobody knows.
 run browse.edit_path nas/photos
 expect folder "nas / photos"

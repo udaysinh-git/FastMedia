@@ -32,6 +32,8 @@ pub enum Cause {
     NotWebdav,
     #[error("no SSH server answers on this port")]
     NotSsh,
+    #[error("no server for SMB 2 or 3 answers on this port")]
+    NotSmb,
     /// To another host, often the login page of a proxy.
     #[error("the server sends its visitors to {0}")]
     Elsewhere(String),

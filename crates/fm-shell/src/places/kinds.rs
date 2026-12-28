@@ -13,8 +13,6 @@ pub(super) enum Field {
     User,
     Password,
     KeyFile,
-    /// The first protocol with one of these is SMB.
-    #[allow(dead_code)]
     Option(&'static str),
 }
 
@@ -145,8 +143,30 @@ const WEBDAV: Kind = Kind {
     rows: &[HOST, Row::Secure, Row::ReadOnly, FOLDER, LOGIN],
 };
 
+const SMB: Kind = Kind {
+    name: || t!("places-smb"),
+    protocol: Protocol::Smb,
+    secure: None,
+    needs_user: false,
+    rows: &[
+        HOST,
+        Row::ReadOnly,
+        Row::One(Input {
+            field: Field::Folder,
+            name: || t!("places-share"),
+            hint: Hint::Text(|| t!("places-share-hint")),
+        }),
+        LOGIN,
+        Row::One(Input {
+            field: Field::Option("domain"),
+            name: || t!("places-domain"),
+            hint: Hint::Text(|| t!("places-optional")),
+        }),
+    ],
+};
+
 /// In the order of the list in the dialog.
-pub(super) static ALL: &[Kind] = &[COPYPARTY, SFTP, WEBDAV];
+pub(super) static ALL: &[Kind] = &[COPYPARTY, SFTP, WEBDAV, SMB];
 
 /// The place in [`ALL`].
 pub(super) fn of(protocol: Protocol) -> usize {

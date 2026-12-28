@@ -24,11 +24,12 @@ const LOOK: Duration = Duration::from_millis(200);
 const MOST: usize = 200;
 
 /// The kinds of services that FastMedia can open.
-const KINDS: [(&str, Protocol); 6] = [
+const KINDS: [(&str, Protocol); 7] = [
     ("_webdavs._tcp.local", Protocol::Webdavs),
     ("_webdav._tcp.local", Protocol::Webdav),
     ("_sftp-ssh._tcp.local", Protocol::Sftp),
     ("_copyparty._tcp.local", Protocol::Copyparty),
+    ("_smb._tcp.local", Protocol::Smb),
     // Printers and routers have these too, so they count only when they say what they are.
     ("_https._tcp.local", Protocol::Copypartys),
     ("_http._tcp.local", Protocol::Copyparty),

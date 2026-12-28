@@ -1,6 +1,6 @@
 //! Transfers and changes on real servers, which `.github/copyparty.sh` and `.github/servers.sh`
 //! start. Each test works in a folder of its own that it has made there.
-#![cfg(all(feature = "copyparty", feature = "sftp"))]
+#![cfg(all(feature = "copyparty", feature = "sftp", feature = "smb"))]
 #![allow(clippy::unwrap_used)] // Clippy spares only the test functions themselves.
 
 use std::env;
@@ -80,6 +80,18 @@ impl Server {
             password: setting("FM_TEST_DAV_PASSWORD")?,
             base: "/desk".into(),
             disk: setting("FM_TEST_DAV_DESK")?.into(),
+        })
+    }
+
+    fn samba() -> Option<Self> {
+        let mut connection = Connection::new(Protocol::Smb, "127.0.0.1");
+        connection.port = 4450;
+        connection.user = "viewer".into();
+        Some(Self {
+            connection,
+            password: setting("FM_TEST_SMB_PASSWORD")?,
+            base: "/media/desk".into(),
+            disk: setting("FM_TEST_SMB_DESK")?.into(),
         })
     }
 
@@ -379,6 +391,13 @@ fn files_of_an_rclone_can_be_changed_over_webdav() {
 #[test]
 fn files_of_an_sftp_server_can_be_changed() {
     if let Some(server) = Server::sftp() {
+        works(&server);
+    }
+}
+
+#[test]
+fn files_of_a_windows_share_can_be_changed() {
+    if let Some(server) = Server::samba() {
         works(&server);
     }
 }

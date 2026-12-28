@@ -84,6 +84,48 @@ RCLONE_USER=viewer RCLONE_PASS=$dav_password nohup "$work/rclone" serve webdav "
   --addr 127.0.0.1:3940 >"$work/rclone.log" 2>&1 </dev/null &
 wait_for 3940
 
+# Windows shares, with signing required as Windows 11 and domain controllers do.
+sudo apt-get install -y samba >/dev/null
+sudo systemctl stop smbd nmbd || true
+smb_password=$(secret)
+mkdir -p "$work/samba/desk" "$work/samba/films"
+# The end of it is far away, and it takes no room on the disk.
+truncate -s 4G "$work/samba/films/long.mkv"
+printf 'the end' >>"$work/samba/films/long.mkv"
+cat >"$work/smb.conf" <<EOF
+[global]
+  interfaces = 127.0.0.1/8
+  bind interfaces only = yes
+  smb ports = 4450
+  server signing = mandatory
+  server min protocol = SMB2_10
+  map to guest = Bad User
+  guest account = nobody
+  passdb backend = tdbsam:$work/samba/passdb.tdb
+  private dir = $work/samba
+  state directory = $work/samba
+  cache directory = $work/samba
+  lock directory = $work/samba
+  pid directory = $work/samba
+  log file = $work/samba.log
+  load printers = no
+  disable spoolss = yes
+[public]
+  comment = For everybody
+  path = $work/cloud
+  force user = $USER
+  guest ok = yes
+  read only = yes
+[media]
+  path = $work/samba
+  valid users = viewer
+  force user = $USER
+  read only = no
+EOF
+printf '%s\n%s\n' "$smb_password" "$smb_password" | sudo smbpasswd -c "$work/smb.conf" -s -a viewer
+sudo smbd -D -s "$work/smb.conf"
+wait_for 4450
+
 # One that tells everybody in the network of the runner that it is there. Its folder needs a login.
 start_dir=$PWD
 cd "$work"
@@ -102,6 +144,8 @@ wait_for 3929
   echo "FM_TEST_DAV=webdav://viewer@127.0.0.1:3940/corpus"
   echo "FM_TEST_DAV_PASSWORD=$dav_password"
   echo "FM_TEST_DAV_DESK=$work/cloud/desk"
+  echo "FM_TEST_SMB_PASSWORD=$smb_password"
+  echo "FM_TEST_SMB_DESK=$work/samba/desk"
   echo "FM_TEST_SFTP=sftp://viewer@127.0.0.1:2222$work/corpus"
   echo "FM_TEST_SFTP_PASSWORD=$sftp_password"
   echo "FM_TEST_SFTP_FOLDER=$work/photos"
