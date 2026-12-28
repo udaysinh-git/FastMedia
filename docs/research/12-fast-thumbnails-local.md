@@ -503,8 +503,8 @@ Two films are made at the same time on the runners, and the engine allows up to 
 | State | Linux | Windows | macOS |
 |---|---|---|---|
 | Before, two threads at once ([run 52238046867](https://github.com/udaysinh-git/FastMedia/actions/runs/52238046867)) | 31 | 32 | 30 |
-| Threads for all processors ([run 52238229359](https://github.com/udaysinh-git/FastMedia/actions/runs/52238229359)) | 33, on a slower runner | 46 | not run |
-| Crates for pixels built in one piece, and a new resizer ([run 52249597417](https://github.com/udaysinh-git/FastMedia/actions/runs/52249597417)) | 44 | 61 | not run yet |
+| Threads for all processors ([run 52238229359](https://github.com/udaysinh-git/FastMedia/actions/runs/52238229359)) | 33, on a slower runner | 46 | not measured |
+| Crates for pixels built in one piece, and a new resizer ([run 52249597417](https://github.com/udaysinh-git/FastMedia/actions/runs/52249597417)) | 44 | 61 | 55 |
 
 Runners differ by up to 45 percent, so the pairs within one run say more. Four threads against two gave 33 to 26 on Linux and 46 to 31 on Windows. With the last change, on two Windows runners that decode the same H.264 film in 70 ms:
 
@@ -521,7 +521,9 @@ What was found:
 - The new resizer works row by row and keeps the rows that one row of the result needs. It takes 1.3 ms where `fast_image_resize` with its window took 2.8, from 500 x 375 to 320 x 240. Results wider than 1024 still use the crate.
 - Threads for thumbnails step behind the interface on Windows and Linux, so late frames while scrolling did not increase. On the runners, which also draw in software, the first picture of a folder came up to 0.2 s later with 4 threads, while a full screen of mixed pictures on Windows went from 1.35 to 1.49 s down to 1.10 to 1.24 s, and to 0.89 to 1.11 s with the last change.
 
-HEIC and WebP are 14 percent of the files and take 36 percent of the time that is left on Windows and 47 on Linux. The target of 150 per second for JPEGs of 24 MP is for 8 cores. The runners make 57 to 60 on 2 cores, and no machine with 8 was measured.
+HEIC and WebP are 14 percent of the files and take 36 percent of the time that is left on Windows and 47 on Linux. The target of 150 per second for JPEGs of 24 MP is for 8 cores. The runners make 57 to 60 on the 2 cores of Linux and Windows and 39 on macOS. No machine with 8 was measured.
+
+Tried and taken back: unpacking a whole PNG with libdeflate before its rows are read. In a test of the parts, 12 MP took 82 ms in place of 122 with little grain and 114 in place of 132 with much, but 18 in place of 5 for a flat picture. In the bench the decode of the PNG with 12 MP became slower, by 29 percent on Linux and 54 on Windows ([run 52255698708](https://github.com/udaysinh-git/FastMedia/actions/runs/52255698708)), on runners that were 20 to 25 percent slower. The entropy decoder of JPEG was left as it is. It already steps over the coefficients that 1/8 does not need, and those bits still have to be read.
 
 ### Files above the limit of 64 MB
 

@@ -18,12 +18,37 @@ const MOST: usize = 20;
 
 #[derive(Debug, Default)]
 pub(super) struct Beside {
+    /// With the name of the film. mpv finds them itself on local disks.
+    pub own: Vec<PathBuf>,
     pub subtitles: Vec<PathBuf>,
     pub sounds: Vec<PathBuf>,
 }
 
 /// Reads the folder of the film and those for subtitles in it, so not on the interface thread.
 pub(super) fn find(film: &Path, search: SubtitleSearch) -> Beside {
+    look(film, search, &list)
+}
+
+/// The same on a server, whose folders `list` reads. The paths have the slashes of the server.
+pub(super) fn find_remote(
+    film: &Path,
+    search: SubtitleSearch,
+    list: &dyn Fn(&Path) -> Vec<PathBuf>,
+) -> Beside {
+    let mut found = look(film, search, list);
+    let all = found.own.iter().chain(&found.subtitles);
+    let lists: Vec<PathBuf> = all.filter(|file| is(file, "idx")).cloned().collect();
+    // The player would look for the pictures of such a list on the local disk.
+    let is_usable = |file: &PathBuf| {
+        let mut lists = lists.iter();
+        !lists.any(|list| list.with_extension("") == file.with_extension(""))
+    };
+    found.own.retain(is_usable);
+    found.subtitles.retain(is_usable);
+    found
+}
+
+fn look(film: &Path, search: SubtitleSearch, list: &dyn Fn(&Path) -> Vec<PathBuf>) -> Beside {
     let mut found = Beside::default();
     let Some(folder) = film.parent() else {
         return found;
@@ -33,8 +58,9 @@ pub(super) fn find(film: &Path, search: SubtitleSearch) -> Beside {
     for file in list(folder) {
         let own = stem(&file);
         if is_subtitle(&file) {
-            let is_partly = !has_same_name(&name, &own) && is_like(&name, &own);
-            if search == SubtitleSearch::Fuzzy && is_partly {
+            if has_same_name(&name, &own) {
+                found.own.push(file);
+            } else if search == SubtitleSearch::Fuzzy && is_like(&name, &own) {
                 found.subtitles.push(file);
             }
         } else if is_sound(&file) {
@@ -49,7 +75,9 @@ pub(super) fn find(film: &Path, search: SubtitleSearch) -> Beside {
         for file in list(&folder) {
             let own = stem(&file);
             if is_subtitle(&file) {
-                if !has_same_name(&name, &own) && may_belong(&name, &own) {
+                if has_same_name(&name, &own) {
+                    found.own.push(file);
+                } else if may_belong(&name, &own) {
                     found.subtitles.push(file);
                 }
             } else if file
@@ -70,12 +98,13 @@ pub(super) fn find(film: &Path, search: SubtitleSearch) -> Beside {
     found
 }
 
+fn is(file: &Path, name: &str) -> bool {
+    let extension = file.extension();
+    extension.is_some_and(|extension| extension.eq_ignore_ascii_case(name))
+}
+
 /// The pictures of an `.idx` file are in a `.sub` file, which mpv opens itself.
 pub(super) fn drop_pictures(files: &mut Vec<PathBuf>) {
-    let is = |file: &Path, name: &str| {
-        let extension = file.extension();
-        extension.is_some_and(|extension| extension.eq_ignore_ascii_case(name))
-    };
     let lists: Vec<PathBuf> = files
         .iter()
         .filter(|file| is(file, "idx"))
@@ -193,6 +222,12 @@ mod tests {
         let in_folder = ["2_English.srt", "3_French.srt", "dvd.idx"];
         assert_eq!(names(found.subtitles), in_folder);
         assert_eq!(names(found.sounds), ["Show.S01E02.1080p.de.mka"]);
+        let own = ["Show.S01E02.1080p.en.srt", "Show.S01E02.1080p.srt"];
+        assert_eq!(names(found.own), own);
+        // On a server nobody else looks for them, and pictures of subtitles cannot be used.
+        let found = find_remote(&film, SubtitleSearch::Exact, &list);
+        assert_eq!(names(found.own), own);
+        assert_eq!(names(found.subtitles), in_folder[..2]);
         let found = find(&film, SubtitleSearch::Fuzzy);
         let mut all = in_folder.to_vec();
         all.insert(2, "Show S01E02 English.srt");

@@ -77,6 +77,7 @@ shot places-76-picture.png
 run nav.last
 expect playback "playing"
 expect name "4.mp4"
+expect subtitles "4.de.srt"
 wait 1000
 shot places-77-video.png
 run window.back
@@ -122,6 +123,22 @@ expect place "connected"
 wait idle
 wait 3000
 shot places-81-sftp.png
+run browse.move last
+expect name "house.obj"
+run browse.open
+expect mode "viewer"
+wait idle
+expect stats "Triangles: 16, Vertices: 16, Meshes: 2, Textures: 0"
+shot places-87-model.png
+run nav.first
+run view.info
+wait idle
+wait 1000
+shot places-88-photo-data.png
+run view.info
+run window.back
+expect mode "browser"
+wait idle
 
 # Nobody listens on this port.
 run places.open copyparty://127.0.0.1:9/
@@ -142,6 +159,44 @@ wait 300
 shot places-84-remove.png
 choose cancel
 expect dialog "none"
+
+# A server that is switched off. places.sh closes its door after picture 90 and opens it after 92.
+run places.open copyparty://127.0.0.1:3931/photos/Lisbon%202025/
+expect dialog "login"
+fill password $FM_TEST_COPYPARTY_PASSWORD
+choose login
+expect dialog "none"
+expect place "connected"
+wait idle
+run browse.move first
+run browse.open
+expect name "1.jpg"
+wait idle
+run window.back
+expect mode "browser"
+open local
+wait idle
+expect name "local"
+shot places-90-kept.png
+wait 2000
+run places.open copyparty://127.0.0.1:3931/photos/Lisbon%202025/
+expect name "Lisbon 2025"
+expect place "offline"
+wait 500
+shot places-91-offline-folder.png
+run browse.move first
+run browse.open
+expect mode "viewer"
+expect name "1.jpg"
+wait 1000
+expect size "640 x 480"
+run window.back
+expect mode "browser"
+wait 300
+shot places-92-cached.png
+expect place "connected"
+wait idle
+shot places-93-back.png
 
 # HTTPS with a certificate that nobody knows.
 run places.add

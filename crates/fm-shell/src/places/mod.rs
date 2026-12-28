@@ -4,6 +4,7 @@
 //! questions about host keys. Reading files, the key store and the network belong to worker
 //! threads, which write there and then wake the windows. A window only has its open dialog.
 
+mod again;
 mod dialog;
 mod form;
 mod local;
@@ -21,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use fm_config::{Connection, Protocol, RemoteUrl, Sidebar, UserFolder};
-use fm_core::{Challenge, Trust, VfsError, VfsErrorKind};
+use fm_core::{Cancel, Challenge, Trust, VfsError, VfsErrorKind};
 use fm_engine::{Engine, Servers};
 use fm_ui::t;
 
@@ -67,6 +68,11 @@ struct Shared {
     saved: Arc<[Connection]>,
     /// By the id of the connection.
     states: HashMap<String, PlaceState>,
+    /// Servers that did not answer, by the same id.
+    retries: HashMap<String, again::Retry>,
+    is_asking: bool,
+    /// Of the thread that asks them.
+    asking: Cancel,
     questions: Vec<Question>,
     last_question: u64,
     /// While its edge is dragged. After that it is in `state.toml`.
@@ -289,6 +295,25 @@ pub(crate) fn connected(folder: &Path) -> bool {
     id_of(folder).is_some_and(|id| set_state(id, PlaceState::Connected))
 }
 
+/// In each frame that shows something of a server. True when the server has come back since the
+/// last frame, and what is shown should be loaded again.
+pub(crate) fn follow(engine: &Engine, folder: &Path, seen: &mut Option<(String, u64)>) -> bool {
+    let Some(connection) = connection_of(folder) else {
+        *seen = None;
+        return false;
+    };
+    let servers = engine.servers();
+    let id = connection.id();
+    // Pictures and thumbnails notice it too, and nobody else hears of that.
+    if state(&id) == PlaceState::Connected && servers.is_offline(&connection) {
+        set_state(id.clone(), PlaceState::Offline);
+    }
+    again::shown(&connection, &servers);
+    let now = (id, again::answers(&connection.id()));
+    let old = seen.replace(now.clone());
+    old.is_some_and(|old| old.0 == now.0 && old.1 != now.1)
+}
+
 /// Notes how the server is doing after an error, and asks for a login when it wants one.
 pub(crate) fn failed(places: &WindowPlaces, folder: &Path, error: &VfsError) {
     let Some(connection) = connection_of(folder) else {
@@ -325,9 +350,25 @@ pub(crate) fn status(folder: &Path) -> Option<String> {
             t!("places-status-plain", name = name)
         }
         PlaceState::Connected => t!("places-status-connected", name = name),
-        PlaceState::Offline => t!("places-status-offline", name = name),
+        PlaceState::Offline => match again::seconds(&connection.id()) {
+            Some(0) => t!("places-status-asking", name = name),
+            Some(seconds) => t!("places-status-again", name = name, seconds = seconds),
+            None => t!("places-status-offline", name = name),
+        },
         PlaceState::NeedsLogin => t!("places-status-login", name = name),
         PlaceState::Untrusted => t!("places-status-trust", name = name),
+    })
+}
+
+/// How long ago a server has told what is in a folder, for a folder that is not up to date.
+pub(crate) fn checked(engine: &Engine, folder: &fm_core::Location) -> Option<String> {
+    let checked = engine.servers().checked(folder)?;
+    let minutes = checked.elapsed().unwrap_or_default().as_secs() / 60;
+    Some(match minutes {
+        0 => t!("places-checked-now"),
+        1..60 => t!("places-checked-minutes", count = minutes),
+        60..1440 => t!("places-checked-hours", count = minutes / 60),
+        _ => t!("places-checked-days", count = minutes / 1440),
     })
 }
 
@@ -489,7 +530,11 @@ impl WindowPlaces {
 impl Drop for WindowPlaces {
     fn drop(&mut self) {
         if let Some(ctx) = self.ctx.take() {
-            shared().contexts.retain(|known| *known != ctx);
+            let mut all = shared();
+            all.contexts.retain(|known| *known != ctx);
+            if all.contexts.is_empty() {
+                again::stop(&mut all);
+            }
         }
     }
 }

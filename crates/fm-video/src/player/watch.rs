@@ -1,5 +1,6 @@
 //! What mpv tells about the file and the playback.
 
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +15,7 @@ use super::playback::{About, Chapter, StreamFacts, Track, TrackKind};
 const MOST_ENTRIES: i64 = 500;
 
 /// The properties that are watched. The number of one is its index here.
-pub(super) const WATCHED: [(&str, Format); 13] = [
+pub(super) const WATCHED: [(&str, Format); 15] = [
     ("time-pos", Format::Float),
     ("duration", Format::Float),
     ("pause", Format::Flag),
@@ -28,6 +29,8 @@ pub(super) const WATCHED: [(&str, Format); 13] = [
     ("ab-loop-a", Format::Float),
     ("ab-loop-b", Format::Float),
     ("sub-visibility", Format::Flag),
+    ("paused-for-cache", Format::Flag),
+    ("demuxer-cache-state", Format::Text),
 ];
 
 /// A change in one of these means that [`About`] has to be read again.
@@ -150,6 +153,7 @@ impl Control {
 
     pub(super) fn changed(&self, session: &mut Session, number: u64, value: &Value) {
         let time = |seconds: f64| Duration::try_from_secs_f64(seconds.max(0.0)).ok();
+        let is_remote = session.is_remote;
         let size = &mut session.size;
         self.shared
             .update(session.serial, |playback| match (number, value) {
@@ -184,7 +188,48 @@ impl Control {
                     };
                 }
                 (12, Value::Flag(shown)) => playback.subtitles_shown = *shown,
+                (13, waits) => playback.waits = *waits == Value::Flag(true),
+                (14, Value::Text(state)) if is_remote => playback.cached = loaded(state),
+                (14, _) => playback.cached.clear(),
                 _ => {}
             });
+    }
+}
+
+/// The parts in `"seekable-ranges":[{"start":1.5,"end":20.2}]`, in whole seconds, so that a new one
+/// is worth a frame.
+fn loaded(state: &str) -> Vec<Range<Duration>> {
+    let Some((_, list)) = state.split_once("\"seekable-ranges\":[") else {
+        return Vec::new();
+    };
+    let list = list.split(']').next().unwrap_or_default();
+    let number = |part: &str, name: &str| {
+        let (_, value) = part.split_once(&format!("\"{name}\":"))?;
+        let value: f64 = value.split([',', '}']).next()?.trim().parse().ok()?;
+        Duration::try_from_secs_f64(value.max(0.0).floor()).ok()
+    };
+    let parts = list.split('{').filter_map(|part| {
+        let (start, end) = (number(part, "start")?, number(part, "end")?);
+        (start < end).then_some(start..end)
+    });
+    let mut parts: Vec<_> = parts.collect();
+    parts.sort_by_key(|part| part.start);
+    parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_loaded_parts_are_read() {
+        let state = r#"{"cache-end":20.2,"seekable-ranges":[{"start":40.9,"end":61.0},{"start":1.5,
+            "end":20.2},{"end":5.4,"start":5.1}],"eof":false,"bof-cached":true}"#;
+        let seconds = Duration::from_secs;
+        assert_eq!(
+            loaded(state),
+            [seconds(1)..seconds(20), seconds(40)..seconds(61)]
+        );
+        assert!(loaded(r#"{"seekable-ranges":[]}"#).is_empty());
     }
 }

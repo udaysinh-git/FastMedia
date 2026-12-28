@@ -17,7 +17,7 @@ use fm_core::{VPath, VfsErrorKind};
 #[cfg(feature = "net")]
 use fm_net::{Net, SaveError, Secret};
 #[cfg(feature = "net")]
-use fm_vfs::RemoteStorage;
+use fm_vfs::{ListOpts, RemoteStorage};
 use fm_vfs::{Places, Storage};
 
 /// Shows the fingerprint of a server to the user and waits for the answer. Called on a worker
@@ -304,6 +304,75 @@ impl Servers {
         self.0.storage_of(location)?.fetching(&location.path)
     }
 
+    /// Whether the last request to an open place did not reach the server. Never blocks.
+    pub fn is_offline(&self, connection: &Connection) -> bool {
+        let open = self.0.open();
+        let place = open.get(&Net::place(connection));
+        place.is_some_and(|place| place.storage.is_offline())
+    }
+
+    /// When the server has told last what is in a folder. Never blocks.
+    pub fn checked(&self, folder: &Location) -> Option<std::time::SystemTime> {
+        self.0.storage_of(folder)?.checked(&folder.path)
+    }
+
+    /// Asks an open place whether it is there again, with one small request. `Unsupported` when
+    /// the place was closed. Blocks.
+    pub fn probe(&self, connection: &Connection, cancel: &Cancel) -> Result<(), VfsError> {
+        let place = Net::place(connection);
+        let storage = self
+            .0
+            .open()
+            .get(&place)
+            .map(|open| Arc::clone(&open.storage));
+        let storage = storage.ok_or(VfsErrorKind::Unsupported)?;
+        storage.probe(&first_folder(connection), cancel)
+    }
+
+    /// The names of the files and folders in a folder of the same place. Blocks.
+    pub fn names(
+        &self,
+        location: &Location,
+        folder: &VPath,
+        cancel: &Cancel,
+    ) -> Result<Vec<String>, VfsError> {
+        let storage = self.0.storage_of(location);
+        let storage = storage.ok_or(VfsErrorKind::Offline)?;
+        let mut names = Vec::new();
+        storage.list(folder, ListOpts::default(), cancel, &mut |page| {
+            let page = page.entries.iter();
+            names.extend(page.map(|entry| entry.name.display().into_owned()));
+            Ok(())
+        })?;
+        Ok(names)
+    }
+
+    /// All bytes of a file, which may be kept on this computer. Blocks.
+    pub fn read_whole(
+        &self,
+        location: &Location,
+        max_bytes: u64,
+        cancel: &Cancel,
+    ) -> Result<Vec<u8>, VfsError> {
+        const PIECE: usize = 1 << 20;
+        let storage = self.0.storage_of(location);
+        let storage = storage.ok_or(VfsErrorKind::Offline)?;
+        let file = storage.open(&location.path, max_bytes, cancel)?;
+        if let Some(bytes) = file.whole() {
+            return Ok(bytes.to_vec());
+        }
+        let mut bytes = Vec::new();
+        loop {
+            let there = bytes.len();
+            bytes.resize(there + PIECE, 0);
+            let count = file.read_at(there as u64, &mut bytes[there..], cancel)?;
+            bytes.truncate(there + count);
+            if count == 0 {
+                return Ok(bytes);
+            }
+        }
+    }
+
     /// For readers that jump, like a video player. Blocks.
     pub fn read(
         &self,
@@ -368,6 +437,26 @@ impl Servers {
 
     pub fn fetching(&self, _: &Location) -> Option<(u64, u64)> {
         None
+    }
+
+    pub fn is_offline(&self, _: &Connection) -> bool {
+        false
+    }
+
+    pub fn checked(&self, _: &Location) -> Option<std::time::SystemTime> {
+        None
+    }
+
+    pub fn probe(&self, _: &Connection, _: &Cancel) -> Result<(), VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    pub fn read_whole(&self, _: &Location, _: u64, _: &Cancel) -> Result<Vec<u8>, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    pub fn names(&self, _: &Location, _: &VPath, _: &Cancel) -> Result<Vec<String>, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
     }
 
     pub fn read(&self, _: &Location, _: &Cancel) -> Result<Arc<dyn ByteSource>, VfsError> {

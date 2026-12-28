@@ -66,6 +66,8 @@ pub(super) struct Session {
     /// Its events have begun. Until then they belong to the file before it.
     started: bool,
     pub size: [i64; 2],
+    /// The file comes through [`PROTOCOL`].
+    pub is_remote: bool,
     /// Orders for a file that has not begun. Before that, mpv takes them for the file before it.
     waiting: Vec<Command>,
     /// See [`Options::watch`].
@@ -87,6 +89,7 @@ impl Control {
                             entry: None,
                             started: false,
                             size: [0; 2],
+                            is_remote: false,
                             waiting: Vec::new(),
                             watch: options.watch,
                         };
@@ -140,6 +143,8 @@ impl Control {
         }
         let exchange = Arc::clone(&self.shared.exchange);
         let shared = Arc::clone(&self.shared);
+        // Weak, since the player owns the function.
+        let shared = Arc::downgrade(&shared);
         let source = Box::new(move |address: &str| open_source(&shared, address));
         handle.add_streams(PROTOCOL, source).map_err(failed)?;
         let context = {
@@ -199,6 +204,7 @@ impl Control {
         session.serial = serial;
         session.started = false;
         session.size = [0; 2];
+        session.is_remote = file.source.is_some();
         // What was read once belongs to the last file.
         self.shared.update(serial, |playback| {
             let watch = &session.watch;
@@ -214,7 +220,8 @@ impl Control {
         // Reads ahead, as it does for its own network files.
         let cache = if file.source.is_some() { "yes" } else { "auto" };
         report(handle.set("cache", cache), "cache");
-        self.shared.lock().source = file.source.map(|source| (file.name.clone(), source));
+        self.shared
+            .lend(file.source.map(|source| (file.name.clone(), source)));
         let result = handle.command(&[b"loadfile", &file.name, b"replace"]);
         session.entry = match handle.get("playlist/0/id", Format::Int) {
             Value::Int(entry) => Some(entry),

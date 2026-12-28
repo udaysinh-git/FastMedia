@@ -3,7 +3,9 @@
 use super::*;
 
 pub(super) const ROWS: &[Setting] = &[
-    toggle("remote.reconnect", true).group("servers-connection"),
+    toggle("remote.reconnect", true)
+        .group("servers-connection")
+        .wired(),
     stops(
         "remote.idle_disconnect_minutes",
         5.0,
@@ -46,7 +48,7 @@ pub(super) const ROWS: &[Setting] = &[
     )
     .group("servers-kept")
     .wired(),
-    toggle("cache.keep_listings", true),
+    toggle("cache.keep_listings", true).wired(),
     toggle("remote.server_previews", true)
         .group("servers-previews")
         .wired(),
@@ -93,5 +95,5 @@ pub(super) const ROWS: &[Setting] = &[
         &[0.0, 2.0, 10.0],
         Unit::Minutes,
     )
-    .applies(Applies::NextFile),
+    .wired(),
 ];
