@@ -25,6 +25,7 @@ const HAS_SIZE: u8 = 2;
 const HAS_DATE: u8 = 4;
 const HAS_LENGTH: u8 = 8;
 const HAS_TINY: u8 = 16;
+const IS_NOTHING: u8 = 32;
 
 /// What a version looks like in a record.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -70,6 +71,8 @@ pub(super) struct Record {
     pub full_size: Size,
     pub duration: Option<Duration>,
     pub average: [u8; 4],
+    /// The file was looked at and has no picture.
+    pub is_nothing: bool,
     /// Place in the file of tiny pictures, and the checksum.
     pub tiny: Option<(u32, u32)>,
     pub levels: [Option<Level>; 3],
@@ -86,7 +89,8 @@ impl Record {
                 | flag(self.stamp.size.is_some(), HAS_SIZE)
                 | flag(self.stamp.date.is_some(), HAS_DATE)
                 | flag(self.duration.is_some(), HAS_LENGTH)
-                | flag(self.tiny.is_some(), HAS_TINY),
+                | flag(self.tiny.is_some(), HAS_TINY)
+                | flag(self.is_nothing, IS_NOTHING),
         );
         out.extend(name_len.to_le_bytes());
         // For the maker of the picture, its origin and the reason of a failure.
@@ -157,6 +161,7 @@ impl Record {
             full_size,
             duration: has(HAS_LENGTH).then(|| Duration::from_millis(millis.into())),
             average,
+            is_nothing: has(IS_NOTHING),
             tiny: has(HAS_TINY).then_some(tiny),
             levels,
         };
@@ -235,6 +240,7 @@ mod tests {
             full_size: Size::new(6000 + n, 4000),
             duration: n.is_multiple_of(5).then(|| Duration::from_millis(n.into())),
             average: [1, 2, 3, 255],
+            is_nothing: n.is_multiple_of(7),
             tiny: Some((n, 7)),
             levels: [
                 Some(Level {
