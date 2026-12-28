@@ -90,3 +90,21 @@ fn a_film_and_a_song_give_stills() {
         assert!(extractor.still(&file("clip.mp4"), 160, &cancel).is_ok());
     });
 }
+
+/// The stripes of `wide_and_hdr_films_have_their_colours` in `player.rs`.
+#[test]
+fn a_still_of_an_hdr_film_is_not_gray() {
+    in_time(|| {
+        let still = Extractor::new().still(&file("pq.mp4"), 320, &Cancel::new());
+        let Some(still) = present("pq.mp4", still) else {
+            return;
+        };
+        let row = still.pixels.row(90).as_chunks::<4>().0;
+        let seen = [40, 120, 200, 280].map(|x: usize| row[x]);
+        let wanted = [[111; 3], [231; 3], [255, 0, 52], [251; 3]];
+        for (seen_one, wanted) in seen.iter().zip(wanted) {
+            let near = |(a, b): (&u8, &u8)| a.abs_diff(*b) <= 8;
+            assert!(seen_one.iter().zip(&wanted).all(near), "{seen:?}");
+        }
+    });
+}
