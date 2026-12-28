@@ -249,10 +249,7 @@ pub(crate) trait Outside: Send + Sync {
 fn upload_error(error: DecodeError) -> UploadError {
     let source = match error {
         DecodeError::Cancelled => return UploadError::Cancelled,
-        DecodeError::Source(VfsError {
-            source: Some(source),
-            ..
-        }) => source,
+        DecodeError::Gpu(source) => source,
         error => error.into(),
     };
     match source.downcast::<UploadError>() {
@@ -434,6 +431,7 @@ pub(crate) fn run(mut job: Job, bench: &Bench, progress: &dyn Fn(Progress)) -> D
     };
     let outcome = outcome.unwrap_or_else(|error| match error {
         DecodeError::TooLarge { .. }
+        | DecodeError::TooWide { .. }
         | DecodeError::Source(VfsError {
             kind: VfsErrorKind::TooLarge,
             ..
@@ -710,12 +708,7 @@ mod tests {
 
     #[test]
     fn errors_of_a_lease_keep_their_meaning() {
-        let hidden = |error: UploadError| {
-            upload_error(DecodeError::Source(VfsError {
-                source: Some(error.into()),
-                ..VfsErrorKind::Other.into()
-            }))
-        };
+        let hidden = |error: UploadError| upload_error(DecodeError::Gpu(error.into()));
         assert_eq!(hidden(UploadError::NotReady), UploadError::NotReady);
         assert_eq!(upload_error(DecodeError::Cancelled), UploadError::Cancelled);
         let other = upload_error(DecodeError::Crashed);

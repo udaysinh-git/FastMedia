@@ -94,12 +94,9 @@ Files: `fm-video`, `fm-shell/src/viewer/video.rs`, `film_menus`, `fm-ui/src/cont
 
 ### 2.6 Pictures that open wrong
 
-Files: `fm-decode`: one file for each format. Rows 31 and 116 also touch `fm-core/src/error.rs`.
+Files: `fm-decode`: one file for each format.
 
-- 121: A WebP file whose header announces alpha but which has no `ALPH` chunk is refused as damaged by `image-webp`.
 - 272: OpenEXR shows one layer.
-- 31: `Limits::check_side` in `crates/fm-core/src/decode.rs` puts pixel counts into `DecodeError::TooLarge`, whose message is "needs {needed} bytes, {allowed} are allowed" (`error.rs`).
-- 116: `DecodeError` has no kind for a GPU that refuses a picture.
 
 ### 2.7 Lists and names
 
