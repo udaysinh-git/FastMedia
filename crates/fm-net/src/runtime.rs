@@ -1,10 +1,16 @@
 use std::future::Future;
 use std::io;
+#[cfg(any(feature = "ftp", feature = "sftp"))]
+use std::net::SocketAddr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use fm_core::{Cancel, Location, PlaceId, SourceKey, VPath, Version, VfsError, VfsErrorKind};
+#[cfg(any(feature = "ftp", feature = "sftp"))]
+use fm_core::{Cause, tune};
 use fm_vfs::Upload;
+#[cfg(any(feature = "ftp", feature = "sftp"))]
+use tokio::net::TcpStream;
 use tokio::runtime::{Builder, Runtime};
 
 /// Starts with the first request to a server, so that local files never pay for it.
@@ -35,6 +41,32 @@ pub(crate) fn run<T>(
             }
         }
     })
+}
+
+#[cfg(any(feature = "ftp", feature = "sftp"))]
+/// A connection to the port, or why there is none.
+pub(crate) async fn reach(host: &str, port: u16) -> Result<TcpStream, VfsError> {
+    let offline = |cause: Cause, error: Option<io::Error>| {
+        tracing::debug!(?error, "cannot reach a server");
+        cause.error(VfsErrorKind::Offline)
+    };
+    let connect = async {
+        let found = tokio::net::lookup_host((host, port)).await;
+        let found = found.map_err(|error| offline(Cause::NameNotFound, Some(error)))?;
+        let found: Vec<SocketAddr> = found.collect();
+        TcpStream::connect(&found[..]).await.map_err(|error| {
+            let cause = match error.kind() {
+                io::ErrorKind::ConnectionRefused => Cause::Refused,
+                io::ErrorKind::TimedOut => Cause::NoAnswer,
+                _ => Cause::Unreachable,
+            };
+            offline(cause, Some(error))
+        })
+    };
+    let late = |_| offline(Cause::NoAnswer, None);
+    tokio::time::timeout(tune::CONNECT_SECONDS.seconds(), connect)
+        .await
+        .map_err(late)?
 }
 
 /// Says which file of which server an error is about.

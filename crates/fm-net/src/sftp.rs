@@ -9,8 +9,6 @@ pub use config::user_of;
 use fm_core::tune;
 use std::borrow::Cow;
 use std::env;
-use std::io;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -34,13 +32,12 @@ use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, SftpHandle, StatusCode};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio::runtime::Handle;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 use crate::access::{Access, Secret};
-use crate::runtime::{about, run};
+use crate::runtime::{about, reach, run};
 
 /// For one whole request, with a login before it when there is no connection.
 fn limit() -> Duration {
@@ -220,31 +217,6 @@ impl Drop for Open {
             });
         }
     }
-}
-
-/// A connection to the port, or why there is none.
-async fn reach(host: &str, port: u16) -> Result<TcpStream, VfsError> {
-    let offline = |cause: Cause, error: Option<io::Error>| {
-        tracing::debug!(?error, "cannot reach a server");
-        cause.error(VfsErrorKind::Offline)
-    };
-    let connect = async {
-        let found = tokio::net::lookup_host((host, port)).await;
-        let found = found.map_err(|error| offline(Cause::NameNotFound, Some(error)))?;
-        let found: Vec<SocketAddr> = found.collect();
-        TcpStream::connect(&found[..]).await.map_err(|error| {
-            let cause = match error.kind() {
-                io::ErrorKind::ConnectionRefused => Cause::Refused,
-                io::ErrorKind::TimedOut => Cause::NoAnswer,
-                _ => Cause::Unreachable,
-            };
-            offline(cause, Some(error))
-        })
-    };
-    let late = |_| offline(Cause::NoAnswer, None);
-    timeout(tune::CONNECT_SECONDS.seconds(), connect)
-        .await
-        .map_err(late)?
 }
 
 fn ssh_error(error: russh::Error) -> VfsError {

@@ -615,7 +615,7 @@ mod tests {
         assert_eq!(wrong(|form| form.kind = &kinds::ALL[1]), Some(Field::User));
         assert_eq!(wrong(|form| form.host = "nas:x".into()), Some(Field::Host));
         assert_eq!(
-            wrong(|form| form.host = "smb://nas".into()),
+            wrong(|form| form.host = "gopher://nas".into()),
             Some(Field::Host)
         );
     }

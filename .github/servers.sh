@@ -36,7 +36,7 @@ sudo install -m 600 -o viewer -g viewer "$work/user_key.pub" /home/viewer/.ssh/a
 sudo install -d -m 777 "$work/shelf"
 # This user has no password, and only an agent holds the key. The configuration leads to it through
 # a second server.
-sudo useradd --create-home holder
+sudo useradd --create-home --password '*' holder
 ssh-keygen -q -t ed25519 -N '' -f "$work/agent_key"
 sudo install -d -m 700 -o holder -g holder /home/holder/.ssh
 sudo install -m 600 -o holder -g holder "$work/agent_key.pub" /home/holder/.ssh/authorized_keys
@@ -152,6 +152,36 @@ done
 "$work/rclone" copy --transfers 32 "$work/many" weed:media
 "$work/rclone" copy --transfers 8 "$work/corpus" weed:media/corpus
 
+# FTPS, by a server that wants the TLS session of the commands for the data as well.
+sudo apt-get install -y vsftpd >/dev/null
+sudo systemctl stop vsftpd || true
+sudo install -d -m 777 "$work/dock"
+sudo install -d /var/run/vsftpd/empty
+cat >"$work/vsftpd.conf" <<EOF
+listen=YES
+listen_address=127.0.0.1
+listen_port=2121
+background=YES
+anonymous_enable=NO
+local_enable=YES
+write_enable=YES
+local_umask=022
+seccomp_sandbox=NO
+secure_chroot_dir=/var/run/vsftpd/empty
+pam_service_name=vsftpd
+ssl_enable=YES
+force_local_logins_ssl=YES
+force_local_data_ssl=YES
+require_ssl_reuse=YES
+rsa_cert_file=$work/certificate.pem
+rsa_private_key_file=$work/key.pem
+xferlog_enable=YES
+vsftpd_log_file=$work/vsftpd.log
+EOF
+sudo chown root "$work/vsftpd.conf"
+sudo vsftpd "$work/vsftpd.conf"
+wait_for 2121
+
 # One that tells everybody in the network of the runner that it is there. Its folder needs a login.
 start_dir=$PWD
 cd "$work"
@@ -173,6 +203,8 @@ wait_for 3929
   echo "FM_TEST_SMB_PASSWORD=$smb_password"
   echo "FM_TEST_SMB_DESK=$work/samba/desk"
   echo "FM_TEST_S3_PASSWORD=$s3_password"
+  echo "FM_TEST_FTPS=ftps://viewer@127.0.0.1:2121$work/corpus"
+  echo "FM_TEST_FTPS_DESK=$work/dock"
   echo "FM_TEST_SFTP=sftp://viewer@127.0.0.1:2222$work/corpus"
   echo "FM_TEST_SFTP_PASSWORD=$sftp_password"
   echo "FM_TEST_SFTP_FOLDER=$work/photos"

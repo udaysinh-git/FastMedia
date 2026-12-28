@@ -195,6 +195,14 @@ const BUCKET: Row = Row::One(Input {
     name: || t!("places-bucket"),
     hint: Hint::Text(|| t!("places-bucket-hint")),
 });
+const FTP: Kind = Kind {
+    name: || t!("places-ftp"),
+    protocol: Protocol::Ftp,
+    secure: Some(Protocol::Ftps),
+    provider: "",
+    needs_user: false,
+    rows: &[HOST, Row::Secure, Row::ReadOnly, FOLDER, LOGIN],
+};
 const R2: Kind = Kind {
     name: || t!("places-r2"),
     protocol: Protocol::S3,
@@ -285,7 +293,9 @@ const S3: Kind = Kind {
 };
 
 /// In the order of the list in the dialog.
-pub(super) static ALL: &[Kind] = &[COPYPARTY, SFTP, WEBDAV, SMB, R2, AMAZON, B2, WASABI, S3];
+pub(super) static ALL: &[Kind] = &[
+    COPYPARTY, SFTP, WEBDAV, SMB, R2, AMAZON, B2, WASABI, S3, FTP,
+];
 
 /// The place in [`ALL`]. `provider` is empty for those that are none of the known services.
 pub(super) fn of(protocol: Protocol, provider: &str) -> usize {

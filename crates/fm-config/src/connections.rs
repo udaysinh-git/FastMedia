@@ -30,10 +30,14 @@ pub enum Protocol {
     S3,
     /// Over HTTPS.
     S3s,
+    /// The password can be read by others in the same network.
+    Ftp,
+    /// Over TLS, which the connection begins with a command.
+    Ftps,
 }
 
 impl Protocol {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::Copyparty,
         Self::Copypartys,
         Self::Sftp,
@@ -42,6 +46,8 @@ impl Protocol {
         Self::Smb,
         Self::S3,
         Self::S3s,
+        Self::Ftp,
+        Self::Ftps,
     ];
 
     pub fn scheme(self) -> &'static str {
@@ -54,6 +60,8 @@ impl Protocol {
             Self::Smb => "smb",
             Self::S3 => "s3",
             Self::S3s => "s3s",
+            Self::Ftp => "ftp",
+            Self::Ftps => "ftps",
         }
     }
 
@@ -64,12 +72,13 @@ impl Protocol {
             Self::Webdav | Self::S3 => 80,
             Self::Webdavs | Self::S3s => 443,
             Self::Smb => 445,
+            Self::Ftp | Self::Ftps => 21,
         }
     }
 
     /// Whether others in the same network can read what is sent.
     pub fn is_open(self) -> bool {
-        matches!(self, Self::Copyparty | Self::Webdav | Self::S3)
+        matches!(self, Self::Copyparty | Self::Webdav | Self::S3 | Self::Ftp)
     }
 }
 
@@ -308,7 +317,7 @@ pub enum PasteError {
     /// It has characters that no name of a server has.
     Host,
     Port,
-    /// Of an address that begins with something like `ftp://`.
+    /// Of an address that begins with something like `gopher://`.
     Protocol,
 }
 
@@ -632,7 +641,7 @@ mod tests {
         assert_eq!(wrong("nas:99999"), PasteError::Port);
         assert_eq!(wrong("nas:0"), PasteError::Port);
         assert_eq!(wrong("nas:photos"), PasteError::Port);
-        assert_eq!(wrong("ftp://nas"), PasteError::Protocol);
+        assert_eq!(wrong("gopher://nas"), PasteError::Protocol);
     }
 
     #[test]

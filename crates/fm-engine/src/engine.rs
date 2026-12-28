@@ -384,6 +384,7 @@ impl Engine {
     /// Cancels everything and waits for the threads for at most `wait`. Blocks, so it comes after
     /// the last window has closed.
     pub fn shutdown(&self, wait: Duration) {
+        self.handle.ops.pause_remote();
         self.handle.shared.stop();
         self.handle.shared.wait_for_end(wait);
     }

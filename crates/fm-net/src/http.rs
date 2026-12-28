@@ -16,6 +16,7 @@ use reqwest::header::{
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 
+use crate::clock;
 use crate::tls::Trusted;
 
 /// For the question whether a port speaks HTTPS or HTTP.
@@ -328,27 +329,19 @@ pub(crate) fn number(value: Option<&HeaderValue>) -> Option<u64> {
 
 /// Seconds since 1970 of `Sun, 06 Nov 1994 08:49:37 GMT`, the form that HTTP servers send.
 pub(crate) fn seconds(date: &str) -> Option<i64> {
-    const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
     let mut parts = date.split_once(", ")?.1.split([' ', ':']);
-    let mut next = || parts.next();
-    let day: i64 = next()?.parse().ok()?;
-    let month = next().filter(|month| month.len() == 3)?;
-    let month = MONTHS.find(month).filter(|at| at % 3 == 0)? as i64 / 3 + 1;
-    let year: i64 = next()?.parse().ok()?;
-    let (hour, minute, second) = (next()?, next()?, next()?);
-    let clock = |part: &str| part.parse::<i64>().ok();
-    // The days of a year that begins in March, so that the leap day is the last one.
-    let (year, month) = if month > 2 {
-        (year, month - 3)
-    } else {
-        (year - 1, month + 9)
-    };
-    let days = 365 * year + year.div_euclid(4) - year.div_euclid(100)
-        + year.div_euclid(400)
-        + (153 * month + 2) / 5
-        + day
-        - 719_469;
-    Some(((days * 24 + clock(hour)?) * 60 + clock(minute)?) * 60 + clock(second)?)
+    let day = parts.next()?.parse().ok()?;
+    let month = clock::month(parts.next()?)?;
+    let mut number = || parts.next()?.parse::<i64>().ok();
+    let (year, hour) = (number()?, number()?);
+    Some(clock::seconds([
+        year,
+        month,
+        day,
+        hour,
+        number()?,
+        number()?,
+    ]))
 }
 
 pub(crate) fn modified(headers: &HeaderMap) -> Option<i64> {

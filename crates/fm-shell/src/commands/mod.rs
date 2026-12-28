@@ -64,10 +64,10 @@ pub static AREAS: [&[CommandDef]; 23] = [
 
 /// For each slice of [`AREAS`] the part of its names before the first dot, which is also the name of
 /// the text file.
-pub const AREA_NAMES: [&str; 22] = [
+pub const AREA_NAMES: [&str; 23] = [
     "app", "window", "window", "nav", "view", "image", "playback", "model", "browse", "browse",
-    "browse", "browse", "browse", "browse", "files", "files", "files", "files", "places", "places",
-    "places", "edit",
+    "browse", "browse", "browse", "browse", "files", "files", "files", "files", "files", "places",
+    "places", "places", "edit",
 ];
 
 /// Titles for [`MenuPath`], in the order of the menu bar.

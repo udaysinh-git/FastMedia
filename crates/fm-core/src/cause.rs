@@ -34,6 +34,10 @@ pub enum Cause {
     NotSsh,
     #[error("no server for SMB 2 or 3 answers on this port")]
     NotSmb,
+    #[error("no FTP server answers on this port")]
+    NotFtp,
+    #[error("the server has no FTPS")]
+    NoFtps,
     #[error("the server does not speak S3")]
     NotS3,
     #[error("the service does not know the access key")]

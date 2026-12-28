@@ -5,7 +5,8 @@
 # with the runner.
 #   3923  as it starts without options: HTTP and HTTPS with the certificate that comes with it
 #   3924  only HTTPS, with a certificate of its own
-#   3925  has the folder "desk" for writing, and nothing else. Links can be made there
+#   3925  has the folder "desk" for writing, and nothing else. Links can be made there, and it is
+#         there over FTP on port 3921
 #   3926  with --usernames
 #   3927  only HTTP
 #   3928  blocks an address after the second wrong password
@@ -65,7 +66,7 @@ python=$(command -v python3 || command -v python)
 "$python" -m venv venv
 bin=venv/bin
 [ -d "$bin" ] || bin=venv/Scripts
-"$bin/python" -m pip install --quiet "copyparty==$version"
+"$bin/python" -m pip install --quiet "copyparty==$version" "pyftpdlib==2.0.1"
 
 MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/O=FastMedia test/CN=nas.test" \
   -addext "subjectAltName=DNS:nas.test" -keyout key.pem -out certificate.pem 2>/dev/null
@@ -109,11 +110,11 @@ start() {
 start 3923
 start 3924 https-only "cert: $work/server.pem"
 mkdir -p desk
-start 3925 "shr: /share"
+start 3925 "shr: /share" "ftp: 3921"
 start 3926 usernames
 start 3927 http-only
 start 3928 "ban-pw: 1,60,60"
-for port in 3923 3924 3925 3926 3927 3928; do wait_for "$port"; done
+for port in 3923 3924 3925 3926 3927 3928 3921; do wait_for "$port"; done
 
 {
   echo "FM_TEST_COPYPARTY=copyparty://127.0.0.1/corpus"

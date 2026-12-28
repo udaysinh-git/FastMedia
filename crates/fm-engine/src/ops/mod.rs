@@ -352,6 +352,13 @@ impl Ops {
         self.stop(op, false)
     }
 
+    /// The program ends. What goes on with a server goes on after the next start.
+    pub fn pause_remote(&self) {
+        for known in &self.remote.state().known {
+            known.cancel.cancel();
+        }
+    }
+
     fn stop(&self, op: OpId, given_up: bool) -> bool {
         [&self.here, &self.remote].into_iter().any(|queue| {
             let state = queue.state();

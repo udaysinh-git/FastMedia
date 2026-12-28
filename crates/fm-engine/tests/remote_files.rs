@@ -1,6 +1,6 @@
 //! Transfers and changes on real servers, which `.github/copyparty.sh` and `.github/servers.sh`
 //! start. Each test works in a folder of its own that it has made there.
-#![cfg(all(feature = "copyparty", feature = "sftp", feature = "smb"))]
+#![cfg(all(feature = "ftp", feature = "sftp", feature = "smb"))]
 #![allow(clippy::unwrap_used)] // Clippy spares only the test functions themselves.
 
 use std::env;
@@ -92,6 +92,28 @@ impl Server {
             password: setting("FM_TEST_SMB_PASSWORD")?,
             base: "/media/desk".into(),
             disk: setting("FM_TEST_SMB_DESK")?.into(),
+        })
+    }
+
+    /// The same copyparty as an FTP server.
+    fn copyparty_as_ftp() -> Option<Self> {
+        let mut server = Self::copyparty(DESK)?;
+        server.connection = Connection::new(Protocol::Ftp, "127.0.0.1");
+        server.connection.port = 3921;
+        server.connection.user = "viewer".into();
+        Some(server)
+    }
+
+    fn vsftpd() -> Option<Self> {
+        let disk = setting("FM_TEST_FTPS_DESK")?;
+        let mut connection = Connection::new(Protocol::Ftps, "127.0.0.1");
+        connection.port = 2121;
+        connection.user = "viewer".into();
+        Some(Self {
+            connection,
+            password: setting("FM_TEST_SFTP_PASSWORD")?,
+            base: disk.clone(),
+            disk: disk.into(),
         })
     }
 
@@ -398,6 +420,20 @@ fn files_of_an_sftp_server_can_be_changed() {
 #[test]
 fn files_of_a_windows_share_can_be_changed() {
     if let Some(server) = Server::samba() {
+        works(&server);
+    }
+}
+
+#[test]
+fn files_of_a_copyparty_can_be_changed_over_ftp() {
+    if let Some(server) = Server::copyparty_as_ftp() {
+        works(&server);
+    }
+}
+
+#[test]
+fn files_of_an_ftps_server_can_be_changed() {
+    if let Some(server) = Server::vsftpd() {
         works(&server);
     }
 }

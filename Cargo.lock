@@ -2104,6 +2104,7 @@ dependencies = [
  "socket2",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",

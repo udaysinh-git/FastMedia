@@ -1,6 +1,6 @@
 [package]
 name = "fm-net"
-description = "Remote protocols: copyparty, WebDAV, SFTP, SMB and later ones."
+description = "Remote protocols: copyparty, WebDAV, SFTP, SMB, S3, FTP and later ones."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -22,6 +22,8 @@ copyparty = [
 ]
 sftp = ["dep:russh", "dep:russh-sftp"]
 smb = ["dep:smb2"]
+# Shares the check of certificates.
+ftp = ["copyparty", "dep:tokio-rustls", "tokio/io-util"]
 
 [dependencies]
 fm-config.workspace = true
@@ -55,6 +57,7 @@ sha2 = { workspace = true, optional = true }
 smb2 = { workspace = true, optional = true }
 # To share the port on which servers announce themselves.
 socket2 = { workspace = true, features = ["all"] }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"], optional = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tracing.workspace = true
 

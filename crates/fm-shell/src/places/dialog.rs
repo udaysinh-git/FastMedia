@@ -366,7 +366,12 @@ fn rows(ui: &mut Ui, form: &mut Form, is_new: bool, wish: &mut Wish) {
                 side_by_side(ui, *share, |ui| part(ui, left), |ui| part(ui, right));
             }
             Row::Secure => {
-                check(ui, &mut form.https, &t!("places-https"));
+                let name = if form.kind.is_web() {
+                    t!("places-https")
+                } else {
+                    t!("places-tls")
+                };
+                check(ui, &mut form.https, &name);
                 if !form.https {
                     let warns = tune::WARN_PLAIN.is_on() && is_public(&form.host);
                     let (text, role) = if warns {

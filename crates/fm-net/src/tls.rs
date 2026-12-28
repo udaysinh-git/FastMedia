@@ -70,8 +70,15 @@ impl Trusted {
     }
 
     pub fn config(self: &Arc<Self>) -> Result<ClientConfig, Error> {
+        self.config_with(rustls::DEFAULT_VERSIONS)
+    }
+
+    pub fn config_with(
+        self: &Arc<Self>,
+        versions: &[&'static rustls::SupportedProtocolVersion],
+    ) -> Result<ClientConfig, Error> {
         let config = ClientConfig::builder_with_provider(Arc::clone(&self.provider))
-            .with_safe_default_protocol_versions()?
+            .with_protocol_versions(versions)?
             .dangerous()
             .with_custom_certificate_verifier(Arc::clone(self) as Arc<dyn ServerCertVerifier>)
             .with_no_client_auth();

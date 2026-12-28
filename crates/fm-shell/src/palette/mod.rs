@@ -709,6 +709,7 @@ fn protocol(protocol: Protocol) -> &'static str {
         Protocol::Webdav | Protocol::Webdavs => "WebDAV",
         Protocol::Smb => "SMB",
         Protocol::S3 | Protocol::S3s => "S3",
+        Protocol::Ftp | Protocol::Ftps => "FTP",
     }
 }
 

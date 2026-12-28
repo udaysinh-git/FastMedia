@@ -719,18 +719,24 @@ impl RemoteWrite for Smb {
             })?;
             sent(offset);
         }
-        let time = upload.mtime_ns.and_then(|ns| u64::try_from(ns).ok());
-        let time = time.map(|ns| SystemTime::UNIX_EPOCH + Duration::from_nanos(ns));
         run(cancel, 3 * limit(), async {
-            if let Some(time) = time {
-                let set = file.set_times(FileTimes::new().set_modified(time)).await;
-                // The contents count more.
-                if let Err(error) = set {
-                    tracing::debug!(%error, "the server does not take the date of a file");
-                }
-            }
             file.finish().await.map(drop).map_err(|error| wrong(&error))
         })?;
+        let time = upload.mtime_ns.and_then(|ns| u64::try_from(ns).ok());
+        if let Some(ns) = time {
+            let time = SystemTime::UNIX_EPOCH + Duration::from_nanos(ns);
+            // Only now, because writing changes the date.
+            let set = self.with(&part, cancel, limit(), async |link| {
+                let times = FileTimes::new().set_modified(time);
+                link.tree
+                    .set_times(&mut link.connection, &link.path, times)
+                    .await
+            });
+            // The contents count more.
+            if let Err(error) = set {
+                tracing::debug!(%error, "the server does not take the date of a file");
+            }
+        }
         if self.stat(&part, cancel)?.size != Some(upload.size) {
             // An earlier try has left more than there is now.
             self.unlink(&part, cancel)?;
