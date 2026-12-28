@@ -35,6 +35,9 @@ copies tif-6mp 20
 copies jxl-6mp 12
 copies avif-12mp 12
 copies heic-12mp 12
+copies heic-12mp-tiles 12
+copies jpg-24mp-plain 60
+copies jpg-12mp-plain 60
 for film in "$work"/film-*; do copies "$(basename "$film")" 10; done
 
 mkdir -p "$work/song" "$work/corpus" "$work/mixed"
@@ -79,6 +82,12 @@ for folder in thousand jpg-24mp mixed; do
     echo "no window for $folder"
 done
 
+# The first visit to a folder that was read while the one above it was open.
+mkdir -p "$work/ahead/photos"
+cp -R "$work/thousand" "$work/ahead/photos/thousand"
+"$program" --bench-window "$work/ahead/photos/thousand" --ahead --runs 3 --json "$out/window-ahead.json" | cat ||
+  echo "no window for the work ahead"
+
 # storage.thumbnails_mb limits the store: the same work with the default and with 1 MB.
 mkdir -p "$work/empty"
 for limit in 1024 1; do
@@ -119,6 +128,13 @@ rm -rf "$work"
       | "| " + (map(tostring) | join(" | ")) + " |"
     ' "$json" | tr -d '\r'
   done
+  echo
+  echo "| made ahead | thumbnails | busy ms | thread ms | MB read | store MB |"
+  echo "| --- | --- | --- | --- | --- | --- |"
+  if [ -e "$out/window-ahead.json" ]; then
+    jq -r '.passes[] | [.pass, .index.made, .index.busy_ms, .index.thread_ms, (.index.media_bytes / 1e5 | round / 10),
+      (.index.store_bytes / 1e5 | round / 10)] | "| " + (map(tostring) | join(" | ")) + " |"' "$out/window-ahead.json" | tr -d '\r'
+  fi
   echo
   echo "Files without a thumbnail:"
   echo
