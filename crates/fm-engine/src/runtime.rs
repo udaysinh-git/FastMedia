@@ -281,6 +281,7 @@ impl Task {
                 job: job.id,
                 outcome: ThumbOutcome::Failed,
                 duration: None,
+                more: Vec::new(),
             }),
         }
     }

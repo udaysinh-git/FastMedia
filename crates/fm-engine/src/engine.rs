@@ -96,12 +96,13 @@ impl Engine {
         if let Some(memory) = memory {
             shared.send(Input::Memory(memory));
         }
-        let core = Core::new(
+        let mut core = Core::new(
             config.canvas,
             config.cache_bytes,
             general_threads(),
             outside,
         );
+        core.thumb_threads = thumb_threads();
         runtime::start(&shared, core);
         let last_op = AtomicU64::new(0);
         Engine {
@@ -309,6 +310,15 @@ impl Engine {
         let front = self.handle.shared.front.lock();
         read(&front.unwrap_or_else(PoisonError::into_inner))
     }
+}
+
+/// While a grid is in front. The interface and the driver keep two.
+fn thumb_threads() -> usize {
+    if let Some(workers) = fm_core::trace::workers() {
+        return workers;
+    }
+    let logical = thread::available_parallelism().map_or(4, usize::from);
+    logical.saturating_sub(2).clamp(2, 12)
 }
 
 /// One less than the physical cores. The standard library knows only the logical ones.

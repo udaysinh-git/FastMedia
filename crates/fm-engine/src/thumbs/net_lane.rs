@@ -14,7 +14,7 @@ use fm_decode::embedded_thumb;
 use fm_vfs::Name;
 
 use super::folder::{self, FolderJob};
-use super::job::{Maker, Picture, ThumbJob};
+use super::job::{Maker, Picture, ThumbJob, is_jpeg};
 use super::{Core, Pace, Running, Wanted};
 use crate::job::{Bench, Gpu, JobId};
 use crate::policy::PREFETCH_INPUT;
@@ -47,7 +47,7 @@ const PART: u64 = 8 << 20;
 /// The first bytes of a JPEG hold all of its EXIF data, with a preview from most cameras.
 const HEAD: usize = 64 << 10;
 /// Below this size the preview saves nothing.
-const SMALL_JPEG: u64 = 256 << 10;
+pub(super) const SMALL_JPEG: u64 = 256 << 10;
 /// Long edge of a preview that is better than none. Cameras write 160 x 120.
 const PREVIEW: u32 = 100;
 /// Files that are fetched whole at the same time, to take the place of such previews.
@@ -216,11 +216,6 @@ impl ServerJob {
     }
 }
 
-fn is_jpeg(name: Option<&str>) -> bool {
-    let extension = name.and_then(|name| Some(name.rsplit_once('.')?.1));
-    extension.is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
-}
-
 /// The preview in the first bytes of a JPEG. It can be smaller than the cell.
 fn from_head(
     job: &ThumbJob,
@@ -237,11 +232,20 @@ fn from_head(
         }
     }
     head.truncate(filled);
-    let head: Arc<dyn ByteSource> = Arc::new(MemorySource::new(head));
+    preview_in(job, &(Arc::new(MemorySource::new(head)) as _), name, tier)
+}
+
+/// The preview of a camera, of 100 pixels or more.
+pub(super) fn preview_in(
+    job: &ThumbJob,
+    head: &Arc<dyn ByteSource>,
+    name: Option<&str>,
+    tier: Tier,
+) -> Result<Option<Picture>, DecodeError> {
     let limits = Limits::for_thumbnail();
     let ctx = DecodeCtx::new(&job.cancel, &limits);
     // Headers that go on behind these bytes are no reason to give up.
-    let thumb = fm_decode::open(&head, name, &ctx)
+    let thumb = fm_decode::open(head, name, &ctx)
         .and_then(|mut opened| embedded_thumb(&mut *opened.reader, PREVIEW, tier.edge(), &ctx));
     match thumb {
         Err(DecodeError::Cancelled) => Err(DecodeError::Cancelled),
@@ -311,7 +315,7 @@ impl Core {
 
     /// Their slots follow those of the other thumbnails.
     pub(super) fn net_slots(&self) -> std::ops::RangeInclusive<usize> {
-        let first = 2 * self.general + 1;
+        let first = self.general + self.thumb_threads + 1;
         first..=first + SLOTS - 1
     }
 
@@ -379,6 +383,7 @@ impl Core {
             self.thumbs.running.push(Running {
                 id,
                 wanted: *wanted,
+                also: Vec::new(),
                 slot,
                 pace: Pace::Sharp,
                 cancel: cancel.clone(),
@@ -428,6 +433,7 @@ impl Core {
             self.thumbs.running.push(Running {
                 id,
                 wanted,
+                also: Vec::new(),
                 slot,
                 pace: Pace::Ahead,
                 cancel: cancel.clone(),

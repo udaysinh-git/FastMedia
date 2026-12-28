@@ -34,6 +34,11 @@ enum SetWork {
 }
 
 impl Set {
+    /// The interface does not know it yet.
+    pub fn is_opening(&self) -> bool {
+        self.opening.is_some()
+    }
+
     pub fn stop(&self) {
         if let SetWork::Listing(cancel) = &self.work {
             cancel.cancel();

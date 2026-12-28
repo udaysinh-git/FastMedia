@@ -19,6 +19,7 @@ use crate::job::{Bench, Gpu, JobId, Stage, output_bytes, scaled};
 use crate::policy::PREFETCH_INPUT;
 use crate::thumbs::folder::FolderJob;
 use crate::thumbs::net_lane::{self, ServerJob};
+use crate::thumbs::stored::{self, StoredDone, StoredFile};
 use crate::{MediaThumbs, media_thumbs};
 
 #[derive(Clone)]
@@ -42,6 +43,10 @@ pub(crate) enum Maker {
     Folder(FolderJob),
     /// A server, or the file when that has none.
     Server(ServerJob),
+    /// These, which the store has.
+    Stored(Vec<StoredFile>),
+    /// The preview in the first bytes of a photo.
+    Head,
     /// These files of a folder on a server, for the store only.
     Ahead(Vec<(Location, Version)>),
 }
@@ -51,12 +56,16 @@ pub(crate) struct ThumbDone {
     pub outcome: ThumbOutcome,
     /// Of a film.
     pub duration: Option<Duration>,
+    /// For [`Maker::Stored`].
+    pub more: Vec<StoredDone>,
 }
 
 pub(crate) enum ThumbOutcome {
     /// On the device with this generation.
     Ready(SurfaceKey, u32),
     NoRoom,
+    /// The first bytes have none, so the file has to be decoded.
+    NoPreview,
     Cancelled,
     Failed,
 }
@@ -80,6 +89,9 @@ pub(crate) struct Level {
     blocks: Vec<u8>,
 }
 
+/// Bytes at the start of a photo that hold its EXIF data, its size and the preview.
+const HEAD: usize = 128 << 10;
+
 /// Linear light in sRGB to linear Rec.2020, column by column.
 pub(super) const SRGB_TO_WORKING: [[f32; 3]; 3] = [
     [0.6274039, 0.0690973, 0.0163914],
@@ -90,6 +102,9 @@ pub(super) const SRGB_TO_WORKING: [[f32; 3]; 3] = [
 pub(crate) fn run(job: &ThumbJob, bench: &Bench) -> ThumbDone {
     if trace::is_on() {
         trace::set_subject(Some(job.location.path.to_string_lossy().into()));
+    }
+    if let Maker::Stored(files) = &job.maker {
+        return stored::run(job, files);
     }
     let mut span = trace::span(Step::Thumb);
     let (outcome, duration) = make(job, bench).unwrap_or_else(|error| match error {
@@ -107,6 +122,7 @@ pub(crate) fn run(job: &ThumbJob, bench: &Bench) -> ThumbDone {
         job: job.id,
         outcome,
         duration,
+        more: Vec::new(),
     }
 }
 
@@ -115,6 +131,9 @@ fn make(job: &ThumbJob, bench: &Bench) -> Result<(ThumbOutcome, Option<Duration>
         net_lane::run_ahead(job, files, bench)?;
         // Nothing for the screen yet.
         return Ok((ThumbOutcome::Cancelled, None));
+    }
+    if matches!(job.maker, Maker::Head) {
+        return Ok((job.head(bench)?, None));
     }
     let ready = |key| ThumbOutcome::Ready(key, job.gpu.generation);
     // The length of a film is in the store, not on the GPU.
@@ -128,11 +147,13 @@ fn make(job: &ThumbJob, bench: &Bench) -> Result<(ThumbOutcome, Option<Duration>
     let tier = Tier::of(job.bucket);
     let (version, found) = job.find(tier, bench)?;
     let mut key = job.key(&version);
+    let mut shown = tier;
     if let (Maker::Server(_), Found::Made(picture)) = (&job.maker, &found)
         && picture.pixels.size().long_edge() < job.bucket.edge().min(picture.full_size.long_edge())
     {
         // A preview that is too small for the cell. The next job makes a better one.
         key.stage = SurfaceStage::Thumb(ThumbBucket::Px160);
+        shown = Tier::Px160;
     }
     let is_there = job.gpu.uploader.resident(&key);
     match found {
@@ -145,7 +166,7 @@ fn make(job: &ThumbJob, bench: &Bench) -> Result<(ThumbOutcome, Option<Duration>
             Ok((outcome, stored.duration))
         }
         Found::Made(picture) => {
-            let level = job.level(&picture, tier, &job.cancel)?;
+            let level = job.level(&picture, shown, &job.cancel)?;
             let has_alpha = picture.pixels.alpha == Alpha::Straight;
             let outcome = if is_there {
                 ready(key)
@@ -174,6 +195,27 @@ pub(super) fn thumb_key(file: &Location, version: &Version, bucket: ThumbBucket)
     }
 }
 
+pub(super) fn thumb_desc(key: SurfaceKey, size: Size, has_alpha: bool) -> TextureDesc {
+    TextureDesc {
+        key,
+        size,
+        format: UploadFormat::Bc7Srgb,
+        alpha: if has_alpha {
+            TextureAlpha::Premultiplied
+        } else {
+            TextureAlpha::Opaque
+        },
+        to_working: SRGB_TO_WORKING,
+        mips: false,
+        class: TextureClass::Thumb,
+    }
+}
+
+pub(super) fn is_jpeg(name: Option<&str>) -> bool {
+    let extension = name.and_then(|name| Some(name.rsplit_once('.')?.1));
+    extension.is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
+}
+
 impl ThumbJob {
     fn key(&self, version: &Version) -> SurfaceKey {
         thumb_key(&self.location, version, self.bucket)
@@ -195,6 +237,48 @@ impl ThumbJob {
             },
         };
         Ok((version, picture))
+    }
+
+    /// Reads no more than the start of a photo that was never seen.
+    fn head(&self, bench: &Bench) -> Result<ThumbOutcome, DecodeError> {
+        let tier = Tier::of(self.bucket);
+        let upload = |version: &Version, stored: &StoredThumb| {
+            let key = self.key(version);
+            self.upload(key, stored.size, stored.has_alpha, &stored.blocks)
+        };
+        let listed = self.version.as_ref().filter(|version| is_exact(version));
+        if let Some(version) = listed
+            && let Some(stored) = self.stored(version, tier)
+        {
+            return upload(version, &stored);
+        }
+        let head = bench.outside.head(&self.location, HEAD, &self.cancel)?;
+        let version = head.version().clone();
+        if listed != Some(&version)
+            && let Some(stored) = self.stored(&version, tier)
+        {
+            return upload(&version, &stored);
+        }
+        let path = self.location.path.to_string_lossy();
+        let name = path.rsplit(['/', '\\']).next();
+        let Some(picture) = net_lane::preview_in(self, &head, name, tier)? else {
+            return Ok(ThumbOutcome::NoPreview);
+        };
+        let made = picture.pixels.size().long_edge();
+        let is_sharp = made >= self.bucket.edge().min(picture.full_size.long_edge());
+        let mut key = self.key(&version);
+        let tier = if is_sharp { tier } else { Tier::Px160 };
+        if !is_sharp {
+            key.stage = SurfaceStage::Thumb(ThumbBucket::Px160);
+        }
+        let level = self.level(&picture, tier, &self.cancel)?;
+        let has_alpha = picture.pixels.alpha == Alpha::Straight;
+        let outcome = self.upload(key, level.size, has_alpha, &level.blocks)?;
+        // The picture itself follows and has more.
+        if is_sharp {
+            self.store(&version, &picture, Some(level));
+        }
+        Ok(outcome)
     }
 
     fn find(&self, tier: Tier, bench: &Bench) -> Result<(Version, Found), DecodeError> {
@@ -253,7 +337,9 @@ impl ThumbJob {
                 let version = listed.unwrap_or_default();
                 (version, server.make(self, source_tier, bench)?)
             }
-            Maker::Ahead(_) => return Err(DecodeError::damaged("many files at once")),
+            Maker::Ahead(_) | Maker::Stored(_) | Maker::Head => {
+                return Err(DecodeError::damaged("nothing to decode"));
+            }
         };
         Ok((version, Found::Made(picture)))
     }
@@ -365,19 +451,10 @@ impl ThumbJob {
         blocks: &[u8],
     ) -> Result<ThumbOutcome, DecodeError> {
         let _span = trace::span(Step::Upload);
-        let desc = TextureDesc {
-            key,
-            size,
-            format: UploadFormat::Bc7Srgb,
-            alpha: if has_alpha {
-                TextureAlpha::Premultiplied
-            } else {
-                TextureAlpha::Opaque
-            },
-            to_working: SRGB_TO_WORKING,
-            mips: false,
-            class: TextureClass::Thumb,
-        };
+        if self.gpu.uploader.resident(&key) {
+            return Ok(ThumbOutcome::Ready(key, self.gpu.generation));
+        }
+        let desc = thumb_desc(key, size, has_alpha);
         let uploaded = self.gpu.uploader.begin(&desc).and_then(|mut lease| {
             lease.write(0, blocks, &self.cancel)?;
             lease.finish()

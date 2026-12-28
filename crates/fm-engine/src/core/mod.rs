@@ -122,6 +122,8 @@ pub(crate) struct Core {
     pub(crate) outside: Arc<dyn Outside>,
     /// Slots of the general pool.
     pub(crate) general: usize,
+    /// Slots for thumbnails while a grid is in front.
+    pub(crate) thumb_threads: usize,
     cache: DecodedCache,
     fixed_capacity: bool,
     memory: u64,
@@ -154,6 +156,7 @@ impl Core {
             canvas,
             outside,
             general,
+            thumb_threads: general,
             cache: DecodedCache::new(cache_bytes.unwrap_or(budget_for(USUAL_MEMORY))),
             fixed_capacity: cache_bytes.is_some(),
             memory: USUAL_MEMORY,
@@ -182,9 +185,10 @@ impl Core {
             self.take(now, input);
         }
         self.schedule(now);
+        self.schedule_thumbs();
         self.show_opened(now);
         self.fill_tiny();
-        self.schedule_thumbs();
+        self.tell_quiet();
         self.out.watch = self.folders_to_watch();
         std::mem::take(&mut self.out)
     }

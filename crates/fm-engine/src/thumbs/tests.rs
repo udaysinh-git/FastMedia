@@ -91,7 +91,13 @@ fn make_all(folder: &Path, cache: &Path) -> Vec<(String, Option<Size>)> {
             .filter_map(|at| snapshot.item_at(at))
             .collect();
         let states: Vec<ThumbState> = items.iter().map(|i| engine.thumb(*i, bucket)).collect();
-        if !matches!(snapshot.state, ListState::Complete) || states.contains(&ThumbState::Pending) {
+        // The preview of a camera comes first.
+        let waits = |state: &ThumbState| match state {
+            ThumbState::Pending => true,
+            ThumbState::Ready(key) => key.stage != SurfaceStage::Thumb(bucket),
+            ThumbState::Failed => false,
+        };
+        if !matches!(snapshot.state, ListState::Complete) || states.iter().any(waits) {
             continue;
         }
         let size = |state| match state {
@@ -288,6 +294,7 @@ fn rows_that_were_scrolled_past_are_cancelled() {
             job: job.id,
             outcome: ThumbOutcome::Cancelled,
             duration: None,
+            more: Vec::new(),
         })
     };
     let next = step(first.thumbs.iter().map(done).collect());
@@ -470,8 +477,10 @@ fn a_known_folder_opens_with_shapes_and_tiny_pictures() {
 
     let known = store.known(&folder);
     let out = opening.step(2, vec![Input::Known(set, known)]);
-    assert!(opening.is_open());
     assert_eq!(out.tiny[0].pictures.len(), 100);
+    assert!(!opening.is_open(), "the sharp pictures are about to come");
+    opening.step(12, Vec::new());
+    assert!(opening.is_open());
     let item = ItemId { set, slot: 10 };
     let hint = opening.front.hint(item, ThumbBucket::Px160).unwrap();
     assert_eq!(hint.size, Size::new(4, 4));
@@ -482,8 +491,90 @@ fn a_known_folder_opens_with_shapes_and_tiny_pictures() {
     assert_eq!(*texture.rows, [10; 512]);
     // Nothing is sent twice.
     let demand = demand(1, set, 11..21, ThumbBucket::Px160);
-    let out = opening.step(3, vec![Input::Demand(ViewId(1), Box::new(demand))]);
+    let out = opening.step(13, vec![Input::Demand(ViewId(1), Box::new(demand))]);
     assert!(out.tiny.is_empty());
+}
+
+#[test]
+fn a_known_folder_opens_with_sharp_pictures_when_they_are_quick() {
+    let mut opening = opening();
+    let (set, folder, store) = opening.out.known.remove(0);
+    opening.step(1, vec![Input::Known(set, store.known(&folder))]);
+    let mut jobs = opening.list().thumbs;
+    assert!(!jobs.is_empty() && !opening.is_open());
+    let mut read = HashSet::new();
+    let mut rounds = 0;
+    while !jobs.is_empty() {
+        rounds += 1;
+        assert!(rounds < 100, "it reads for ever");
+        let mut inputs = Vec::new();
+        for (_, job) in &jobs {
+            let Maker::Stored(files) = &job.maker else {
+                panic!("a file is opened");
+            };
+            for file in files {
+                assert!(read.insert(file.wanted), "read twice");
+            }
+            let done = super::stored::run(job, files);
+            inputs.push(Input::ThumbDone(done));
+        }
+        jobs = opening.step(3, inputs).thumbs;
+        if rounds == 1 {
+            assert!(opening.is_open());
+            for slot in 10..20 {
+                let state = opening
+                    .front
+                    .thumb(ItemId { set, slot }, ThumbBucket::Px160);
+                assert!(matches!(state, ThumbState::Ready(_)));
+            }
+        }
+    }
+    assert_eq!(read.len(), 100, "the folder is small enough for the GPU");
+    // Those beside the screen come without a word.
+    opening.events.clear();
+    opening.step(4, Vec::new());
+    assert!(opening.events.is_empty());
+    let demand = demand(1, set, 90..100, ThumbBucket::Px160);
+    opening.step(5, vec![Input::Demand(ViewId(1), Box::new(demand))]);
+    assert!(matches!(opening.events[..], [Event::ThumbsReady { .. }]));
+}
+
+#[test]
+fn a_fling_opens_no_files() {
+    let names: Vec<String> = (0..5000).map(|i| format!("{i}.jpg")).collect();
+    let files = Files::of(0, &names);
+    let canvas = Size::new(1000, 800);
+    let mut core = Core::new(canvas, Some(1 << 20), 4, Arc::new(NoDisk));
+    let command = Command::OpenFolder {
+        at: files.files[0].0.clone(),
+        view: FolderView::default(),
+        first: None,
+    };
+    let mut step = |inputs: Vec<Input>| core.step(Duration::ZERO, inputs);
+    let (run, ..) = step(vec![Input::Command(OpId(1), command)]).lists.remove(0);
+    let listed = files.snapshot(run.set, 2, ListState::Complete);
+    let gpu = HeadlessUploader::new(4096, 1 << 30);
+    step(vec![Input::Listed(run, listed), Input::Gpu(Arc::new(gpu))]);
+    let mut look = |rev: u64, start: usize, items_per_second: f32, held: bool| {
+        let mut demand = demand(rev, run.set, start..start + 50, ThumbBucket::Px320);
+        demand.nav = Nav {
+            direction: Direction::Forward,
+            items_per_second,
+            held,
+        };
+        step(vec![Input::Demand(ViewId(1), Box::new(demand))]).thumbs
+    };
+    for (rev, start) in (1..).zip((0..4900).step_by(50)) {
+        assert!(look(rev, start, 5000.0, true).is_empty());
+    }
+    // It becomes slower, and the first ones are made where it is going to stop.
+    let landing = look(1000, 4000, 150.0, false);
+    let names = |jobs: &[(usize, ThumbJob)]| -> Vec<u32> {
+        let name = |job: &ThumbJob| job.location.path.to_string_lossy().into_owned();
+        let number = |name: String| name["folder/".len()..name.len() - 4].parse().unwrap();
+        jobs.iter().map(|(_, job)| number(name(job))).collect()
+    };
+    assert_eq!(names(&landing), [4040, 4039, 4041, 4038]);
 }
 
 #[test]

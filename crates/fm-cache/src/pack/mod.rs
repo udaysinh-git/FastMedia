@@ -178,6 +178,10 @@ impl KnownThumb<'_> {
         is_same_size && is_same_date
     }
 
+    pub fn has(&self, tier: Tier) -> bool {
+        self.levels[tier.index()].is_some()
+    }
+
     /// Size in pixels of the stored picture, or of the picture itself when this tier is not there.
     /// It has the same shape up to a pixel.
     pub fn size(&self, tier: Tier) -> Size {

@@ -14,6 +14,7 @@ use fm_core::{
 use fm_vfs::ListSource;
 
 use super::job::SRGB_TO_WORKING;
+use super::stored::first_wanted;
 use crate::core::Core;
 use crate::job::Gpu;
 use crate::{Event, ThumbHint};
@@ -21,6 +22,8 @@ use crate::{Event, ThumbHint};
 /// A folder that is listed waits this long for the index of the store, so that its first frame has
 /// pictures. The index of 1,000 files takes a millisecond.
 const WAIT: Duration = Duration::from_millis(15);
+/// The first screen comes from the store in this time, or it begins with tiny pictures.
+const READ: Duration = Duration::from_millis(10);
 /// A folder with up to this many items has all of its tiny pictures on the GPU, 1 MB.
 const WHOLE: usize = 2048;
 /// Screens on each side whose tiny pictures are there, in a larger folder.
@@ -47,6 +50,8 @@ enum Asked {
     /// The folder is listed, and appears without the index at this time.
     WaitsUntil(Duration),
     Done,
+    /// The index is here, and the pictures of the first screen are read. Until this time.
+    Reads(Duration),
 }
 
 /// The records of one folder.
@@ -75,6 +80,13 @@ impl TinyBatch {
     }
 }
 
+impl Memory {
+    pub fn has(&self, set: &SetSnapshot, item: ItemId, bucket: ThumbBucket) -> bool {
+        let known = self.known.as_ref();
+        known.is_some_and(|known| known.has(set, item, bucket))
+    }
+}
+
 impl KnownSet {
     /// What the store has about an item, unless the listing says that the file is another one now.
     fn thumb(&self, set: &SetSnapshot, item: ItemId) -> Option<KnownThumb<'_>> {
@@ -86,6 +98,15 @@ impl KnownSet {
         let thumb = self.folder.get(self.name(&location)?)?;
         let size = row.size.filter(|_| row.kind != MediaKind::Folder);
         thumb.may_be_for(size, row.mtime_ns).then_some(thumb)
+    }
+
+    /// The store has this size of the file as it is now.
+    fn has(&self, set: &SetSnapshot, item: ItemId, bucket: ThumbBucket) -> bool {
+        let version = set.store.version(item.slot);
+        let thumb = self.thumb(set, item);
+        thumb
+            .zip(version)
+            .is_some_and(|(thumb, version)| thumb.is_for(&version) && thumb.has(Tier::of(bucket)))
     }
 
     /// `None` for a file of another folder, as a set with subfolders has them.
@@ -180,15 +201,28 @@ impl Core {
         let Some(set) = self.sets.get_mut(&id) else {
             return false;
         };
-        let until = match set.memory.asked {
-            Asked::No | Asked::Done => return true,
-            Asked::Waits => now + WAIT,
-            Asked::WaitsUntil(until) => until,
+        let (until, next) = match set.memory.asked {
+            Asked::No => return true,
+            Asked::Waits => (now + WAIT, Asked::WaitsUntil(now + WAIT)),
+            Asked::Done => (now + READ, Asked::Reads(now + READ)),
+            asked @ (Asked::WaitsUntil(until) | Asked::Reads(until)) => (until, asked),
         };
         if until <= now {
             return true;
         }
-        set.memory.asked = Asked::WaitsUntil(until);
+        set.memory.asked = next;
+        if matches!(next, Asked::Reads(_)) {
+            let Some(set) = self.sets.get(&id).filter(|_| self.gpu.is_some()) else {
+                return true;
+            };
+            let Some(first) = &set.memory.first else {
+                return true;
+            };
+            let first = first_wanted(&set.snapshot, first.items.clone(), first.bucket);
+            if !self.waits_for_stored(first) {
+                return true;
+            }
+        }
         self.wake_at(until);
         false
     }
