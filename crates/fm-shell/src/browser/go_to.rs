@@ -223,7 +223,6 @@ pub(super) fn show(
     let shown = area.show(ui.ctx(), |ui| {
         cx.theme.raised(space::S8).show(ui, |ui| {
             ui.set_width(width - 2.0 * space::S8);
-            ui.spacing_mut().item_spacing.y = space::S4;
             let name = t!("goto-field");
             let response = SearchField::new(id.with("field"), &name, &mut field.text).show(ui);
             if response.changed() {
@@ -246,11 +245,9 @@ pub(super) fn show(
             }
             ScrollArea::vertical().max_height(rows).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 0.0;
                 let mut had_recent = false;
                 for (index, goal) in goals.iter().enumerate() {
                     if goal.is_recent && !std::mem::replace(&mut had_recent, true) {
-                        ui.add_space(space::S8);
                         let title = Text::new(t!("goto-recent")).style(TextStyle::Small);
                         ui.add(title.role(TextRole::Secondary));
                     }
