@@ -1082,10 +1082,9 @@ impl App {
         self.take_early_layers(index);
         drop(taking);
         let window = &mut self.windows[index];
-        // The interface comes in a moment, so an empty frame is not worth it.
-        let waits = window.first && !matches!(self.early, Early::None);
+        window.waits = window.first && !matches!(self.early, Early::None);
         let ready = window.screen.is_some()
-            && !waits
+            && !window.waits
             && (!window.first || self.startup.progress() != Presented::Canvas);
         if !window.shown && (window.timers.take_due(Timer::Show, now) || ready) {
             self.show(event_loop, index)?;
@@ -1199,6 +1198,9 @@ impl App {
     fn draw(&mut self, event_loop: &ActiveEventLoop, index: usize) -> Result<bool, ShellError> {
         self.engine_events();
         let window = &mut self.windows[index];
+        if window.waits {
+            return Ok(false);
+        }
         let presented = window.draw(&mut self.shared, &mut self.startup);
         match presented {
             Presented::Busy | Presented::Occluded => {
