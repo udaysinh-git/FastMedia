@@ -118,6 +118,10 @@ tunes! {
     MOVE_PANELS = "animation.panels", 1.0;
     MOVE_SCROLL = "animation.scroll", 1.0;
 
+    /// As the system writes them, or 2025-03-14.
+    DATES = "general.dates", 1.0;
+    /// The colour profile inside a picture.
+    USE_PROFILES = "image.use_profiles", 1.0;
     EXACT_THUMBS = "browser.exact_thumbs", 0.0;
     /// Automatic, date, size, dimensions, nothing.
     SECOND_LINE = "browser.details", 0.0;

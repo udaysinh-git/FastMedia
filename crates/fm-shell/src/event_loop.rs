@@ -266,6 +266,7 @@ impl Shell {
         };
         let ran = self.event_loop.run_app(&mut app);
         for window in &mut app.windows {
+            window.keep_place();
             viewer::remember::closing(&mut window.state.viewer);
         }
         app.windows.clear();
@@ -337,6 +338,7 @@ impl App {
 
     fn close_window(&mut self, event_loop: &ActiveEventLoop, index: usize) {
         let mut window = self.windows.remove(index);
+        window.keep_place();
         viewer::remember::closing(&mut window.state.viewer);
         // The rest can take a while.
         window.window.set_visible(false);
@@ -921,6 +923,9 @@ impl App {
         if !drawn {
             // Enough on macOS. Windows keeps nothing that is painted while hidden.
             paint(window);
+        }
+        if std::mem::take(&mut window.maximize) {
+            window.window.set_maximized(true);
         }
         window.window.set_visible(true);
         window.shown = true;

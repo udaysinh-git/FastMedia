@@ -30,7 +30,7 @@ pub use strip::{
     EventSink, FrameError, MenuItem, PlatformEvent, StripButton, StripLayout, StripRect,
     WindowFrame,
 };
-pub use time::local_time;
+pub use time::{date_text, local_time};
 pub use usual::{double_click_time, high_contrast, reduces_motion};
 
 /// Hooks into the program: files that the system opens, and the menu bar on macOS.

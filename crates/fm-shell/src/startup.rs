@@ -13,7 +13,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use fm_canvas::{DVec2, FitMode, ImageCanvas};
-use fm_config::{Keys, Paths, Settings};
+use fm_config::{Keys, Paths, Settings, State, WindowGeometry};
 use fm_core::{
     ByteSource, Cancel, DecodeCtx, DecodeError, DecodeReq, Decoded, Limits, Location, Mark,
     MediaKind, MemorySource, PlaceId, Quality, SNIFF_LEN, Size, SourceKey, SurfaceKey,
@@ -282,6 +282,7 @@ impl Mailbox {
 struct First {
     preference: GpuPreference,
     backend: Option<wgpu::Backend>,
+    window: Option<WindowGeometry>,
 }
 
 static FIRST: OnceLock<First> = OnceLock::new();
@@ -289,7 +290,8 @@ static FIRST: OnceLock<First> = OnceLock::new();
 /// Reads the settings that count from the first moment on, before [`Startup::new`]. Returns
 /// whether files go to a process that runs already.
 pub fn read_first(data_dir: Option<PathBuf>) -> bool {
-    let (settings, _) = Settings::load(&Paths::resolve(data_dir));
+    let paths = Paths::resolve(data_dir);
+    let (settings, _) = Settings::load(&paths);
     crate::settings::tune(&settings);
     #[cfg(feature = "video")]
     fm_video::use_library(settings.text("advanced.libmpv").into());
@@ -306,10 +308,19 @@ pub fn read_first(data_dir: Option<PathBuf>) -> bool {
             "gl" => Some(wgpu::Backend::Gl),
             _ => None,
         },
+        window: settings
+            .is_on("general.remember_windows")
+            .then(|| State::last_window(&paths))
+            .flatten(),
     };
     // Only the first call counts.
     let _ = FIRST.set(first);
     settings.is_on("general.single_instance")
+}
+
+/// Where the last window of the run before was.
+pub(crate) fn last_window() -> Option<WindowGeometry> {
+    FIRST.get()?.window
 }
 
 impl Startup {
@@ -328,7 +339,8 @@ impl Startup {
         let mailbox = Arc::<Mailbox>::default();
         let title = files.first().map_or_else(String::new, |file| name(file));
         // The window does not exist yet. A wrong guess costs a second decode.
-        let expected = SIZE.to_physical(fm_platform::expected_scale());
+        let size = last_window().map_or(SIZE, |last| last.size.into());
+        let expected = size.to_physical(fm_platform::expected_scale());
         let strip = strip_height(fm_platform::expected_scale() as f32) as u32;
         let expected = Size::new(expected.width, expected.height - strip);
         let cancel = Cancel::new();

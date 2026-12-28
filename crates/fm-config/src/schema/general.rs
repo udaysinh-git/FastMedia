@@ -20,9 +20,11 @@ pub(super) const ROWS: &[Setting] = &[
     toggle("general.single_instance", true)
         .applies(Applies::Restart)
         .wired(),
-    toggle("general.remember_windows", true).applies(Applies::Restart),
+    toggle("general.remember_windows", true)
+        .applies(Applies::Restart)
+        .wired(),
     choice("general.language", "system", &["system"]),
-    choice("general.dates", "system", &["system", "iso"]),
+    choice("general.dates", "iso", &["system", "iso"]).wired(),
     toggle("general.check_updates", false),
     toggle("general.tips", true),
 ];
