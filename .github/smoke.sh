@@ -118,6 +118,17 @@ cp "$corpus/../crates/fm-video/tests/clip.mp4" mixed/holiday/3.mp4
 limited 300 "$program" --script "$(dirname "$script")/thumbs.script" --data-dir data mixed
 echo "The script saw a folder with files of every kind"
 
+# A data folder of its own, so that the other scripts keep the defaults.
+rm -rf settings-data
+limited 300 "$program" --script "$(dirname "$script")/settings.script" --data-dir settings-data pictures
+grep -qx 'names = false' settings-data/config/settings.toml
+grep -qx 'wrap_at_end = true' settings-data/config/settings.toml
+if grep -q 'ratings' settings-data/config/settings.toml; then
+  echo "A setting that was reset is still in the file"
+  exit 1
+fi
+echo "The script changed settings on their page"
+
 mkdir -p films
 cp "$corpus/a.jpg" films/1.jpg
 cp "$corpus/../crates/fm-video/tests/clip.mp4" films/2.mp4

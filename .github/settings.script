@@ -1,0 +1,77 @@
+# The settings page over a folder: sections, search, a toggle, a reset and the way back.
+wait idle
+shot settings-before.png
+run app.settings
+expect section "general"
+wait 300
+shot settings-general.png
+run app.settings browser
+expect section "browser"
+move setting browser.names
+wait 100
+run app.settings browser.names
+wait 300
+move setting browser.names
+press
+release
+expect setting "browser.names = false"
+wait 300
+shot settings-browser.png
+
+# Takes back what a click has changed.
+run app.settings browser.ratings
+wait 300
+move setting browser.ratings
+press
+release
+expect setting "browser.ratings = false"
+run app.settings @undo
+expect setting "browser.ratings = true"
+
+fill search folder
+expect section "search"
+wait 300
+shot settings-search.png
+fill search xyzzy
+expect settings "0"
+wait 300
+shot settings-nothing.png
+fill search end of a folder
+wait 200
+fill search viewer.wrap_at_end
+expect settings "1"
+move setting viewer.wrap_at_end
+press
+release
+expect setting "viewer.wrap_at_end = true"
+fill search @changed
+expect settings "2"
+wait 300
+shot settings-changed.png
+
+# The theme follows at once.
+fill search appearance.theme
+run app.settings appearance
+wait 2300
+shot settings-appearance.png
+run app.settings playback
+wait 300
+shot settings-playback.png
+run app.settings servers
+wait 300
+shot settings-servers.png
+run window.back
+expect section "closed"
+expect mode "browser"
+wait idle
+shot settings-after.png
+
+# The same over a picture.
+run browse.move first
+run browse.open
+wait idle
+expect mode "viewer"
+run app.settings
+expect section "servers"
+run app.settings
+expect section "closed"
