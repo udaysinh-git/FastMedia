@@ -125,13 +125,13 @@ impl Film {
     }
 
     /// What plays, in the viewer or aside.
-    pub(super) fn open_file(&self) -> Option<(ItemId, MediaKind, &Path)> {
+    pub(crate) fn open_file(&self) -> Option<(ItemId, MediaKind, &Path)> {
         let (item, path) = self.item.as_ref().or(self.aside.as_ref())?;
         Some((*item, self.kind?, path))
     }
 
     /// The same for the state of the player.
-    pub(super) fn state(&self) -> Option<Playback> {
+    pub(crate) fn state(&self) -> Option<Playback> {
         self.open_file()?;
         Some(self.shape.read(self.player.as_ref()?))
     }

@@ -197,15 +197,23 @@ run("convert", source, "-depth", "16", "-define", "quantum:format=unsigned", out
 run("convert", full, "-interlace", "PNG", out / "large/interlaced-24mp.png")
 run("convert", full, out / "large/8-bit-24mp.psd")
 
-# Ten seconds of a camera that moves over a picture.
+# Ten seconds of a camera that moves over a picture. The key frames of `film` have 0.9 MB at 1080p and
+# 3.5 MB at 4K with H.264. Those of `phone` have a third to a half of that, which is an estimate from
+# the bit rates of phones.
 codecs = {
     "h264": ("mp4", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21"]),
     "hevc": ("mp4", ["-c:v", "libx265", "-preset", "ultrafast", "-crf", "24", "-tag:v", "hvc1"]),
     "av1": ("mkv", ["-c:v", "libsvtav1", "-preset", "11", "-crf", "35"]),
 }
+phone = {"h264": "33", "hevc": "30", "av1": "55"}
+films = [("film", name, container, options) for name, (container, options) in codecs.items()]
 for name, (container, options) in codecs.items():
+    options = [*options]
+    options[options.index("-crf") + 1] = phone[name]
+    films.append(("phone", name, container, options))
+for kind, name, container, options in films:
     for size, area in (("1080p", "1920:1080"), ("4k", "3840:2160")):
-        folder = out / f"film-{name}-{size}"
+        folder = out / f"{kind}-{name}-{size}"
         folder.mkdir()
         run(
             "ffmpeg", "-v", "error", "-loop", "1", "-framerate", "24", "-i", full,

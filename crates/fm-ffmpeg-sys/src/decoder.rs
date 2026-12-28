@@ -13,7 +13,7 @@ const MOST_PIXELS: &str = "100000000";
 /// Of SIMD in swscale. It may write up to the end of the last block of a row.
 const ALIGN: usize = 64;
 
-/// Decodes key frames, on the thread that calls it.
+/// Decodes key frames. The parts of one may be decoded at the same time.
 pub struct Decoder {
     library: &'static Library,
     context: *mut AVCodecContext,
@@ -75,10 +75,14 @@ impl Decoder {
         let mut options = Dictionary::new(
             library,
             &[
-                // Threads for frames would hold the only one back.
-                (c"threads", "1"),
+                // For the slices, rows or tiles of a frame, where the file has them. Threads for frames
+                // would hold the only one back.
+                (c"threads", "4"),
+                (c"thread_type", "slice"),
                 (c"skip_frame", "nokey"),
                 (c"skip_loop_filter", "all"),
+                // The grain is left out, since nobody sees it in a small picture.
+                (c"export_side_data", "film_grain"),
                 (c"flags", "+output_corrupt"),
                 (c"lowres", &lowres),
                 (c"max_pixels", MOST_PIXELS),

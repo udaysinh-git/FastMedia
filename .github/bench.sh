@@ -38,7 +38,7 @@ copies heic-12mp 12
 copies heic-12mp-tiles 12
 copies jpg-24mp-plain 60
 copies jpg-12mp-plain 60
-for film in "$work"/film-*; do copies "$(basename "$film")" 10; done
+for film in "$work"/{film,phone}-*; do copies "$(basename "$film")" 10; done
 
 mkdir -p "$work/song" "$work/corpus" "$work/mixed"
 for number in $(seq 1 20); do cp "$here/../crates/fm-video/tests/song.mp3" "$work/song/$number.mp3"; done
@@ -68,6 +68,28 @@ for folder in "$work"/*; do
   esac
 done
 measure mixed-640 mixed --size 640
+
+# A folder as people have them: a thousand pictures, most of them from a camera or a phone.
+mkdir "$work/pictures"
+# many <folder> <count>
+many() {
+  local first number
+  for first in "$work/$1"/a.*; do
+    for number in $(seq 1 "$2"); do
+      # Another name for the same bytes, since the disks of the runners are small.
+      ln "$first" "$work/pictures/$number-$1.${first##*.}"
+    done
+  done
+}
+many jpg-12mp-plain 350
+many jpg-12mp 150
+many jpg-24mp-plain 150
+many jpg-2mp 150
+many heic-12mp-tiles 100
+many png-2mp 60
+many webp-8mp 40
+measure pictures pictures --runs 2
+for threads in 1 2 3 4; do measure "pictures-$threads" pictures --threads "$threads"; done
 measure mixed-one-thread mixed --threads 1
 measure jpg-24mp-one-thread jpg-24mp --threads 1
 measure jpg-24mp-160 jpg-24mp --size 160
