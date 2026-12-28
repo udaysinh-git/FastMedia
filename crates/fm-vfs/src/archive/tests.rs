@@ -91,7 +91,9 @@ fn contents(archive: &Archive, path: &str) -> Vec<u8> {
 
 #[test]
 fn a_zip_has_folders_and_files() {
-    let long: Vec<u8> = (0..700_000u32).map(|n| (n * n >> 7) as u8).collect();
+    let long: Vec<u8> = (0..700_000u32)
+        .map(|n| (n.wrapping_mul(n) >> 7) as u8)
+        .collect();
     let zip = archive(zip_of(&[
         ("a/b/1.jpg", &long, true),
         ("a/2.jpg", b"two", false),

@@ -658,6 +658,7 @@ fn stand_in(
 /// that the grid is right before the viewer goes back to it. `size` is in physical pixels.
 pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], scale: f32) {
     external::tell(window);
+    files::size::tell(window);
     let is_empty = starts_empty(window);
     let since = *window.browser.empty.get_or_insert_with(Instant::now);
     let waits = is_empty && cfg!(target_os = "macos") && since.elapsed() < FILES_COME;

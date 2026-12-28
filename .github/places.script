@@ -123,6 +123,15 @@ expect place "connected"
 wait idle
 wait 3000
 shot places-81-sftp.png
+# All of it for other programs. places.sh looks what the clipboard has.
+run files.folder_size
+wait 1500
+shot places-109-size.png
+run browse.select_all
+run files.copy
+wait 3000
+shot places-110-copied.png
+wait 3000
 run browse.move last
 expect name "house.obj"
 run browse.open

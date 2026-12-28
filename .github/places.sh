@@ -28,13 +28,32 @@ door=$!
   rm closed
 ) &
 keeper=$!
-trap 'kill $door $keeper 2>/dev/null || true' EXIT
+command -v xclip >/dev/null || sudo apt-get install -y xclip >/dev/null
+rm -f places-110-copied.png
+(
+  until [ -e places-110-copied.png ]; do sleep 0.2; done
+  timeout 5 xclip -o -selection clipboard -t text/uri-list >pasted.txt
+) &
+paster=$!
+trap 'kill $door $keeper $paster 2>/dev/null || true' EXIT
 # No key store runs here, so the passwords stay in the memory of the program.
 HOME=$PWD/places-home XDG_CONFIG_HOME=$PWD/places-home/.config timeout 300 "$program" --script "$here/places.script" --data-dir places-data
 if grep -rlF -e "$FM_TEST_COPYPARTY_PASSWORD" -e "$FM_TEST_SFTP_PASSWORD" -e "$FM_TEST_DAV_PASSWORD" -e "$FM_TEST_SMB_PASSWORD" -e "$FM_TEST_S3_PASSWORD" places-data; then
   echo "A password is in a file"
   exit 1
 fi
+# What a file manager would copy.
+python3 - pasted.txt "$FM_TEST_SFTP_FOLDER" <<'PY'
+import filecmp, os, sys, urllib.parse
+lines = open(sys.argv[1]).read().split()
+paths = [urllib.parse.unquote(line.removeprefix("file://")) for line in lines]
+assert sorted(map(os.path.basename, paths)) == sorted(os.listdir(sys.argv[2])), paths
+for path in paths:
+    there = os.path.join(sys.argv[2], os.path.basename(path))
+    if os.path.isfile(there):
+        assert filecmp.cmp(path, there, shallow=False), path
+print(len(paths), "files of the SFTP server are on the clipboard")
+PY
 # The picture itself, since the name in the strip comes without it.
 colors=$(convert places-69-opened.png -crop 400x300+400+266 +repage -format '%k' info:)
 if [ "$colors" -lt 100 ]; then

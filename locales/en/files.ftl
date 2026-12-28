@@ -16,6 +16,7 @@ cmd-files-save-copy = Save a copy
 cmd-files-share = Share a link
 cmd-files-keep-offline = Keep this server folder offline
 cmd-files-drop-offline = Remove the offline copy of this folder
+cmd-files-folder-size = Count what is in this folder
 cmd-files-pause = Pause the transfer
 cmd-files-resume = Go on with unfinished transfers
 cmd-files-discard = Forget unfinished transfers

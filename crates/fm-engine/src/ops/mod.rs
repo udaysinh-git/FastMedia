@@ -28,6 +28,7 @@ use crate::runtime::Shared;
 use crate::{Event, OpId};
 use journal::{Journal, Step};
 
+pub(crate) use remote::Handed;
 #[cfg(feature = "net")]
 pub(crate) use remote::remove_parts;
 pub use rename::is_valid_name;
@@ -61,6 +62,13 @@ pub enum FileOp {
     /// Brings a folder of a server with all that is in it to this computer, where it stays. Done
     /// again it brings what is new. `Servers::drop_offline` ends it.
     KeepOffline { folder: Location },
+    /// Makes files on this computer for other programs, from a server or an archive. They are in
+    /// `FileReport::created` in the same order. What an earlier one has brought is taken again.
+    /// Refused as `TooLarge` when all of them have more than `most` bytes.
+    HandOver {
+        items: Vec<Location>,
+        most: Option<u64>,
+    },
     /// Takes back the last operation that can be undone.
     Undo,
 }
@@ -158,6 +166,7 @@ impl FileReport {
             FileOp::RenameMany { items } => items.first().map(|(item, _)| item),
             FileOp::NewFolder { parent, .. } => Some(parent),
             FileOp::KeepOffline { folder } => Some(folder),
+            FileOp::HandOver { items, .. } => items.first(),
             FileOp::Undo => None,
         };
         if let Some(at) = at.filter(|_| !self.cancelled) {
@@ -185,7 +194,9 @@ fn run(
         } => rename::new_folder(parent, name, items, cx, report),
         FileOp::RenameMany { items } => batch_rename::rename(items, cx, report),
         FileOp::Transfer { items, to, how } => copy::transfer(items, to, *how, cx, report),
-        FileOp::KeepOffline { .. } => Err(VfsErrorKind::Unsupported.into()),
+        FileOp::KeepOffline { .. } | FileOp::HandOver { .. } => {
+            Err(VfsErrorKind::Unsupported.into())
+        }
         FileOp::Undo => journal::undo(cx, report),
     }
 }
@@ -258,11 +269,12 @@ struct Known {
 }
 
 /// The operations that run and wait. Those with servers have a line of their own, since they can
-/// take long.
+/// take long. Somebody waits for files that are handed over, so these wait for nothing else.
 #[derive(Default)]
 pub(crate) struct Ops {
     here: Arc<Queue>,
     remote: Arc<Queue>,
+    handed: Arc<Queue>,
 }
 
 #[derive(Default)]
@@ -296,7 +308,9 @@ impl Queue {
 
 impl Ops {
     pub fn start(&self, shared: &Arc<Shared>, remotes: &Arc<Remotes>, id: OpId, op: FileOp) {
-        let queue = if remote::concerns(&op) {
+        let queue = if matches!(op, FileOp::HandOver { .. }) {
+            &self.handed
+        } else if remote::concerns(&op) {
             &self.remote
         } else {
             &self.here
@@ -334,7 +348,7 @@ impl Ops {
     }
 
     pub fn answer(&self, op: OpId, answer: Answer) {
-        for queue in [&self.here, &self.remote] {
+        for queue in self.all() {
             if let Some(known) = queue.state().known.iter().find(|known| known.id == op) {
                 // It may have been stopped a moment ago.
                 let _ = known.answers.send(answer);
@@ -354,13 +368,19 @@ impl Ops {
 
     /// The program ends. What goes on with a server goes on after the next start.
     pub fn pause_remote(&self) {
-        for known in &self.remote.state().known {
-            known.cancel.cancel();
+        for queue in [&self.remote, &self.handed] {
+            for known in &queue.state().known {
+                known.cancel.cancel();
+            }
         }
     }
 
+    fn all(&self) -> [&Arc<Queue>; 3] {
+        [&self.here, &self.remote, &self.handed]
+    }
+
     fn stop(&self, op: OpId, given_up: bool) -> bool {
-        [&self.here, &self.remote].into_iter().any(|queue| {
+        self.all().into_iter().any(|queue| {
             let state = queue.state();
             let known = state.known.iter().find(|known| known.id == op);
             if let Some(known) = known {
@@ -375,7 +395,7 @@ impl Ops {
 impl Drop for Ops {
     /// The engine is gone, so nobody can answer.
     fn drop(&mut self) {
-        for queue in [&self.here, &self.remote] {
+        for queue in self.all() {
             for known in &queue.state().known {
                 known.cancel.cancel();
             }

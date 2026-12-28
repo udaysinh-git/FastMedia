@@ -453,6 +453,9 @@ impl RemoteStorage {
 
     /// What is in a folder now, without a note of it. A search passes thousands of folders.
     pub fn look(&self, folder: &VPath, cancel: &Cancel) -> Result<Vec<Entry>, VfsError> {
+        if let Some(entries) = self.list_archive(folder, cancel)? {
+            return Ok(entries);
+        }
         self.remote.list(folder, cancel)
     }
 

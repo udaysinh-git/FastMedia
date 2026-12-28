@@ -285,13 +285,11 @@ impl Archive {
 
 /// Puts one entry in, with the folders above it that have none of their own.
 fn add(nodes: &mut HashMap<String, Node>, path: &str, node: Kind) {
-    let is_known = |nodes: &HashMap<String, Node>| match (nodes.get(path), node) {
-        (Some(_), Kind::Folder) => true,
-        (Some(Node::Folder(_)), Kind::File(_)) => true,
-        _ => false,
-    };
-    if is_known(nodes) {
-        return;
+    // A folder stays one, and a file does not become one.
+    match nodes.get(path) {
+        Some(Node::Folder(_)) => return,
+        Some(Node::File(_)) if matches!(node, Kind::Folder) => return,
+        _ => {}
     }
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
     if !folder.is_empty() {

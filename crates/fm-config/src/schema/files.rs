@@ -22,5 +22,5 @@ pub(super) const ROWS: &[Setting] = &[
     number("transfers.max_concurrent", 2.0, [1.0, 4.0], 1.0, Unit::None),
     folder("transfers.folder").wired(),
     toggle("transfers.keep_finished", true),
-    toggle("transfers.notify", true),
+    toggle("transfers.notify", true).wired(),
 ];

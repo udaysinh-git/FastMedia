@@ -58,6 +58,10 @@ impl Net {
         }
     }
 
+    pub fn cache_folder(&self) -> &std::path::Path {
+        &self.keeper.paths.cache
+    }
+
     /// Who decides about unknown and changed host keys and certificates. Without it they are
     /// refused, unless the system or the `known_hosts` file of the user has them.
     pub fn set_trust_prompt(&self, ask: AskTrust) {

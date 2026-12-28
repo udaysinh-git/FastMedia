@@ -25,6 +25,10 @@ use super::rename::{at, failed, is_valid_name, move_to, patient};
 use super::{Choice, Conflict, FileOp, FileProgress, FileReport, LOOK, OpCx, Transfer, trash};
 use crate::remotes::Remotes;
 
+mod handed;
+
+pub(crate) use handed::Handed;
+
 const BLOCK: usize = 1 << 20;
 const QUIET: Duration = Duration::from_millis(500);
 const TELL: Duration = Duration::from_millis(200);
@@ -50,6 +54,7 @@ pub(super) fn concerns(op: &FileOp) -> bool {
         FileOp::NewFolder { parent, items, .. } => is_folder(parent) || items.iter().any(is_one),
         FileOp::Transfer { items, to, .. } => is_folder(to) || items.iter().any(is_one),
         FileOp::KeepOffline { folder } => is_one(folder),
+        FileOp::HandOver { .. } => true,
         FileOp::Undo => false,
     }
 }
@@ -111,6 +116,7 @@ pub(super) fn run(
             }
             Side::Here(_) | Side::Packed(_) => Err(VfsErrorKind::Unsupported.into()),
         },
+        FileOp::HandOver { items, most } => handed::hand_over(items, *most, remotes, cx, report),
         FileOp::Undo => Err(VfsErrorKind::Unsupported.into()),
     }
 }

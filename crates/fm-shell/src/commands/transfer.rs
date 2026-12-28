@@ -29,6 +29,7 @@ const OPEN_FIRST: TextId = text_id!("transfer-open-first");
 const NONE_LEFT: TextId = text_id!("transfer-none-left");
 const ONLY_SERVERS: TextId = text_id!("offline-only-servers");
 const NOT_KEPT: TextId = text_id!("offline-not-kept");
+const NO_FOLDER: TextId = text_id!("size-no-folder");
 /// For files that were dropped on a folder of a server.
 pub(crate) const DROPPED: &str = "dropped";
 
@@ -52,6 +53,22 @@ pub const COMMANDS: &[CommandDef] = &[
     ),
     // Into the folder for downloads.
     command("files.save_copy", BOTH, save_copy, enabled),
+    // The chosen folder, or the open one.
+    command(
+        "files.folder_size",
+        Contexts::BROWSER,
+        |cx| match any_folder(cx.window, cx.engine) {
+            Some(folder) => {
+                files::size::count(cx.window, cx.engine, &folder);
+                Outcome::Done
+            }
+            None => Outcome::Ignored,
+        },
+        |cx| match any_folder(cx.window, cx.engine) {
+            Some(_) => CommandState::Enabled,
+            None => CommandState::Disabled(NO_FOLDER),
+        },
+    ),
     // Of a server: the chosen folder, or the open one.
     command(
         "files.keep_offline",
@@ -93,6 +110,11 @@ fn at(path: impl Into<PathBuf>) -> Location {
 
 /// The folder of a server that a command is about.
 fn server_folder(window: &WindowState, engine: &Engine) -> Option<Location> {
+    any_folder(window, engine).filter(|folder| folder.place != PlaceId::LOCAL)
+}
+
+/// The folder that a command is about.
+fn any_folder(window: &WindowState, engine: &Engine) -> Option<Location> {
     let set = done::shown(window, engine)?;
     let mut chosen = window.browser.grid.selection.items();
     let folder = match (chosen.next(), chosen.next()) {
@@ -102,7 +124,7 @@ fn server_folder(window: &WindowState, engine: &Engine) -> Option<Location> {
         }
         _ => return None,
     };
-    (folder.place != PlaceId::LOCAL && folder.member.is_none()).then_some(folder)
+    folder.member.is_none().then_some(folder)
 }
 
 fn drop_offline(cx: &mut CommandCx<'_>) -> Outcome {
@@ -133,12 +155,15 @@ fn put(cx: &mut CommandCx<'_>, cut: bool) -> Outcome {
     };
     let is_packed = |item: &Location| fm_engine::is_in_local_archive(&item.path, false);
     if items.iter().any(|item| is_remote(item) || is_packed(item)) {
-        // Other programs cannot do anything with them.
+        // Other programs get copies of them, which take their time.
         if let Err(error) = clipboard::clear() {
             tracing::debug!(%error, "cannot empty the clipboard");
         }
         files::set_cut(if cut { items.clone() } else { Vec::new() });
-        files::set_from_server(items, cut);
+        files::set_from_server(items.clone(), cut);
+        if !cut {
+            files::handed::for_clipboard(cx.window, cx.engine, items);
+        }
         cx.window.dirty |= Dirty::BROWSER | Dirty::CHROME;
         return Outcome::Done;
     }
@@ -189,6 +214,7 @@ fn paste(cx: &mut CommandCx<'_>) -> Outcome {
         None
     });
     let (items, cut) = match files {
+        Some(Files { paths, .. }) if files::handed::is_ours(&paths) => files::from_server(),
         Some(Files { paths, cut }) => {
             files::set_from_server(Vec::new(), false);
             (paths.into_iter().map(at).collect(), cut)

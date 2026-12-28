@@ -5,30 +5,40 @@
 //! in `places`.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 mod batch_rename;
 pub(crate) mod confirm;
 mod conflict;
 pub(crate) mod done;
+pub(crate) mod handed;
 pub(crate) mod progress;
 mod properties;
 pub(crate) mod share;
+pub(crate) mod size;
 pub(crate) mod targets;
 pub(crate) mod unfinished;
 
 use fm_core::{Location, PlaceId};
-use fm_engine::{Command, Engine, Event, FileOp, OpId};
+use fm_engine::{Command, Engine, Event, FileOp, FileReport, OpId};
 use fm_platform::clipboard;
+use fm_ui::t;
 
 use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
+use crate::startup::spawn;
 use crate::state::WindowState;
+
+/// What takes less is seen in the window.
+const LONG: Duration = Duration::from_secs(10);
 
 /// The part of a window: its operations and its dialogs.
 #[derive(Default)]
 pub struct WindowFiles {
     /// Sent by this window and not at the end.
     ops: Vec<Sent>,
+    /// Another window is in front, so a message of the system says that a transfer has ended.
+    pub(crate) is_behind: bool,
     parts: Parts,
 }
 
@@ -36,6 +46,7 @@ struct Sent {
     id: OpId,
     /// With a server, so that it can stop and go on later.
     can_pause: bool,
+    begun: Instant,
 }
 
 #[derive(Default)]
@@ -43,8 +54,10 @@ struct Parts {
     confirm: confirm::State,
     conflict: conflict::State,
     done: done::State,
+    handed: handed::State,
     progress: progress::State,
     share: share::State,
+    size: size::State,
     targets: targets::State,
 }
 
@@ -78,6 +91,12 @@ static FROM_SERVER: Mutex<(Vec<Location>, bool)> = Mutex::new((Vec::new(), false
 
 pub(crate) fn set_from_server(files: Vec<Location>, cut: bool) {
     *FROM_SERVER.lock().unwrap_or_else(PoisonError::into_inner) = (files, cut);
+}
+
+/// The same files without taking them away.
+fn from_server_now() -> Vec<Location> {
+    let all = FROM_SERVER.lock().unwrap_or_else(PoisonError::into_inner);
+    all.0.clone()
 }
 
 /// Files that were cut can be pasted once.
@@ -141,7 +160,11 @@ pub(crate) fn send(window: &mut WindowState, engine: &Engine, op: FileOp) -> OpI
         _ => false,
     };
     let id = engine.send(Command::File(op));
-    window.files.ops.push(Sent { id, can_pause });
+    window.files.ops.push(Sent {
+        id,
+        can_pause,
+        begun: Instant::now(),
+    });
     id
 }
 
@@ -161,15 +184,48 @@ pub(crate) fn event(window: &mut WindowState, event: &Event, engine: &Engine) {
         Event::FileProgress { op, progress } => progress::changed(window, *op, progress),
         Event::FileConflict { op, conflict } => conflict::asked(window, engine, *op, conflict),
         Event::FilesDone { op, report } => {
+            let begun = window.files.ops.iter().find(|open| open.id == *op);
+            let took = begun.map(|open| open.begun.elapsed());
             window.files.ops.retain(|open| open.id != *op);
+            if took.is_some_and(|took| took >= LONG) {
+                tell_behind(window, report);
+            }
             if report.paused {
                 unfinished::add(report.op.clone());
             }
             progress::ended(window, *op);
             conflict::ended(window, *op);
+            handed::ended(window, *op, report);
             done::done(window, engine, report);
         }
         _ => {}
+    }
+}
+
+/// Says it outside of the window, which the user does not look at.
+fn tell_behind(window: &WindowState, report: &FileReport) {
+    let is_wanted = window.settings.transfers.notify && window.files.is_behind;
+    if !is_wanted || report.cancelled {
+        return;
+    }
+    let count = match &report.op {
+        FileOp::Transfer { .. } => report.created.len() + report.moved.len(),
+        FileOp::KeepOffline { .. } | FileOp::HandOver { .. } => report.created.len(),
+        _ => return,
+    };
+    let title = if report.failed.is_empty() {
+        t!("transfer-ended")
+    } else {
+        t!("transfer-failed", count = report.failed.len())
+    };
+    let text = t!("transfer-ended-files", count = count);
+    let told = spawn("notify", move || {
+        if let Err(error) = fm_platform::notify(&title, &text) {
+            tracing::info!(%error, "the system shows no message");
+        }
+    });
+    if let Err(error) = told {
+        tracing::warn!(%error, "the system shows no message");
     }
 }
 

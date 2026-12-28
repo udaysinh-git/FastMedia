@@ -144,6 +144,9 @@ fn of_items(cx: &StateCx<'_>, chosen: usize, kind: Option<MediaKind>) -> Vec<Men
         MenuEntry::Line,
         entry("browse.properties"),
     ]);
+    if one && kind == Some(MediaKind::Folder) {
+        entries.push(entry("files.folder_size"));
+    }
     entries
 }
 
@@ -175,6 +178,7 @@ fn of_folder(cx: &StateCx<'_>) -> Vec<MenuEntry<Command>> {
         MenuEntry::Line,
         entry("browse.select_all", None),
         entry("files.reveal", Some(t!("menu-folder-reveal"))),
+        entry("files.folder_size", None),
     ]
 }
 

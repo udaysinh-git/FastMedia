@@ -381,11 +381,11 @@ fn offer_undo(window: &mut WindowState, text: String) {
     window.offers.say(notice, Command::new("files.undo"));
 }
 
-fn say(window: &mut WindowState, text: String) {
+pub(super) fn say(window: &mut WindowState, text: String) {
     window.viewer.say(Notice::new(text).topic(TOPIC));
 }
 
-fn fail(window: &mut WindowState, text: String, report: &FileReport) {
+pub(super) fn fail(window: &mut WindowState, text: String, report: &FileReport) {
     let error = report.failed.first();
     say(
         window,

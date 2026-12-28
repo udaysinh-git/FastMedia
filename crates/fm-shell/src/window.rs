@@ -521,8 +521,10 @@ impl AppWindow {
             WindowEvent::Moved(_) => self.monitor_changed = true,
             WindowEvent::Focused(true) => {
                 self.monitor_changed = true;
+                self.state.files.is_behind = false;
                 files::look_at_clipboard(&mut self.state);
             }
+            WindowEvent::Focused(false) => self.state.files.is_behind = true,
             WindowEvent::DroppedFile(path) => {
                 self.state.places.drop_file(path.clone());
                 self.state.dirty |= Dirty::CHROME | Dirty::BROWSER;

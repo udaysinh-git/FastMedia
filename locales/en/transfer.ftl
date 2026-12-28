@@ -85,3 +85,37 @@ offline-failed = { $count ->
 offline-dropped = { $name } is no longer kept offline
 offline-only-servers = Only for a folder on a server that may keep files here
 offline-not-kept = This folder is not kept offline
+
+# Files of servers and archives for other programs.
+handed-ready = { $count ->
+    [one] 1 file is ready to paste in other programs
+   *[other] { $count } files are ready to paste in other programs
+}
+handed-too-large = Only FastMedia can paste these. More than { $size } is not fetched for other programs, so use Save a copy.
+handed-failed = { $count ->
+    [one] The file could not be fetched for another program
+   *[other] The files could not be fetched for other programs
+}
+
+# A message of the system while another window is in front.
+transfer-ended = The files are there
+transfer-ended-files = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}
+
+# How much is in a folder.
+size-counting = Counting what is in { $name }
+size-of-folder = { $name }: { $size }, { $files ->
+    [one] 1 file
+   *[other] { $files } files
+} in { $folders ->
+    [one] 1 folder
+   *[other] { $folders } folders
+}
+size-closed = { $count ->
+    [one] 1 folder could not be read.
+   *[other] { $count } folders could not be read.
+}
+size-failed = { $name } could not be counted.
+size-no-folder = Choose one folder

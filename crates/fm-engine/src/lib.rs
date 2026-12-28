@@ -11,6 +11,7 @@ mod engine;
 #[cfg(test)]
 mod fake;
 mod folder_facts;
+mod folder_size;
 mod front;
 mod job;
 mod media_thumbs;
@@ -32,6 +33,7 @@ pub use edit::pixels::{Original, frame_pixels};
 pub use edit::save::{Edit, SaveOptions};
 pub use engine::{Engine, EngineConfig, Wake};
 pub use folder_facts::FolderFacts;
+pub use folder_size::{FolderSize, Measure};
 pub use media_thumbs::{MediaPicture, MediaThumbs};
 pub use memory::{Memory, MemoryProbe, system_memory};
 pub use message::{Command, Event, Notice, OpId, SetChange};

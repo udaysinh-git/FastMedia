@@ -387,6 +387,7 @@ impl Engine {
         self.handle.ops.pause_remote();
         self.handle.shared.stop();
         self.handle.shared.wait_for_end(wait);
+        self.handle.remotes.end();
     }
 
     fn front<T>(&self, read: impl FnOnce(&crate::front::Front) -> T) -> T {

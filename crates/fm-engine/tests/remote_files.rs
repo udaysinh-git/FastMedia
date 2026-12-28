@@ -623,6 +623,62 @@ fn a_large_copy_survives_the_server_and_the_program() {
     fs::remove_file(original).unwrap();
 }
 
+/// The files come here once, and what another program has made of them stays.
+#[test]
+fn files_go_to_other_programs() {
+    let Some(server) = Server::sftp() else {
+        return;
+    };
+    let data = tempfile::tempdir().unwrap();
+    let desk = Desk::new(&server, "handed", data.path());
+    let names = ["a.jpg", "b c.jpg", "album/d.jpg"];
+    for (index, name) in names.iter().enumerate() {
+        let path = desk.disk.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, noise(2 << 20, index as u64 + 9)).unwrap();
+    }
+    let items = ["a.jpg", "b c.jpg", "album"].map(|name| desk.there(name));
+    let ask = |most| {
+        desk.run(FileOp::HandOver {
+            items: items.to_vec(),
+            most,
+        })
+    };
+    let refused = ask(Some((6 << 20) - 1));
+    assert_eq!(refused.failed[0].1.kind, VfsErrorKind::TooLarge);
+    let first = ask(Some(6 << 20));
+    good(&first);
+    let made: Vec<_> = first.created.iter().map(|at| at.path.as_local()).collect();
+    let made: Vec<_> = made
+        .into_iter()
+        .map(|path| path.unwrap().to_owned())
+        .collect();
+    assert_eq!(made.len(), 3);
+    for (made, name) in made.iter().zip(["a.jpg", "b c.jpg", "album"]) {
+        assert_eq!(made.file_name().unwrap(), name);
+    }
+    let here = fs::read(made[2].join("d.jpg")).unwrap();
+    assert!(here == fs::read(desk.disk.join("album/d.jpg")).unwrap());
+    // Nothing is read again, and a changed file is not lost.
+    assert_eq!(ask(None).created, first.created);
+    fs::write(&made[0], "edited").unwrap();
+    let second = ask(None);
+    assert_ne!(second.created[0], first.created[0]);
+    assert_eq!(second.created[1..], first.created[1..]);
+    assert_eq!(fs::read(&made[0]).unwrap(), b"edited");
+
+    let (wake, woken) = channel();
+    let measure = desk.engine.servers().measure(&desk.there, move || {
+        let _ = wake.send(());
+    });
+    let measure = measure.unwrap();
+    woken.recv_timeout(LIMIT).unwrap();
+    let size = measure.result().unwrap().unwrap();
+    assert_eq!((size.folders, size.files), (1, 3));
+    assert_eq!((size.bytes, size.closed), (6 << 20, 0));
+    desk.close();
+}
+
 /// An archive of 5 GB, of which nearly all is one empty film without room on the disk.
 fn large_zip(path: &Path, pictures: &[(&str, Vec<u8>)]) {
     let film = 5 << 30;

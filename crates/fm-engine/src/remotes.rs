@@ -23,6 +23,7 @@ use fm_vfs::{LocalStorage, NewShare, Places, RemoteStorage, Share, Storage, is_i
 use crate::FileOp;
 #[cfg(feature = "net")]
 use crate::Transfer;
+use crate::ops::Handed;
 
 /// Shows the fingerprint of a server to the user and waits for the answer. Called on a worker
 /// thread.
@@ -130,6 +131,16 @@ impl Remotes {
     }
 
     pub fn drop_transfer(&self, _: &FileOp) {}
+
+    pub fn handed(&self) -> Option<Handed> {
+        None
+    }
+
+    pub fn end(&self) {}
+
+    pub fn may_keep(&self, _: &Location) -> bool {
+        true
+    }
 }
 
 #[cfg(feature = "net")]
@@ -195,6 +206,27 @@ impl Remotes {
     pub fn storage_of(&self, location: &Location) -> Option<Arc<RemoteStorage>> {
         let open = self.open();
         Some(Arc::clone(&open.get(&location.place)?.storage))
+    }
+
+    /// Where the files for other programs are.
+    pub fn handed(&self) -> Option<Handed> {
+        Some(Handed(self.net().cache_folder().join("handed")))
+    }
+
+    /// The program ends. Touches nothing when no place was open.
+    pub fn end(&self) {
+        if self.net.get().is_some()
+            && let Some(handed) = self.handed()
+        {
+            handed.end();
+        }
+    }
+
+    /// Whether something about the files of a place may stay on this computer.
+    pub fn may_keep(&self, location: &Location) -> bool {
+        let open = self.open();
+        let place = open.get(&location.place);
+        place.is_some_and(|place| place.connection.cache_files)
     }
 
     pub fn net(&self) -> &Arc<Net> {
@@ -362,11 +394,17 @@ impl Servers {
 
     /// Bytes of opened files that this computer keeps of a server. Reads the disk.
     pub fn kept(&self, connection: &Connection) -> u64 {
-        self.0.net().kept(connection)
+        let handed = self.0.handed();
+        let handed = handed.map_or(0, |handed| handed.size_of(Net::place(connection)));
+        self.0.net().kept(connection) + handed
     }
 
     /// Removes these files. The error is a line for the log.
     pub fn forget_files(&self, connection: &Connection) -> Result<(), String> {
+        if let Some(handed) = self.0.handed() {
+            let forgotten = handed.forget(Net::place(connection));
+            forgotten.map_err(|error| error.to_string())?;
+        }
         let forgotten = self.0.net().forget_files(connection);
         forgotten.map_err(|error| error.to_string())
     }
@@ -572,9 +610,7 @@ impl Servers {
 
     /// Whether something about the files of this place may stay on this computer. Never blocks.
     pub fn may_keep(&self, location: &Location) -> bool {
-        let open = self.0.open();
-        let place = open.get(&location.place);
-        place.is_some_and(|place| place.connection.cache_files)
+        self.0.may_keep(location)
     }
 
     /// Bytes that are there and all bytes, for a file that is being fetched. Never blocks.
