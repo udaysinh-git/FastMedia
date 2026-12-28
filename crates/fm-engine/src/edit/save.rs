@@ -3,6 +3,7 @@
 
 use std::fs::{self, File, FileTimes};
 use std::io::{self, ErrorKind, Write as _};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -224,8 +225,11 @@ fn note(code: u8, mut contents: Vec<u8>, size: Size, srgb: bool) -> Option<Vec<u
     Some(contents)
 }
 
-/// Each segment before the pixels: its marker, its contents and its place in the file.
-fn segments(file: &[u8]) -> io::Result<Vec<(u8, &[u8], std::ops::Range<usize>)>> {
+/// Its marker, its contents and its place in the file.
+type Segment<'a> = (u8, &'a [u8], Range<usize>);
+
+/// Each segment before the pixels.
+fn segments(file: &[u8]) -> io::Result<Vec<Segment<'_>>> {
     let mut all = Vec::new();
     let mut at = 2;
     loop {
