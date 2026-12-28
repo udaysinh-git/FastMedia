@@ -201,7 +201,7 @@ Problems found during development. They get fixed after the first working build.
 | 195 | Browser | Low. A cell takes the shape of its picture when the thumbnail arrives. Until then the plate has 3:2, so it can change its shape once. | M2.3 | Closed: folders seen before keep the shape of their pictures, so the first frame is right. The shape of a new file is only known once it was opened |
 | 196 | Video | Medium. Only the Windows package contains libmpv. Linux needs the package of the distribution (`libmpv2`, `mpv-libs`) and macOS needs `brew install mpv`. Without it a video shows an error page. | M3.1 | Open |
 | 197 | Video | Medium. Frames go through the software renderer of mpv, at most 1920x1080. Decoding is not zero-copy, so 4K and high frame rates cost much CPU time. `FramePort` is the place for the hardware path. | M3.3 | Open |
-| 198 | Video | Medium. HDR video comes out of the software renderer as 8-bit SDR. Its tone mapping was not looked at. | M3.3 | Open |
+| 198 | Video | Medium. HDR video comes out of the software renderer as 8-bit SDR. Its tone mapping was not looked at. Since 829a16b the program does the tone mapping itself and a test compares it with the standards (row 419). The 8 bits remain. | M3.3 | Open |
 | 199 | Video | Low. There is no plate for volume, speed and seeking by key, so these commands show nothing until the controller is there. | M3.5 | Closed, see row 241 |
 | 200 | Video | Low. Dragging a video that fits the window does not move the window, as it does with a picture. | M3.5 | Open |
 | 201 | Video | Low. A video does not go on where it was left, and volume and speed are not saved. | M3.5 | Fixed in 85cbd43 |
