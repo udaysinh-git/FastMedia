@@ -335,7 +335,7 @@ A line without a key is the title of a group.
 | `image.pixel_grid` | Pixel grid<br>Draws lines between pixels from 800%. | Toggle | on |  | yes | read | `viewer/mod.rs` 262 | now |
 | `image.pixel_values` | Pixel values<br>Writes the colour in each pixel from 4800%. | Toggle | on |  | no | fixed | `HEX_FROM` in `viewer/mod.rs` 65 | now |
 | `image.transparency` | Behind transparent parts | Select | `checkerboard` | Checkerboard `checkerboard`, Black `black`, White `white`, Background colour `canvas` | no | fixed | `Behind` in `viewer/mod.rs`, forgotten at the end | now |
-| `image.use_profiles` | Use the colours a file asks for<br>Applies the colour profile inside a picture. Turn off to see the plain values. | Toggle | on |  | no | fixed | `fm-decode/src/profile.rs` | next file |
+| `image.use_profiles` | Use the colours a file asks for<br>Applies the colour profile inside a picture. Turn off to see the plain values. | Toggle | on |  | no | fixed | `fm-decode/src/profile.rs` | now |
 | `image.display_profile` | Colours of the display<br>Where the profile of your display comes from. | Select, file button | `system` | From the system `system`, sRGB `srgb`, A file: its path | no | none | Task C2 (bug 129) | now |
 | `image.hdr` | HDR<br>Uses the full brightness of an HDR display. | Toggle | on |  | no | none | `SurfaceOptions::hdr` is always false in `shell/present.rs` 43 | start |
 | `image.raw` | RAW photos<br>The preview is what the camera made. Developing is slower and has every pixel. | Segments | `preview` | Preview `preview`, Develop `develop` | no | fixed | `fm-decode/src/raw.rs` reads the preview only | next file |

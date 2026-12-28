@@ -611,6 +611,10 @@ impl App {
             if new.storage.thumbnails_mb != config.settings.storage.thumbnails_mb {
                 engine.set_thumb_limit(ahead::limit(&new, &config.thumbs));
             }
+            let profiles = |settings: &Settings| settings.is_on("image.use_profiles");
+            if profiles(&new) != profiles(&config.settings) {
+                engine.decode_again();
+            }
         }
         for window in &mut self.windows {
             window.settings_changed(&new);

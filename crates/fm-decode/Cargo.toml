@@ -12,7 +12,7 @@ publish.workspace = true
 [features]
 default = ["documents"]
 # Comic archives and PDF.
-documents = ["dep:blake3", "dep:flate2", "dep:hayro", "dep:sevenz-rust2", "dep:unrar-rs"]
+documents = ["dep:blake3", "dep:hayro", "dep:sevenz-rust2", "dep:unrar-rs"]
 avif = []
 jxl = []
 tiff = []
@@ -29,7 +29,7 @@ blake3 = { workspace = true, optional = true }
 bytes.workspace = true
 exr.workspace = true
 fast_image_resize.workspace = true
-flate2 = { workspace = true, optional = true }
+flate2.workspace = true
 gif.workspace = true
 hayro = { workspace = true, optional = true }
 heifer = { workspace = true, features = ["avif", "heic"] }

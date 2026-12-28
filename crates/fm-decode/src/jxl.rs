@@ -20,7 +20,7 @@ use fm_core::{
 
 use crate::anim::{Clock, no_checkpoints};
 use crate::input;
-use crate::rows::{cut_off, decode_whole, no_regions, still};
+use crate::rows::{cut_off, decode_whole, no_regions, spoiled, still};
 
 const FORMAT: FormatId = FormatId::Jxl;
 /// Several pictures are decoded at the same time, so one does not take all cores.
@@ -369,6 +369,7 @@ fn map_error(error: Error, ctx: &DecodeCtx) -> DecodeError {
             needed: ctx.limits.max_output_bytes.saturating_add(1),
             allowed: ctx.limits.max_output_bytes,
         },
-        other => DecodeError::damaged(other.to_string()),
+        Error::SectionTooShort => cut_off(),
+        other => spoiled(other),
     }
 }

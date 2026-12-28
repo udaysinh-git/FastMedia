@@ -271,7 +271,7 @@ fn broken_and_foreign_profiles_are_errors() {
     let lab = ColorProfile::new_lab().encode().unwrap();
     assert!(error(&lab).is_some());
     assert!(matches!(
-        Converter::new(cicp(10, 13), Layout::Rgba8, false),
+        Converter::new(cicp(3, 13), Layout::Rgba8, false),
         Err(ColorError::Unsupported(_))
     ));
 }
@@ -308,5 +308,35 @@ proptest! {
         let limit = SrgbBytes::get().encode(f32::from(alpha) / 255.0);
         prop_assert_eq!(found[3], alpha);
         prop_assert!(found[..3].iter().all(|c| *c <= limit));
+    }
+}
+
+#[test]
+fn bright_light_keeps_its_steps() {
+    assert_eq!(roll_off([0.8, 0.2, 0.0]), [0.8, 0.2, 0.0]);
+    let levels = [0.8, 0.9, 1.0, 2.0, 4.0, 10.0, 49.0].map(|v| roll_off([v; 3])[0]);
+    assert!(levels.is_sorted_by(|a, b| a < b), "{levels:?}");
+    assert!(levels[6] < 1.0);
+    let [r, g, _] = roll_off([4.0, 1.0, 1.0]);
+    assert!(r > g && g > r / 4.0);
+}
+
+#[test]
+fn only_pictures_with_light_above_white_are_hdr() {
+    let cicp = |transfer| ColorSource::Cicp {
+        primaries: 9,
+        transfer,
+        matrix: 0,
+        full_range: true,
+    };
+    for (source, layout, is_hdr) in [
+        (ColorSource::Srgb, Layout::Rgba8, false),
+        (ColorSource::Srgb, Layout::Rgba16, false),
+        (cicp(16), Layout::Rgba16, true),
+        (cicp(18), Layout::Rgba8, true),
+        (cicp(8), Layout::Rgba16F, true),
+    ] {
+        let converter = Converter::new(source, layout, false).unwrap();
+        assert_eq!(converter.is_hdr(), is_hdr, "{source:?} {layout:?}");
     }
 }
