@@ -87,11 +87,19 @@ fn start(
     match want {
         Want::Open { item, from } => {
             let (cell, thumb) = grid::cell(window, cx.engine, textures, item, cx.scale);
-            if cell.is_none() || viewer::is_turned(&window.viewer, cx.engine, item) {
+            if cell.is_none() {
                 return;
             }
+            // Without the picture nobody knows how much of its turn is that of the file.
+            let Some(turn) = viewer::own_turn(&window.viewer, cx.engine, item) else {
+                return;
+            };
             let piece = match thumb {
-                Thumb::Ready(piece) => piece,
+                // The thumbnail does not show the turn of the user.
+                Thumb::Ready(piece) => Piece {
+                    orient: turn,
+                    ..piece
+                },
                 // Sound has no picture that could take the place of the plate.
                 _ if !is_picture(window, cx.engine, item) => return,
                 _ => Piece {
@@ -106,7 +114,7 @@ fn start(
                 (piece.frame.size, grid::edge(window, cx.scale))
             };
             viewer::guess_size(&mut window.viewer, item, size, edge);
-            flights.start(item, Phase::Opening, from, piece, mode);
+            flights.start(item, Phase::Opening, turned_in(from, turn), piece, mode);
         }
         Want::Close { item } | Want::Grab { item } => {
             let Some((_, place, piece)) = seen.filter(|(seen, ..)| *seen == item) else {
@@ -120,6 +128,21 @@ fn start(
             }
         }
     }
+}
+
+/// The place of a picture in its cell after a turn. On its side it fills less of the cell.
+fn turned_in(cell: Rect, turn: Orientation) -> Rect {
+    if !turn.swaps_axes() || cell.width <= 0.0 || cell.height <= 0.0 {
+        return cell;
+    }
+    let part = (cell.width / cell.height).min(cell.height / cell.width);
+    let (width, height) = (cell.height * part, cell.width * part);
+    Rect::new(
+        cell.x + (cell.width - width) / 2.0,
+        cell.y + (cell.height - height) / 2.0,
+        width,
+        height,
+    )
 }
 
 fn is_picture(window: &WindowState, engine: &Engine, item: fm_core::ItemId) -> bool {
@@ -200,5 +223,21 @@ pub(crate) fn compose(
         let place = viewer::place(window, engine, item, viewport);
         let seen = place.zip(piece);
         window.flights.seen = seen.map(|(place, piece)| (item, place, piece));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turned_picture_starts_inside_of_its_cell() {
+        let cell = Rect::new(100.0, 50.0, 200.0, 100.0);
+        assert_eq!(turned_in(cell, Orientation::Rotate180), cell);
+        let turned = Rect::new(175.0, 50.0, 50.0, 100.0);
+        assert_eq!(turned_in(cell, Orientation::Rotate90), turned);
+        let high = Rect::new(0.0, 0.0, 100.0, 200.0);
+        let turned = Rect::new(0.0, 75.0, 100.0, 50.0);
+        assert_eq!(turned_in(high, Orientation::Rotate270), turned);
     }
 }
