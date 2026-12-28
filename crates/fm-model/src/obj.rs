@@ -118,7 +118,7 @@ pub fn load(bytes: &[u8], files: &dyn Files, cancel: &Cancel) -> Result<Scene, D
         let material = material.and_then(|name| library.by_name.get(name).copied());
         meshes.extend(build(group, material, &data, &smooth));
     }
-    let mut scene = Scene::plain(meshes, UpAxis::Y);
+    let mut scene = Scene::plain(meshes, UpAxis::usual());
     scene.materials = library.materials;
     scene.warnings = missing;
     if !is_whole {

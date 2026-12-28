@@ -75,14 +75,17 @@ pub(super) const ROWS: &[Setting] = &[
     list("browser.thumbs_ahead_folders", 100, true)
         .wired()
         .needs("browser.thumbs_ahead"),
-    toggle("browser.exact_thumbs", false).applies(Applies::NewThumbnails),
+    toggle("browser.exact_thumbs", false)
+        .applies(Applies::NewThumbnails)
+        .wired(),
     toggle("browser.names", true).group("browser-cells").wired(),
-    toggle("browser.extensions", true),
+    toggle("browser.extensions", true).wired(),
     choice(
         "browser.details",
         "auto",
         &["auto", "date", "size", "dimensions", "none"],
-    ),
+    )
+    .wired(),
     toggle("browser.badges", true),
     toggle("browser.ratings", true),
     toggle("browser.folder_counts", true),

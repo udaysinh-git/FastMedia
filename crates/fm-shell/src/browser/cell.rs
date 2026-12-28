@@ -1,11 +1,13 @@
 //! What a cell shows besides its thumbnail.
 
 use egui::{Rect, Ui};
+use fm_core::tune;
 use fm_core::{GridSource as _, ItemId, MediaKind, SetSnapshot};
 use fm_ui::grid::{CellFill, CellLook, Marks, kind_icon};
 use fm_ui::theme::size;
 
 use super::BrowserState;
+use crate::files;
 use crate::screen::ScreenCx;
 
 /// Of the icon that stands for a folder.
@@ -45,9 +47,16 @@ pub(super) fn look(
         } else {
             CellFill::Plate(icon)
         },
-        detail: match dimensions {
-            Some(size) => Some(fm_ui::text::dimensions(size.width, size.height)),
-            None => bytes.map(fm_ui::text::file_size),
+        detail: {
+            let bytes = bytes.map(fm_ui::text::file_size);
+            let pixels = dimensions.map(|size| fm_ui::text::dimensions(size.width, size.height));
+            match tune::SECOND_LINE.choice() {
+                0 => pixels.or(bytes),
+                1 => row.and_then(|row| row.mtime_ns).and_then(changed),
+                2 => bytes,
+                3 => pixels,
+                _ => None,
+            }
         },
         length: None,
         badge: None,
@@ -57,10 +66,21 @@ pub(super) fn look(
     }
 }
 
+/// The day and the time of the last change.
+fn changed(ns: i64) -> Option<String> {
+    fm_platform::local_time(ns.div_euclid(1_000_000_000)).map(crate::info::date)
+}
+
 /// Adds what the engine knows about the file. Called for each cell on screen in each pass, so it
 /// only looks things up.
-pub(super) fn finish(cx: &ScreenCx<'_>, _set: &SetSnapshot, item: ItemId, look: &mut CellLook) {
+pub(super) fn finish(cx: &ScreenCx<'_>, set: &SetSnapshot, item: ItemId, look: &mut CellLook) {
     look.length = cx.engine.duration(item).map(fm_ui::text::duration);
+    if files::has_cut() {
+        look.dim |= set
+            .store
+            .location(item.slot)
+            .is_some_and(|at| files::is_cut(&at));
+    }
 }
 
 /// The pointer is over this cell, whose picture is at `frame`.

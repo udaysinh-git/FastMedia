@@ -11,6 +11,7 @@ mod sets;
 mod tests;
 mod watch;
 
+use fm_core::tune;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -293,7 +294,11 @@ impl Core {
     fn measured(&mut self, memory: Memory) {
         self.memory = memory.total;
         if !self.fixed_capacity {
-            self.cache.set_capacity(budget_for(memory.total));
+            let capacity = match tune::MEMORY_MB.bytes() {
+                0 => budget_for(memory.total),
+                chosen => chosen,
+            };
+            self.cache.set_capacity(capacity);
         }
         self.cache.check_pressure(memory.available, memory.total);
     }

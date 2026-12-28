@@ -9,7 +9,9 @@ use fm_config::Paths;
 use fm_core::Timeline;
 use fm_instance::{Channel, Claim, Request};
 use fm_shell::open::{OpenRequest, Openings};
-use fm_shell::{Args, Options, Shell, ShellError, Startup, bench, remote_url, shutdown};
+use fm_shell::{
+    Args, Options, Shell, ShellError, Startup, bench, read_first, remote_url, shutdown,
+};
 
 fn main() -> ExitCode {
     Timeline::global();
@@ -45,8 +47,9 @@ fn run(args: Args) -> Result<(), ShellError> {
         None => std::path::absolute(&file).unwrap_or(file),
     };
     let files: Vec<_> = args.files.iter().cloned().map(absolute).collect();
+    let joins = read_first(args.data_dir.clone());
     let mut owner = None;
-    if !args.is_private() {
+    if joins && !args.is_private() {
         // Before everything that costs time, since the running process is much faster.
         let request = Request::new(files.clone(), args.new_window);
         match claim(args.data_dir.clone(), &request) {

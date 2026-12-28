@@ -4,7 +4,7 @@ use fm_core::tune;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fm_config::{Settings, ThemeChoice};
+use fm_config::{Settings, ThemeChoice, WindowGeometry};
 use fm_core::{Demand, ItemId, SetId, SurfaceKey, ViewId};
 use fm_engine::{Engine, OpId};
 use fm_gpu::Rect;
@@ -14,15 +14,16 @@ use fm_scene::{Compositor, ThumbPainter};
 use fm_ui::Theme;
 use fm_ui::theme::{Density, ThemeKind};
 use fm_ui::widgets::Notice;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
-use winit::window::{Fullscreen, Window, WindowLevel};
+use winit::window::{Fullscreen, Window, WindowAttributes, WindowLevel};
 
 use crate::browser;
 use crate::commands::{self, Command, CommandCx, Contexts, Outcome, Request};
 use crate::event_loop::{Shared, ShellError};
+use crate::files;
 use crate::host::EguiHost;
 use crate::input::{RouteCx, Routed, Router};
 use crate::media::{Handled, PointerKind, ViewCx};
@@ -30,7 +31,7 @@ use crate::present::{FrameLog, Screen};
 use crate::redraw::{Dirty, Timer, Timers};
 use crate::screen::{ScreenOut, StripEnds};
 use crate::settings;
-use crate::startup::{Config, Layers, Mailbox, Message};
+use crate::startup::{Config, Layers, Mailbox, Message, last_window};
 use crate::state::{Layer, Mode, WindowState};
 use crate::transition::{self, Flying};
 use crate::viewer::{self, canvas_region, strip_layout, tools};
@@ -40,6 +41,8 @@ pub(crate) const SIZE: LogicalSize<f64> = LogicalSize::new(1200.0, 800.0);
 const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(480.0, 320.0);
 /// Title bar, borders and task bar. winit does not know the work area of a monitor.
 const RESERVED: LogicalSize<f64> = LogicalSize::new(16.0, 96.0);
+/// So many pixels of a window have to be on a monitor for it to open there again.
+const GRIP: i32 = 48;
 /// When the monitor does not tell its refresh rate.
 const REFRESH: Duration = Duration::from_micros(16_667);
 /// Commands that start commands end here, so that two of them cannot call each other for ever.
@@ -97,6 +100,10 @@ pub(crate) struct AppWindow {
     pub drawn: bool,
     /// A frame with the final picture has been presented.
     pub finished: bool,
+    /// What the frame has added to the size that was asked for, in physical pixels.
+    grown: [f64; 2],
+    /// To be maximized as soon as it is shown. Windows would show it at once.
+    pub maximize: bool,
     pub window: Arc<Window>,
 }
 
@@ -109,6 +116,46 @@ pub(crate) struct Interface {
 }
 
 impl AppWindow {
+    /// Remembers place and size for the next start.
+    pub fn keep_place(&self) {
+        let window = &self.window;
+        if !self.shown
+            || !self.state.settings.is_on("general.remember_windows")
+            || window.is_minimized() == Some(true)
+            || window.fullscreen().is_some()
+        {
+            return;
+        }
+        let maximized = window.is_maximized();
+        let scale = window.scale_factor();
+        let inner = window.inner_size();
+        let now = WindowGeometry {
+            size: [
+                (f64::from(inner.width) - self.grown[0]) / scale,
+                (f64::from(inner.height) - self.grown[1]) / scale,
+            ],
+            position: window
+                .outer_position()
+                .ok()
+                .map(|at| [f64::from(at.x) / scale, f64::from(at.y) / scale]),
+            maximized,
+            scale,
+        };
+        crate::keep::change(|state| {
+            // A maximized window goes back to the size from before.
+            let last = match state.viewer {
+                Some(last) if maximized => WindowGeometry { maximized, ..last },
+                _ if maximized => WindowGeometry {
+                    size: SIZE.into(),
+                    ..now
+                },
+                _ => now,
+            };
+            state.viewer = Some(last);
+            state.browser = Some(last);
+        });
+    }
+
     /// Creates a hidden window.
     pub fn open(
         event_loop: &ActiveEventLoop,
@@ -124,9 +171,15 @@ impl AppWindow {
         let room = monitor.map(|monitor| monitor.size().to_logical(monitor.scale_factor()));
         let attributes = Window::default_attributes()
             .with_title(if title.is_empty() { "FastMedia" } else { title })
-            .with_inner_size(room.map_or(SIZE, fitting))
+            .with_inner_size(room.map_or(SIZE, |room| fitting(SIZE, room)))
             .with_min_inner_size(MIN_SIZE)
             .with_visible(false);
+        // Only the first one, so that the next does not hide it.
+        let last = last_window().filter(|_| view == ViewId(0));
+        let attributes = match last {
+            Some(last) => placed(attributes, &last, event_loop),
+            None => attributes,
+        };
         // The desktop finds the icon by the name of the desktop file.
         #[cfg(target_os = "linux")]
         let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
@@ -136,6 +189,7 @@ impl AppWindow {
         );
         let attributes = fm_platform::window_attributes(attributes, activation);
         let window = Arc::new(event_loop.create_window(attributes)?);
+        let before = window.inner_size();
         let frame = match fm_platform::attach_frame(&window, &shared.sink) {
             Ok(frame) => Some(frame),
             Err(error) => {
@@ -143,7 +197,13 @@ impl AppWindow {
                 None
             }
         };
+        let after = window.inner_size();
         let mut opened = Self {
+            maximize: last.is_some_and(|last| last.maximized),
+            grown: [
+                f64::from(after.width) - f64::from(before.width),
+                f64::from(after.height) - f64::from(before.height),
+            ],
             state: WindowState::new(view, mode),
             router: Router::default(),
             frame,
@@ -434,7 +494,10 @@ impl AppWindow {
         match event {
             WindowEvent::ThemeChanged(_) => self.set_theme(),
             WindowEvent::Moved(_) => self.monitor_changed = true,
-            WindowEvent::Focused(true) => self.monitor_changed = true,
+            WindowEvent::Focused(true) => {
+                self.monitor_changed = true;
+                files::look_at_clipboard(&mut self.state);
+            }
             WindowEvent::DroppedFile(path) => {
                 self.state.places.drop_file(path.clone());
                 self.state.dirty |= Dirty::CHROME | Dirty::BROWSER;
@@ -844,13 +907,47 @@ fn turned(command: Command) -> Command {
 }
 
 /// The size of a new window on a monitor with `room` logical pixels.
-fn fitting(room: LogicalSize<f64>) -> LogicalSize<f64> {
+/// Where the last window was, when a monitor still shows that place.
+fn placed(
+    attributes: WindowAttributes,
+    last: &WindowGeometry,
+    event_loop: &ActiveEventLoop,
+) -> WindowAttributes {
+    let position = last.position.map(|[x, y]| {
+        PhysicalPosition::new(
+            (x * last.scale).round() as i32,
+            (y * last.scale).round() as i32,
+        )
+    });
+    let monitor = position.and_then(|position| {
+        event_loop.available_monitors().find(|monitor| {
+            let (at, size) = (monitor.position(), monitor.size());
+            // Enough of the title bar to take hold of it.
+            let (x, y) = (position.x + GRIP, position.y + GRIP);
+            x >= at.x
+                && y >= at.y
+                && x < at.x + size.width as i32 - GRIP
+                && y < at.y + size.height as i32 - GRIP
+        })
+    });
+    let room = monitor
+        .as_ref()
+        .map(|monitor| monitor.size().to_logical(monitor.scale_factor()));
+    let size = LogicalSize::from(last.size);
+    let attributes = attributes.with_inner_size(room.map_or(size, |room| fitting(size, room)));
+    match position.filter(|_| monitor.is_some()) {
+        Some(position) => attributes.with_position(position),
+        None => attributes,
+    }
+}
+
+fn fitting(size: LogicalSize<f64>, room: LogicalSize<f64>) -> LogicalSize<f64> {
     let side = |wanted: f64, least: f64, room: f64, reserved: f64| {
         wanted.min(room - reserved).max(least).floor()
     };
     LogicalSize::new(
-        side(SIZE.width, MIN_SIZE.width, room.width, RESERVED.width),
-        side(SIZE.height, MIN_SIZE.height, room.height, RESERVED.height),
+        side(size.width, MIN_SIZE.width, room.width, RESERVED.width),
+        side(size.height, MIN_SIZE.height, room.height, RESERVED.height),
     )
 }
 
@@ -861,7 +958,7 @@ mod tests {
     #[test]
     fn a_new_window_fits_the_monitor() {
         let size = |width, height| {
-            let LogicalSize { width, height } = fitting(LogicalSize::new(width, height));
+            let LogicalSize { width, height } = fitting(SIZE, LogicalSize::new(width, height));
             [width, height]
         };
         assert_eq!(size(2560.0, 1440.0), [1200.0, 800.0]);

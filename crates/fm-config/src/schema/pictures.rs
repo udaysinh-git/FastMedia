@@ -15,7 +15,9 @@ pub(super) const ROWS: &[Setting] = &[
         &["checkerboard", "black", "white", "canvas"],
     )
     .wired(),
-    toggle("image.use_profiles", true).applies(Applies::NextFile),
+    toggle("image.use_profiles", true)
+        .applies(Applies::NextFile)
+        .wired(),
     place("image.display_profile", "system", &["system", "srgb"], true),
     toggle("image.hdr", true).applies(Applies::Restart),
     choice(

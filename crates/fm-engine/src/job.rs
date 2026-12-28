@@ -18,7 +18,7 @@ use fm_vfs::{
 };
 
 use crate::memory::{DecodeBudget, Memory, MemoryProbe};
-use crate::policy::{self, PREFETCH_INPUT};
+use crate::policy::{self, prefetch_input};
 use crate::remotes::Remotes;
 
 /// A preview is not worth its time when better pixels are this close.
@@ -537,7 +537,7 @@ fn open_file(
 ) -> Result<Box<Session>, DecodeError> {
     let mut limits = Limits::for_open();
     if job.background.is_some() {
-        limits.max_input_bytes = PREFETCH_INPUT;
+        limits.max_input_bytes = prefetch_input();
     }
     let location = &job.location;
     let source = bench

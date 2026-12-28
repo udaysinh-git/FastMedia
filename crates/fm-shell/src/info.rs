@@ -446,7 +446,14 @@ fn model(_: &WindowState) -> Group {
     Group::default()
 }
 
-fn date([year, month, day, hour, minute, _]: [u32; 6]) -> String {
+pub(crate) fn date(time: [u32; 6]) -> String {
+    const SYSTEM: usize = 0;
+    if fm_core::tune::DATES.choice() == SYSTEM
+        && let Some(text) = fm_platform::date_text(time)
+    {
+        return text;
+    }
+    let [year, month, day, hour, minute, _] = time;
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
 }
 

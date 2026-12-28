@@ -40,7 +40,7 @@ mod window;
 pub use args::{Args, ArgsError, remote_url};
 pub use event_loop::{Counters, Options, Shell, ShellError, Waker};
 pub use redraw::Dirty;
-pub use startup::Startup;
+pub use startup::{Startup, read_first};
 
 /// `#[expect]` fails when a path in `clippy.toml` no longer names the function it should ban.
 #[cfg(test)]

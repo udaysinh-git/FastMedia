@@ -80,6 +80,13 @@ pub struct Sidebar {
 }
 
 impl State {
+    /// Only the place of the last window, which is needed before everything else.
+    pub fn last_window(paths: &Paths) -> Option<WindowGeometry> {
+        let text = file::read(&paths.config.join(FILE)).ok().flatten()?;
+        let document = file::parse(FILE, &text).ok()?;
+        WindowGeometry::read(&document, "viewer")
+    }
+
     /// A missing or damaged file gives the defaults without a message.
     pub fn load(paths: &Paths) -> Self {
         let text = file::read(&paths.config.join(FILE)).ok().flatten();

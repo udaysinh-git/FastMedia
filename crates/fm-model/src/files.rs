@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use fm_core::{Cancel, DecodeError, VfsError, VfsErrorKind};
 
-use crate::{MAX_FILE, check};
+use crate::{check, max_file};
 
 /// The files that a model names: textures, buffers and material lists.
 pub trait Files: Sync {
@@ -47,7 +47,7 @@ impl Files for Folder<'_> {
             if name.is_empty() || !is_plain(name) {
                 continue;
             }
-            tried = read(&self.folder.join(name), MAX_FILE, self.cancel);
+            tried = read(&self.folder.join(name), max_file(), self.cancel);
             if tried.is_ok() {
                 break;
             }

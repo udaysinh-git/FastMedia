@@ -1,6 +1,7 @@
 //! STL, binary and text. Facet normals are not used: many programs write them as 0, and the order
 //! of the corners says the same.
 
+use fm_core::tune;
 use fm_core::{Cancel, DecodeError};
 
 use crate::mesh::{Welder, normals};
@@ -31,7 +32,11 @@ pub fn load(bytes: &[u8], cancel: &Cancel) -> Result<Scene, DecodeError> {
         ..Mesh::default()
     };
     // The format does not say it, but its programs put the print bed at the bottom.
-    let mut scene = Scene::plain(vec![mesh], UpAxis::Z);
+    let up = match tune::UP_STL.choice() {
+        0 => UpAxis::Z,
+        _ => UpAxis::Y,
+    };
+    let mut scene = Scene::plain(vec![mesh], up);
     if !is_whole {
         scene.warn(Warning::Damaged);
     }
