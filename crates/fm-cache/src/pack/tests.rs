@@ -295,7 +295,7 @@ fn the_oldest_folders_give_way_and_the_largest_tier_first() {
         put(&store, &file(path, "1.jpg"), n);
         put(&store, &file(path, "2.jpg"), n);
     }
-    let dirs = folders.map(|path| store.shared.pack(&folder(path)).dir.clone());
+    let dirs = folders.map(|path| store.shared.pack(&tidy(&folder(path))).dir.clone());
     close(store);
     // The dates of files written in a row can be equal.
     for (days, dir) in [30, 20, 0].into_iter().zip(&dirs) {
