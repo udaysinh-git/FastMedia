@@ -737,7 +737,7 @@ impl AppWindow {
         while let Some(command) = queue.get(next).cloned() {
             next += 1;
             if next > MAX_COMMANDS {
-                tracing::error!(?command, "too many commands in a row");
+                tracing::error!(command = ?command.id, "too many commands in a row");
                 break;
             }
             let (viewport, scale) = (self.viewport(), self.scale());

@@ -91,7 +91,7 @@ pub fn run(command: &Command, cx: &mut CommandCx<'_>) -> Outcome {
         return outcome;
     }
     let Some(def) = find(command.id.0) else {
-        tracing::warn!(?command, "there is no such command");
+        tracing::warn!(command = ?command.id, "there is no such command");
         return Outcome::Ignored;
     };
     let state = (def.state)(&StateCx {

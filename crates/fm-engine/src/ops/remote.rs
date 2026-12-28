@@ -1135,9 +1135,9 @@ mod tests {
         let folder = Side::Here("folder".into());
         for name in ["..", ".", "", "a/b", "a\0"] {
             let made = folder.child(name);
+            // Windows gets another character in its place.
+            assert!(made.is_err() || cfg!(windows), "{name:?}");
             if let Ok(made) = made {
-                // Windows gets another character in its place.
-                assert!(cfg!(windows), "{name:?}");
                 assert_eq!(made.parent().location(), folder.location());
             }
         }

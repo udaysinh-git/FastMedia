@@ -575,6 +575,8 @@ impl Drop for WindowPlaces {
 
 #[cfg(test)]
 mod tests {
+    use fm_config::Protocol;
+
     use super::*;
 
     #[test]
