@@ -7,7 +7,7 @@ use crate::container::{MOST, MOST_PARTS, bytes, part, skip};
 
 /// A box starts here. Returns its kind and the length of its contents, `None` for one that goes on
 /// to the end of the file.
-fn header(file: &mut impl Read) -> io::Result<([u8; 4], Option<u64>)> {
+pub(crate) fn header(file: &mut impl Read) -> io::Result<([u8; 4], Option<u64>)> {
     let len = u32::from_be_bytes(bytes(file)?);
     let kind = bytes(file)?;
     let (len, header) = match len {
@@ -46,22 +46,44 @@ pub fn jpeg_xl(file: &mut (impl Read + Seek)) -> io::Result<Option<Vec<u8>>> {
     Ok(find(file, b"Exif")?.and_then(|block| without_distance(&block)))
 }
 
+/// The box `xml ` has the XMP packet as it is.
+pub fn jpeg_xl_xmp(file: &mut (impl Read + Seek)) -> io::Result<Option<Vec<u8>>> {
+    file.rewind()?;
+    find(file, b"xml ")
+}
+
 pub fn heif(file: &mut (impl Read + Seek)) -> io::Result<Option<Vec<u8>>> {
+    let block = item(file, |info| info.starts_with(b"Exif"))?;
+    Ok(block.and_then(|block| without_distance(&block)))
+}
+
+/// The XMP packet of a HEIC or AVIF file.
+pub fn heif_xmp(file: &mut (impl Read + Seek)) -> io::Result<Option<Vec<u8>>> {
+    const KIND: &[u8] = b"application/rdf+xml";
+    item(file, |info| {
+        info.starts_with(b"mime") && info.windows(KIND.len()).any(|part| part == KIND)
+    })
+}
+
+/// The first item whose kind and names pass `wanted`.
+fn item(
+    file: &mut (impl Read + Seek),
+    wanted: impl Fn(&[u8]) -> bool,
+) -> io::Result<Option<Vec<u8>>> {
     file.rewind()?;
     let Some(meta) = find(file, b"meta")? else {
         return Ok(None);
     };
-    let Some(place) = place(&meta) else {
+    let Some(place) = place(&meta, wanted) else {
         return Ok(None);
     };
-    let block = match place {
+    match place {
         Place::File { start, len } => {
             file.seek(SeekFrom::Start(start))?;
-            part(file, len)?
+            part(file, len).map(Some)
         }
-        Place::Here(block) => block,
-    };
-    Ok(without_distance(&block))
+        Place::Here(block) => Ok(Some(block)),
+    }
 }
 
 enum Place {
@@ -70,7 +92,7 @@ enum Place {
 }
 
 /// Takes a number of up to 8 bytes off the front.
-fn number(rest: &mut &[u8], size: usize) -> Option<u64> {
+pub(crate) fn number(rest: &mut &[u8], size: usize) -> Option<u64> {
     let (number, left) = rest.split_at_checked(size)?;
     *rest = left;
     Some(
@@ -81,7 +103,7 @@ fn number(rest: &mut &[u8], size: usize) -> Option<u64> {
 }
 
 /// Takes the next box off the front.
-fn next<'a>(rest: &mut &'a [u8]) -> Option<([u8; 4], &'a [u8])> {
+pub(crate) fn next<'a>(rest: &mut &'a [u8]) -> Option<([u8; 4], &'a [u8])> {
     let (kind, len) = header(rest).ok()?;
     let len = len.map_or(Some(rest.len()), |len| usize::try_from(len).ok())?;
     let (contents, left) = rest.split_at_checked(len)?;
@@ -89,8 +111,8 @@ fn next<'a>(rest: &mut &'a [u8]) -> Option<([u8; 4], &'a [u8])> {
     Some((kind, contents))
 }
 
-/// Where the EXIF item is, from the contents of the `meta` box.
-fn place(meta: &[u8]) -> Option<Place> {
+/// Where an item is, from the contents of the `meta` box.
+fn place(meta: &[u8], wanted: impl Fn(&[u8]) -> bool) -> Option<Place> {
     // Its version and flags.
     let mut rest = meta.get(4..)?;
     let (mut infos, mut places, mut data) = (None, None, None);
@@ -102,7 +124,7 @@ fn place(meta: &[u8]) -> Option<Place> {
             _ => {}
         }
     }
-    let item = exif_item(infos?)?;
+    let item = number_of(infos?, wanted)?;
     let (is_here, start, len) = location(places?, item)?;
     if !is_here {
         return Some(Place::File { start, len });
@@ -112,8 +134,8 @@ fn place(meta: &[u8]) -> Option<Place> {
     Some(Place::Here(data?.get(start..end)?.to_vec()))
 }
 
-/// The number of the item with EXIF data.
-fn exif_item(mut infos: &[u8]) -> Option<u64> {
+/// The number of the first item that is wanted.
+fn number_of(mut infos: &[u8], wanted: impl Fn(&[u8]) -> bool) -> Option<u64> {
     let version = number(&mut infos, 4)? >> 24;
     number(&mut infos, if version == 0 { 2 } else { 4 })?;
     while let Some((kind, mut info)) = next(&mut infos) {
@@ -123,7 +145,7 @@ fn exif_item(mut infos: &[u8]) -> Option<u64> {
         }
         let item = number(&mut info, if version == 2 { 2 } else { 4 })?;
         let _protection = number(&mut info, 2)?;
-        if info.starts_with(b"Exif") {
+        if wanted(info) {
             return Some(item);
         }
     }

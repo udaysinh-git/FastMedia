@@ -11,6 +11,7 @@ mod error;
 mod format;
 mod geometry;
 mod id;
+mod immersive;
 mod pixel;
 mod snapshot;
 mod sniff;
@@ -40,6 +41,7 @@ pub use error::{
 pub use format::{FormatId, MediaKind, is_shared_name};
 pub use geometry::{Orientation, Rect, Size};
 pub use id::{ItemId, Location, MemberPath, PlaceId, SetId, SourceKey, VPath, Version};
+pub use immersive::{Area, Immersive, Packing, Projection};
 pub use pixel::{
     AllocError, Alpha, ColorInfo, Decoded, GainMap, GainMapParams, PixelBuf, PixelFormat,
     PixelStorage, Quality,

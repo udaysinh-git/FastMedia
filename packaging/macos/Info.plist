@@ -29,11 +29,13 @@
 			<key>CFBundleTypeExtensions</key>
 			<array>
 				<string>cur</string>
+				<string>jps</string>
 				<string>mpo</string>
 				<string>pam</string>
 				<string>pbm</string>
 				<string>pgm</string>
 				<string>pnm</string>
+				<string>pns</string>
 				<string>ppm</string>
 				<string>qoi</string>
 			</array>

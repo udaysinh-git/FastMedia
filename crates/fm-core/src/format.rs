@@ -91,8 +91,8 @@ macro_rules! formats {
 
 formats! {
     Image {
-        Jpeg: "jpg" | "jpeg" | "jpe" | "jfif" | "mpo",
-        Png: "png" | "apng",
+        Jpeg: "jpg" | "jpeg" | "jpe" | "jfif" | "mpo" | "jps",
+        Png: "png" | "apng" | "pns",
         Gif: "gif",
         WebP: "webp",
         Bmp: "bmp" | "dib",
