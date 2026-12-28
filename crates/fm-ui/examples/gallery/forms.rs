@@ -16,6 +16,12 @@ fn put(ui: &mut Ui, [x, y]: [f32; 2], width: f32, add: impl FnOnce(&mut Ui)) {
     ui.scope_builder(UiBuilder::new().max_rect(rect), add);
 }
 
+/// The name of a state, in the middle of a row of controls.
+fn state(ui: &mut Ui, look: &Look, y: f32, name: &str) {
+    let y = y + look.theme.control_height() / 2.0 - space::S8;
+    put(ui, [0.0, y], 76.0, |ui| heading(ui, name));
+}
+
 fn row(look: &Look) -> f32 {
     look.theme.control_height() + space::S12
 }
@@ -33,12 +39,14 @@ pub fn switches(ui: &mut Ui, look: &Look) {
     let choices = choices.each_ref().map(String::as_str);
     for (index, (name, preview, enabled)) in STATES.into_iter().enumerate() {
         let y = 24.0 + row * index as f32;
-        put(ui, [0.0, y + space::S8], 76.0, |ui| heading(ui, name));
+        state(ui, look, y, name);
         put(ui, [76.0, y], ui.available_width() - 76.0, |ui| {
             ui.add_enabled_ui(enabled, |ui| {
                 for (x, mut on) in [(0.0, false), (60.0, true)] {
-                    put(ui, [x, space::S4], 44.0, |ui| {
-                        ui.add(Toggle::new("Names", &mut on).preview(preview));
+                    put(ui, [x, 0.0], 44.0, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(Toggle::new("Names", &mut on).preview(preview));
+                        });
                     });
                 }
                 put(ui, [124.0, 0.0], 232.0, |ui| {
@@ -85,7 +93,7 @@ pub fn switches(ui: &mut Ui, look: &Look) {
     ];
     for (index, (name, preview, enabled)) in STATES.into_iter().enumerate() {
         let y = below + 24.0 + row * index as f32;
-        put(ui, [0.0, y + space::S8], 76.0, |ui| heading(ui, name));
+        state(ui, look, y, name);
         put(ui, [76.0, y], ui.available_width() - 76.0, |ui| {
             ui.add_enabled_ui(enabled, |ui| {
                 put(ui, [0.0, 0.0], 356.0, |ui| {
@@ -121,7 +129,7 @@ pub fn fields(ui: &mut Ui, look: &Look) {
     let wrong = look.say("Not a name");
     for (index, (name, preview, enabled)) in states.into_iter().enumerate() {
         let y = 24.0 + row * index as f32;
-        put(ui, [0.0, y + space::S8], 76.0, |ui| heading(ui, name));
+        state(ui, look, y, name);
         put(ui, [0.0, y], ui.available_width(), |ui| {
             ui.add_enabled_ui(enabled, |ui| {
                 put(ui, [columns[0], 0.0], 160.0, |ui| {
@@ -169,7 +177,7 @@ pub fn fields(ui: &mut Ui, look: &Look) {
     ];
     for (index, (name, path, preview, enabled, missing)) in paths.into_iter().enumerate() {
         let y = below + 24.0 + row * index as f32;
-        put(ui, [0.0, y + space::S8], 76.0, |ui| heading(ui, name));
+        state(ui, look, y, name);
         put(ui, [76.0, y], 420.0, |ui| {
             ui.add_enabled_ui(enabled, |ui| {
                 let field = PathField::new("Save frames to", path).empty(&usual);
@@ -292,13 +300,15 @@ pub fn keys(ui: &mut Ui, look: &Look) {
     ];
     for (index, (name, preview, enabled)) in STATES.into_iter().enumerate() {
         let y = 24.0 + row * index as f32;
-        put(ui, [0.0, y + space::S4], 76.0, |ui| heading(ui, name));
+        put(ui, [0.0, y + (row - space::S4) / 2.0 - 8.0], 76.0, |ui| {
+            heading(ui, name)
+        });
         put(ui, [0.0, y], ui.available_width(), |ui| {
             ui.add_enabled_ui(enabled, |ui| {
                 for (x, own, wrong) in [(0, false, false), (1, true, false), (2, true, true)] {
                     put(ui, [columns[x], 0.0], 120.0, |ui| {
                         let cap = KeyCap::new("Page Down").own(own).wrong(wrong);
-                        cap.preview(preview).show(ui);
+                        ui.horizontal(|ui| cap.preview(preview).show(ui));
                     });
                 }
             });

@@ -50,8 +50,8 @@ pub const PAGES: &[Page] = &[
     Page::new("overlay", vec2(900.0, 420.0), overlay),
     Page::new("switches", vec2(760.0, 700.0), forms::switches),
     Page::new("fields", vec2(760.0, 700.0), forms::fields),
-    Page::new("lists", vec2(760.0, 940.0), forms::lists),
-    Page::new("keys", vec2(760.0, 580.0), forms::keys),
+    Page::new("lists", vec2(760.0, 1000.0), forms::lists),
+    Page::new("keys", vec2(760.0, 600.0), forms::keys),
     Page {
         system_fonts: true,
         ..Page::new("scripts", vec2(760.0, 720.0), scripts)

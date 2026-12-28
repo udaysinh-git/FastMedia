@@ -144,7 +144,12 @@ impl<'a> OrderedList<'a> {
         let line = theme.line_width();
         let count = self.items.len();
         let width = self.width.min(ui.available_width());
-        let shown = count.clamp(1, ROWS) as f32;
+        let shown = if count > ROWS {
+            // A row cut in half shows that there are more.
+            ROWS as f32 - 0.5
+        } else {
+            count.max(1) as f32
+        };
         let frame = vec2(width, shown * row + 2.0 * line);
         let whole = vec2(width, frame.y + space::S8 + theme.control_height());
         let (rect, outer) = ui.allocate_exact_size(whole, Sense::hover());
