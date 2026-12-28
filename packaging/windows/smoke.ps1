@@ -41,24 +41,33 @@ function Test-Pictures([string] $Program) {
     if ($missing.ExitCode -eq 0) { throw 'A missing file was opened' }
 }
 
-# Plays a clip for some seconds. Only a program that has opened it holds libmpv in memory.
-function Test-Video([string] $Program) {
-    $process = Start-Process $Program "`"$Video`"" -PassThru
+# Opens a file or folder for some seconds. Only a program that needs the library has it in memory.
+function Test-Library([string] $Program, [string] $Open, [string] $Library) {
+    $process = Start-Process $Program "`"$Open`"" -PassThru
     try {
         $deadline = (Get-Date).AddSeconds(60)
         do {
             if ($process.HasExited) { throw "The program ended with a video: $($process.ExitCode)" }
-            if ((Get-Date) -gt $deadline) { throw 'The program does not load libmpv' }
+            if ((Get-Date) -gt $deadline) { throw "The program does not load $Library for $Open" }
             Start-Sleep -Milliseconds 500
             $process.Refresh()
-        } until ($process.Modules.ModuleName -contains 'libmpv-2.dll')
+        } until ($process.Modules.ModuleName -contains $Library)
         Start-Sleep -Seconds 5
         if ($process.HasExited) { throw "The program ended with a video: $($process.ExitCode)" }
     }
     finally {
         if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
     }
-    Write-Host 'A video opens with the libmpv of the package'
+    Write-Host "$Open opens with $Library"
+}
+
+# Plays a clip, and shows a folder with a thumbnail of it.
+function Test-Video([string] $Program) {
+    Test-Library $Program $Video 'libmpv-2.dll'
+    $folder = Join-Path $temp 'films'
+    New-Item $folder -ItemType Directory -Force | Out-Null
+    Copy-Item $Video $folder
+    Test-Library $Program $folder 'avformat-63.dll'
 }
 
 $temp = Join-Path ([IO.Path]::GetTempPath()) "fastmedia-smoke-$PID"

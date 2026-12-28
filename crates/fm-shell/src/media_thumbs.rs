@@ -10,7 +10,7 @@ use fm_engine::{MediaPicture, MediaThumbs};
 pub(crate) struct Maker {
     /// Also reads the covers of songs.
     #[cfg(feature = "video")]
-    films: fm_video::Extractor,
+    films: fm_video::Films,
     #[cfg(feature = "model3d")]
     models: models::Models,
 }
