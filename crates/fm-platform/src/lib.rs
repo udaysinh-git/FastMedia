@@ -21,6 +21,7 @@ mod strip;
 #[cfg_attr(not(any(windows, target_os = "macos")), path = "linux/mod.rs")]
 mod system;
 mod time;
+mod unplug;
 mod usual;
 pub mod wallpaper;
 
@@ -33,13 +34,14 @@ pub use fatal::show_error;
 pub use libraries::missing_library;
 pub use media_keys::{Cover, MediaKey, MediaPanel, NowPlaying};
 pub use memory::{MemoryStatus, memory_status};
-pub use process::{cpu_time, end_process, step_back};
+pub use process::{attach_console, cpu_time, end_process, process_age, step_back};
 pub use scale::expected_scale;
 pub use strip::{
     EventSink, FrameError, MenuItem, PlatformEvent, StripButton, StripLayout, StripRect,
     WindowFrame,
 };
 pub use time::{date_text, local_time};
+pub use unplug::can_be_unplugged;
 pub use usual::{double_click_time, high_contrast, reduces_motion};
 
 /// Hooks into the program: files that the system opens, and the menu bar on macOS.

@@ -226,14 +226,16 @@ impl Config {
             tracing::warn!(?problem, "keys.toml");
         }
         let thumbs = settings.cache_folder(&paths).join("thumbs");
-        Self {
+        let config = Self {
             keymap: Arc::new(keymap),
             problems,
             reload,
             thumbs_limit: crate::ahead::limit(&settings, &thumbs),
             thumbs,
             settings,
-        }
+        };
+        Timeline::global().mark(Mark::ConfigReady);
+        config
     }
 }
 
@@ -257,6 +259,8 @@ struct Inbox {
     messages: Vec<Message>,
     /// The loop knows that pictures wait for the next frame.
     knows_uploads: bool,
+    /// The first frame that is final has been presented.
+    is_started: bool,
     waker: Option<Waker>,
 }
 
@@ -277,6 +281,15 @@ impl Mailbox {
         self.lock().knows_uploads = false;
     }
 
+    /// The first window shows what it can of its file, which may be a message.
+    pub fn started(&self) {
+        self.lock().is_started = true;
+    }
+
+    pub fn is_started(&self) -> bool {
+        self.lock().is_started
+    }
+
     pub fn take(&self) -> Vec<Message> {
         std::mem::take(&mut self.lock().messages)
     }
@@ -291,7 +304,8 @@ impl Mailbox {
 struct First {
     preference: GpuPreference,
     backend: Option<wgpu::Backend>,
-    window: Option<WindowGeometry>,
+    /// Its place, and whether it filled the screen.
+    window: (Option<WindowGeometry>, bool),
 }
 
 static FIRST: OnceLock<First> = OnceLock::new();
@@ -317,10 +331,11 @@ pub fn read_first(data_dir: Option<PathBuf>) -> bool {
             "gl" => Some(wgpu::Backend::Gl),
             _ => None,
         },
-        window: settings
-            .is_on("general.remember_windows")
-            .then(|| State::last_window(&paths))
-            .flatten(),
+        window: if settings.is_on("general.remember_windows") {
+            State::last_window(&paths)
+        } else {
+            Default::default()
+        },
     };
     // Only the first call counts.
     let _ = FIRST.set(first);
@@ -329,7 +344,12 @@ pub fn read_first(data_dir: Option<PathBuf>) -> bool {
 
 /// Where the last window of the run before was.
 pub(crate) fn last_window() -> Option<WindowGeometry> {
-    FIRST.get()?.window
+    FIRST.get()?.window.0
+}
+
+/// Whether it filled the screen at its end.
+pub(crate) fn was_full_screen() -> bool {
+    FIRST.get().is_some_and(|first| first.window.1)
 }
 
 impl Startup {
@@ -409,6 +429,7 @@ impl Startup {
         #[cfg(any(feature = "video", feature = "model3d"))]
         engine.set_media_thumbs(thumbs.clone());
         engine.set_thumb_priority(fm_platform::step_back);
+        engine.set_unplugs(fm_platform::can_be_unplugged);
         engine.set_index_host(crate::ahead::HOST);
         // On Linux the engine knows by itself.
         if cfg!(any(windows, target_os = "macos")) {
@@ -758,6 +779,7 @@ impl GpuWorker {
         Timeline::global().mark(Mark::DeviceReady);
         let mut shaders = ShaderLibrary::new();
         let pipeline = FirstPipeline::new(&context, &shaders, SDR_FORMAT)?;
+        Timeline::global().mark(Mark::PipelineReady);
         #[cfg(feature = "model3d")]
         self.thumbs.set_gpu(Some(context.clone()));
         fm_scene::add_shaders(&mut shaders);

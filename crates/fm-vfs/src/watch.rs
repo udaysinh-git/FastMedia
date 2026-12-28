@@ -3,9 +3,13 @@
 //! The system reports every file, and a copy of 10,000 of them gives far more reports than that.
 //! They are only noted here, by folder. A thread of the watcher waits until it is quiet, or for a
 //! second at most, and then tells once. It is asleep while nothing happens.
+//!
+//! Windows holds a folder that it reports on, and then a USB disk cannot be ejected. The folders on
+//! such disks are read again from time to time instead.
 
 use std::collections::HashSet;
 use std::fs;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -21,6 +25,10 @@ const QUIET: Duration = Duration::from_millis(100);
 const LONGEST: Duration = Duration::from_secs(1);
 /// A folder that took longer than this to be watched can have changed in the meantime.
 const SLOW: Duration = Duration::from_millis(50);
+/// Between two looks at a folder that is not held.
+const LOOK: Duration = Duration::from_secs(2);
+/// Where a look takes long, this part of the time goes into it.
+const PART: u32 = 50;
 /// Folders inside a folder that are watched for their thumbnails, where each one costs the system
 /// a watch of its own.
 const INSIDE: usize = 512;
@@ -61,13 +69,15 @@ impl Watcher {
         Self { inbox }
     }
 
-    /// Replaces all folders that are watched. Empty stops watching. Returns at once.
-    pub fn watch(&mut self, folders: &[Watched]) {
+    /// Replaces all folders that are watched. Empty stops watching. Returns at once. Those for which
+    /// `unplugs` is true are not held open.
+    pub fn watch(&mut self, folders: &[Watched], unplugs: fn(&Path) -> bool) {
         let folders = folders.iter().filter_map(|watched| {
             let path = watched.folder.path.as_local()?.to_owned();
             Some((path, watched.below))
         });
-        self.inbox.state().wanted = Some(folders.collect());
+        let folders = folders.collect();
+        self.inbox.state().wanted = Some(Wanted { folders, unplugs });
         self.inbox.changed.notify_one();
     }
 }
@@ -87,11 +97,16 @@ struct Inbox {
     changed: Condvar,
 }
 
+struct Wanted {
+    folders: Vec<(PathBuf, bool)>,
+    unplugs: fn(&Path) -> bool,
+}
+
 #[derive(Default)]
 struct State {
     stop: bool,
     /// Not taken over yet.
-    wanted: Option<Vec<(PathBuf, bool)>>,
+    wanted: Option<Wanted>,
     watched: Vec<(PathBuf, bool)>,
     news: News,
     /// When the first and the last of the news came.
@@ -111,8 +126,10 @@ struct News {
 }
 
 enum Work {
-    Watch(Vec<(PathBuf, bool)>),
+    Watch(Wanted),
     Tell(News),
+    /// Look at the folders that are not held.
+    Look,
 }
 
 impl Inbox {
@@ -120,20 +137,30 @@ impl Inbox {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `None` at the end.
-    fn next(&self) -> Option<Work> {
+    /// `None` at the end. `look` is the time of the next look.
+    fn next(&self, look: Option<Instant>) -> Option<Work> {
         let mut state = self.state();
         loop {
             if state.stop {
                 return None;
             }
             if let Some(wanted) = state.wanted.take() {
-                state.watched.clone_from(&wanted);
+                state.watched.clone_from(&wanted.folders);
                 return Some(Work::Watch(wanted));
             }
+            let left = look.map(|at| at.saturating_duration_since(Instant::now()));
+            if left.is_some_and(|left| left.is_zero()) {
+                return Some(Work::Look);
+            }
             let Some((first, last)) = state.since else {
-                let waited = self.changed.wait(state);
-                state = waited.unwrap_or_else(PoisonError::into_inner);
+                state = match left {
+                    Some(left) => {
+                        { self.changed.wait_timeout(state, left) }
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .0
+                    }
+                    None => { self.changed.wait(state) }.unwrap_or_else(PoisonError::into_inner),
+                };
                 continue;
             };
             let due = (last + QUIET).min(first + LONGEST);
@@ -242,10 +269,22 @@ impl State {
 fn work(inbox: &Arc<Inbox>, tell: &dyn Fn(Changes)) {
     let mut system = None;
     let mut wanted = Vec::new();
-    while let Some(work) = inbox.next() {
+    let mut looks = Looks::default();
+    while let Some(work) = inbox.next(looks.next) {
         match work {
-            Work::Watch(folders) => {
-                wanted = folders;
+            Work::Look => {
+                let folders = looks.changed();
+                if !folders.is_empty() {
+                    tell(Changes {
+                        folders: folders.into_iter().map(at).collect(),
+                        renamed: Vec::new(),
+                    });
+                }
+            }
+            Work::Watch(Wanted { folders, unplugs }) => {
+                let (free, held) = folders.into_iter().partition(|(folder, _)| unplugs(folder));
+                looks.replace(free);
+                wanted = held;
                 if wanted.is_empty() {
                     system = None;
                     continue;
@@ -276,6 +315,57 @@ fn work(inbox: &Arc<Inbox>, tell: &dyn Fn(Changes)) {
             }
         }
     }
+}
+
+/// Folders that are read from time to time.
+#[derive(Default)]
+struct Looks {
+    /// With what was in them. `None` for one that cannot be read.
+    folders: Vec<(PathBuf, Option<u64>)>,
+    next: Option<Instant>,
+}
+
+impl Looks {
+    /// What lies further down is not looked at.
+    fn replace(&mut self, folders: Vec<(PathBuf, bool)>) {
+        let old = std::mem::take(&mut self.folders);
+        let folders = folders.into_iter().map(|(folder, _)| {
+            let known = old.iter().find(|(known, _)| *known == folder);
+            let print = known.map_or_else(|| print(&folder), |(_, print)| *print);
+            (folder, print)
+        });
+        self.folders = folders.collect();
+        self.next = (!self.folders.is_empty()).then(|| Instant::now() + LOOK);
+    }
+
+    fn changed(&mut self) -> Vec<PathBuf> {
+        let begun = Instant::now();
+        let mut changed = Vec::new();
+        for (folder, known) in &mut self.folders {
+            let now = print(folder);
+            if *known != now {
+                *known = now;
+                changed.push(folder.clone());
+            }
+        }
+        self.next = Some(Instant::now() + LOOK.max(begun.elapsed() * PART));
+        changed
+    }
+}
+
+/// Of the names, sizes and dates in a folder. The folder is closed again when this returns.
+fn print(folder: &Path) -> Option<u64> {
+    let mut sum = 0_u64;
+    for entry in fs::read_dir(folder).ok()?.flatten() {
+        let mut hasher = DefaultHasher::new();
+        entry.file_name().hash(&mut hasher);
+        if let Ok(about) = entry.metadata() {
+            (about.len(), about.modified().ok()).hash(&mut hasher);
+        }
+        // In any order.
+        sum = sum.wrapping_add(hasher.finish());
+    }
+    Some(sum)
 }
 
 /// inotify has one watch for each folder. The other systems tell about everything below at once,
@@ -419,7 +509,7 @@ mod tests {
             let folder = at(folder.to_owned());
             move |changes: &Changes| changes.folders.contains(&folder)
         };
-        watcher.watch(&watched(false));
+        watcher.watch(&watched(false), |_| false);
         // There is no answer when it has begun.
         let mut count = 0;
         while told.recv_timeout(Duration::from_millis(300)).is_err() {
@@ -433,7 +523,7 @@ mod tests {
         let pair = (at(top.join("old.txt")), at(top.join("other.txt")));
         wait(&told, |changes| changes.renamed.contains(&pair));
 
-        watcher.watch(&watched(true));
+        watcher.watch(&watched(true), |_| false);
         count = 0;
         loop {
             count += 1;
@@ -447,6 +537,40 @@ mod tests {
         drop(watcher);
         // The thread has ended when nobody can tell any more.
         while told.recv_timeout(LIMIT).is_ok() {}
+    }
+
+    #[test]
+    fn a_folder_on_a_usb_disk_is_not_held() {
+        let above = tempfile::tempdir().unwrap();
+        let folder = above.path().join("disk/photos");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("a.txt"), "1").unwrap();
+        let (sender, told) = channel();
+        let mut watcher = Watcher::new(move |changes| {
+            let _ = sender.send(changes);
+        });
+        let watched = Watched {
+            folder: at(folder.clone()),
+            below: false,
+        };
+        watcher.watch(&[watched], |_| true);
+        std::thread::sleep(Duration::from_millis(500));
+        for name in ["b.txt", "c.txt"] {
+            fs::write(folder.join(name), "1").unwrap();
+            wait(&told, |changes| {
+                changes.folders.contains(&at(folder.clone()))
+            });
+        }
+        // Windows refuses this while any folder below is open. It can meet a look that runs.
+        let other = above.path().join("other");
+        let begun = Instant::now();
+        while let Err(error) = fs::rename(above.path().join("disk"), &other) {
+            assert!(begun.elapsed() < LIMIT, "{error}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        wait(&told, |changes| {
+            changes.folders.contains(&at(folder.clone()))
+        });
     }
 
     #[test]

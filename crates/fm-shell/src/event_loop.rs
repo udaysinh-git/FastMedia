@@ -24,6 +24,7 @@ use crate::ahead;
 use crate::args::remote_url;
 use crate::browser::{self, Way};
 use crate::commands::{self, Request, StateCx};
+use crate::files;
 use crate::input::Keymap;
 use crate::keep;
 use crate::log;
@@ -35,7 +36,9 @@ use crate::redraw::{Dirty, Timer};
 use crate::script::{Script, ScriptStep};
 use crate::settings::{self, Change};
 use crate::shutdown;
-use crate::startup::{Config, FatalError, Gpu, Message, Startup, build_layers, leave, spawn};
+use crate::startup::{
+    Config, FatalError, Gpu, Message, Startup, build_layers, leave, spawn, was_full_screen,
+};
 use crate::state::{Mode, Origin, WindowState};
 use crate::system::System;
 use crate::viewer;
@@ -220,6 +223,7 @@ impl Shell {
             return Err(ShellError::MissingLibrary(library));
         }
         let event_loop = EventLoop::with_user_event().build()?;
+        Timeline::global().mark(Mark::LoopReady);
         let waker = Waker {
             proxy: event_loop.create_proxy(),
             pending: Arc::default(),
@@ -353,6 +357,7 @@ impl App {
         let title = if first { &self.startup.title } else { "" };
         let view = ViewId(self.views);
         let mut window = AppWindow::open(event_loop, &self.shared, view, mode, title, activation)?;
+        Timeline::global().mark(Mark::WindowReady);
         self.views += 1;
         window.first = first;
         if let Some(config) = &self.config {
@@ -370,7 +375,7 @@ impl App {
     /// Leaves the event loop. What the windows remember is kept first, in case a later step hangs.
     fn quit(&mut self, event_loop: &ActiveEventLoop) {
         for window in &mut self.windows {
-            window.keep_place();
+            keep_window(window);
             viewer::remember::closing(&mut window.state.viewer);
             viewer::tools::save::closing(&mut window.state, &self.shared.engine);
         }
@@ -379,9 +384,27 @@ impl App {
         event_loop.exit();
     }
 
+    /// The last window takes the program with it, and with that the work on files.
+    fn may_close(&mut self, index: usize) -> bool {
+        self.windows.len() > 1 || self.may_end(index, "window.close")
+    }
+
+    /// If not, this window asks the user.
+    fn may_end(&mut self, index: usize, command: &'static str) -> bool {
+        let window = &mut self.windows[index];
+        if files::leave::may_end(&mut window.state, command) {
+            return true;
+        }
+        // It can be closed from the taskbar.
+        window.window.set_minimized(false);
+        window.window.focus_window();
+        window.window.request_redraw();
+        false
+    }
+
     fn close_window(&mut self, event_loop: &ActiveEventLoop, index: usize) {
         let mut window = self.windows.remove(index);
-        window.keep_place();
+        keep_window(&window);
         viewer::remember::closing(&mut window.state.viewer);
         // The rest can take a while.
         window.window.set_visible(false);
@@ -429,6 +452,7 @@ impl App {
         let window = &mut self.windows[index];
         match Screen::new(&gpu.context, window.window.clone()) {
             Ok(screen) => {
+                Timeline::global().mark(Mark::SurfaceReady);
                 window.screen = Some(screen);
                 window.slow_queue = false;
                 window.state.dirty |= Dirty::DISPLAY;
@@ -573,6 +597,7 @@ impl App {
                 Message::Layers(id, layers) => {
                     if let Some(window) = self.windows.iter_mut().find(|w| w.window.id() == id) {
                         window.attach_layers(&self.shared, &self.startup.mailbox, *layers);
+                        Timeline::global().mark(Mark::LayersReady);
                     }
                 }
                 Message::LayersFailed(error) => {
@@ -685,6 +710,7 @@ impl App {
         for event in &events {
             match event {
                 Event::SetOpened { op, set, focus } => {
+                    Timeline::global().mark(Mark::Listed);
                     if let Some(config) = &self.config {
                         // With the places as they are now.
                         let rules = ahead::rules(&config.settings);
@@ -891,10 +917,16 @@ impl App {
             let view = self.windows[index].state.view;
             for request in requests {
                 match request {
-                    Request::Quit => self.quit(event_loop),
+                    Request::Quit => {
+                        if self.may_end(index, "app.quit") {
+                            self.quit(event_loop);
+                        }
+                    }
                     Request::CloseWindow => {
-                        self.close_window(event_loop, index);
-                        break;
+                        if self.may_close(index) {
+                            self.close_window(event_loop, index);
+                            break;
+                        }
                     }
                     Request::NewWindow => {
                         self.open_window(event_loop, Mode::Browser, None)?;
@@ -1046,8 +1078,17 @@ impl App {
         if std::mem::take(&mut window.maximize) {
             window.window.set_maximized(true);
         }
+        let fills_screen = window.first && was_full_screen();
+        // macOS moves a window to a space of its own only when it is there.
+        if fills_screen && !cfg!(target_os = "macos") {
+            window.set_full_screen(true);
+        }
         window.window.set_visible(true);
+        if fills_screen && cfg!(target_os = "macos") {
+            window.set_full_screen(true);
+        }
         window.shown = true;
+        Timeline::global().mark(Mark::Shown);
         window.timers.clear(Timer::Show);
         if !drawn {
             // Some systems have no swapchain image for a hidden window. Now they have.
@@ -1140,6 +1181,8 @@ impl App {
             return Ok(());
         }
         self.finished = true;
+        Timeline::global().mark(Mark::SharpPresent);
+        self.startup.mailbox.started();
         if let Some(path) = self.options.timing_json.take() {
             fs::write(path, Timeline::global().to_json()).map_err(ShellError::Timing)?;
         }
@@ -1295,7 +1338,9 @@ impl ApplicationHandler<Wake> for App {
         let window = &mut self.windows[index];
         match &event {
             WindowEvent::CloseRequested => {
-                self.close_window(event_loop, index);
+                if self.may_close(index) {
+                    self.close_window(event_loop, index);
+                }
                 return;
             }
             WindowEvent::RedrawRequested => {
@@ -1356,6 +1401,15 @@ impl ApplicationHandler<Wake> for App {
                 event_loop.set_control_flow(ControlFlow::Poll);
             }
         }
+    }
+}
+
+/// Remembers place, size and full screen for the next start.
+fn keep_window(window: &AppWindow) {
+    window.keep_place();
+    if window.shown && window.state.settings.is_on("general.remember_windows") {
+        let on = window.state.full_screen;
+        keep::change(|state| state.full_screen = Some(on));
     }
 }
 
