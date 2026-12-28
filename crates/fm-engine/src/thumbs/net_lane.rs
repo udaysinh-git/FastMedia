@@ -53,6 +53,9 @@ const PREVIEW: u32 = 100;
 /// Files that are fetched whole at the same time, to take the place of such previews.
 const SHARP: usize = 4;
 
+/// A folder and some of its pictures.
+type Batch = (Location, Vec<(Wanted, Location, Version)>);
+
 /// How long the answers of servers take.
 #[derive(Default)]
 pub(crate) struct Answers(Mutex<Times>);
@@ -446,7 +449,7 @@ impl Core {
     }
 
     /// The next pictures of one folder in the direction of travel.
-    fn next_batch(&self) -> Option<(Location, Vec<(Wanted, Location, Version)>)> {
+    fn next_batch(&self) -> Option<Batch> {
         for view in &self.views {
             for range in &view.demand.visible {
                 let Some(set) = self.sets.get(&range.set) else {
