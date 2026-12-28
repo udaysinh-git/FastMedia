@@ -38,7 +38,9 @@ pub(super) const ROWS: &[Setting] = &[
         .applies(Applies::NextFile)
         .wired(),
     choice("model.unit", "ask", &["ask", "mm", "cm", "inch", "m"]).wired(),
-    toggle("model.autoplay", true).applies(Applies::NextFile),
+    toggle("model.autoplay", true)
+        .applies(Applies::NextFile)
+        .wired(),
     toggle("model.turntable", false)
         .applies(Applies::NextFile)
         .wired(),

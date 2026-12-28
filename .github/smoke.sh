@@ -231,7 +231,7 @@ fi
 printf '[playback]\nframe_folder = "%s"\nresume = false\n' "$frames" >shapes-data/config/settings.toml
 limited 300 "$program" --script "$(dirname "$script")/film-picture.script" --data-dir shapes-data shapes/1.mp4
 # The third and the fourth number of a PNG are its sides.
-sides() { od -An -tu1 -j16 -N8 "$1" | awk '{ print $3 * 256 + $4 "x" $7 * 256 + $8 }'; }
+sides() { od -An -tu1 -j16 -N8 "$1" | awk 'NF == 8 { print $3 * 256 + $4 "x" $7 * 256 + $8 }'; }
 [ "$(sides frames/1\ *.png)" = 1920x1080 ]
 [ "$(sides frames/2\ *.png)" = 360x640 ]
 grep -q 'turn = 8' shapes-data/config/progress.toml
@@ -304,6 +304,13 @@ limited 300 "$program" --script "$(dirname "$script")/model-view.script" --data-
 [ "$(sides shots/cube\ view.png | cut -dx -f1)" = 3840 ]
 grep -q 'unit = "mm"' measure-data/config/progress.toml
 echo "The script measured a model and saved a view of it"
+rm -rf moving
+mkdir -p moving
+cp "$corpus/animated/BoxAnimated.glb" "moving/1 box.glb"
+cp "$corpus/animated/Fox.glb" "moving/2 fox.glb"
+cp "$corpus/animated/AnimatedMorphCube.glb" "moving/3 cube.glb"
+limited 300 "$program" --script "$(dirname "$script")/model-clips.script" --data-dir data "moving/1 box.glb"
+echo "The script played the animations of models"
 
 rm -rf documents
 mkdir -p documents

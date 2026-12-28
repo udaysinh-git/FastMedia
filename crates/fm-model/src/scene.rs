@@ -4,6 +4,7 @@ use fm_core::tune;
 use fm_core::{Cancel, DecodeError, PixelBuf};
 use glam::{Mat4, Vec3};
 
+use crate::anim::{Bend, Rig};
 use crate::check;
 
 /// Everything a loader has read. Right handed, with the axis of [`Scene::up`] pointing up.
@@ -19,6 +20,8 @@ pub struct Scene {
     pub radius: f32,
     pub up: UpAxis,
     pub warnings: Vec<Warning>,
+    /// When the file has clips.
+    pub rig: Option<Rig>,
 }
 
 /// What a model shows less than it should.
@@ -84,6 +87,8 @@ pub struct Mesh {
     pub indices: Vec<u32>,
     pub material: Option<usize>,
     pub bounds: Aabb,
+    /// Only in a file with clips.
+    pub bend: Option<Bend>,
 }
 
 /// Metallic roughness material of glTF, which the other formats are translated to.
@@ -168,10 +173,13 @@ pub enum Wrap {
 }
 
 /// A place in the scene. The hierarchy of the file is already multiplied out.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Node {
     pub world: Mat4,
     pub meshes: Vec<usize>,
+    /// Its place in the joints of [`Scene::rig`].
+    pub(crate) joint: Option<usize>,
+    pub(crate) skin: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -233,6 +241,7 @@ impl Scene {
         let node = Node {
             world: Mat4::IDENTITY,
             meshes: (0..meshes.len()).collect(),
+            ..Node::default()
         };
         Self {
             meshes,

@@ -3,11 +3,12 @@
 use std::io;
 use std::sync::Arc;
 
-use fm_3d::{GpuModel, Look, shot};
+use fm_3d::{GpuModel, shot};
 use fm_core::PixelBuf;
 use fm_engine::encode_png;
 use fm_gpu::{GpuContext, Rect};
 
+use super::model::Seen;
 use crate::state::WindowState;
 
 /// The longer side of a picture in 4K.
@@ -19,7 +20,7 @@ pub(crate) struct Shot {
     pub name: String,
     gpu: GpuContext,
     model: Arc<GpuModel>,
-    look: Look,
+    seen: Seen,
     size: [u32; 2],
     background: Option<[u8; 3]>,
 }
@@ -27,14 +28,14 @@ pub(crate) struct Shot {
 /// `None` while no model is on screen.
 pub(crate) fn take(window: &WindowState, viewport: Rect) -> Option<Shot> {
     let models = &window.viewer.model;
-    let (gpu, model, look, canvas) = models.stage()?.shot()?;
+    let (gpu, model, seen, canvas) = models.stage()?.shot()?;
     let settings = &window.settings;
     let is_large = settings.text("model.shot_size") == "4k";
     Some(Shot {
         name: models.name(),
         gpu,
         model,
-        look,
+        seen,
         size: size(viewport, is_large),
         background: settings.is_on("model.shot_background").then_some(canvas),
     })
@@ -57,7 +58,7 @@ impl Shot {
         let drawn = shot(
             &self.gpu,
             &self.model,
-            self.look,
+            self.seen.clone(),
             self.size,
             self.background,
         );
