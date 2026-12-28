@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fm_cache::{NewThumb, StoredThumb, ThumbStore, Tier};
+use fm_core::trace::{self, Stage as Step};
 use fm_core::{
     Alpha, ByteSource, Cancel, DecodeCtx, DecodeError, Limits, Location, MediaKind, PixelBuf, Size,
     SourceKey, SurfaceKey, SurfaceStage, TextureAlpha, TextureClass, TextureDesc, ThumbBucket,
@@ -82,9 +83,17 @@ const SRGB_TO_WORKING: [[f32; 3]; 3] = [
 ];
 
 pub(crate) fn run(job: &ThumbJob, bench: &Bench) -> ThumbDone {
+    if trace::is_on() {
+        trace::set_subject(Some(job.location.path.to_string_lossy().into()));
+    }
+    let mut span = trace::span(Step::Thumb);
     let (outcome, duration) = make(job, bench).unwrap_or_else(|error| match error {
-        DecodeError::Cancelled => (ThumbOutcome::Cancelled, None),
+        DecodeError::Cancelled => {
+            span.fail(&"cancelled");
+            (ThumbOutcome::Cancelled, None)
+        }
         error => {
+            span.fail(&error);
             tracing::debug!(%error, location = ?job.location, "no thumbnail");
             (ThumbOutcome::Failed, None)
         }
@@ -223,6 +232,7 @@ impl ThumbJob {
 
     fn stored(&self, version: &Version, tier: Tier) -> Option<StoredThumb> {
         let store = self.store.as_ref().filter(|_| is_exact(version))?;
+        let _span = trace::span(Step::StoreRead);
         store.get(&self.location, version, tier)
     }
 
@@ -230,6 +240,7 @@ impl ThumbJob {
         let limits = Limits::for_thumbnail();
         let ctx = DecodeCtx::new(cancel, &limits);
         let pixels = shrink_thumb(&picture.pixels, tier.edge(), &ctx)?;
+        let _span = trace::span(Step::Pack);
         Ok(Level {
             tier,
             size: pixels.size(),
@@ -276,6 +287,7 @@ impl ThumbJob {
             tiny: &tiny.blocks,
             levels: &levels,
         };
+        let _span = trace::span(Step::StoreWrite);
         store.put(&self.location, version, &thumb);
     }
 
@@ -290,7 +302,9 @@ impl ThumbJob {
         let path = self.location.path.to_string_lossy();
         let name = path.rsplit(['/', '\\']).next();
         let ctx = DecodeCtx::new(&self.cancel, &limits);
+        let reading = trace::span(Step::Header);
         let mut opened = fm_decode::open(source, name, &ctx)?;
+        drop(reading);
         let info = opened.reader.info().clone();
         let reader = &mut *opened.reader;
         let thumb = match embedded_thumb(reader, self.bucket.edge(), tier.edge(), &ctx)? {
@@ -321,6 +335,7 @@ impl ThumbJob {
         has_alpha: bool,
         blocks: &[u8],
     ) -> Result<ThumbOutcome, DecodeError> {
+        let _span = trace::span(Step::Upload);
         let desc = TextureDesc {
             key,
             size,
