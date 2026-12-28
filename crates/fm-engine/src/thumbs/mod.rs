@@ -77,6 +77,11 @@ impl ThumbKinds {
     }
 }
 
+/// A job that takes so long does not look at its limit of 5 seconds.
+const STUCK: Duration = Duration::from_secs(60);
+/// Threads that may be given up in a session. Each goes on with what it does.
+const MAX_ABANDONED: u32 = 4;
+
 #[derive(Default)]
 pub(crate) struct Thumbs {
     pub store: Option<Arc<dyn ThumbStore>>,
@@ -88,6 +93,10 @@ pub(crate) struct Thumbs {
     /// How often something inside these folders was seen to change. Their date does not tell.
     changed: HashMap<Location, u64>,
     running: Vec<Running>,
+    /// When the jobs that use a decoder began.
+    begun: HashMap<JobId, Duration>,
+    /// Threads that were given up.
+    abandoned: u32,
     answers: Arc<net_lane::Answers>,
     /// Fetched from servers before they come into view, or tried.
     ahead: HashSet<Wanted>,
@@ -175,6 +184,11 @@ impl Pace {
         }
     }
 
+    /// By a thread of ours, from a file that is here.
+    fn is_decoded_here(self) -> bool {
+        matches!(self, Self::Picture | Self::Head | Self::Film | Self::Slow)
+    }
+
     fn is_net(self) -> bool {
         matches!(
             self,
@@ -193,7 +207,42 @@ fn is_decoded(kind: MediaKind) -> bool {
 
 impl Core {
     /// Cancels what has been scrolled past and starts what is missing.
-    pub(crate) fn schedule_thumbs(&mut self) {
+    pub(crate) fn schedule_thumbs(&mut self, now: Duration) {
+        self.give_up_stuck_thumbs(now);
+        self.start_thumbs();
+        let Thumbs { running, begun, .. } = &mut self.thumbs;
+        begun.retain(|id, _| running.iter().any(|job| job.id == *id));
+        for job in running.iter().filter(|job| job.pace.is_decoded_here()) {
+            begun.entry(job.id).or_insert(now);
+        }
+        if let Some(first) = begun.values().min()
+            && self.thumbs.abandoned < MAX_ABANDONED
+        {
+            let due = *first + STUCK;
+            self.wake_at(due);
+        }
+    }
+
+    /// Code that never looks at its deadline cannot be stopped. Its thread gets a successor, and its
+    /// file shows its icon.
+    fn give_up_stuck_thumbs(&mut self, now: Duration) {
+        while self.thumbs.abandoned < MAX_ABANDONED {
+            let Thumbs { running, begun, .. } = &mut self.thumbs;
+            let is_stuck = |job: &Running| begun.get(&job.id).is_some_and(|at| now >= *at + STUCK);
+            let Some(index) = running.iter().position(is_stuck) else {
+                return;
+            };
+            let job = running.swap_remove(index);
+            job.cancel.cancel();
+            self.thumbs.abandoned += 1;
+            self.out.abandoned.push(job.slot);
+            if self.sets.contains_key(&job.wanted.0.set) {
+                self.know(job.wanted, State::Failed, job.version);
+            }
+        }
+    }
+
+    fn start_thumbs(&mut self) {
         let wanted = self.wanted_thumbs();
         let current: HashSet<Wanted> = wanted.iter().map(|(_, wanted)| *wanted).collect();
         for job in &self.thumbs.running {
