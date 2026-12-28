@@ -220,16 +220,24 @@ browser    Shift+PageUp       browse.move page_up extend
 browser    Shift+Home         browse.move first extend
 browser    Shift+End          browse.move last extend
 browser    Enter              browse.open
-browser    Space              browse.open
+browser    Space              browse.look, browse.open
+browser    Esc                browse.dismiss
+browser    Shift+Enter        files.open_external
+browser    Ctrl+Enter         browse.open_in_window
+browser    Alt+Enter          browse.properties
 browser    Ctrl+Space         browse.toggle_selection
 browser    Backspace          browse.parent
 browser    Alt+Up             browse.parent
 browser    Alt+Left           browse.back
 browser    Alt+Right          browse.forward
+browser    Ctrl+PageDown      browse.next_folder
+browser    Ctrl+PageUp        browse.previous_folder
 browser    Ctrl+L             browse.edit_path
 browser    Ctrl+F             browse.filter
+browser    Ctrl+Shift+F       browse.search
 browser    Ctrl+A             browse.select_all
 browser    Ctrl+Shift+A       browse.select_none
+browser    Ctrl+Shift+I       browse.invert_selection
 browser    Ctrl+Digit1        browse.grid
 browser    Ctrl+Digit2        browse.list
 browser    Ctrl+Plus          browse.larger
@@ -240,6 +248,13 @@ browser    Ctrl+H             browse.hidden_files
 browser    Ctrl+I             browse.preview
 browser    F9                 browse.sidebar
 browser    \                  files.tag
+browser    Alt+Digit1         files.rate 1
+browser    Alt+Digit2         files.rate 2
+browser    Alt+Digit3         files.rate 3
+browser    Alt+Digit4         files.rate 4
+browser    Alt+Digit5         files.rate 5
+browser    Alt+Digit0         files.rate 0
+browser    Alt+X              files.reject
 browser    F2                 files.rename
 browser    F5                 browse.reload
 browser    F7                 files.move_to
@@ -249,12 +264,14 @@ browser    Shift+Delete       files.delete
 browser    Ctrl+X             files.cut
 browser    Ctrl+C             files.copy
 browser    Ctrl+V             files.paste
+browser    Ctrl+Shift+C       files.copy_path
+browser    Ctrl+Shift+R       files.reveal
 browser    Ctrl+Shift+N       files.new_folder
 browser    Ctrl+Shift+Enter   playback.enqueue
 browser    Ctrl+WheelUp       browse.larger
 browser    Ctrl+WheelDown     browse.smaller
 browser    DoubleClick        browse.open
-browser    Mouse3             browse.open
+browser    Mouse3             browse.open aside
 browser    Mouse4             browse.back
 browser    Mouse5             browse.forward
 everywhere Ctrl+K             app.palette

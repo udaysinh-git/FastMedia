@@ -5,13 +5,13 @@ use std::path::PathBuf;
 use fm_config::Sidebar;
 use fm_core::{GridSource as _, MediaKind, Sort};
 use fm_engine::Command as EngineCommand;
-use fm_ui::grid::Move;
+use fm_ui::grid::{EDGES, Move};
 
 use super::{
     CommandCx, CommandDef, CommandState, Contexts, MenuPath, Outcome, Repeat, Request, StateCx,
-    menus,
+    external, go, menus,
 };
-use crate::browser::{self, KEYS, Way};
+use crate::browser::{self, KEYS, Way, look};
 use crate::places;
 use crate::redraw::Dirty;
 use crate::state::Mode;
@@ -51,8 +51,23 @@ fn enabled(_: &StateCx<'_>) -> CommandState {
 }
 
 pub const COMMANDS: &[CommandDef] = &[
-    command("browse.move", Repeat::Allowed, None, go, enabled),
+    command("browse.move", Repeat::Allowed, None, step, enabled),
+    // `aside` opens a folder in a window of its own.
     command("browse.open", Repeat::Ignored, None, open, enabled),
+    command("browse.look", Repeat::Ignored, None, look::toggle, enabled),
+    command(
+        "browse.dismiss",
+        Repeat::Ignored,
+        None,
+        |cx| {
+            if cx.window.browser.dismiss() {
+                changed(cx)
+            } else {
+                Outcome::Ignored
+            }
+        },
+        enabled,
+    ),
     command("browse.parent", Repeat::Ignored, GO, parent, enabled),
     command(
         "browse.back",
@@ -118,6 +133,8 @@ pub const COMMANDS: &[CommandDef] = &[
         |cx| resize(cx, -1),
         enabled,
     ),
+    // With the side of a cell in points.
+    command("browse.size", Repeat::Ignored, None, size, enabled),
     command("browse.sort", Repeat::Ignored, None, sort, enabled),
     command(
         "browse.descending",
@@ -136,13 +153,30 @@ pub const COMMANDS: &[CommandDef] = &[
         |cx| CommandState::Checked(cx.window.browser.view.sort.descending),
     ),
     command(
+        "browse.folders_first",
+        Repeat::Ignored,
+        view(7),
+        |cx| {
+            let sort = cx.window.browser.view.sort;
+            set_sort(
+                cx,
+                Sort {
+                    folders_first: !sort.folders_first,
+                    ..sort
+                },
+            )
+        },
+        |cx| CommandState::Checked(cx.window.browser.view.sort.folders_first),
+    ),
+    command(
         "browse.hidden_files",
         Repeat::Ignored,
         view(7),
         |cx| {
             let view = &mut cx.window.browser.view;
             view.hidden = !view.hidden;
-            travel(cx, Way::Again)
+            browser::keep_view(&cx.window.browser);
+            changed(cx)
         },
         |cx| CommandState::Checked(cx.window.browser.view.hidden),
     ),
@@ -175,7 +209,7 @@ fn changed(cx: &mut CommandCx<'_>) -> Outcome {
 }
 
 /// `left`, `page_down` and so on, then `extend` to choose everything on the way.
-fn go(cx: &mut CommandCx<'_>) -> Outcome {
+fn step(cx: &mut CommandCx<'_>) -> Outcome {
     let mut words = cx.arg.unwrap_or_default().split_whitespace();
     let Some(to) = words.next().and_then(Move::parse) else {
         return Outcome::Ignored;
@@ -204,6 +238,9 @@ fn open(cx: &mut CommandCx<'_>) -> Outcome {
         return Outcome::Ignored;
     };
     if row.kind != MediaKind::Folder {
+        if look::open_selection(cx) || external::open_other(cx, item, row.kind) {
+            return Outcome::Done;
+        }
         let from = browser::cell_rect(cx.window, cx.engine, item, cx.scale);
         browser::open_item(cx.window, item, from);
         return Outcome::Done;
@@ -214,6 +251,7 @@ fn open(cx: &mut CommandCx<'_>) -> Outcome {
         None => places::url_of(cx.engine, &at),
     });
     match folder {
+        Some(folder) if cx.arg == Some("aside") && go::open_in_window(cx, &folder) => Outcome::Done,
         Some(folder) => visit(cx, folder, Way::New, None),
         None => Outcome::Ignored,
     }
@@ -279,7 +317,24 @@ fn parent(cx: &mut CommandCx<'_>) -> Outcome {
 fn resize(cx: &mut CommandCx<'_>, steps: isize) -> Outcome {
     let set = browser::current(cx.window, cx.engine);
     let keep = cx.window.focus.and_then(|item| set?.index_of(item));
-    browser::resize(cx.window, steps, keep);
+    if browser::resize(cx.window, steps, keep) {
+        browser::keep_view(&cx.window.browser);
+    }
+    Outcome::Done
+}
+
+/// The item in the middle of the grid stays there.
+fn size(cx: &mut CommandCx<'_>) -> Outcome {
+    let wanted = cx.arg.and_then(|arg| arg.parse::<f32>().ok());
+    let index = |edge: f32| EDGES.iter().position(|known| *known == edge);
+    let old = index(cx.window.browser.edge());
+    let Some((wanted, old)) = wanted.and_then(index).zip(old) else {
+        return Outcome::Ignored;
+    };
+    let keep = cx.window.browser.middle();
+    if browser::resize(cx.window, wanted as isize - old as isize, keep) {
+        browser::keep_view(&cx.window.browser);
+    }
     Outcome::Done
 }
 
@@ -293,14 +348,9 @@ fn sort(cx: &mut CommandCx<'_>) -> Outcome {
 }
 
 fn set_sort(cx: &mut CommandCx<'_>, sort: Sort) -> Outcome {
-    if cx.window.browser.view.sort == sort {
-        return Outcome::Done;
-    }
+    // The next frame sends it to the engine.
     cx.window.browser.view.sort = sort;
-    if let Some(set) = browser::current(cx.window, cx.engine) {
-        cx.engine.send(EngineCommand::SetSort { set: set.id, sort });
-        browser::follow_focus(cx.window);
-    }
+    browser::keep_view(&cx.window.browser);
     changed(cx)
 }
 

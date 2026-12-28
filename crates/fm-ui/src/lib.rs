@@ -8,6 +8,7 @@ pub mod edge;
 pub mod facts;
 pub mod filmstrip;
 pub mod grid;
+mod list;
 pub mod text;
 pub mod theme;
 pub mod timeline;

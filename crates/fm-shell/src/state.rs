@@ -1,10 +1,15 @@
 //! What a window shows. Changes in three places only: `commands::run`, the handling of engine
 //! events, and the motion step at the start of a frame. Screens read it and return commands.
 
+use std::sync::Arc;
+
+use fm_config::Settings;
 use fm_core::{ItemId, SetId, ViewId};
 
 use crate::browser::BrowserState;
 use crate::commands::CommandId;
+use crate::files::WindowFiles;
+use crate::offer::Offers;
 use crate::places::WindowPlaces;
 use crate::redraw::Dirty;
 use crate::transition::Flights;
@@ -21,6 +26,12 @@ pub struct WindowState {
     pub browser: BrowserState,
     /// The open dialog about a server.
     pub places: WindowPlaces,
+    /// Operations on files and their dialogs.
+    pub files: WindowFiles,
+    /// Notices whose button runs a command.
+    pub offers: Offers,
+    /// What the user has chosen. Changes for all windows at once.
+    pub settings: Arc<Settings>,
     /// The picture on its way between the two.
     pub(crate) flights: Flights,
     /// What Esc removes besides full screen and the viewer, in the order in which it was opened.
@@ -45,6 +56,9 @@ impl WindowState {
             viewer: ViewerState::default(),
             browser: BrowserState::default(),
             places: WindowPlaces::default(),
+            files: WindowFiles::default(),
+            offers: Offers::default(),
+            settings: Arc::default(),
             flights: Flights::default(),
             layers: Vec::new(),
             full_screen: false,

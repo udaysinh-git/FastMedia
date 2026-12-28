@@ -200,7 +200,7 @@ impl Config {
     fn load(data_dir: Option<PathBuf>) -> Self {
         let paths = Paths::resolve(data_dir);
         let (settings, mut problems) = Settings::load(&paths);
-        crate::places::load(&paths);
+        crate::keep::load(&paths);
         let (keys, wrong) = Keys::load(&paths);
         problems.extend(wrong);
         let (keymap, wrong) = Keymap::with_user(&keys);

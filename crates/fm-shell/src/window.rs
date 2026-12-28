@@ -19,6 +19,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Fullscreen, Window, WindowLevel};
 
+use crate::browser;
 use crate::commands::{self, Command, CommandCx, Contexts, Outcome, Request};
 use crate::event_loop::{Shared, ShellError};
 use crate::host::EguiHost;
@@ -214,6 +215,8 @@ impl AppWindow {
     pub fn configure(&mut self, config: &Config) {
         let settings = &config.settings;
         self.state.viewer.configure(settings);
+        self.state.settings = Arc::new(settings.clone());
+        browser::take_usual(&mut self.state);
         self.router.set_keymap(config.keymap.clone());
         self.clock.speed = settings.appearance.motion_speed;
         self.clock.mode = match settings.appearance.motion {
@@ -659,6 +662,13 @@ impl AppWindow {
         } else {
             WindowLevel::Normal
         });
+    }
+
+    /// Does nothing before the interface is there.
+    pub fn copy_text(&mut self, text: String) {
+        if let Some(ui) = &mut self.ui {
+            ui.input.set_clipboard_text(text);
+        }
     }
 
     /// A button of the strip that the system handles.

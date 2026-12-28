@@ -118,6 +118,11 @@ fn mounted(mounts: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The drive of a folder of this computer is not there any more.
+pub(crate) fn is_removed(_folder: &std::path::Path) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

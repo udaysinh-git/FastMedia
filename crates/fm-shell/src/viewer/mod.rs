@@ -613,6 +613,9 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
         viewer.notices.push(notice, now);
         window.dirty |= Dirty::CHROME;
     }
+    if window.offers.tell(&mut viewer.notices, now) {
+        window.dirty |= Dirty::CHROME;
+    }
     if let Some(notice) = viewer.about_item.take() {
         viewer.about_shown = Some(viewer.notices.push(notice, now));
         window.dirty |= Dirty::CHROME;

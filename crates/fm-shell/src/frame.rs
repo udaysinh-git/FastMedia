@@ -386,6 +386,7 @@ impl AppWindow {
         // The layer of the browser may still be seen behind a flight.
         let grid = (std::mem::take(&mut out.thumbs), out.grid.take());
         ui.host.keep_browser = !in_browser;
+        let mut pressed = None;
         let pass = ui.host.run(input, |ui| {
             *out = ScreenOut::default();
             if in_browser {
@@ -393,7 +394,8 @@ impl AppWindow {
             } else {
                 viewer::draw(ui, &cx, out);
             }
-            notices.show(ui.ctx(), cx.window.viewer.controls.height());
+            let above = cx.window.viewer.controls.height();
+            pressed = pressed.or(notices.show(ui.ctx(), above));
         });
         ui.host.keep_browser = false;
         if !in_browser {
@@ -414,13 +416,16 @@ impl AppWindow {
         }
         self.set_strip();
         if let Some((steps, keep)) = self.out.resize.take() {
-            browser::resize(&mut self.state, steps as isize, keep);
+            if browser::resize(&mut self.state, steps as isize, keep) {
+                browser::keep_view(&self.state.browser);
+            }
         }
         for notice in std::mem::take(&mut self.out.notices) {
             self.state.viewer.say(notice);
             self.state.dirty |= Dirty::CHROME;
         }
-        let commands = std::mem::take(&mut self.out.commands);
+        let mut commands = std::mem::take(&mut self.out.commands);
+        commands.extend(pressed.and_then(|event| self.state.offers.pressed(event)));
         self.run(engine, commands, now);
     }
 

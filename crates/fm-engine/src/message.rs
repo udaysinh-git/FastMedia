@@ -4,11 +4,13 @@ use std::sync::Arc;
 use fm_core::{DecodeError, ItemId, Location, Quality, SetId, Sort, VfsError};
 use fm_vfs::FolderView;
 
+use crate::ops::{Answer, Conflict, FileOp, FileProgress, FileReport};
+
 /// Names one [`Command`] that was sent. Never used twice in a session.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct OpId(pub u64);
 
-/// What the interface asks for besides demands. File operations join in M2, places in M4.
+/// What the interface asks for besides demands.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Command {
@@ -29,6 +31,19 @@ pub enum Command {
         url: String,
         view: FolderView,
     },
+    /// Order, filter, kinds and everything else about how a set is shown. Lists again only when the
+    /// folders below come or go.
+    SetView {
+        set: SetId,
+        view: FolderView,
+    },
+    /// Makes a set of these items of another one, in this order. The answer is
+    /// [`Event::SetOpened`] with the item at `focus`.
+    OpenItems {
+        set: SetId,
+        items: Vec<ItemId>,
+        focus: usize,
+    },
     SetSort {
         set: SetId,
         sort: Sort,
@@ -45,6 +60,20 @@ pub enum Command {
     /// Takes in the entries that [`Event::PendingAdditions`] has announced.
     AcceptPending {
         set: SetId,
+    },
+    /// Whether new files have to wait for `AcceptPending`, because the user has scrolled or selected.
+    HoldAdditions {
+        set: SetId,
+        hold: bool,
+    },
+    /// Whether the folders of all sets are watched, which they are not at the start.
+    Watch(bool),
+    /// Changes files, one operation after the other. See [`Event::FilesDone`].
+    File(FileOp),
+    /// The answer to [`Event::FileConflict`].
+    AnswerConflict {
+        op: OpId,
+        answer: Answer,
     },
     CloseSet(SetId),
     /// Stops a command that still runs. Unknown ids are ignored.
@@ -92,6 +121,21 @@ pub enum Event {
     PendingAdditions {
         set: SetId,
         count: u32,
+    },
+    /// Comes a few times per second. Only the last one counts.
+    FileProgress {
+        op: OpId,
+        progress: FileProgress,
+    },
+    /// The operation waits for `AnswerConflict` or `CancelOp`.
+    FileConflict {
+        op: OpId,
+        conflict: Arc<Conflict>,
+    },
+    /// The end of every [`Command::File`], also after errors and `CancelOp`.
+    FilesDone {
+        op: OpId,
+        report: Arc<FileReport>,
     },
     Notice(Notice),
 }

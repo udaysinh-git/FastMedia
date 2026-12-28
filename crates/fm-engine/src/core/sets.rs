@@ -15,7 +15,7 @@ use crate::{Command, Event, OpId, SetChange, is_remote_file};
 
 pub(crate) struct Set {
     pub snapshot: Arc<SetSnapshot>,
-    source: ListSource,
+    pub source: ListSource,
     view: FolderView,
     run: u64,
     work: SetWork,
@@ -73,6 +73,10 @@ impl Core {
                     self.out.changes.push(Event::OpenFailed { op, error });
                 }
             },
+            Command::SetView { set, view } => self.set_view(set, view),
+            Command::OpenItems { set, items, focus } => {
+                self.open_items(now, op, set, &items, focus);
+            }
             Command::SetSort { set, sort } => self.change_view(set, |view| view.sort = sort),
             Command::SetFilter { set, query } => self.change_view(set, |view| view.filter = query),
             Command::Refresh { set } => {
@@ -87,8 +91,11 @@ impl Core {
                 self.refresh_thumbs(set);
                 self.list(set);
             }
-            // Nothing watches folders yet, so nothing can wait.
-            Command::AcceptPending { .. } => {}
+            Command::AcceptPending { set } => self.accept_pending(set),
+            Command::HoldAdditions { set, hold } => self.hold_additions(set, hold),
+            Command::Watch(on) => self.set_watching(on),
+            // `Engine::send` gives them to `ops`.
+            Command::File(_) | Command::AnswerConflict { .. } => {}
             Command::CloseSet(set) => self.close(set),
             Command::CancelOp(op) => {
                 let runs = self.sets.iter().find(|(_, set)| set.opened_by == op);
@@ -120,6 +127,22 @@ impl Core {
         };
         let files = files.into_iter().map(local).collect();
         self.open_located(now, op, files, parent, focus);
+    }
+
+    /// Items that are gone in the meantime are left out.
+    fn open_items(&mut self, now: Duration, op: OpId, set: SetId, items: &[ItemId], focus: usize) {
+        let store = self.sets.get(&set).map(|set| &set.snapshot.store);
+        let files = store.into_iter().flat_map(|store| {
+            let slots = items.iter().filter(|item| item.set == set);
+            slots.filter_map(|item| store.location(item.slot))
+        });
+        let files: Vec<_> = files.collect();
+        if files.is_empty() {
+            let error = Arc::new(VfsErrorKind::NotFound.into());
+            self.out.changes.push(Event::OpenFailed { op, error });
+        } else {
+            self.open_located(now, op, files, None, focus);
+        }
     }
 
     fn open_folder(&mut self, op: OpId, at: Location, view: FolderView) {
@@ -193,7 +216,7 @@ impl Core {
     }
 
     /// Lists again and keeps what is known. Ends a run that is still going on.
-    fn list(&mut self, id: SetId) {
+    pub(super) fn list(&mut self, id: SetId) {
         self.runs += 1;
         let Some(set) = self.sets.get_mut(&id) else {
             return;
@@ -213,6 +236,20 @@ impl Core {
             number: set.run,
         };
         self.out.lists.push((run, request, cancel));
+    }
+
+    fn set_view(&mut self, id: SetId, view: FolderView) {
+        let Some(set) = self.sets.get_mut(&id) else {
+            return;
+        };
+        // Sorting is not enough when other folders have to be read.
+        let looks_below = |view: &FolderView| (view.subfolders, view.subfolders && view.hidden);
+        if looks_below(&set.view) != looks_below(&view) {
+            set.view = view;
+            self.list(id);
+        } else {
+            self.change_view(id, |old| *old = view);
+        }
     }
 
     fn change_view(&mut self, id: SetId, change: impl FnOnce(&mut FolderView)) {
@@ -253,7 +290,9 @@ impl Core {
     }
 
     pub(super) fn listed(&mut self, run: Run, snapshot: SetSnapshot) {
-        if self.is_current(run) {
+        if self.is_current(run)
+            && let Some(snapshot) = self.hold_back(run.set, snapshot)
+        {
             self.install(run.set, snapshot);
         }
     }

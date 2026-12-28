@@ -9,6 +9,7 @@ mod schedule;
 mod sets;
 #[cfg(test)]
 mod tests;
+mod watch;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,7 +27,7 @@ use crate::front::Outbox;
 use crate::job::{Done, Gpu, Header, Job, JobId, Outside, Stage};
 use crate::memory::Memory;
 use crate::thumbs::{Folders, ThumbDone, ThumbJob, Thumbs};
-use crate::{Command, MediaThumbs, OpId};
+use crate::{Command, Event, MediaThumbs, OpId};
 use picture::Picture;
 use sets::Set;
 
@@ -37,6 +38,10 @@ pub(crate) enum Input {
     Command(OpId, Command),
     Demand(ViewId, Box<Demand>),
     CloseView(ViewId),
+    /// Something has happened outside that the interface has to know.
+    Tell(Event),
+    /// Something in these folders is different.
+    FoldersChanged(Vec<Location>),
     Gpu(Arc<dyn Uploader>),
     GpuLost,
     Evicted(Vec<SurfaceKey>),
@@ -73,6 +78,8 @@ pub(crate) struct Output {
     pub thumbs: Vec<(usize, ThumbJob)>,
     pub lists: Vec<(Run, ListRequest, Cancel)>,
     pub arrange: Vec<(Run, Arc<SetSnapshot>, FolderView)>,
+    /// All folders to watch, when they are other ones than before.
+    pub watch: Option<Vec<Location>>,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
@@ -127,6 +134,7 @@ pub(crate) struct Core {
     timer: Option<Duration>,
     pub(crate) out: Output,
     pub(crate) thumbs: Thumbs,
+    watch: watch::State,
 }
 
 impl Core {
@@ -158,6 +166,7 @@ impl Core {
             timer: None,
             out: Output::default(),
             thumbs: Thumbs::default(),
+            watch: watch::State::default(),
         }
     }
 
@@ -168,6 +177,7 @@ impl Core {
         }
         self.schedule(now);
         self.schedule_thumbs();
+        self.out.watch = self.folders_to_watch();
         std::mem::take(&mut self.out)
     }
 
@@ -201,6 +211,8 @@ impl Core {
             Input::Command(op, command) => self.command(now, op, command),
             Input::Demand(view, demand) => self.set_demand(now, view, demand),
             Input::CloseView(view) => self.views.retain(|v| v.id != Some(view)),
+            Input::Tell(event) => self.out.changes.push(event),
+            Input::FoldersChanged(folders) => self.folders_changed(&folders),
             Input::Gpu(uploader) => {
                 self.generation += 1;
                 self.gpu = Some(Gpu {

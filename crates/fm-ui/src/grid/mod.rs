@@ -1,34 +1,40 @@
 //! The grid of thumbnails: which cells are on screen, what the pointer and the keys do in it, and
 //! the names and outlines around the pictures. It never looks at an item that is off screen.
 
+mod caption;
+mod find;
+mod hover;
 mod layout;
+mod marks;
+mod rename;
+mod scroll;
 mod selection;
+mod wheel;
 
 use std::ops::Range;
 
 use egui::{
-    Color32, Event, MouseWheelUnit, PointerButton, Pos2, Rect, Role, Sense, Stroke, StrokeKind, Ui,
-    WidgetInfo, pos2, vec2,
+    Color32, PointerButton, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
+    pos2, vec2,
 };
 use fm_core::{GridSource, ItemId};
 
-use crate::text::fit_name;
-use crate::theme::{Icon, RING, TextStyle, Theme, icon, radius, size, space};
+use crate::theme::{Icon, RING, TextStyle, Theme, icon, radius, size};
 
+pub use hover::HoverCard;
 pub use layout::{GridLayout, Move};
+pub use marks::Marks;
+pub use rename::{Rename, RenameEvent};
 pub use selection::Selection;
+
+use caption::Caption;
 
 /// Sides of the picture square that the user can choose from.
 pub const EDGES: [f32; 6] = [96.0, 128.0, 160.0, 208.0, 256.0, 320.0];
 /// Between the frame and its outline.
 const OUTLINE_GAP: f32 = 3.0;
-/// Seconds after which typed letters start a new name.
-const TYPED_FOR: f64 = 1.0;
-/// Side of the sign for playing.
-const MARK: f32 = 10.0;
-/// Room for the pointer around the scroll bar.
-const BAR_ROOM: f32 = 12.0;
-const BAR_LEAST: f32 = 32.0;
+/// How much of a dimmed picture is covered.
+const DIM: f32 = 0.5;
 /// Points per second for each point that a selection rectangle is dragged over the edge.
 const EDGE_SPEED: f32 = 10.0;
 
@@ -42,7 +48,9 @@ pub struct GridState {
     /// Its place stays empty, because the picture is on its way or open in the viewer.
     pub hidden: Option<ItemId>,
     band: Option<Band>,
-    typed: Typed,
+    typed: find::Typed,
+    /// The name of this item is a field.
+    pub rename: Option<Rename>,
 }
 
 /// A selection rectangle that is being drawn.
@@ -52,12 +60,6 @@ struct Band {
     to: (f32, f64),
     /// What was chosen before.
     base: Selection,
-}
-
-#[derive(Clone, Debug, Default)]
-struct Typed {
-    text: String,
-    at: f64,
 }
 
 /// How a cell looks.
@@ -70,6 +72,13 @@ pub struct CellLook {
     pub detail: Option<String>,
     /// At the right of the name after a sign for playing: the length of a film.
     pub length: Option<String>,
+    /// At the right of the name when there is no length: `PDF`, `RAW`.
+    pub badge: Option<String>,
+    /// A small sign for a damaged file or one that is only in the cloud.
+    pub sign: Option<Icon>,
+    /// Half as strong, for files that are cut or rejected.
+    pub dim: bool,
+    pub marks: Marks,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,8 +94,19 @@ pub enum CellFill {
 /// What the user did in a pass, and what the pass has drawn.
 #[derive(Clone, Debug, Default)]
 pub struct GridOut {
-    /// Double click or middle click.
+    /// Double click.
     pub open: Option<ItemId>,
+    /// Middle click.
+    pub aside: Option<ItemId>,
+    /// A drag has begun on this one, and with it on all that are chosen.
+    pub dragged: Option<ItemId>,
+    /// The pointer is over this one, with the place of its picture.
+    pub hovered: Option<(ItemId, Rect)>,
+    /// The user is done with the field of [`GridState::rename`].
+    pub renamed: Option<RenameEvent>,
+    /// The whole grid, for its context menu. A right click has chosen the item under the pointer
+    /// before, or nothing beside the items.
+    pub response: Option<Response>,
     /// The button went down on this one.
     pub pressed: Option<ItemId>,
     /// Steps of `Ctrl` with the wheel, positive for larger cells, and where the pointer was.
@@ -217,7 +237,7 @@ impl GridState {
         let id = ui.scope_id().with("grid");
         // Not focusable: the arrows move in it all the time.
         let response = ui.interact(area, id, Sense::CLICK | Sense::DRAG);
-        let bar = Rect::from_min_max(pos2(area.right() - BAR_ROOM, area.top()), area.max);
+        let bar = Rect::from_min_max(pos2(area.right() - scroll::ROOM, area.top()), area.max);
         let bar = ui.interact(bar, id.with("bar"), Sense::DRAG);
         self.wheel(ui, area, &mut out);
         self.type_name(ui, source, focus);
@@ -248,81 +268,8 @@ impl GridState {
             look,
             &mut out,
         );
+        out.response = Some(response);
         out
-    }
-
-    fn wheel(&mut self, ui: &Ui, area: Rect, out: &mut GridOut) {
-        if !ui.rect_contains_pointer(area) {
-            return;
-        }
-        let (delta, notches, at) = ui.input(|input| {
-            let mut notches = 0.0;
-            for event in &input.events {
-                if let Event::MouseWheel {
-                    unit: MouseWheelUnit::Line,
-                    delta,
-                    modifiers,
-                    ..
-                } = event
-                    && modifiers.command
-                {
-                    notches += delta.y;
-                }
-            }
-            let at = input.pointer.latest_pos();
-            (input.smooth_scroll_delta().y, notches, at)
-        });
-        if notches != 0.0 {
-            out.resize = at.map(|at| (notches.signum() as i32, at));
-        }
-        if delta != 0.0 {
-            self.scroll_to(self.scroll - f64::from(delta));
-        }
-    }
-
-    /// Letters jump to the next name that begins with them.
-    fn type_name(&mut self, ui: &Ui, source: &dyn GridSource, focus: &mut Option<ItemId>) {
-        if ui.ctx().text_edit_focused() || ui.ctx().any_popup_open() {
-            return;
-        }
-        let (typed, now) = ui.input(|input| {
-            let texts = input.events.iter().filter_map(|event| match event {
-                Event::Text(text) => Some(text.as_str()),
-                _ => None,
-            });
-            (texts.collect::<String>(), input.time)
-        });
-        if typed.is_empty() {
-            return;
-        }
-        if now - self.typed.at > TYPED_FOR {
-            self.typed.text.clear();
-        }
-        // No name begins with a space.
-        if self.typed.text.is_empty() && typed.trim().is_empty() {
-            return;
-        }
-        self.typed.at = now;
-        self.typed.text.push_str(&typed.to_lowercase());
-        let len = source.len();
-        let at = focus.and_then(|item| source.index_of(item)).unwrap_or(0);
-        // The first letter goes on to another item, the next ones may stay.
-        let skip = usize::from(focus.is_some() && self.typed.text.chars().count() == 1);
-        let mut indices = (0..len).map(|step| (at + skip + step) % len);
-        let begins = |index: &usize| {
-            let row = source.item_at(*index).and_then(|item| source.row(item));
-            row.is_some_and(|row| {
-                let mut name = row.name.chars().flat_map(char::to_lowercase);
-                self.typed.text.chars().all(|c| name.next() == Some(c))
-            })
-        };
-        if let Some(index) = indices.find(begins)
-            && let Some(item) = source.item_at(index)
-        {
-            self.selection.only(item);
-            *focus = Some(item);
-            self.reveal(index);
-        }
     }
 
     #[expect(clippy::too_many_arguments, reason = "one step of `show`")]
@@ -381,8 +328,23 @@ impl GridState {
             // Until here all chosen ones could have been dragged.
             self.selection.only(item);
         }
-        if response.double_clicked() || response.clicked_by(PointerButton::Middle) {
+        if response.double_clicked() {
             out.open = under.map(|(_, item)| item);
+        } else if response.clicked_by(PointerButton::Middle) {
+            out.aside = under.map(|(_, item)| item);
+        } else if response.secondary_clicked() {
+            match under {
+                Some((_, item)) => {
+                    if !self.selection.contains(item) {
+                        self.selection.only(item);
+                    }
+                    *focus = Some(item);
+                }
+                None => self.selection.clear(),
+            }
+        }
+        if response.drag_started_by(PointerButton::Primary) && self.band.is_none() {
+            out.dragged = (*focus).filter(|item| self.selection.contains(*item));
         }
         if !down {
             self.band = None;
@@ -407,34 +369,9 @@ impl GridState {
         }
     }
 
-    fn scroll_bar(&mut self, ui: &Ui, area: Rect, bar: &egui::Response) {
-        let most = self.layout.max_scroll();
-        if most <= 0.0 {
-            return;
-        }
-        let height = f64::from(area.height());
-        let handle = (height * height / (height + most)).max(f64::from(BAR_LEAST));
-        let way = (height - handle).max(1.0);
-        if bar.dragged() {
-            let delta = f64::from(bar.drag_delta().y);
-            self.scroll_to(self.scroll + delta * most / way);
-        }
-        let theme = Theme::of(ui.ctx());
-        let held = bar.hovered() || bar.dragged();
-        let (width, color) = if held {
-            (space::S8, theme.color.line_strong)
-        } else {
-            (space::S4, theme.color.pressed)
-        };
-        let top = area.top() + (self.scroll / most * way) as f32;
-        let right = area.right() - space::S2;
-        let rect = Rect::from_min_max(pos2(right - width, top), pos2(right, top + handle as f32));
-        ui.painter().rect_filled(rect, width / 2.0, color);
-    }
-
     #[expect(clippy::too_many_arguments, reason = "one step of `show`")]
     fn cells(
-        &self,
+        &mut self,
         ui: &Ui,
         area: Rect,
         source: &dyn GridSource,
@@ -448,6 +385,7 @@ impl GridState {
         let painter = ui.painter().with_clip_rect(area);
         let scale = ui.ctx().pixels_per_point();
         let edge = self.layout.edge;
+        let mut field = None;
         for index in self.visible() {
             let Some(item) = source.item_at(index) else {
                 continue;
@@ -472,6 +410,11 @@ impl GridState {
                         icon.paint(&painter, frame.center(), side, color.text_secondary);
                     }
                 }
+                if look.dim {
+                    let veil = color.window.gamma_multiply(DIM);
+                    painter.rect_filled(frame, radius::MEDIA, veil);
+                }
+                marks::paint(&painter, &theme, frame, &look.marks);
                 let outline = |width: f32, color: Color32| {
                     painter.rect_stroke(
                         frame.expand(OUTLINE_GAP),
@@ -486,48 +429,27 @@ impl GridState {
                     outline(theme.line_width(), color.line_strong);
                 }
                 out.cells.push((item, frame));
+                if under == Some(item) {
+                    out.hovered = Some((item, frame));
+                }
             }
 
-            let (style, ink) = if selected {
-                (TextStyle::BodyStrong, color.text)
-            } else if under == Some(item) {
-                (TextStyle::Small, color.text)
+            let caption = Rect::from_min_size(
+                pos2(corner.x, corner.y + edge + layout::CAPTION_GAP),
+                vec2(edge, TextStyle::Small.line_height()),
+            );
+            let renamed = self.rename.as_ref().filter(|rename| rename.item == item);
+            if renamed.is_some() {
+                field = Some(caption);
             } else {
-                (TextStyle::Small, color.text_muted)
-            };
-            let height = TextStyle::Small.line_height();
-            let top = corner.y + edge + layout::CAPTION_GAP;
-            // The name is centred in what the length leaves.
-            let mut room = edge;
-            if let Some(length) = &look.length {
-                let job = TextStyle::Small.line(length.as_str(), color.text_muted, f32::INFINITY);
-                let galley = painter.layout_job(job);
-                let left = corner.x + edge - galley.size().x;
-                let at = pos2(left, top + (height - galley.size().y) / 2.0);
-                painter.galley(at, galley, color.text_muted);
-                let sign = pos2(left - space::S2 - MARK / 2.0, top + height / 2.0);
-                icon::PLAY_FILL.paint(&painter, sign, MARK, color.text_muted);
-                room = left - space::S2 - MARK - space::S4 - corner.x;
-            }
-            let line = |text: &str, style: TextStyle, top: f32, height: f32, ink, room: f32| {
-                let galley = painter.layout_job(style.line(text, ink, f32::INFINITY));
-                let size = galley.size();
-                let middle = corner.x + room / 2.0;
-                let at = pos2(middle - size.x / 2.0, top + (height - size.y) / 2.0);
-                painter.galley(at, galley, ink);
-            };
-            let fitted = fit_name(ui.ctx(), row.name, style, room);
-            line(&fitted.text, style, top, height, ink, room);
-            if let Some(detail) = look.detail.filter(|_| self.layout.has_two_lines()) {
-                let below = TextStyle::Figure.line_height();
-                line(
-                    &detail,
-                    TextStyle::Figure,
-                    top + height,
-                    below,
-                    color.text_muted,
-                    edge,
-                );
+                Caption {
+                    name: row.name,
+                    look: &look,
+                    selected,
+                    hovered: under == Some(item),
+                    two_lines: self.layout.has_two_lines(),
+                }
+                .paint(&painter, &theme, caption);
             }
 
             let size = vec2(edge, self.layout.cell_height());
@@ -544,6 +466,9 @@ impl GridState {
             let rect = Rect::from_two_pos(place(band.from), place(band.to));
             let line = Stroke::new(theme.line_width(), color.accent);
             painter.rect_stroke(rect, radius::MEDIA, line, StrokeKind::Inside);
+        }
+        if let (Some(rename), Some(place)) = (&mut self.rename, field) {
+            out.renamed = rename.show(ui, area, place);
         }
     }
 }
@@ -637,6 +562,10 @@ mod tests {
                 fill: CellFill::Plate(icon::IMAGE),
                 length: None,
                 detail: None,
+                badge: None,
+                sign: None,
+                dim: false,
+                marks: Marks::default(),
             };
             let out = page.grid.show(ui, area, &source, &mut page.focus, &look);
             page.opened = page.opened.or(out.open.map(|item| item.slot));
@@ -668,7 +597,13 @@ mod tests {
         harness.run();
         assert_eq!(chosen(&harness), [1, 3]);
         assert_eq!(harness.state().opened, None);
-        harness.event(Event::Text("p99999".into()));
+        harness.get_by_label("p3.jpg").click_secondary();
+        harness.run();
+        assert_eq!(chosen(&harness), [1, 3]);
+        harness.get_by_label("p4.jpg").click_secondary();
+        harness.run();
+        assert_eq!(chosen(&harness), [4]);
+        harness.event(egui::Event::Text("p99999".into()));
         harness.run();
         assert_eq!(chosen(&harness), [99_999]);
         assert!(harness.state().grid.scroll() > 1_000_000.0);

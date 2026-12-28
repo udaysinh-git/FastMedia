@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fm_core::{DecodeError, Demand, StartupGuard, Subsystem, VfsError, VfsErrorKind, ViewId};
+use fm_vfs::Watcher;
 
 use crate::core::{Core, Input, Output};
 use crate::front::{Front, Outbox};
@@ -149,7 +150,11 @@ impl Shared {
     }
 
     /// Starts a thread that counts for `wait_for_end`.
-    fn spawn(self: &Arc<Self>, name: &str, work: impl FnOnce(&Arc<Self>) + Send + 'static) -> bool {
+    pub fn spawn(
+        self: &Arc<Self>,
+        name: &str,
+        work: impl FnOnce(&Arc<Self>) + Send + 'static,
+    ) -> bool {
         *lock(&self.alive) += 1;
         let alive = Alive(Arc::clone(self));
         let thread = thread::Builder::new().name(name.into()).stack_size(STACK);
@@ -187,6 +192,12 @@ pub(crate) fn start(shared: &Arc<Shared>, core: Core) {
 
 fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
     let start = Instant::now();
+    let weak = Arc::downgrade(shared);
+    let mut watcher = Watcher::new(move |folders| {
+        if let Some(shared) = weak.upgrade() {
+            shared.send(Input::FoldersChanged(folders));
+        }
+    });
     loop {
         let timer = core.timer().map(|timer| start + timer);
         let Some(inputs) = shared.receive(timer) else {
@@ -200,7 +211,11 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
             thumbs,
             lists,
             arrange,
+            watch,
         } = core.step(start.elapsed(), inputs);
+        if let Some(folders) = watch {
+            watcher.watch(&folders);
+        }
         for slot in abandoned {
             pool.replace(slot);
         }

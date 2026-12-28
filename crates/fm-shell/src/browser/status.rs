@@ -6,20 +6,23 @@ use fm_ui::t;
 use fm_ui::text::{counter, file_size};
 use fm_ui::theme::{TextStyle, space};
 
-use super::BrowserState;
+use super::{BrowserState, filter};
+use crate::files::progress;
 use crate::places;
-use crate::screen::ScreenCx;
+use crate::screen::{ScreenCx, ScreenOut};
 
 pub(super) fn show(
-    ui: &Ui,
+    ui: &mut Ui,
     cx: &ScreenCx<'_>,
     browser: &mut BrowserState,
     set: Option<&SetSnapshot>,
     focus: Option<ItemId>,
     area: Rect,
+    out: &mut ScreenOut,
 ) {
     let color = &cx.theme.color;
     ui.painter().rect_filled(area, 0.0, color.panel);
+    let area = progress::show(ui, cx, area, out);
     if let Some(text) = browser.target().and_then(places::status) {
         let line = TextStyle::Figure.line(&*text, color.text_secondary, f32::INFINITY);
         let galley = ui.painter().layout_job(line);
@@ -31,9 +34,9 @@ pub(super) fn show(
     }
     let Some(set) = set else { return };
     let complete = !matches!(set.state, ListState::Listing { .. });
-    let first = match focus.and_then(|item| set.index_of(item)) {
-        Some(index) => counter(index + 1, set.len(), complete),
-        None => t!("browse-items", count = set.len()),
+    let first = match filter::count(browser, set) {
+        Some(count) => count,
+        None => position(set, focus, complete),
     };
     let mut x = area.left() + space::S16;
     for text in [Some(first), chosen(browser, set)].into_iter().flatten() {
@@ -48,6 +51,13 @@ pub(super) fn show(
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
         ui.painter().galley(rect.min, galley, color.text_secondary);
         x = rect.right() + space::S24;
+    }
+}
+
+fn position(set: &SetSnapshot, focus: Option<ItemId>, complete: bool) -> String {
+    match focus.and_then(|item| set.index_of(item)) {
+        Some(index) => counter(index + 1, set.len(), complete),
+        None => t!("browse-items", count = set.len()),
     }
 }
 

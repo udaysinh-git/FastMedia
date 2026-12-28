@@ -91,3 +91,9 @@ run browse.descending
 wait idle
 wait 15000
 shot 26-larger.png
+# The next window begins like this one, and the scripts that follow need the usual view.
+run browse.smaller
+run browse.smaller
+run browse.sort name
+run browse.descending
+wait idle

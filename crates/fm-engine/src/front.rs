@@ -72,6 +72,16 @@ impl Outbox {
                     }
                 }
             }
+            Event::FileProgress { op, progress } => {
+                for old in known.iter_mut() {
+                    if let Event::FileProgress { op: o, progress: p } = old
+                        && o == op
+                    {
+                        p.clone_from(progress);
+                        return;
+                    }
+                }
+            }
             Event::ThumbsReady { set } => {
                 let same = |old: &Event| matches!(old, Event::ThumbsReady { set: s } if s == set);
                 if known.iter().any(same) {

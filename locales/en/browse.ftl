@@ -14,12 +14,35 @@ cmd-browse-sort = Sort
 cmd-browse-descending = Reverse order
 cmd-browse-reload = Reload folder
 cmd-browse-sidebar = Places
+cmd-browse-folders-first = Folders first
+cmd-browse-size = Thumbnail size
+cmd-browse-look = Look at a file over the grid
+cmd-browse-dismiss = Close, clear the filter or the selection
+cmd-browse-filter = Filter
+cmd-browse-filter-kind = Show only one kind
+cmd-browse-subfolders = Include subfolders
+cmd-browse-accept-new = Show new items
+cmd-browse-grid = Grid
+cmd-browse-list = List
+cmd-browse-preview = Preview pane
+cmd-browse-search = Search in all folders below
+cmd-browse-group = Group by
+cmd-browse-properties = Properties
+cmd-browse-edit-path = Type a path
+cmd-browse-next-folder = Next folder
+cmd-browse-previous-folder = Previous folder
+cmd-browse-open-in-window = Open folder in a new window
+cmd-browse-invert-selection = Invert selection
+cmd-browse-select-kind = Select all of this type
+cmd-browse-select-pattern = Select by name
 
 # Header
 browse-sort-name = Name
 browse-sort-modified = Date
 browse-sort-size = Size
 browse-sort-kind = Type
+browse-sort-dimensions = Dimensions
+browse-cell-size = Thumbnail size
 browse-open-menu = Open
 browse-view-menu = Sort and view
 browse-more-folders = Folders above
@@ -36,6 +59,8 @@ browse-selected-size = { $count } selected, { $size }
 # In place of the grid
 browse-no-folder = Open a folder to begin
 browse-not-opened = { $name } does not open
+browse-drive-removed = This drive was removed
+browse-go-to-folder = Go to { $name }
 
 # Settings, by the keys of `browser` in settings.toml
 settings-browser-folder-thumbnails = Folder thumbnails

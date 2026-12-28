@@ -1,20 +1,29 @@
 //! All commands, one file per area. The files here never change their names, so the areas can be
 //! filled side by side. An entry in the slice of an area is all that a command needs, with its title
-//! `cmd-<area>-<verb>` in the text file of the area. The default keys are in
+//! `cmd-<area>-<verb>` in the text file of the area. An area can have several slices. The default keys are in
 //! `input/default_keys.toml`, which already names the commands of the UI spec.
 
 pub mod app;
 pub mod browse;
 mod def;
 pub mod edit;
+pub mod external;
 pub mod files;
+pub mod go;
 pub mod image;
+pub mod marks;
 pub mod model;
 pub mod nav;
+pub mod panes;
 pub mod places;
 pub mod playback;
+pub mod select;
+pub mod transfer;
 pub mod view;
 pub mod window;
+
+use crate::browser::{additions, filter, go_to, menu};
+use crate::places::pinned;
 
 pub use def::{
     Command, CommandCx, CommandDef, CommandId, CommandState, Contexts, MenuPath, Outcome, Repeat,
@@ -22,24 +31,37 @@ pub use def::{
 };
 
 /// Every area in the order of the palette.
-pub static AREAS: [&[CommandDef]; 11] = [
+pub static AREAS: [&[CommandDef]; 22] = [
     app::COMMANDS,
     window::COMMANDS,
+    menu::COMMANDS,
     nav::COMMANDS,
     view::COMMANDS,
     image::COMMANDS,
     playback::COMMANDS,
     model::COMMANDS,
     browse::COMMANDS,
+    go::COMMANDS,
+    select::COMMANDS,
+    filter::COMMANDS,
+    additions::COMMANDS,
+    panes::COMMANDS,
     files::COMMANDS,
+    transfer::COMMANDS,
+    external::COMMANDS,
+    marks::COMMANDS,
     places::COMMANDS,
+    go_to::COMMANDS,
+    pinned::COMMANDS,
     edit::COMMANDS,
 ];
 
-/// The part of a name before the first dot, and the name of the text file.
-pub const AREA_NAMES: [&str; 11] = [
-    "app", "window", "nav", "view", "image", "playback", "model", "browse", "files", "places",
-    "edit",
+/// For each slice of [`AREAS`] the part of its names before the first dot, which is also the name of
+/// the text file.
+pub const AREA_NAMES: [&str; 22] = [
+    "app", "window", "window", "nav", "view", "image", "playback", "model", "browse", "browse",
+    "browse", "browse", "browse", "browse", "files", "files", "files", "files", "places", "places",
+    "places", "edit",
 ];
 
 /// Titles for [`MenuPath`], in the order of the menu bar.

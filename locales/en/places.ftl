@@ -6,6 +6,9 @@ cmd-places-remove = Remove
 cmd-places-disconnect = Disconnect
 cmd-places-sign-in = Sign in to this server
 cmd-places-retry = Connect again
+cmd-places-go = Go to a folder
+cmd-places-pin = Pin to the sidebar
+cmd-places-unpin = Unpin
 
 # Sidebar
 places-title = Places

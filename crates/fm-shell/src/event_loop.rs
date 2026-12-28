@@ -22,6 +22,7 @@ use winit::window::WindowId;
 use crate::args::remote_url;
 use crate::browser::{self, Way};
 use crate::commands::{self, Request, StateCx};
+use crate::keep;
 use crate::menu;
 use crate::open::{OpenRequest, Placement, WindowSummary, place_open};
 use crate::present::{Presented, Screen};
@@ -186,7 +187,6 @@ pub(crate) struct Shared {
     pub uploads: bool,
     pub sink: EventSink,
     pub counters: Counters,
-    #[cfg(any(feature = "video", feature = "model3d"))]
     pub waker: Waker,
 }
 
@@ -240,7 +240,6 @@ impl Shell {
                 uploads: false,
                 sink,
                 counters: self.counters,
-                #[cfg(any(feature = "video", feature = "model3d"))]
                 waker: self.waker.clone(),
             },
             startup,
@@ -263,6 +262,7 @@ impl Shell {
         app.shared.gpu = None;
         app.threads.drain(..).for_each(leave);
         app.shared.engine.shutdown(SHUTDOWN);
+        keep::finish(SHUTDOWN);
         ran?;
         app.result
     }
@@ -431,6 +431,8 @@ impl App {
                     self.dirty_first(Dirty::MEDIA);
                 }
                 Message::Config(config) => {
+                    let watch = EngineCommand::Watch(config.settings.browser.watch);
+                    self.shared.engine.send(watch);
                     let limit = match config.settings.storage.thumbnails_mb {
                         0 => u64::MAX,
                         megabytes => u64::from(megabytes) << 20,
@@ -557,7 +559,7 @@ impl App {
             }
             for window in &mut self.windows {
                 viewer::event(&mut window.state, event, &self.shared.engine);
-                browser::event(&mut window.state, event);
+                browser::event(&mut window.state, event, &self.shared.engine);
             }
         }
     }
@@ -666,13 +668,14 @@ impl App {
             if !browser::expects(state, &folder) {
                 browser::visit(state, &self.shared.engine, folder.clone(), Way::New, None);
             }
+            let view = state.browser.opening_view(&folder);
             EngineCommand::OpenFolder {
                 at: Location {
                     place: PlaceId::LOCAL,
                     path: VPath::local(folder),
                     member: None,
                 },
-                view: state.browser.view.clone(),
+                view,
             }
         } else {
             EngineCommand::OpenFiles { files, focus: 0 }
@@ -698,7 +701,7 @@ impl App {
         }
         let command = EngineCommand::OpenUrl {
             url: url.to_owned(),
-            view: state.browser.view.clone(),
+            view: state.browser.opening_view(url.as_ref()),
         };
         self.windows[index].opening = Some(engine.send(command));
     }
@@ -723,6 +726,7 @@ impl App {
                     Request::SetOnTop(on) => self.windows[index].set_on_top(on),
                     Request::Open(request) => self.ask_to_open(request),
                     Request::OpenHere(files) => self.send_open(index, &files, false),
+                    Request::CopyText(text) => self.windows[index].copy_text(text),
                     Request::OpenFolder(folder) => self.send_open(index, &[folder], true),
                 }
             }

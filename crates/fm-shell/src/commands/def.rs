@@ -26,6 +26,22 @@ pub struct CommandDef {
     pub state: fn(&StateCx<'_>) -> CommandState,
 }
 
+impl CommandDef {
+    /// Holds the name and the key of a command that is still to come. Its key goes on to the next
+    /// command in the list of the key, as if this one were not there.
+    pub const fn planned(name: &'static str, contexts: Contexts) -> Self {
+        Self {
+            name,
+            contexts,
+            repeat: Repeat::Ignored,
+            menu: None,
+            palette: true,
+            run: |_| Outcome::Ignored,
+            state: |_| CommandState::Enabled,
+        }
+    }
+}
+
 /// The name of a command that exists. [`super::parse`] makes one from the text of a key file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct CommandId(pub &'static str);
@@ -139,4 +155,6 @@ pub enum Request {
     OpenHere(Vec<PathBuf>),
     /// Shows a folder in the browser of the same window.
     OpenFolder(PathBuf),
+    /// Puts a text on the clipboard.
+    CopyText(String),
 }

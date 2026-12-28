@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -7,15 +7,18 @@ use std::time::Duration;
 use fm_cache::{PackThumbs, budget_for};
 use fm_config::FolderThumbs;
 use fm_core::{
-    Cancel, Demand, ItemId, Location, SetId, SetSnapshot, Size, SurfaceKey, ThumbBucket, Uploader,
-    ViewId,
+    Cancel, Demand, ItemId, Location, MediaKind, PlaceId, SetId, SetSnapshot, Size, SurfaceKey,
+    ThumbBucket, Uploader, VPath, VfsError, ViewId,
 };
 use fm_decode::Animation;
+use fm_vfs::{FolderView, ListRequest, ListSource};
 
 use crate::core::{Core, Input, USUAL_MEMORY};
+use crate::folder_facts::{Facts, FolderFacts};
 use crate::job::{Bench, Outside, Rates, RealOutside};
 use crate::memory::{DecodeBudget, MemoryProbe, system_memory};
-use crate::remotes::{Remotes, Servers};
+use crate::ops::Ops;
+use crate::remotes::{Remotes, Servers, is_remote_url};
 use crate::runtime::{self, Shared};
 use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbState};
 
@@ -47,6 +50,8 @@ struct Handle {
     shared: Arc<Shared>,
     last_op: AtomicU64,
     remotes: Arc<Remotes>,
+    ops: Ops,
+    facts: Facts,
 }
 
 impl Drop for Handle {
@@ -104,6 +109,8 @@ impl Engine {
                 shared,
                 last_op,
                 remotes,
+                ops: Ops::default(),
+                facts: Facts::default(),
             }),
         }
     }
@@ -180,7 +187,13 @@ impl Engine {
     /// The first demand with an item of the new set takes over from there.
     pub fn send(&self, command: Command) -> OpId {
         let op = OpId(self.handle.last_op.fetch_add(1, Ordering::Relaxed) + 1);
-        self.handle.shared.send(Input::Command(op, command));
+        let ops = &self.handle.ops;
+        match command {
+            Command::File(work) => ops.start(&self.handle.shared, op, work),
+            Command::AnswerConflict { op, answer } => ops.answer(op, answer),
+            Command::CancelOp(op) if ops.cancel(op) => {}
+            command => self.handle.shared.send(Input::Command(op, command)),
+        }
         op
     }
 
@@ -217,6 +230,50 @@ impl Engine {
     pub fn set_folder_thumbs(&self, mode: FolderThumbs, remote: bool) {
         let folders = Folders { mode, remote };
         self.handle.shared.send(Input::FolderThumbs(folders));
+    }
+
+    /// What is inside a folder, once it has been counted. Asking starts the work, and
+    /// [`Event::DetailsReady`] says that something is there.
+    pub fn folder_facts(&self, folder: &Location) -> Option<FolderFacts> {
+        self.handle.facts.ask(folder, &self.handle.shared)
+    }
+
+    /// The folders inside a folder in natural order, without the hidden ones. `folder` is a path or
+    /// an address. Waits for the disk or the server, so it does not belong on the interface thread.
+    pub fn folders_in(&self, folder: &Path, cancel: &Cancel) -> Result<Vec<PathBuf>, VfsError> {
+        let outside = &self.handle.shared.bench.outside;
+        let url = folder.to_str().filter(|url| is_remote_url(url));
+        let at = match url {
+            Some(url) => outside.resolve(url)?,
+            None => Location {
+                place: PlaceId::LOCAL,
+                path: VPath::local(folder.to_owned()),
+                member: None,
+            },
+        };
+        let request = ListRequest {
+            set: SetId(0),
+            source: ListSource::Folder(at),
+            view: FolderView::default(),
+            known: None,
+        };
+        let mut last = None;
+        outside.list(&request, cancel, &mut |set| last = Some(set))?;
+        let Some(set) = last else {
+            return Ok(Vec::new());
+        };
+        let slots = set.order.iter().filter(|slot| {
+            let row = set.store.row(**slot);
+            row.is_some_and(|row| row.kind == MediaKind::Folder)
+        });
+        let paths = slots.filter_map(|slot| {
+            let at = set.store.location(*slot)?;
+            match at.path.as_local() {
+                Some(path) => Some(path.to_owned()),
+                None => Some(self.servers().url(&at)?.into()),
+            }
+        });
+        Ok(paths.collect())
     }
 
     /// Reads the frames of an animated picture on a thread of its own, which ends when the result is

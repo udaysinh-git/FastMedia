@@ -4,14 +4,17 @@ mod args;
 pub mod browser;
 pub mod commands;
 mod event_loop;
+pub mod files;
 mod frame;
 pub mod host;
 mod info;
 pub mod input;
+mod keep;
 pub mod media;
 #[cfg(any(feature = "video", feature = "model3d"))]
 mod media_thumbs;
 mod menu;
+pub mod offer;
 pub mod open;
 mod places;
 mod present;

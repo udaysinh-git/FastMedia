@@ -1,11 +1,33 @@
 //! The browser: a folder as a grid with a header and a status bar.
 //!
+//! Each feature has a file of its own with its state in [`Parts`] and a few functions that this file
+//! calls: a height or width in [`sync`], a `show` in [`draw`], an `event`, a `dismiss` for Esc.
+//!
 //! The border to the flight between a cell and the viewer is two functions, [`open_item`] and
 //! [`return_to_grid`]. Both change the mode at once and know the place of the cell in the window.
 
+pub(crate) mod additions;
+mod audio_bar;
+mod cell;
+mod drag;
+mod empty;
+pub(crate) mod filter;
+mod filter_marks;
+pub(crate) mod go_to;
+mod group;
 pub(crate) mod header;
+mod list;
+pub(crate) mod look;
+mod memory;
+pub(crate) mod menu;
 pub(crate) mod morph;
+mod path;
+mod preview;
+mod regions;
+mod scrub;
+mod search;
 mod status;
+mod usual;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,18 +36,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_core::{
-    Demand, DemandMode, GridSource as _, ItemId, ListState, MediaKind, SetId, SetSnapshot, Size,
-    SurfaceKey, ThumbBucket, VfsError, VfsErrorKind, ViewId, VisibleRange,
+    Demand, DemandMode, GridSource as _, ItemId, ListState, SetId, SetSnapshot, Size, SurfaceKey,
+    ThumbBucket, VfsError, VfsErrorKind, ViewId, VisibleRange,
 };
-use fm_engine::{Engine, Event, FolderView, ThumbState};
+use fm_engine::{Command as EngineCommand, Engine, Event, FolderView, Kinds, ThumbState};
 use fm_gpu::{Rect, TexturePool};
-use fm_ui::grid::{CellFill, CellLook, EDGES, GridLayout, GridState, Selection, kind_icon};
+use fm_ui::grid::{CellFill, CellLook, EDGES, GridLayout, GridState, RenameEvent, Selection};
 use fm_ui::t;
-use fm_ui::theme::{icon, size};
 use fm_ui::widgets::Message;
 
 use crate::args::remote_url;
 use crate::commands::Command;
+use crate::files;
 use crate::places::{self, PlaceState};
 use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
@@ -33,14 +55,13 @@ use crate::sidebar;
 use crate::state::{Mode, Origin, WindowState};
 
 pub(crate) use header::KEYS;
+pub(crate) use usual::{keep as keep_view, take as take_usual};
 
 /// Points.
 const HEADER: f32 = 40.0;
 const STATUS: f32 = 24.0;
 /// Index into [`EDGES`] of a new window.
 const EDGE: usize = 2;
-/// Of the icon that stands for a folder.
-const FOLDER: f32 = size::ICON_STATE * 2.0;
 /// The folder before stays on screen for this long while a server answers.
 const KEEP: Duration = Duration::from_millis(400);
 
@@ -54,7 +75,16 @@ pub struct BrowserState {
     /// The set that shows `folder`. Another one in the window belongs to files from the system.
     set: Option<SetId>,
     folder: Option<PathBuf>,
+    /// What the user wants. [`sync`] sends it when the set in the window is shown in another way.
     pub(crate) view: FolderView,
+    /// Went with the folder that was opened last.
+    asked: FolderView,
+    /// The set in the window is shown like this.
+    sent: FolderView,
+    /// The choices of the last run were taken over.
+    is_usual: bool,
+    /// `folder` is new, and no frame has shown it.
+    arrived: bool,
     /// Steps away from the usual cell size.
     larger: isize,
     back: Vec<Place>,
@@ -83,6 +113,27 @@ pub struct BrowserState {
     /// Of the pictures whose thumbnail was there once, in points.
     shapes: HashMap<ItemId, [f32; 2]>,
     sum: Sum,
+    #[allow(dead_code, reason = "each part fills its own state")]
+    pub(crate) parts: Parts,
+}
+
+/// The states of the features, one for each file.
+#[derive(Default)]
+#[allow(dead_code, reason = "each part fills its own state")]
+pub(crate) struct Parts {
+    pub additions: additions::State,
+    pub audio_bar: audio_bar::State,
+    pub cell: cell::State,
+    pub drag: drag::State,
+    pub filter: filter::State,
+    pub go_to: go_to::State,
+    pub list: list::State,
+    pub look: look::State,
+    pub menu: menu::State,
+    pub path: path::State,
+    pub preview: preview::State,
+    pub scrub: scrub::State,
+    pub search: search::State,
 }
 
 /// A folder in the history.
@@ -191,6 +242,8 @@ impl BrowserState {
         }
         self.set = Some(set);
         self.folder = Some(to.folder);
+        self.sent.clone_from(&self.asked);
+        self.arrived = true;
         self.restore = Some(to.restore);
         self.seen = None;
         self.shapes.clear();
@@ -208,7 +261,46 @@ impl BrowserState {
 
     /// Nothing is on its way.
     pub(crate) fn is_settled(&self) -> bool {
-        self.pending.is_none() && self.restore.is_none() && self.set.is_some()
+        let is_shown = self.trouble.is_some() || self.view == self.sent;
+        self.pending.is_none() && self.restore.is_none() && self.set.is_some() && is_shown
+    }
+
+    /// How a folder is to be listed. Goes with the command that opens it.
+    pub(crate) fn opening_view(&mut self, folder: &Path) -> FolderView {
+        if self.folder.as_deref() != Some(folder) {
+            // They belong to one folder.
+            self.view.filter.clear();
+            self.view.kinds = Kinds::default();
+            self.view.subfolders = false;
+            memory::prepare(folder, &mut self.view);
+        }
+        self.asked.clone_from(&self.view);
+        self.asked.clone()
+    }
+
+    /// The index of the cell in the middle of the grid.
+    pub(crate) fn middle(&self) -> Option<usize> {
+        let area = self.area?;
+        let visible = self.grid.visible();
+        let middle = (visible.start + visible.end) / 2;
+        let at = self.grid.index_at(area, area.center());
+        at.or_else(|| (!visible.is_empty()).then_some(middle))
+    }
+
+    /// Esc: closes what lies over the grid, then clears the filter, then the selection. Returns
+    /// whether there was something to do.
+    pub(crate) fn dismiss(&mut self) -> bool {
+        if look::dismiss(self)
+            || path::dismiss(self)
+            || go_to::dismiss(self)
+            || search::dismiss(self)
+            || filter::dismiss(self)
+        {
+            return true;
+        }
+        let had_some = !self.grid.selection.is_empty();
+        self.grid.selection.clear();
+        had_some
     }
 }
 
@@ -340,7 +432,7 @@ pub fn cell_rect(window: &WindowState, engine: &Engine, item: ItemId, scale: f32
     let index = set.index_of(item)?;
     let browser = &window.browser;
     let shape = browser.shapes.get(&item).copied();
-    let size = look(&set, item, browser.edge(), scale, shape).size;
+    let size = cell::look(&set, item, browser.edge(), scale, shape).size;
     let frame = browser.grid.frame(browser.area?, index, size, scale);
     Some(physical(frame, scale))
 }
@@ -385,45 +477,6 @@ pub(crate) fn thumb(
     Some((key, size.map(|side| side * factor)))
 }
 
-/// How a cell looks before its thumbnail is there: a plate with the shape of the picture.
-fn look(
-    set: &SetSnapshot,
-    item: ItemId,
-    edge: f32,
-    scale: f32,
-    shape: Option<[f32; 2]>,
-) -> CellLook {
-    let row = set.row(item);
-    let kind = row.map_or(MediaKind::Other, |row| row.kind);
-    let details = set.details(item);
-    let dimensions = details.and_then(|details| details.dimensions);
-    let icon = kind_icon(kind);
-    let size = match (dimensions, kind) {
-        _ if let Some(shape) = shape => shape,
-        (_, MediaKind::Folder) => [FOLDER; 2],
-        (Some(size), _) => [size.width, size.height].map(|side| side as f32 / scale),
-        (None, MediaKind::Image) => [edge, edge * 2.0 / 3.0],
-        (None, MediaKind::Video) => [edge, edge * 9.0 / 16.0],
-        _ => [edge; 2],
-    };
-    let bytes = row
-        .and_then(|row| row.size)
-        .filter(|_| kind != MediaKind::Folder);
-    CellLook {
-        size,
-        fill: if kind == MediaKind::Folder {
-            CellFill::Icon(icon)
-        } else {
-            CellFill::Plate(icon)
-        },
-        detail: match dimensions {
-            Some(size) => Some(fm_ui::text::dimensions(size.width, size.height)),
-            None => bytes.map(fm_ui::text::file_size),
-        },
-        length: None,
-    }
-}
-
 /// Makes the grid fit the window and the set. The loop calls it in each frame and in every mode, so
 /// that the grid is right before the viewer goes back to it. `size` is in physical pixels.
 pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], scale: f32) {
@@ -436,15 +489,22 @@ pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], sc
         window.dirty = Dirty::all();
     }
     mark_place(window, engine);
+    send_view(window, engine);
+    if std::mem::take(&mut window.browser.arrived) {
+        go_to::visited(window);
+    }
+    additions::sync(window, engine);
     let set = current(window, engine);
     let in_browser = window.mode == Mode::Browser;
     let browser = &mut window.browser;
     let [width, height] = size.map(|side| side / scale);
-    let bottom = (height - STATUS).max(HEADER + 1.0);
+    let top = HEADER + filter::height(browser);
+    let bottom = (height - STATUS - audio_bar::height(browser)).max(top + 1.0);
     let left = sidebar::width(width);
+    let right = (width - preview::width(browser, width)).max(left + 1.0);
     browser.area = Some(egui::Rect::from_min_max(
-        egui::pos2(left, HEADER),
-        egui::pos2(width, bottom),
+        egui::pos2(left, top),
+        egui::pos2(right, bottom),
     ));
     browser.is_narrow = sidebar::is_over(width);
     let trail = browser.folder().filter(|_| in_browser).map(places::trail);
@@ -457,8 +517,8 @@ pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], sc
     let layout = GridLayout {
         len: set.len(),
         edge: browser.edge(),
-        width: width - left,
-        height: bottom - HEADER,
+        width: right - left,
+        height: bottom - top,
     };
     let index = window.focus.and_then(|item| set.index_of(item));
     if *browser.grid.layout() != layout {
@@ -496,6 +556,21 @@ pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], sc
     if !matches!(set.state, ListState::Listing { .. }) {
         browser.restore = None;
     }
+}
+
+/// Shows the set in the window the way the user wants it.
+fn send_view(window: &mut WindowState, engine: &Engine) {
+    let browser = &window.browser;
+    if browser.pending.is_some() || browser.view == browser.sent {
+        return;
+    }
+    let Some(set) = current(window, engine) else {
+        return;
+    };
+    let view = window.browser.view.clone();
+    window.browser.sent.clone_from(&view);
+    engine.send(EngineCommand::SetView { set: set.id, view });
+    follow_focus(window);
 }
 
 /// The program was started without a file, so the window becomes a browser.
@@ -542,7 +617,7 @@ fn mark_place(window: &mut WindowState, engine: &Engine) {
 }
 
 /// Keeps the item in focus on screen when the order changes.
-pub(crate) fn follow_focus(window: &mut WindowState) {
+fn follow_focus(window: &mut WindowState) {
     window.browser.restore = Some(Restore::default());
 }
 
@@ -563,7 +638,9 @@ pub(crate) fn resize(window: &mut WindowState, steps: isize, keep: Option<usize>
 }
 
 /// Takes in one event of the engine, for every window.
-pub(crate) fn event(window: &mut WindowState, event: &Event) {
+pub(crate) fn event(window: &mut WindowState, event: &Event, engine: &Engine) {
+    files::event(window, event, engine);
+    additions::event(window, event);
     if let Some(pending) = window.browser.failing.take() {
         let is_remote = remote_url(&pending.to.folder).is_some();
         match event {
@@ -636,9 +713,18 @@ pub(crate) fn draw(
     let set = shown(browser, cx.window, cx.engine);
     header::show(ui, cx, browser, window.width(), out);
     let Some(area) = browser.area else { return };
-    let room = egui::Rect::from_min_max(egui::pos2(0.0, area.top()), area.max);
+    let audio = audio_bar::height(browser);
+    let end = egui::pos2(window.width(), area.bottom());
+    let room = egui::Rect::from_min_max(egui::pos2(0.0, HEADER), end);
     sidebar::show(ui, cx, browser, room, out);
-    let bar = egui::Rect::from_min_max(room.left_bottom(), window.max);
+    let above = egui::pos2(area.left(), HEADER);
+    let above = egui::Rect::from_min_max(above, egui::pos2(end.x, area.top()));
+    filter::show(ui, cx, browser, above, set.as_deref(), out);
+    let beside = egui::Rect::from_min_max(area.right_top(), end);
+    preview::show(ui, cx, browser, beside, set.as_deref(), out);
+    let bar = egui::Rect::from_min_max(egui::pos2(0.0, end.y + audio), window.max);
+    let playing = egui::Rect::from_min_max(room.left_bottom(), bar.right_top());
+    audio_bar::show(ui, cx, browser, playing, out);
     let failed = cx.window.viewer.failed.is_some();
     browser.begun |= set.is_some() || browser.target().is_some() || failed;
     if !browser.begun
@@ -659,72 +745,108 @@ pub(crate) fn draw(
                 title: t!("view-loading"),
                 ..Message::default()
             };
-            in_middle(ui, area, &message);
+            empty::in_middle(ui, area, &message);
         }
         Some(set) if set.len() > 0 => {
-            let edge = browser.edge();
-            let scroll = browser.grid.scroll();
-            let ready = RefCell::new((&mut browser.shapes, HashMap::new()));
-            let look = |item| {
-                let (shapes, keys) = &mut *ready.borrow_mut();
-                let thumb = thumb(cx.engine, cx.textures, item, edge * cx.scale, cx.scale);
-                if let Some((key, shape)) = thumb {
-                    shapes.insert(item, shape);
-                    keys.insert(item, key);
-                }
-                let shape = shapes.get(&item).copied();
-                let mut look = look(set, item, edge, cx.scale, shape);
-                look.length = cx.engine.duration(item).map(fm_ui::text::duration);
-                match thumb {
-                    Some(_) => CellLook {
-                        fill: CellFill::Picture,
-                        ..look
-                    },
-                    None => look,
-                }
-            };
-            let shown = browser.grid.show(ui, area, &**set, focus, &look);
-            let (_, keys) = ready.into_inner();
-            out.grid = Some(physical(area, cx.scale));
-            if shown.pressed.is_some() || scroll != browser.grid.scroll() {
-                browser.moved();
+            if !list::show(ui, cx, browser, area, set, focus, out) {
+                grid(ui, cx, browser, area, set, focus, out);
             }
-            if shown.open.is_some() {
-                *focus = shown.open;
-                out.commands.push(Command::new("browse.open"));
-            }
-            if let Some((steps, at)) = shown.resize {
-                let keep = browser.grid.index_at(area, at);
-                out.resize = Some((steps, keep));
-            }
-            let cells = shown.cells.into_iter();
-            out.regions.cells = cells
-                .map(|(item, frame)| (item, physical(frame, cx.scale)))
-                .collect();
-            let cells = out.regions.cells.iter();
-            out.thumbs = cells
-                .filter_map(|(item, rect)| Some((*keys.get(item)?, *rect)))
-                .collect();
         }
         Some(set) if is_listing(set) => {}
         None if browser.pending.is_some() || browser.target().is_none() && !failed => {}
         set => {
-            let (message, actions) = message(browser, cx, set.as_deref());
-            let pressed = in_middle(ui, area, &message);
+            let (message, actions) = empty::message(browser, cx, set.as_deref());
+            let pressed = empty::in_middle(ui, area, &message);
             out.commands
                 .extend(pressed.and_then(|index| actions.get(index).cloned()));
         }
     }
-    status::show(ui, cx, browser, set.as_deref(), *focus, bar);
+    additions::show(ui, cx, browser, area, out);
+    status::show(ui, cx, browser, set.as_deref(), *focus, bar, out);
+    go_to::show(ui, cx, browser, out);
+    look::show(ui, cx, browser, set.as_deref(), *focus, out);
     // Behind a flight the viewer shows it.
     if cx.window.mode == Mode::Browser {
+        files::show(ui, cx, out);
         places::show(ui, cx, out);
     }
 }
 
-fn in_middle(ui: &mut egui::Ui, area: egui::Rect, message: &Message) -> Option<usize> {
-    let builder = egui::UiBuilder::new().max_rect(area).id_salt("message");
-    ui.scope_builder(builder, |ui| message.show(ui)).inner
+/// The set as cells.
+fn grid(
+    ui: &mut egui::Ui,
+    cx: &ScreenCx<'_>,
+    browser: &mut BrowserState,
+    area: egui::Rect,
+    set: &SetSnapshot,
+    focus: &mut Option<ItemId>,
+    out: &mut ScreenOut,
+) {
+    let edge = browser.edge();
+    let scroll = browser.grid.scroll();
+    let ready = RefCell::new((&mut browser.shapes, HashMap::new()));
+    let look = |item| {
+        let (shapes, keys) = &mut *ready.borrow_mut();
+        let thumb = thumb(cx.engine, cx.textures, item, edge * cx.scale, cx.scale);
+        if let Some((key, shape)) = thumb {
+            shapes.insert(item, shape);
+            keys.insert(item, key);
+        }
+        let shape = shapes.get(&item).copied();
+        let mut look = cell::look(set, item, edge, cx.scale, shape);
+        cell::finish(cx, set, item, &mut look);
+        match thumb {
+            Some(_) => CellLook {
+                fill: CellFill::Picture,
+                ..look
+            },
+            None => look,
+        }
+    };
+    let shown = browser.grid.show(ui, area, set, focus, &look);
+    let (_, keys) = ready.into_inner();
+    out.grid = Some(physical(area, cx.scale));
+    if shown.pressed.is_some() || scroll != browser.grid.scroll() {
+        browser.moved();
+    }
+    if let Some(item) = shown.open.or(shown.aside) {
+        *focus = Some(item);
+        out.commands.push(Command {
+            arg: shown.aside.map(|_| "aside".into()),
+            ..Command::new("browse.open")
+        });
+    }
+    if let Some(event) = shown.renamed {
+        let how = match event {
+            RenameEvent::Keep { next: false } => "keep",
+            RenameEvent::Keep { next: true } => "next",
+            RenameEvent::Drop => "drop",
+        };
+        out.commands.push(Command {
+            arg: Some(how.into()),
+            ..Command::new("files.rename_to")
+        });
+    }
+    if let Some(response) = &shown.response {
+        menu::show(cx, browser, response, set, *focus, out);
+        drag::show(ui, cx, browser, response, shown.dragged, out);
+    }
+    if let Some((item, frame)) = shown.hovered {
+        cell::hover(ui, cx, browser, set, item, frame);
+        scrub::show(ui, cx, browser, item, frame, out);
+    }
+    if let Some((steps, at)) = shown.resize {
+        let keep = browser.grid.index_at(area, at);
+        out.resize = Some((steps, keep));
+    }
+    let cells = shown.cells.into_iter();
+    out.regions.cells = cells
+        .map(|(item, frame)| (item, physical(frame, cx.scale)))
+        .collect();
+    let cells = out.regions.cells.iter();
+    out.thumbs = cells
+        .filter_map(|(item, rect)| Some((*keys.get(item)?, *rect)))
+        .collect();
 }
 
 /// A server takes longer than a disk, so the folder before does not stay on screen.
@@ -741,69 +863,9 @@ fn is_waiting(ui: &egui::Ui, cx: &ScreenCx<'_>, browser: &BrowserState) -> bool 
     true
 }
 
-/// What stands in place of the grid, and what its buttons do.
-fn message(
-    browser: &BrowserState,
-    cx: &ScreenCx<'_>,
-    set: Option<&SetSnapshot>,
-) -> (Message, Vec<Command>) {
-    let mut message = Message {
-        icon: Some(icon::FOLDER),
-        ..Message::default()
-    };
-    let trail = browser.folder().map(places::trail).unwrap_or_default();
-    let name = trail.first().map_or("", |(name, _)| name.as_str());
-    let is_remote = browser.folder().is_some_and(|at| remote_url(at).is_some());
-    let error = match (&browser.trouble, set.map(|set| &set.state)) {
-        (Some(trouble), _) => &trouble.error,
-        (None, Some(ListState::Partial(error))) => error,
-        (None, Some(_)) => {
-            message.title = t!("view-empty");
-            return (message, Vec::new());
-        }
-        (None, None) => {
-            message.title = match &cx.window.viewer.failed {
-                Some(text) => text.clone(),
-                None => t!("browse-no-folder"),
-            };
-            return (message, Vec::new());
-        }
-    };
-    if !is_remote {
-        if error.kind == VfsErrorKind::PermissionDenied {
-            message.icon = Some(icon::LOCK);
-            message.title = t!("view-no-permission", name = name);
-        } else {
-            message.icon = Some(icon::WARNING);
-            message.title = t!("view-unreadable", name = name);
-            message.detail = Some(error.to_string());
-        }
-        message.actions = vec![t!("view-try-again")];
-        return (message, vec![Command::new("browse.reload")]);
-    }
-    message.title = t!("browse-not-opened", name = name);
-    message.text = Some(places::explain(error));
-    message.detail = places::reason(error);
-    message.actions = vec![t!("view-try-again")];
-    let mut commands = vec![Command::new("places.retry")];
-    message.icon = Some(match error.kind {
-        VfsErrorKind::AuthNeeded | VfsErrorKind::AuthFailed => {
-            message.actions.insert(0, t!("places-sign-in"));
-            commands.insert(0, Command::new("places.sign_in"));
-            icon::LOCK
-        }
-        VfsErrorKind::PermissionDenied => icon::LOCK,
-        VfsErrorKind::Offline | VfsErrorKind::TimedOut | VfsErrorKind::ConnectionLost => {
-            icon::WIFI_SLASH
-        }
-        _ => icon::WARNING,
-    });
-    (message, commands)
-}
-
 #[cfg(test)]
 mod tests {
-    use fm_core::ViewId;
+    use fm_core::SortKey;
 
     use super::*;
 
@@ -861,7 +923,7 @@ mod tests {
         };
         visit(&mut window, &engine, url.clone(), Way::New, None);
         window.browser.failed();
-        event(&mut window, &failed);
+        event(&mut window, &failed, &engine);
         assert_eq!(window.browser.folder(), Some(&*url));
         assert_eq!(next(&window, Way::Again), Some(url.clone()));
         assert!(window.browser.can_go(Way::Back) && window.browser.leave_trouble());
@@ -869,11 +931,55 @@ mod tests {
 
         visit(&mut window, &engine, url.clone(), Way::New, None);
         window.browser.failed();
-        event(&mut window, &failed);
+        event(&mut window, &failed, &engine);
         visit(&mut window, &engine, url.clone(), Way::Again, None);
         window.browser.opened(SetId(2));
         assert_eq!(window.browser.folder(), Some(&*url));
         assert_eq!(next(&window, Way::Back), Some("a".into()));
+    }
+
+    #[test]
+    fn esc_clears_the_selection_and_then_does_nothing() {
+        let mut window = WindowState::new(ViewId(0), Mode::Browser);
+        let item = ItemId {
+            set: SetId(1),
+            slot: 0,
+        };
+        window.browser.grid.selection.only(item);
+        assert!(window.browser.dismiss());
+        assert!(window.browser.grid.selection.is_empty());
+        assert!(!window.browser.dismiss());
+    }
+
+    #[test]
+    fn a_new_window_begins_like_the_last_one() {
+        let mut window = WindowState::new(ViewId(0), Mode::Browser);
+        resize(&mut window, 2, None);
+        window.browser.view.sort.key = SortKey::Modified;
+        window.browser.view.sort.folders_first = false;
+        window.browser.view.hidden = true;
+        window.browser.view.filter = "cat".into();
+        keep_view(&window.browser);
+        let mut later = WindowState::new(ViewId(1), Mode::Browser);
+        usual::take(&mut later);
+        assert_eq!(later.browser.edge(), 256.0);
+        assert_eq!(later.browser.view.sort, window.browser.view.sort);
+        assert!(later.browser.view.hidden && later.browser.view.filter.is_empty());
+        // Only once, or a change of the settings would take back what the user has done here.
+        resize(&mut later, -9, None);
+        usual::take(&mut later);
+        assert_eq!(later.browser.edge(), 96.0);
+    }
+
+    #[test]
+    fn the_filter_stays_behind_with_its_folder() {
+        let mut browser = BrowserState::default();
+        go(&mut browser, "a", Way::New, 1);
+        browser.view.filter = "cat".into();
+        browser.view.hidden = true;
+        assert_eq!(browser.opening_view(Path::new("a")).filter, "cat");
+        let view = browser.opening_view(Path::new("b"));
+        assert!(view.filter.is_empty() && view.hidden);
     }
 
     #[test]

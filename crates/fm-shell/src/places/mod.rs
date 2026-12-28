@@ -8,6 +8,8 @@ mod dialog;
 mod form;
 mod local;
 mod pick;
+pub(crate) mod pinned;
+mod tree;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -17,18 +19,20 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::Context;
-use fm_config::{Connection, Paths, RemoteUrl, Sidebar, State as Stored, UserFolder};
+use fm_config::{Connection, RemoteUrl, Sidebar, UserFolder};
 use fm_core::{Challenge, Trust, VfsError, VfsErrorKind};
 use fm_engine::{Engine, Servers};
 use fm_ui::t;
 
 use crate::args::remote_url;
+use crate::keep;
 use crate::startup::spawn;
 
 use dialog::Dialog;
 pub(crate) use dialog::{PICKED, show};
 use form::{Form, Login};
 pub use local::LocalPlace;
+pub(crate) use local::is_removed;
 pub(crate) use pick::{Picked, Picks};
 
 /// A worker does not wait longer for somebody who looks at a fingerprint.
@@ -61,8 +65,8 @@ struct Shared {
     states: HashMap<String, PlaceState>,
     questions: Vec<Question>,
     last_question: u64,
+    /// While its edge is dragged. After that it is in `state.toml`.
     sidebar: Option<Sidebar>,
-    paths: Option<Paths>,
 }
 
 struct Question {
@@ -353,20 +357,14 @@ pub(crate) fn status(folder: &Path) -> Option<String> {
     })
 }
 
-/// Reads what the last run has left. Not on the interface thread.
-pub(crate) fn load(paths: &Paths) {
-    let stored = Stored::load(paths);
-    let mut all = shared();
-    all.sidebar = stored.sidebar;
-    all.paths = Some(paths.clone());
-}
-
 pub(crate) fn sidebar() -> Sidebar {
     let usual = Sidebar {
         shown: true,
         width: USUAL_WIDTH,
     };
-    let sidebar = shared().sidebar.unwrap_or(usual);
+    let dragged = shared().sidebar;
+    let sidebar = dragged.or_else(|| keep::read(|state| state.sidebar));
+    let sidebar = sidebar.unwrap_or(usual);
     Sidebar {
         width: sidebar.width.clamp(*WIDTHS.start(), *WIDTHS.end()),
         ..sidebar
@@ -375,24 +373,10 @@ pub(crate) fn sidebar() -> Sidebar {
 
 /// `keep` writes it for the next run.
 pub(crate) fn set_sidebar(sidebar: Sidebar, keep: bool) {
-    let mut all = shared();
-    all.sidebar = Some(sidebar);
-    let Some(paths) = all.paths.clone().filter(|_| keep) else {
-        return;
-    };
-    drop(all);
-    let saved = spawn("state", move || {
-        let state = Stored {
-            sidebar: Some(sidebar),
-            ..Stored::default()
-        };
-        if let Err(error) = state.save(&paths) {
-            tracing::warn!(%error, "cannot save the width of the sidebar");
-        }
-    });
-    if let Err(error) = saved {
-        tracing::warn!(%error, "cannot save the width of the sidebar");
+    if keep {
+        keep::change(|state| state.sidebar = Some(sidebar));
     }
+    shared().sidebar = (!keep).then_some(sidebar);
 }
 
 /// Ends the session with a server.

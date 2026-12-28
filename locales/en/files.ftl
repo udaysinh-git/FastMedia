@@ -1,1 +1,21 @@
 # Copy, move, rename, trash, tag
+cmd-files-trash = Move to the trash
+cmd-files-delete = Delete for good
+cmd-files-rename = Rename
+cmd-files-rename-to = Keep the new name
+cmd-files-new-folder = New folder
+cmd-files-new-folder-with = New folder with these files
+cmd-files-undo = Undo the last change to files
+cmd-files-copy = Copy
+cmd-files-cut = Cut
+cmd-files-paste = Paste
+cmd-files-copy-to = Copy to
+cmd-files-move-to = Move to
+cmd-files-cancel = Cancel copying or moving
+cmd-files-reveal = Show in file manager
+cmd-files-open-external = Open in another program
+cmd-files-open-with = Open with
+cmd-files-copy-path = Copy path
+cmd-files-tag = Mark
+cmd-files-rate = Rate
+cmd-files-reject = Reject
