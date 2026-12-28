@@ -58,7 +58,13 @@ pub fn run(service: &'static dyn Service) -> ExitCode {
             .name("clock".into())
             .spawn(move || clock.watch(&section, &parent))?;
         let work = move || work(service, &line, &desk);
-        let worker = thread::Builder::new().stack_size(STACK).spawn(work)?;
+        let worker = thread::Builder::new()
+            .stack_size(if std::env::var_os("FM_STACK").is_some() {
+                4 << 20
+            } else {
+                STACK
+            })
+            .spawn(work)?;
         worker.join().unwrap_or(Err(io::ErrorKind::Other.into()))
     });
     match result {
@@ -94,7 +100,9 @@ fn greet(service: &dyn Service) -> io::Result<Arc<Line>> {
     if is_thumb {
         system::step_back();
     }
-    system::keep_memory();
+    if std::env::var_os("FM_HEAP").is_none() {
+        system::keep_memory();
+    }
     let limits = system::restrict(&libmpv);
     service.prepare(&libmpv);
     let version = version();
@@ -150,7 +158,12 @@ impl Desk {
                     if parent.is_gone() {
                         std::process::exit(1);
                     }
-                    let waited = self.changed.wait_timeout(call, TICK);
+                    let tick = if std::env::var_os("FM_CLOCK").is_some() {
+                        TICK * 200
+                    } else {
+                        TICK
+                    };
+                    let waited = self.changed.wait_timeout(call, tick);
                     waited.unwrap_or_else(PoisonError::into_inner).0
                 }
             };
