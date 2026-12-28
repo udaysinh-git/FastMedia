@@ -21,6 +21,9 @@ enum Action {
     /// Lists the folder again and tries the file again.
     Reload,
     Copy,
+    /// In the program that the system has for it.
+    OpenElsewhere,
+    Reveal,
 }
 
 struct Page {
@@ -43,7 +46,7 @@ pub fn show(
         return;
     }
     let page = match &item.error {
-        Some(error) if item.surface.is_none() => page(error, item, facts),
+        Some(error) if item.surface.is_none() => page(error, item, facts, is_local(cx)),
         _ if viewer.look.loading => {
             centred(ctx, cx, region, SHORT, |ui| {
                 ui.add(Text::new(t!("view-loading")));
@@ -92,8 +95,18 @@ pub fn show(
             let parts: Vec<&str> = parts.into_iter().flatten().map(String::as_str).collect();
             ctx.copy_text(parts.join("\n"));
         }
+        Some(Action::OpenElsewhere) => out.commands.push(Command::new("files.open_external")),
+        Some(Action::Reveal) => out.commands.push(Command::new("files.reveal")),
         None => {}
     }
+}
+
+/// Whether another program can open the file.
+fn is_local(cx: &ScreenCx<'_>) -> bool {
+    let set = cx.window.set.and_then(|set| cx.engine.snapshot(set));
+    let at = set.zip(cx.window.focus);
+    let at = at.and_then(|(set, item)| set.store.location(item.slot));
+    at.is_some_and(|at| at.path.as_local().is_some())
 }
 
 /// A folder that is listed to its end without anything to show.
@@ -156,7 +169,7 @@ fn centred<R>(
     Some(result)
 }
 
-fn page(error: &DecodeError, item: &ItemView, facts: &Facts) -> Page {
+fn page(error: &DecodeError, item: &ItemView, facts: &Facts, is_local: bool) -> Page {
     let name = facts.name.as_str();
     let about = |detail: Option<String>| {
         let size = facts.bytes.map(file_size);
@@ -178,10 +191,17 @@ fn page(error: &DecodeError, item: &ItemView, facts: &Facts) -> Page {
                     Action::Copy => t!("view-copy-details"),
                     Action::Reload if facts.gone => t!("view-refresh-folder"),
                     Action::Reload => t!("view-try-again"),
+                    Action::OpenElsewhere => t!("cmd-files-open-external"),
+                    Action::Reveal => t!("cmd-files-reveal"),
                 })
                 .collect(),
         },
         actions: actions.to_vec(),
+    };
+    let elsewhere: &[Action] = if is_local {
+        &[Action::OpenElsewhere, Action::Reveal]
+    } else {
+        &[]
     };
     let gone = |facts: &Facts| facts.gone;
     if gone(facts) {
@@ -211,22 +231,32 @@ fn page(error: &DecodeError, item: &ItemView, facts: &Facts) -> Page {
         },
         DecodeError::NeedsPassword => {
             let title = t!("view-needs-password", name = name);
-            page(icon::LOCK, title, about(Some(t!("view-no-password"))), &[])
+            page(
+                icon::LOCK,
+                title,
+                about(Some(t!("view-no-password"))),
+                elsewhere,
+            )
         }
         DecodeError::Unsupported { detail, .. } => {
             let title = match extension(name) {
                 Some(extension) => t!("view-unsupported", extension = extension),
                 None => t!("view-unknown-file"),
             };
-            page(icon::FILE, title, about(Some(detail.to_string())), &[])
+            page(
+                icon::FILE,
+                title,
+                about(Some(detail.to_string())),
+                elsewhere,
+            )
         }
         DecodeError::NeedsCodec(_) => {
             let title = t!("view-needs-codec");
-            page(icon::FILE, title, about(Some(error.to_string())), &[])
+            page(icon::FILE, title, about(Some(error.to_string())), elsewhere)
         }
         DecodeError::TooWide { .. } => {
             let detail = Some(error.to_string());
-            page(icon::WARNING, t!("view-too-wide"), about(detail), &[])
+            page(icon::WARNING, t!("view-too-wide"), about(detail), elsewhere)
         }
         DecodeError::Gpu(error) => page(
             icon::WARNING,
@@ -289,9 +319,20 @@ mod tests {
             gone,
             ..Facts::default()
         };
-        let page = page(error, &ItemView::default(), &facts);
+        let page = page(error, &ItemView::default(), &facts, false);
         assert_eq!(page.message.actions.len(), page.actions.len());
         (page.message.title, page.actions.len())
+    }
+
+    #[test]
+    fn a_file_on_this_computer_can_go_to_another_program() {
+        let facts = Facts {
+            name: "a.psb".into(),
+            ..Facts::default()
+        };
+        let error = DecodeError::unsupported(FormatId::Unknown, "no decoder");
+        let page = page(&error, &ItemView::default(), &facts, true);
+        assert_eq!(page.actions, [Action::OpenElsewhere, Action::Reveal]);
     }
 
     #[test]
