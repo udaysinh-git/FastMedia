@@ -124,3 +124,25 @@ impl ImageReader for SvgReader {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use fm_core::{Cancel, Limits};
+
+    use super::*;
+
+    #[test]
+    fn a_packed_drawing_opens() {
+        let drawing = br#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"/>"#;
+        let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        packed.write_all(drawing).unwrap();
+        let source: Arc<dyn fm_core::ByteSource> =
+            Arc::new(fm_core::MemorySource::new(packed.finish().unwrap()));
+        let (cancel, limits) = (Cancel::new(), Limits::for_open());
+        let ctx = DecodeCtx::new(&cancel, &limits);
+        let opened = crate::open(&source, Some("a.svgz"), &ctx).unwrap();
+        assert_eq!(opened.reader.info().size, Size::new(30, 20));
+    }
+}

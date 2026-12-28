@@ -26,6 +26,9 @@ pub enum DecodeError {
         /// What could be read, the rest is filled.
         partial: Option<Box<Decoded>>,
     },
+    /// Not damaged: a song without a cover, a folder without pictures.
+    #[error("there is no picture in it")]
+    NoPicture,
     #[error("protected by a password")]
     NeedsPassword,
     #[error("needs {needed} bytes, {allowed} are allowed")]

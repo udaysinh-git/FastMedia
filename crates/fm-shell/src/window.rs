@@ -116,7 +116,7 @@ pub(crate) struct Interface {
     pub host: EguiHost,
     pub input: egui_winit::State,
     /// The pointer is over the interface.
-    over: bool,
+    pub over: bool,
     /// Arrival of the newest press or release that no pass has seen.
     clicked: Option<Instant>,
 }

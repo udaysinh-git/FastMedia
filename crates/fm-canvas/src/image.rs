@@ -454,7 +454,7 @@ mod tests {
         assert_eq!(*span as usize, DRAW_BYTES);
         let offsets: Vec<u32> = members.iter().map(|member| member.offset).collect();
         let expected = [
-            0, 48, 64, 80, 96, 104, 112, 120, 128, 136, 144, 148, 152, 156, 160, 164,
+            0, 48, 64, 80, 96, 104, 112, 120, 128, 136, 144, 148, 152, 156, 160, 164, 168,
         ];
         assert_eq!(offsets, expected);
     }

@@ -271,7 +271,7 @@ fn broken_and_foreign_profiles_are_errors() {
     let lab = ColorProfile::new_lab().encode().unwrap();
     assert!(error(&lab).is_some());
     assert!(matches!(
-        Converter::new(cicp(10, 13), Layout::Rgba8, false),
+        Converter::new(cicp(3, 13), Layout::Rgba8, false),
         Err(ColorError::Unsupported(_))
     ));
 }

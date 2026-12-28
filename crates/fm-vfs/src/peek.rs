@@ -14,8 +14,8 @@ pub struct Peeked {
     pub stat: Stat,
 }
 
-/// Up to `most` entries of a folder, sorted by name. Stops reading after them, so in a larger folder
-/// they are the ones that the place gives first.
+/// The entries of a folder, sorted by name. Stops reading when there are `most`, so in a larger
+/// folder they are the ones that the place gives first. All that came until then are there.
 pub fn peek(
     storage: &dyn Storage,
     folder: &Location,
@@ -34,7 +34,6 @@ pub fn peek(
     if entries.len() < most || cancel.is_cancelled() {
         listed?;
     }
-    entries.truncate(most);
     let mut keys = Keys::default();
     let mut found: Vec<(u32, Peeked)> = Vec::with_capacity(entries.len());
     for (at, entry) in (0..).zip(entries) {
