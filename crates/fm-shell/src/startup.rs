@@ -83,6 +83,9 @@ pub struct Startup {
     /// The GPU thread needs the display connection of the event loop.
     waiting: Option<(Sender<Job>, Receiver<Job>)>,
     gpu_thread: Option<JoinHandle<()>>,
+    /// Gets each device.
+    #[cfg(feature = "model3d")]
+    thumbs: Arc<crate::media_thumbs::Maker>,
 }
 
 /// The device with everything that lives as long as it.
@@ -323,8 +326,10 @@ impl Startup {
             };
             Engine::start(config, Arc::new(move || mailbox.send(Message::Engine)))
         };
-        #[cfg(feature = "video")]
-        engine.set_media_thumbs(Arc::new(crate::media_thumbs::Maker::default()));
+        #[cfg(any(feature = "video", feature = "model3d"))]
+        let thumbs = Arc::new(crate::media_thumbs::Maker::default());
+        #[cfg(any(feature = "video", feature = "model3d"))]
+        engine.set_media_thumbs(thumbs.clone());
         // On Linux the engine knows by itself.
         if cfg!(any(windows, target_os = "macos")) {
             engine.set_memory_probe(Arc::new(|| {
@@ -361,6 +366,8 @@ impl Startup {
             options,
             waiting: Some((jobs, work)),
             gpu_thread: None,
+            #[cfg(feature = "model3d")]
+            thumbs,
         };
         // Only OpenGL on Wayland needs the display connection, so elsewhere the slowest step
         // does not wait for the event loop.
@@ -399,6 +406,8 @@ impl Startup {
             cancel: self.cancel.clone(),
             latest: None,
             forgotten: false,
+            #[cfg(feature = "model3d")]
+            thumbs: Arc::clone(&self.thumbs),
         };
         self.gpu_thread = Some(spawn("gpu", move || worker.run(&work))?);
         Ok(())
@@ -407,6 +416,8 @@ impl Startup {
     /// Every object of the lost device has to be gone. Opens the next one on the GPU thread.
     pub(crate) fn device_lost(&mut self, software: Software) {
         self.forget_picture();
+        #[cfg(feature = "model3d")]
+        self.thumbs.set_gpu(None);
         if let Some(jobs) = &self.jobs {
             // The thread ends only together with this value.
             let _ = jobs.send(Job::Reopen(software));
@@ -422,6 +433,8 @@ impl Startup {
     ) -> Result<(), FatalError> {
         let gpu = old.reopen_for(&self.options, window)?;
         self.forget_picture();
+        #[cfg(feature = "model3d")]
+        self.thumbs.set_gpu(None);
         if let Some(jobs) = &self.jobs {
             let _ = jobs.send(Job::Adopt(gpu));
         }
@@ -605,6 +618,8 @@ struct GpuWorker {
     latest: Option<Prepared>,
     /// The pool does not wait for a picture any more.
     forgotten: bool,
+    #[cfg(feature = "model3d")]
+    thumbs: Arc<crate::media_thumbs::Maker>,
 }
 
 impl GpuWorker {
@@ -660,6 +675,8 @@ impl GpuWorker {
         Timeline::global().mark(Mark::DeviceReady);
         let mut shaders = ShaderLibrary::new();
         let pipeline = FirstPipeline::new(&context, &shaders, SDR_FORMAT)?;
+        #[cfg(feature = "model3d")]
+        self.thumbs.set_gpu(Some(context.clone()));
         fm_scene::add_shaders(&mut shaders);
         fm_canvas::add_shaders(&mut shaders);
         self.mailbox.send(Message::Gpu(Ok(Box::new(Gpu {

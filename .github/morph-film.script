@@ -1,5 +1,5 @@
 # Replayed by smoke.sh in target/smoke with the folder films/ in the window, see video.script.
-# A film has no thumbnail yet, so the plate of its cell flies until the first frame is there.
+# The thumbnail of the film flies until its first frame is there.
 wait idle
 # The coordinates below count from the left edge of the window.
 run browse.sidebar off

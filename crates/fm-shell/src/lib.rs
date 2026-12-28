@@ -9,7 +9,7 @@ pub mod host;
 mod info;
 pub mod input;
 pub mod media;
-#[cfg(feature = "video")]
+#[cfg(any(feature = "video", feature = "model3d"))]
 mod media_thumbs;
 mod menu;
 pub mod open;

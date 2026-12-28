@@ -8,11 +8,13 @@ mod light;
 mod mips;
 mod model;
 mod renderer;
+mod still;
 mod surface;
 
 pub use light::Lighting;
 pub use model::GpuModel;
 pub use renderer::{RenderError, Renderer};
+pub use still::still;
 pub use surface::{Look, ModelSurface, Shading};
 
 /// Adds the shaders of this crate.

@@ -90,6 +90,26 @@ impl ModelSurface {
         self.look = look;
     }
 
+    /// Records a single picture with textures of its own and returns the one to read.
+    pub(crate) fn once(
+        gpu: &GpuContext,
+        model: &Arc<GpuModel>,
+        look: Look,
+        size: [u32; 2],
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> wgpu::TextureView {
+        let targets = Targets::new(gpu, model, size);
+        let picture = targets.resolved.clone();
+        let surface = Self {
+            model: Some(Arc::clone(model)),
+            look,
+            targets: Some(targets),
+            ..Self::default()
+        };
+        surface.render(encoder, gpu);
+        picture
+    }
+
     /// The picture at its place in the window.
     pub fn quad(&self) -> Option<MediaQuad> {
         let (frame, area) = (self.frame()?, self.area?);

@@ -20,6 +20,8 @@ pub enum RenderError {
     Gpu(#[from] wgpu::Error),
     #[error("a part of the model needs {needed} bytes, the GPU allows {allowed}")]
     TooLarge { needed: u64, allowed: u64 },
+    #[error("the GPU did not give the picture back: {0}")]
+    NoAnswer(String),
     #[error("cancelled")]
     Cancelled,
 }
