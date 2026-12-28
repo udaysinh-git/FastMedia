@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use std::{process, thread};
 
-use fm_core::{ByteSource, Cancel, DecodeCtx, Limits, MemorySource, Orientation, Size};
+use fm_core::{
+    ByteSource, Cancel, ColorInfo, DecodeCtx, Limits, MemorySource, Orientation, PixelBuf, Size,
+};
 
 use super::crop::{Crop, cut};
 use super::encode::{encode_jpeg, encode_png};
@@ -137,9 +139,11 @@ impl Original {
             }
             _ => {}
         }
-        let mut pixels = self
-            .read(Some(edit.orient), cancel)
-            .map_err(io::Error::other)?;
+        let pixels = match kind {
+            Kind::Jpeg => self.read_with_profile(edit.orient, cancel),
+            Kind::Png => self.read(Some(edit.orient), cancel),
+        };
+        let mut pixels = pixels.map_err(io::Error::other)?;
         if let Some(crop) = crop {
             pixels = cut(&pixels, crop).map_err(io::Error::other)?;
         }
@@ -147,7 +151,7 @@ impl Original {
             Kind::Jpeg => {
                 let new = encode_jpeg(&pixels, options.jpeg_quality).map_err(io::Error::other)?;
                 if Kind::of_data(old) == Some(Kind::Jpeg) {
-                    with_notes(&new, old, pixels.size())
+                    with_notes(&new, old, &pixels)
                 } else {
                     Ok(new)
                 }
@@ -275,8 +279,9 @@ fn with_orientation(file: &[u8], orient: Orientation) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// What the camera and other programs have written into `old`, for `new` with other pixels in sRGB.
-fn with_notes(new: &[u8], old: &[u8], size: Size) -> io::Result<Vec<u8>> {
+/// What the camera and other programs have written into `old`, for `new` with these pixels.
+fn with_notes(new: &[u8], old: &[u8], pixels: &PixelBuf) -> io::Result<Vec<u8>> {
+    let (size, is_srgb) = (pixels.size(), pixels.color == ColorInfo::Srgb);
     let mut kept = Vec::new();
     for (code, contents, _) in segments(old)? {
         let stays = match code {
@@ -285,7 +290,7 @@ fn with_notes(new: &[u8], old: &[u8], size: Size) -> io::Result<Vec<u8>> {
             0xED | 0xFE => true,
             _ => false,
         };
-        if stays && let Some(contents) = note(code, contents.to_owned(), size, true) {
+        if stays && let Some(contents) = note(code, contents.to_owned(), size, is_srgb) {
             jpeg::put_segment(&mut kept, code, &contents)?;
         }
     }
@@ -410,7 +415,7 @@ fn keep_old(file: &Path) -> io::Result<Option<PathBuf>> {
 mod tests {
     use std::sync::Arc;
 
-    use fm_core::{Location, PixelBuf, PlaceId, VPath};
+    use fm_core::{Location, PlaceId, VPath};
     use fm_testkit::corpus_bytes;
 
     use super::*;
@@ -559,5 +564,29 @@ mod tests {
         assert_eq!(names(folder.path()), ["b.jpg", "part.jpg", "part.png"]);
         original(&file).save(&edit, &file, &OPTIONS).unwrap();
         assert_eq!(shown(&file).size(), Size::new(160, 120));
+    }
+
+    #[test]
+    fn a_crop_keeps_the_colour_profile() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("icc.jpg");
+        fs::write(&file, corpus_bytes("icc.jpg")).unwrap();
+        let read = || {
+            let own = original(&file);
+            own.read_with_profile(Orientation::Normal, &Cancel::new())
+                .unwrap()
+        };
+        let old = read();
+        assert!(matches!(old.color, ColorInfo::Icc { .. }));
+        let mut crop = Crop::all(old.size());
+        crop.width = (crop.width / 2.0).floor();
+        let edit = Edit {
+            orient: Orientation::Normal,
+            crop: Some(crop),
+        };
+        original(&file).save(&edit, &file, &OPTIONS).unwrap();
+        let new = read();
+        assert!(new.color == old.color, "another profile");
+        assert!(mean_difference(&new, &cut(&old, &crop).unwrap()) < 3.0);
     }
 }
