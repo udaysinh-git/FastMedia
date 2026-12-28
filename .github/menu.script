@@ -21,7 +21,7 @@ move 560 230
 wait 500
 shot 27-menu-file.png
 # A click beside the menu closes it.
-move 1190 700
+move 300 620
 press
 release
 wait 300
@@ -35,7 +35,7 @@ wait 500
 move 640 487
 wait 1000
 shot 28-menu-folder.png
-move 1190 700
+move 300 620
 press
 release
 wait 300
@@ -51,7 +51,7 @@ release right
 wait 500
 expect selected "3"
 shot 29-menu-several.png
-move 1190 700
+move 300 620
 press
 release
 wait 300
@@ -61,7 +61,7 @@ run browse.move first
 run window.context_menu
 wait 500
 shot 30-menu-key.png
-move 1190 700
+move 300 620
 press
 release
 wait 300

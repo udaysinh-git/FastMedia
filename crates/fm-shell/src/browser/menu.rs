@@ -178,10 +178,10 @@ fn entry(cx: &StateCx<'_>, command: Command, title: Option<String>) -> MenuEntry
     let name = command.id.0;
     let state = commands::find(name).map(|def| (def.state)(cx));
     let title = title.unwrap_or_else(|| text::format(&title_id(name), &[]));
-    let key = Keymap::standard().keys_of(&command).next();
+    let key = key_of(&command);
     let entry = MenuEntry::item(command, title);
     let entry = match key {
-        Some(key) => entry.key(key.to_string()),
+        Some(key) => entry.key(key),
         None => entry,
     };
     match state {
@@ -193,6 +193,17 @@ fn entry(cx: &StateCx<'_>, command: Command, title: Option<String>) -> MenuEntry
         Some(CommandState::Disabled(external::MANY)) => entry.disabled(t!("menu-many")),
         Some(CommandState::Disabled(reason)) => entry.disabled(reason.text()),
     }
+}
+
+/// The key in the browser. The viewer has other keys for some of the same commands.
+fn key_of(command: &Command) -> Option<String> {
+    let keymap = Keymap::standard();
+    let contexts = Contexts::BROWSER | Contexts::EVERYWHERE;
+    let mut keys = keymap.keys_of(command).filter(|key| {
+        let found = keymap.find(contexts, &[*key]);
+        found.iter().any(|bound| bound.command == *command)
+    });
+    keys.next().map(|key| key.to_string())
 }
 
 #[cfg(test)]
@@ -226,6 +237,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_keys_are_those_of_the_browser() {
+        let key = |name| key_of(&Command::new(name));
+        assert_eq!(key("files.copy_to").as_deref(), Some("F8"));
+        assert_eq!(key("files.move_to").as_deref(), Some("F7"));
+        assert_eq!(key("files.open_with"), None);
     }
 
     #[test]
