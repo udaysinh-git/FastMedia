@@ -37,6 +37,11 @@ pub(crate) fn is_loaded() -> bool {
     kept().paths.is_some()
 }
 
+/// Where the files are, once the settings are read.
+pub(crate) fn paths() -> Option<Paths> {
+    kept().paths.clone()
+}
+
 /// Looks at the state. Do not call this module again inside `look`.
 pub(crate) fn read<T>(look: impl FnOnce(&State) -> T) -> T {
     look(&kept().state)

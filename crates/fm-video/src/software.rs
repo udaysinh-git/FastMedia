@@ -1,5 +1,6 @@
 //! Frames through main memory: mpv converts and scales them on the CPU. Works everywhere.
 
+use fm_core::tune;
 use std::sync::Arc;
 
 use fm_core::TextureAlpha;
@@ -7,7 +8,7 @@ use fm_gpu::{GpuContext, SRGB_TO_REC2020, wgpu};
 use fm_mpv_sys::RenderContext;
 use fm_scene::{EyeLayout, SourceEncoding, SurfaceFrame};
 
-use crate::port::{FramePort, MOST_PIXELS, PortError};
+use crate::port::{FramePort, PortError};
 
 /// mpv asks for it, for the start of the pixels and for each row.
 const ALIGNMENT: usize = 64;
@@ -116,7 +117,12 @@ fn slot(gpu: &GpuContext, [width, height]: [u32; 2]) -> Result<Slot, PortError> 
 
 /// Reduces the size to the most that this path can carry and keeps its shape.
 fn capped([width, height]: [u32; 2], most: u32) -> [u32; 2] {
-    let [long, short] = MOST_PIXELS;
+    let [long, short] = match tune::LARGEST_PICTURE.choice() {
+        0 => [1920, 1080],
+        1 => [2560, 1440],
+        2 => [3840, 2160],
+        _ => [u32::MAX; 2],
+    };
     let room = if width >= height {
         [long, short]
     } else {

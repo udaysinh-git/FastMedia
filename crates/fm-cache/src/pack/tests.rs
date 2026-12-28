@@ -322,6 +322,24 @@ fn the_oldest_folders_give_way_and_the_largest_tier_first() {
 }
 
 #[test]
+fn the_limit_counts_files_that_are_open() {
+    let root = tempfile::tempdir().unwrap();
+    let limit = 3 * (PixelFormat::Bc7.bytes(SMALL) + PixelFormat::Bc7.bytes(LARGE));
+    let store = PackThumbs::new(root.path(), limit);
+    // The folder on screen: its files stay open all the time.
+    for n in 0..12 {
+        put(&store, &file("/a", &format!("{n}.jpg")), n);
+        wait(&store);
+    }
+    let files = fs::read_dir(only_pack(root.path())).unwrap();
+    // Asked by path, since a listing can have an old size on Windows.
+    let sizes = files.map(|file| fs::metadata(file.unwrap().path()).unwrap().len());
+    let size: u64 = sizes.sum();
+    assert!(size <= limit, "{size} bytes with a limit of {limit}");
+    assert_eq!(size, lock(&store.shared.state).total);
+}
+
+#[test]
 fn what_was_replaced_is_cleaned_up() {
     let root = tempfile::tempdir().unwrap();
     let at = |n: u64| file("/pictures", &format!("{n:02}.jpg"));

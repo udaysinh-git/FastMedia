@@ -16,6 +16,8 @@ use crate::job::Gpu;
 const BATCH: usize = 16;
 /// Bytes of textures that are kept ready around the screen: 1,300 pictures of 160, 320 of 320.
 const NEARBY: usize = 32 << 20;
+/// They are read when nothing has been missing for this long.
+const CALM: Duration = Duration::from_millis(150);
 
 #[derive(Clone)]
 pub(crate) struct StoredFile {
@@ -102,7 +104,7 @@ impl Core {
         let snapshot = &self.sets.get(&wanted.0.set)?.snapshot;
         // These are stored under another version than that of the listing.
         let row = snapshot.row(wanted.0);
-        row.filter(|row| row.kind != MediaKind::Folder)?;
+        row.filter(|row| row.kind != MediaKind::Folder && self.thumbs.kinds.has(row.kind))?;
         let slot = wanted.0.slot;
         Some(StoredFile {
             wanted: *wanted,
@@ -142,7 +144,17 @@ impl Core {
 
     /// When nothing is missing on screen and next to it: more of the folder, outwards from the
     /// screen, one read at a time. A scroll then finds its pictures on the GPU.
-    pub(super) fn read_nearby(&mut self, gpu: &Gpu) {
+    /// Not at once, or the copies to the GPU would fill the frames in which the screen appears.
+    pub(crate) fn read_nearby(&mut self, now: Duration) {
+        let Some(gpu) = self.gpu.clone().filter(|_| self.thumbs.is_calm) else {
+            self.thumbs.calm_since = None;
+            return;
+        };
+        let start = *self.thumbs.calm_since.get_or_insert(now) + CALM;
+        if now < start {
+            self.wake_at(start);
+            return;
+        }
         if self
             .thumbs
             .running
@@ -177,7 +189,7 @@ impl Core {
                 break;
             }
         }
-        self.read_stored(batch.into_iter(), 1, gpu);
+        self.read_stored(batch.into_iter(), 1, &gpu);
     }
 
     /// Whether a picture of the first screen is about to come from the store.

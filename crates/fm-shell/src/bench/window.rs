@@ -50,13 +50,29 @@ struct Seen {
     /// Cells whose thumbnail is still being made or not on the GPU.
     pending: usize,
     failed: usize,
-    work: Duration,
+    /// Until thumbnails were copied, until the layout, the submit and the present were done.
+    steps: [Duration; 4],
     refresh: Duration,
 }
 
 impl Seen {
     fn is_complete(&self) -> bool {
         self.cells > 0 && self.pending == 0
+    }
+
+    fn work(&self) -> Duration {
+        self.steps[3]
+    }
+
+    /// Each step by itself.
+    fn steps_json(&self) -> String {
+        let [copy, layout, submit, present] = self.steps.map(millis);
+        format!(
+            "{{\"copy\": {copy:.1}, \"layout\": {:.1}, \"submit\": {:.1}, \"present\": {:.1}}}",
+            layout - copy,
+            submit - layout,
+            present - submit,
+        )
     }
 }
 
@@ -69,7 +85,7 @@ pub(crate) fn presented(
     engine: &Engine,
     demand: Option<&Demand>,
     out: &ScreenOut,
-    work: Duration,
+    steps: [Duration; 4],
     refresh: Duration,
 ) {
     let at = Instant::now();
@@ -98,7 +114,7 @@ pub(crate) fn presented(
         pictures: out.thumbs.len(),
         pending,
         failed,
-        work,
+        steps,
         refresh,
     };
     SEEN.lock()
@@ -210,7 +226,8 @@ pub fn pass(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
         // The main thread waits for the result, and may never come to it.
         thread::spawn(move || {
             thread::sleep(CLOSE);
-            eprintln!("fastmedia: the window of the {name} pass does not close");
+            let stage = crate::shutdown::reached();
+            eprintln!("fastmedia: the window of the {name} pass does not close, it is at: {stage}");
             std::process::exit(i32::from(!is_done));
         });
         result
@@ -246,6 +263,8 @@ struct Opened {
     work: f64,
     /// Copies to the GPU in each frame that had some.
     copies: Times,
+    /// The frame that took longest.
+    slowest: Option<Seen>,
 }
 
 impl Driver {
@@ -319,6 +338,7 @@ impl Driver {
             files: (of(Stage::Open).count(), bytes(Stage::Read)),
             work: on_threads.map(|event| millis(event.own)).sum(),
             copies: Times::new(copies.collect()),
+            slowest: slowest(seen.iter().filter(|seen| seen.at <= last.at)),
         })
     }
 
@@ -402,7 +422,7 @@ impl Opened {
             "{{\"cells\": {}, \"pictures\": {}, \"plates_ms\": {:.1}, \"first_picture_ms\": {first}, \
              \"all_something_ms\": {something}, \"all_sharp_ms\": {:.1}, \"frames\": {}, \"egui_passes\": {}, \"wakes\": {}, \
              \"store_files\": {}, \"store_bytes\": {}, \"media_files\": {}, \"media_bytes\": {}, \
-             \"thread_ms\": {:.1}, \"copy_ms\": {}}}",
+             \"thread_ms\": {:.1}, \"copy_ms\": {}, \"slowest_frame_ms\": {}}}",
             self.cells,
             self.pictures,
             self.plates,
@@ -416,11 +436,21 @@ impl Opened {
             self.files.1,
             self.work,
             self.copies.json(),
+            frame_json(self.slowest),
         )
     }
 }
 
+fn slowest<'a>(seen: impl Iterator<Item = &'a Seen>) -> Option<Seen> {
+    seen.max_by_key(|seen| seen.work()).copied()
+}
+
+fn frame_json(frame: Option<Seen>) -> String {
+    frame.map_or("null".into(), |frame| frame.steps_json())
+}
+
 struct Scroll {
+    slowest: Option<Seen>,
     frames: usize,
     /// More than half a refresh.
     late: usize,
@@ -439,11 +469,12 @@ impl Scroll {
         // The commands come 60 times a second at most.
         let due = refresh.max(Duration::from_micros(16_667));
         Self {
+            slowest: slowest(seen.iter()),
             frames: seen.len(),
             late: gaps.iter().filter(|gap| **gap > due.mul_f32(1.5)).count(),
             refresh: millis(refresh),
             intervals: Times::new(gaps.into_iter().map(millis).collect()),
-            work: Times::new(seen.iter().map(|seen| millis(seen.work)).collect()),
+            work: Times::new(seen.iter().map(|seen| millis(seen.work())).collect()),
             with_plates: seen
                 .iter()
                 .filter(|seen| seen.pictures + seen.failed < seen.cells)
@@ -471,13 +502,14 @@ impl Scroll {
     fn json(&self) -> String {
         format!(
             "{{\"frames\": {}, \"late\": {}, \"with_plates\": {}, \"refresh_ms\": {:.2}, \
-             \"interval_ms\": {}, \"work_ms\": {}}}",
+             \"interval_ms\": {}, \"work_ms\": {}, \"slowest_frame_ms\": {}}}",
             self.frames,
             self.late,
             self.with_plates,
             self.refresh,
             self.intervals.json(),
             self.work.json(),
+            frame_json(self.slowest),
         )
     }
 }

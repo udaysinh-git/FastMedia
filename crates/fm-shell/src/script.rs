@@ -17,6 +17,7 @@
 //! | `wait flight <percent>` | until a picture has come this far, 0 in the grid, 100 in the viewer |
 //! | `speed <factor>` | of all movements, from 0.1 to 2 |
 //! | `run <command>` | as in `keys.toml`, for instance `view.pan right` |
+//! | `send <command>` | the same from another thread, a second later, as a system menu does |
 //! | `move <x> <y>` | the pointer, in physical pixels |
 //! | `move bottom` | near the lower edge, where the controller comes from |
 //! | `move timeline <percent>`, `move play` | a part of the controller |
@@ -85,6 +86,7 @@ enum Step {
     Flight(f32),
     Speed(f32),
     Run(Command),
+    Send(String),
     Move(f64, f64),
     MoveTo(Place),
     Wheel(f32, bool),
@@ -167,6 +169,8 @@ enum What {
 pub enum ScriptStep {
     /// Run it, then report through [`Script::ran`].
     Run(Command),
+    /// From another thread, a second later. Do not ask again until a frame is drawn.
+    Send(String),
     Open(PathBuf),
     /// Input as from the system.
     Input(Vec<WindowEvent>),
@@ -282,6 +286,7 @@ impl Script {
                 self.advance();
                 return match step {
                     Step::Run(command) => ScriptStep::Run(command),
+                    Step::Send(command) => ScriptStep::Send(command),
                     Step::Open(path) => ScriptStep::Open(path),
                     Step::Drop(path) => ScriptStep::Input(vec![WindowEvent::DroppedFile(path)]),
                     Step::Shot(path) => ScriptStep::Shot(path),
@@ -307,16 +312,6 @@ impl Script {
             return fail("waited too long".into());
         }
         ScriptStep::Wait(Some(now + LOOK_AGAIN))
-    }
-
-    /// When to look again, if a shot comes next and the first frame may still come. The graphics
-    /// can take longer to start than the folder to be listed.
-    pub fn waits_to_shoot(&mut self, now: Instant) -> Option<Instant> {
-        let (_, Step::Shot(_)) = self.steps.get(self.next)? else {
-            return None;
-        };
-        let since = *self.since.get_or_insert(now);
-        (now < since + PATIENCE).then_some(now + LOOK_AGAIN)
     }
 
     fn advance(&mut self) {
@@ -387,6 +382,10 @@ fn step(line: &str) -> Option<Step> {
         }
         "speed" => Step::Speed(rest.parse().ok()?),
         "wait" => Step::Pause(Duration::from_millis(rest.parse().ok()?)),
+        "send" => {
+            commands::parse(rest)?;
+            Step::Send(rest.into())
+        }
         "run" => Step::Run(commands::parse(rest)?),
         "move" if rest == "bottom" => Step::MoveTo(Place::Bottom),
         "move" if rest == "play" => Step::MoveTo(Place::Play),

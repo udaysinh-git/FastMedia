@@ -3,15 +3,18 @@
 use super::*;
 
 pub(super) const ROWS: &[Setting] = &[
-    choice("image.smoothing", "auto", &["auto", "smooth", "sharp"]),
+    choice("image.smoothing", "auto", &["auto", "smooth", "sharp"]).wired(),
     toggle("image.pixel_grid", true).wired(),
-    toggle("image.pixel_values", true),
-    choice("image.color_format", "hex", &["hex", "rgb", "hsl"]).look(Look::Segments),
+    toggle("image.pixel_values", true).wired(),
+    choice("image.color_format", "hex", &["hex", "rgb", "hsl"])
+        .look(Look::Segments)
+        .wired(),
     choice(
         "image.transparency",
         "checkerboard",
         &["checkerboard", "black", "white", "canvas"],
-    ),
+    )
+    .wired(),
     toggle("image.use_profiles", true).applies(Applies::NextFile),
     place("image.display_profile", "system", &["system", "srgb"], true),
     toggle("image.hdr", true).applies(Applies::Restart),
@@ -26,7 +29,8 @@ pub(super) const ROWS: &[Setting] = &[
         .wired(),
     choice("image.animation_loops", "file", &["file", "always"])
         .look(Look::Segments)
-        .applies(Applies::NextFile),
+        .applies(Applies::NextFile)
+        .wired(),
     toggle("image.auto_save_rotation", false).group("pictures-saving"),
     slider("image.jpeg_quality", 92.0, [1.0, 100.0], 1.0, Unit::None),
     toggle("image.backup", true),

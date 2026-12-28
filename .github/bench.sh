@@ -35,6 +35,9 @@ copies tif-6mp 20
 copies jxl-6mp 12
 copies avif-12mp 12
 copies heic-12mp 12
+copies heic-12mp-tiles 12
+copies jpg-24mp-plain 60
+copies jpg-12mp-plain 60
 for film in "$work"/film-*; do copies "$(basename "$film")" 10; done
 
 mkdir -p "$work/song" "$work/corpus" "$work/mixed"
