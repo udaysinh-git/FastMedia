@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use fm_config::Settings;
 use fm_core::{
-    Cancel, DecodeError, FormatId, GridSource as _, ItemId, MediaKind, Orientation, SetId, Size,
+    Cancel, DecodeError, FormatId, GridSource as _, ItemId, Location, MediaKind, Orientation,
+    SetSnapshot, Size,
 };
 use fm_engine::{Engine, ItemView};
 use fm_gpu::{Rect, wgpu};
@@ -51,8 +52,15 @@ pub(crate) struct Film {
     player: Option<Rc<Player>>,
     /// The item that plays.
     item: Option<(ItemId, PathBuf)>,
-    /// Of the item.
+    /// A song that plays on while the window shows folders or pictures. Never next to `item`.
+    aside: Option<(ItemId, PathBuf)>,
+    /// Of either.
     kind: Option<MediaKind>,
+    /// Where the file is, for opening it again.
+    at: Option<Location>,
+    /// A song that gave way to a film, and its position.
+    interrupted: Option<(File, Duration)>,
+    keep_music: bool,
     /// What is kept about them.
     places: Places,
     shape: Shape,
@@ -62,6 +70,37 @@ pub(crate) struct Film {
     parked: Option<Box<dyn MediaView>>,
     /// What the interface knows.
     seen: Playback,
+}
+
+/// Something to play.
+#[derive(Clone, Debug)]
+pub(super) struct File {
+    pub item: ItemId,
+    pub kind: MediaKind,
+    /// A file of a server has its address here.
+    pub path: PathBuf,
+    pub at: Location,
+}
+
+impl File {
+    /// `None` for an item that the player does not play.
+    pub fn of(engine: &Engine, set: &SetSnapshot, item: ItemId) -> Option<Self> {
+        let kind = set.row(item)?.kind;
+        let at = set.store.location(item.slot)?;
+        if !is_film(kind) || at.member.is_some() {
+            return None;
+        }
+        let path = match at.path.as_local() {
+            Some(path) => path.to_owned(),
+            None => engine.servers().url(&at)?.into(),
+        };
+        Some(Self {
+            item,
+            kind,
+            path,
+            at,
+        })
+    }
 }
 
 impl Film {
@@ -78,6 +117,72 @@ impl Film {
     /// What plays. A file of a server has its address here.
     pub(super) fn file(&self) -> Option<&Path> {
         self.item.as_ref().map(|(_, file)| file.as_path())
+    }
+
+    /// What plays, in the viewer or aside.
+    pub(super) fn open_file(&self) -> Option<(ItemId, MediaKind, &Path)> {
+        let (item, path) = self.item.as_ref().or(self.aside.as_ref())?;
+        Some((*item, self.kind?, path))
+    }
+
+    /// The same for the state of the player.
+    pub(super) fn state(&self) -> Option<Playback> {
+        self.open_file()?;
+        Some(self.shape.read(self.player.as_ref()?))
+    }
+
+    /// The song that plays while the window shows something else.
+    pub(crate) fn music(&self) -> Option<Playback> {
+        self.aside.as_ref()?;
+        self.state()
+    }
+
+    /// Whether the song has its bar in the browser, or gets one when the viewer closes.
+    pub(super) fn has_bar(&self) -> bool {
+        self.aside.is_some() || self.keeps_on()
+    }
+
+    fn keeps_on(&self) -> bool {
+        self.keep_music
+            && self.kind() == Some(MediaKind::Audio)
+            && self
+                .playback()
+                .is_some_and(|now| now.is_playing() || now.stage == Phase::Opening)
+    }
+
+    pub(super) fn waker(&self) -> Option<Wake> {
+        self.wake.clone()
+    }
+
+    /// Whether a song waits for the end of a film.
+    pub(super) fn is_interrupted(&self) -> bool {
+        self.interrupted.is_some()
+    }
+
+    /// The song that gave way to a film, once that is gone.
+    pub(super) fn take_interrupted(&mut self) -> Option<(File, Duration)> {
+        let is_free = self.item.is_none() && self.aside.is_none();
+        self.interrupted.take_if(|_| is_free)
+    }
+
+    /// Opens a file and returns where it goes on.
+    fn open(
+        &mut self,
+        player: &Player,
+        engine: &Engine,
+        settings: &Settings,
+        file: &File,
+    ) -> Option<Duration> {
+        self.remember();
+        let start = self
+            .places
+            .start(engine, settings, (file.item, file.kind, &file.path));
+        load(player, engine, &file.at, &file.path, start);
+        self.places.opened(player, settings);
+        self.at = Some(file.at.clone());
+        self.kind = Some(file.kind);
+        self.seen = Playback::default();
+        start
     }
 
     /// `None` while no video and no sound is in the viewer.
@@ -136,6 +241,7 @@ impl Film {
             }
         }
         self.set = set;
+        self.keep_music = settings.playback.keep_music;
         self.places.configured();
     }
 
@@ -153,7 +259,8 @@ impl Film {
 
     /// Notes where the file is left.
     pub(super) fn remember(&mut self) {
-        if let (Some(_), Some(player)) = (&self.item, &self.player) {
+        if let (Some(_), Some(player)) = (self.item.as_ref().or(self.aside.as_ref()), &self.player)
+        {
             self.places.note(&player.playback());
         }
     }
@@ -163,7 +270,8 @@ impl Film {
     }
 
     pub fn order(&self, order: Order) -> Outcome {
-        let Some(player) = self.player.as_ref().filter(|_| self.item.is_some()) else {
+        let is_open = self.item.is_some() || self.aside.is_some();
+        let Some(player) = self.player.as_ref().filter(|_| is_open) else {
             return Outcome::Ignored;
         };
         player.command(order);
@@ -202,15 +310,45 @@ impl Film {
     }
 }
 
-/// Ends the film, for instance because the browser is shown.
+/// The window shows something else, for instance the browser. A film ends there, and a song that
+/// plays goes on.
+pub(super) fn step_aside(viewer: &mut ViewerState) {
+    let film = &mut viewer.film;
+    if film.item.is_none() {
+        return;
+    }
+    if film.keeps_on() {
+        film.remember();
+        film.aside = film.item.take();
+        put_back(viewer);
+    } else {
+        stop(viewer);
+    }
+}
+
+/// Ends whatever plays.
 pub(super) fn leave(viewer: &mut ViewerState) {
-    viewer.film.remember();
-    if viewer.film.item.take().is_none() {
+    viewer.film.interrupted = None;
+    stop(viewer);
+}
+
+fn stop(viewer: &mut ViewerState) {
+    let film = &mut viewer.film;
+    film.remember();
+    let was_shown = film.item.take().is_some();
+    if film.aside.take().is_none() && !was_shown {
         return;
     }
     if let Some(player) = &viewer.film.player {
         player.stop();
     }
+    if was_shown {
+        put_back(viewer);
+    }
+}
+
+/// The picture view comes back in place of that of the film.
+fn put_back(viewer: &mut ViewerState) {
     viewer.film.seen = Playback::default();
     if viewer
         .view
@@ -226,49 +364,91 @@ fn is_film(kind: MediaKind) -> bool {
     matches!(kind, MediaKind::Video | MediaKind::Audio)
 }
 
-/// The file in focus when it is a video or a sound. One of a server has its address in place of the
-/// path.
-fn wanted(window: &WindowState, engine: &Engine) -> Option<(ItemId, MediaKind, PathBuf)> {
+/// The file in focus when it is a video or a sound.
+fn wanted(window: &WindowState, engine: &Engine) -> Option<File> {
     let item = window.focus.filter(|_| window.mode != Mode::Browser)?;
     let set = engine.snapshot(window.set?)?;
-    let kind = set.row(item)?.kind;
-    let at = set.store.location(item.slot)?;
-    if !is_film(kind) || at.member.is_some() {
-        return None;
-    }
-    let path = match at.path.as_local() {
-        Some(path) => path.to_owned(),
-        None => engine.servers().url(&at)?.into(),
+    File::of(engine, &set, item)
+}
+
+/// Plays a song while the window shows something else. `rest` is the position where it waits for
+/// the user.
+pub(super) fn play_aside(
+    window: &mut WindowState,
+    engine: &Engine,
+    file: &File,
+    rest: Option<Duration>,
+) {
+    let film = &mut window.viewer.film;
+    let Some(player) = film.player.clone().or_else(|| start(film)) else {
+        return;
     };
-    Some((item, kind, path))
+    film.open(&player, engine, &window.settings, file);
+    film.aside = Some((file.item, file.path.clone()));
+    if let Some(rest) = rest {
+        film.order(Order::SeekTo {
+            to: rest.as_secs_f64(),
+            exact: true,
+        });
+        film.order(Order::Pause(true));
+    }
+    window.dirty |= Dirty::BROWSER | Dirty::CHROME;
+}
+
+/// Opens the file that has come into focus while nobody sees the window, which draws no frames then.
+pub(super) fn play_unseen(window: &mut WindowState, engine: &Engine) {
+    let Some(file) = wanted(window, engine) else {
+        return;
+    };
+    let film = &mut window.viewer.film;
+    if let Some(player) = film.player.clone() {
+        film.open(&player, engine, &window.settings, &file);
+        film.item = Some((file.item, file.path));
+    }
 }
 
 /// Plays what is in focus. Returns false when that is no film.
 pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     let wanted = wanted(window, cx.engine);
     let viewer = &mut window.viewer;
-    let Some((item, kind, path)) = wanted else {
-        leave(viewer);
+    let Some(file) = wanted else {
+        step_aside(viewer);
         return false;
     };
+    let File {
+        item, kind, path, ..
+    } = file.clone();
     let film = &mut viewer.film;
     let Some(player) = film.player.clone().or_else(|| start(film)) else {
         return false;
     };
+    if film.aside.is_some() {
+        film.remember();
+        let position = player.playback().position;
+        let song = film.aside.take();
+        if kind == MediaKind::Audio {
+            // The same song just gets its picture back.
+            film.item = song;
+            film.interrupted = None;
+        } else if let (Some((item, path)), Some(at)) = (song, film.at.clone()) {
+            let kind = MediaKind::Audio;
+            let song = File {
+                item,
+                kind,
+                path,
+                at,
+            };
+            film.interrupted = Some((song, position));
+        }
+    }
     let is_new = film.places.again() || film.item.as_ref().is_none_or(|(_, old)| *old != path);
     if is_new {
-        film.remember();
-        let file = (item, kind, path.as_path());
-        let start = film.places.start(cx.engine, &window.settings, file);
-        load(&player, cx.engine, window.set, item, &path, start);
-        film.places.opened(&player, &window.settings);
-        if let Some(start) = start {
+        if let Some(start) = film.open(&player, cx.engine, &window.settings, &file) {
             let text = t!("playback-resumed", time = text::duration(start));
             let notice = Notice::new(text).action(t!("playback-start-over"));
             window.offers.say(notice, Command::new("playback.start"));
             window.dirty |= Dirty::CHROME;
         }
-        film.seen = Playback::default();
         viewer.shown = None;
         let mut stage = viewer.stage.borrow_mut();
         // The picture view would show it again for a moment.
@@ -317,21 +497,12 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     true
 }
 
-fn load(
-    player: &Player,
-    engine: &Engine,
-    set: Option<SetId>,
-    item: ItemId,
-    path: &Path,
-    start: Option<Duration>,
-) {
+fn load(player: &Player, engine: &Engine, at: &Location, path: &Path, start: Option<Duration>) {
     let start = start.unwrap_or_default();
-    let set = set.and_then(|set| engine.snapshot(set));
-    let location = set.and_then(|set| set.store.location(item.slot));
-    let remote = location.filter(|at| at.path.as_local().is_none());
-    let Some(location) = remote else {
+    if at.path.as_local().is_some() {
         return player.load_at(path, start);
-    };
+    }
+    let location = at.clone();
     let servers = engine.servers();
     let extension = path.extension().unwrap_or_default().to_string_lossy();
     let open = move |cancel: &Cancel| servers.read(&location, cancel);

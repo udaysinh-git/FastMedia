@@ -217,6 +217,8 @@ mod films {
         viewing: Option<SetId>,
         /// The file came by going through a folder.
         paging: bool,
+        /// The next file comes by itself, at the end of the one before.
+        going_on: bool,
         /// The file was opened before the state was read.
         early: bool,
         /// It has to be opened again, now that the state is there.
@@ -304,6 +306,11 @@ mod films {
             self.again
         }
 
+        /// The next file is not one that the user pages to.
+        pub fn goes_on(&mut self) {
+            self.going_on = true;
+        }
+
         /// The settings were read. Files that were opened before that did not know their place.
         pub fn configured(&mut self) {
             if self.early && keep::is_loaded() {
@@ -323,7 +330,8 @@ mod films {
         ) -> Option<Duration> {
             let again = std::mem::take(&mut self.again);
             self.early = !keep::is_loaded();
-            self.paging = !again && self.viewing == Some(item.set);
+            let going_on = std::mem::take(&mut self.going_on);
+            self.paging = !again && !going_on && self.viewing == Some(item.set);
             self.noted = None;
             let keys = may_remember(engine, settings, item).then(|| {
                 let folder = file.parent().unwrap_or(file);

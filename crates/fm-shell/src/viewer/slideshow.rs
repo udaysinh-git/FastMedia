@@ -33,7 +33,7 @@ struct Run {
     was_full_screen: bool,
     paused: bool,
     clock: Clock,
-    shuffle: Shuffle,
+    shuffle: Shuffle<ItemId>,
     /// Of a random order, known early so that it can be decoded.
     next: Option<ItemId>,
     /// The user does not want to wait.

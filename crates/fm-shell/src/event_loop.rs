@@ -842,6 +842,14 @@ impl App {
         if self.windows[index].timers.take_due(Timer::Script, now) {
             self.step_script(event_loop);
         }
+        #[cfg(feature = "video")]
+        {
+            // Music goes on in a window that nobody sees.
+            let window = &mut self.windows[index];
+            if window.state.dirty.contains(Dirty::MEDIA) && !window.wants_frame() {
+                viewer::queue::unseen(&mut window.state, &self.shared.engine);
+            }
+        }
         let window = &self.windows[index];
         if window.wants_frame() {
             window.window.request_redraw();

@@ -88,10 +88,14 @@ pub(super) fn model(cx: &MenuCx<'_>) -> ControllerModel {
         range: 0.0..=130.0,
         idle: now.muted,
     };
+    let (previous, next) = match cx.kind {
+        MediaKind::Audio => ("playback.previous", "playback.next"),
+        _ => ("nav.previous", "nav.next"),
+    };
     let mut controls = vec![
-        Control::Button(button("nav.previous", icon::SKIP_BACK)),
+        Control::Button(button(previous, icon::SKIP_BACK)),
         Control::Button(play),
-        Control::Button(button("nav.next", icon::SKIP_FORWARD)),
+        Control::Button(button(next, icon::SKIP_FORWARD)),
         Control::Gap,
         Control::Button(button("playback.mute", controller::volume_icon(now.muted))),
         Control::Slider(volume),
