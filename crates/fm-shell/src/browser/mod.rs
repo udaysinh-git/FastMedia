@@ -56,7 +56,7 @@ use crate::sidebar;
 use crate::state::{Mode, Origin, WindowState};
 
 pub(crate) use header::KEYS;
-pub(crate) use usual::{keep as keep_view, take as take_usual};
+pub(crate) use usual::{keep as keep_view, take as take_usual, take_again as take_usual_again};
 
 /// Points.
 const HEADER: f32 = 40.0;

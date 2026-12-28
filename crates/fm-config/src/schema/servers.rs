@@ -1,0 +1,86 @@
+//! Connections, and what is fetched and kept.
+
+use super::*;
+
+pub(super) const ROWS: &[Setting] = &[
+    toggle("remote.reconnect", true).group("servers-connection"),
+    stops(
+        "remote.idle_disconnect_minutes",
+        5.0,
+        &[0.0, 1.0, 5.0, 15.0],
+        Unit::Minutes,
+    ),
+    number(
+        "remote.connect_seconds",
+        10.0,
+        [3.0, 60.0],
+        1.0,
+        Unit::Seconds,
+    )
+    .applies(Applies::NewConnection),
+    number(
+        "remote.answer_seconds",
+        20.0,
+        [5.0, 120.0],
+        5.0,
+        Unit::Seconds,
+    )
+    .applies(Applies::NewConnection),
+    toggle("remote.find_servers", true),
+    toggle("remote.warn_plain_http", true),
+    toggle("remote.use_ssh_agent", true).applies(Applies::NewConnection),
+    toggle("remote.use_ssh_config", true).applies(Applies::NewConnection),
+    toggle("remote.known_hosts", true).applies(Applies::NewConnection),
+    file("remote.rclone_path").applies(Applies::NewConnection),
+    stops(
+        "cache.originals_limit_mb",
+        5120.0,
+        &[
+            0.0, 500.0, 1024.0, 2048.0, 5120.0, 10240.0, 20480.0, 51200.0, 102400.0, 204800.0,
+        ],
+        Unit::Megabytes,
+    )
+    .group("servers-kept"),
+    toggle("cache.keep_listings", true),
+    toggle("remote.server_previews", true).group("servers-previews"),
+    choice(
+        "remote.thumbs_without_server",
+        "embedded_and_small",
+        &["embedded", "embedded_and_small", "all", "off"],
+    ),
+    slider("remote.thumb_mb", 8.0, [1.0, 100.0], 1.0, Unit::Megabytes),
+    choice(
+        "remote.video_thumbs",
+        "server",
+        &["server", "always", "off"],
+    ),
+    number(
+        "remote.read_ahead_pictures",
+        2.0,
+        [0.0, 10.0],
+        1.0,
+        Unit::None,
+    ),
+    stops(
+        "video.network_cache_mb",
+        150.0,
+        &[64.0, 150.0, 300.0, 500.0],
+        Unit::Megabytes,
+    )
+    .group("servers-films")
+    .applies(Applies::NextFile),
+    stops(
+        "video.network_back_mb",
+        50.0,
+        &[0.0, 50.0, 120.0],
+        Unit::Megabytes,
+    )
+    .applies(Applies::NextFile),
+    stops(
+        "video.network_retry_minutes",
+        2.0,
+        &[0.0, 2.0, 10.0],
+        Unit::Minutes,
+    )
+    .applies(Applies::NextFile),
+];

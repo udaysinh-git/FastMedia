@@ -1,0 +1,147 @@
+//! Films, songs and subtitles.
+
+use super::*;
+
+pub(super) const ROWS: &[Setting] = &[
+    toggle("playback.hardware_decoding", true)
+        .group("playback-picture")
+        .wired(),
+    choice(
+        "playback.largest_picture",
+        "1080p",
+        &["1080p", "1440p", "2160p", "window"],
+    ),
+    choice("playback.deinterlace", "off", &["off", "auto", "on"]).look(Look::Segments),
+    choice(
+        "playback.crop_bars",
+        "manual",
+        &["manual", "automatic", "off"],
+    ),
+    choice(
+        "playback.tone_mapping",
+        "automatic",
+        &["automatic", "soft", "clip"],
+    )
+    .look(Look::Segments),
+    choice("playback.adjust", "per_file", &["per_file", "for_all"]).look(Look::Segments),
+    choice(
+        "playback.click",
+        "controller",
+        &["controller", "pause", "nothing"],
+    ),
+    number(
+        "playback.mini_width",
+        480.0,
+        [240.0, 1920.0],
+        20.0,
+        Unit::Pixels,
+    ),
+    toggle("playback.autoplay", true)
+        .group("playback-ends")
+        .applies(Applies::NextFile),
+    choice("playback.when_paging", "play", &["play", "paused", "muted"])
+        .look(Look::Segments)
+        .applies(Applies::NextFile)
+        .wired(),
+    toggle("playback.resume", true)
+        .applies(Applies::NextFile)
+        .wired(),
+    choice(
+        "playback.at_end",
+        "next_same_kind",
+        &["next_same_kind", "stop", "repeat_file", "repeat_folder"],
+    ),
+    choice("playback.repeat", "off", &["off", "one", "folder"]).look(Look::Segments),
+    toggle("playback.shuffle", false),
+    number(
+        "playback.up_next_seconds",
+        10.0,
+        [0.0, 120.0],
+        5.0,
+        Unit::Seconds,
+    ),
+    number(
+        "playback.skip_seconds",
+        85.0,
+        [5.0, 600.0],
+        5.0,
+        Unit::Seconds,
+    ),
+    toggle("playback.keep_music", true),
+    choice("audio.open_in", "bar", &["bar", "viewer"]).look(Look::Segments),
+    toggle("playback.awake", true),
+    toggle("playback.remember_volume", true).group("playback-sound"),
+    slider(
+        "playback.start_volume",
+        100.0,
+        [0.0, 100.0],
+        5.0,
+        Unit::Percent,
+    )
+    .applies(Applies::Restart),
+    stops(
+        "playback.largest_volume",
+        100.0,
+        &[100.0, 130.0, 150.0, 200.0],
+        Unit::Percent,
+    ),
+    choice("playback.loudness", "off", &["off", "track", "album"]),
+    text("playback.equalizer", "flat"),
+    toggle("playback.night_mode", false),
+    toggle("playback.skip_silence", false),
+    text("playback.device", "auto").wired(),
+    toggle("playback.exclusive", false).applies(Applies::NextFile),
+    number("playback.short_step", 5.0, [1.0, 60.0], 1.0, Unit::Seconds).group("playback-controls"),
+    number("playback.long_step", 60.0, [5.0, 600.0], 5.0, Unit::Seconds),
+    number("playback.volume_step", 2.0, [1.0, 20.0], 1.0, Unit::Percent),
+    choice(
+        "playback.remember_speed",
+        "never",
+        &["never", "per_file", "always"],
+    )
+    .applies(Applies::NextFile)
+    .wired(),
+    slider(
+        "playback.hide_controls",
+        2.0,
+        [1.0, 10.0],
+        1.0,
+        Unit::Seconds,
+    ),
+    choice("playback.previews", "local", &["local", "always", "off"]),
+    toggle("playback.media_keys", true),
+    list("playback.audio_languages", 9, false)
+        .group("playback-subtitles")
+        .applies(Applies::NextFile)
+        .wired(),
+    list("subtitles.languages", 9, false)
+        .applies(Applies::NextFile)
+        .wired(),
+    choice("subtitles.show", "auto", &["auto", "always", "forced_only"])
+        .applies(Applies::NextFile)
+        .wired(),
+    choice("subtitles.search", "exact", &["exact", "fuzzy", "off"])
+        .applies(Applies::NextFile)
+        .wired(),
+    slider("subtitles.scale", 1.0, [0.5, 3.0], 0.05, Unit::Factor).wired(),
+    text("subtitles.font", "").wired(),
+    choice(
+        "subtitles.color",
+        "",
+        &["", "#ffff00", "#c0c0c0", "#00ffff", "#00ff00"],
+    )
+    .look(Look::Swatches)
+    .wired(),
+    toggle("subtitles.box", false).wired(),
+    slider(
+        "subtitles.position",
+        100.0,
+        [0.0, 100.0],
+        5.0,
+        Unit::Percent,
+    )
+    .wired(),
+    toggle("subtitles.override_styled", false).wired(),
+    folder("playback.frame_folder").group("playback-frames"),
+    choice("playback.frame_format", "png", &["png", "jpg"]).look(Look::Segments),
+];
