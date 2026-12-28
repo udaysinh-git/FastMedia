@@ -78,6 +78,11 @@ impl FilePlace {
         }
         agree(self.size, size) && agree(self.date, date)
     }
+
+    /// Whether it is the same file, whatever its name is now. Both have to be known.
+    fn is_twin(&self, size: Option<u64>, date: Option<i64>) -> bool {
+        self.size.is_some() && self.date.is_some() && (self.size, self.date) == (size, date)
+    }
 }
 
 impl Progress {
@@ -103,9 +108,17 @@ impl Progress {
         self.files.iter().find(|file| file.key == key)
     }
 
-    /// Takes the place of what was known of the file. One that is empty is forgotten.
+    /// A file with this size and date under another path. It has a new name or a new folder.
+    pub fn moved(&self, size: u64, date: Option<i64>) -> Option<&FilePlace> {
+        let mut files = self.files.iter();
+        files.find(|file| file.is_twin(Some(size), date))
+    }
+
+    /// Takes the place of what was known of the file, also under its old name. One that is empty is
+    /// forgotten.
     pub fn note(&mut self, place: FilePlace) {
-        self.files.retain(|file| file.key != place.key);
+        self.files
+            .retain(|file| file.key != place.key && !file.is_twin(place.size, place.date));
         if !place.is_empty() {
             self.files.insert(0, place);
             self.files.truncate(MOST_FILES);
@@ -180,5 +193,28 @@ mod tests {
             ..place(1)
         });
         assert_eq!(read.file("1"), None);
+    }
+
+    #[test]
+    fn a_file_with_another_name_keeps_its_place() {
+        let mut progress = Progress::default();
+        let old = FilePlace {
+            key: "old".into(),
+            size: Some(5),
+            date: Some(7),
+            seconds: Some(90.0),
+            ..FilePlace::default()
+        };
+        progress.note(old.clone());
+        assert_eq!(progress.moved(5, Some(7)), Some(&old));
+        assert_eq!(progress.moved(5, Some(8)), None);
+        assert_eq!(progress.moved(5, None), None);
+        // Seen to its end under the new name, so nothing is left of the old one.
+        progress.note(FilePlace {
+            key: "new".into(),
+            seconds: None,
+            ..old
+        });
+        assert_eq!(progress, Progress::default());
     }
 }
