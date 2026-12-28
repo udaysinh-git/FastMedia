@@ -10,12 +10,15 @@ use fm_video::Wake;
 
 use crate::startup::spawn;
 
+/// Where the questions go, and where the answers come from.
+type Reader = (Sender<PathBuf>, Receiver<(PathBuf, Tags)>);
+
 /// The thread starts with the first question and ends with the window.
 #[derive(Default)]
 pub(super) struct SongTags {
     /// `None` for a file that was asked for.
     known: HashMap<PathBuf, Option<Tags>>,
-    thread: Option<(Sender<PathBuf>, Receiver<(PathBuf, Tags)>)>,
+    thread: Option<Reader>,
 }
 
 impl SongTags {
@@ -48,7 +51,7 @@ impl SongTags {
     }
 }
 
-fn start(wake: Wake) -> (Sender<PathBuf>, Receiver<(PathBuf, Tags)>) {
+fn start(wake: Wake) -> Reader {
     let (questions, asked) = channel::<PathBuf>();
     let (answer, answers) = channel();
     let started = spawn("song tags", move || {

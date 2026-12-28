@@ -70,7 +70,6 @@ mod song {
             .max_rect(inner)
             .layout(Layout::left_to_right(Align::Center));
         let ui = &mut ui.new_child(builder);
-        ui.spacing_mut().item_spacing = vec2(space::S8, 0.0);
 
         let middle = inner.center().y;
         let cover =
@@ -124,7 +123,6 @@ mod song {
             .max_rect(Rect::from_min_max(pos2(end, inner.top()), inner.max))
             .layout(Layout::right_to_left(Align::Center));
         let ui = &mut ui.new_child(builder);
-        ui.spacing_mut().item_spacing = vec2(space::S8, 0.0);
         button(ui, icon::X, &t!("queue-close"), "playback.close");
         if area.width() < NARROW {
             return;
