@@ -217,6 +217,7 @@ case "${RUNNER_OS:-}" in
     taskkill //F //IM notepad.exe || true
     ;;
   macOS)
+    sleep 5
     pgrep -l TextEdit
     chosen=$(limited 30 osascript -e 'tell application "Finder" to get POSIX path of (item 1 of (get selection) as alias)' || true)
     echo "Chosen in Finder: $chosen"

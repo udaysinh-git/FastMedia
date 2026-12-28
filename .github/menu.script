@@ -82,5 +82,5 @@ wait 2000
 run browse.move right
 expect name "run.sh"
 run browse.open
-wait 5000
+wait 1500
 expect mode "browser"

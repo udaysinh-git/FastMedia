@@ -10,3 +10,4 @@ foreach ($try in 1..30) {
 "After $try tries: $(@(Get-Process explorer -ErrorAction Ignore).Count) explorer, $($windows.Count) windows"
 $windows | ForEach-Object { "Window: $($_.LocationURL)" }
 $chosen | ForEach-Object { "Chosen: $_" }
+$windows | ForEach-Object { "In focus: $($_.Document.FocusedItem.Path)" }
