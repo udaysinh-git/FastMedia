@@ -14,6 +14,7 @@ use zune_jpeg::zune_core::options::DecoderOptions;
 use zune_jpeg::{JpegDecoder, JpegScale};
 
 use crate::exif::ExifData;
+use crate::jpeg_small::{self, Miss};
 use crate::rows::no_regions;
 use crate::{input, mpf, profile};
 
@@ -156,9 +157,19 @@ impl JpegReader {
     fn show_preview(
         &self,
         reader: &JpegReader,
+        min_edge: u32,
         ctx: &DecodeCtx,
     ) -> Result<Option<Decoded>, DecodeError> {
-        let small = match reader.decode_with(Target::Full, ctx, stop(ctx)) {
+        // Large ones are common. Twice the size leaves enough for the next larger thumbnail.
+        let target = if ctx.limits.thumbnail {
+            Target::Fit {
+                width: min_edge.saturating_mul(4),
+                height: min_edge.saturating_mul(4),
+            }
+        } else {
+            Target::Full
+        };
+        let small = match reader.decode_with(target, ctx, stop(ctx)) {
             Ok(small) => small.base,
             Err(e @ (DecodeError::Cancelled | DecodeError::TimedOut)) => return Err(e),
             Err(_) => return Ok(None),
@@ -191,6 +202,12 @@ impl JpegReader {
         stop: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Result<Decoded, DecodeError> {
         let stored = self.info.size;
+        if ctx.limits.thumbnail
+            && let Target::Fit { width, height } = target
+            && let Some(small) = self.small(Size::new(width, height), ctx)?
+        {
+            return self.finished(small, true);
+        }
         let scale = match target {
             Target::Full => None,
             Target::Fit { .. } if self.lossless => None,
@@ -235,13 +252,62 @@ impl JpegReader {
             run(pixels.bytes_mut())?;
         }
 
+        self.finished(pixels, scale.is_some())
+    }
+
+    /// For a thumbnail, with at least half of the sides that the picture has in `area`. `None`
+    /// when the file needs the general decoder.
+    fn small(&self, area: Size, ctx: &DecodeCtx) -> Result<Option<PixelBuf>, DecodeError> {
+        let is_gray = match self.input {
+            ColorSpace::Luma => true,
+            ColorSpace::YCbCr => false,
+            _ => return Ok(None),
+        };
+        if self.lossless {
+            return Ok(None);
+        }
+        let stored = self.info.size;
+        let area = self.info.orientation.apply(area);
+        let area = Size::new(area.width.div_ceil(2), area.height.div_ceil(2));
+        let scales = [
+            (1, JpegScale::Eighth),
+            (2, JpegScale::Quarter),
+            (4, JpegScale::Half),
+        ];
+        let Some((side, size)) = { scales.into_iter() }
+            .map(|(side, scale)| (side, scaled(stored, scale)))
+            .find(|(_, size)| size.width >= area.width || size.height >= area.height)
+        else {
+            return Ok(None);
+        };
+        let format = if is_gray {
+            PixelFormat::Gray8
+        } else {
+            PixelFormat::Rgba8
+        };
+        // The planes have two bytes for each pixel at most.
+        ctx.limits
+            .check_output(format.bytes(size) + size.pixels() * 6)?;
+        let mut pixels = PixelBuf::new(format, size, Alpha::Opaque)?;
+        pixels.color = self.info.color.clone();
+        pixels.color_assumed = self.info.color_assumed;
+        let stop = stop(ctx);
+        let out = pixels.bytes_mut();
+        match jpeg_small::decode(&self.bytes, stored, side, is_gray, out, &stop) {
+            Ok(()) => Ok(Some(pixels)),
+            Err(Miss::Unknown) => Ok(None),
+            Err(Miss::Stopped) => Err(ctx.check().err().unwrap_or(DecodeError::Cancelled)),
+        }
+    }
+
+    fn finished(&self, pixels: PixelBuf, is_reduced: bool) -> Result<Decoded, DecodeError> {
         let decoded = Decoded {
             base: Arc::new(pixels),
             gain_map: None,
             second_eye: None,
             orientation: self.info.orientation,
             full_size: self.info.full_size(),
-            quality: if scale.is_some() {
+            quality: if is_reduced {
                 Quality::Fit
             } else {
                 Quality::Full
@@ -279,7 +345,7 @@ impl ImageReader for JpegReader {
             (too_small, if too_small { u32::MAX - edge } else { edge })
         });
         for reader in readers {
-            if let Some(preview) = self.show_preview(&reader, ctx)? {
+            if let Some(preview) = self.show_preview(&reader, min_edge, ctx)? {
                 return Ok(Some(preview));
             }
         }
@@ -519,6 +585,98 @@ mod tests {
         let refused = reader("b.jpg").decode(&small, &ctx);
         assert!(matches!(refused, Err(DecodeError::TooLarge { .. })));
         assert!(reader("a.jpg").decode(&small, &ctx).is_ok());
+    }
+
+    /// Every pixel of a reduced picture is the average of its pixels in the full one.
+    #[test]
+    fn thumbnails_match_the_full_picture() {
+        let cancel = Cancel::new();
+        let (open, small) = (Limits::for_open(), Limits::for_thumbnail());
+        for name in [
+            "a.jpg",
+            "b.jpg",
+            "tile.jpg",
+            "odd.jpg",
+            "gray.jpg",
+            "icc.jpg",
+            "adobe-rgb.jpg",
+        ] {
+            let reader = reader(name);
+            let ctx = DecodeCtx::new(&cancel, &open);
+            let full = reader.decode_with(Target::Full, &ctx, || false).unwrap();
+            let ctx = DecodeCtx::new(&cancel, &small);
+            for side in [1, 2, 4] {
+                if side > 1 && name == "b.jpg" {
+                    continue; // Progressive files have a quick way to the averages only.
+                }
+                let width = (reader.info.size.width * side).div_ceil(8);
+                let area = reader.info.orientation.apply(Size::new(2 * width, 9999));
+                let found = reader.small(area, &ctx).unwrap().expect(name);
+                assert_eq!(found.width, width, "{name}");
+                assert_eq!(found.format, full.base.format);
+                let step = 8 / side;
+                let bytes = found.format.block_bytes();
+                let (mut sum, mut count, mut most) = (0, 0, 0);
+                for y in 0..reader.info.size.height / step {
+                    for at in 0..reader.info.size.width / step * bytes {
+                        let (x, channel) = (at / bytes * step, at % bytes);
+                        let block: u32 = (0..step * step)
+                            .map(|i| {
+                                let row = full.base.row(y * step + i / step);
+                                u32::from(row[((x + i % step) * bytes + channel) as usize])
+                            })
+                            .sum();
+                        let average = (block / (step * step)) as u8;
+                        let far = u32::from(average.abs_diff(found.row(y)[at as usize]));
+                        (sum, count, most) = (sum + far, count + 1, most.max(far));
+                    }
+                }
+                let mean = f64::from(sum) / f64::from(count);
+                // The other files are rainbows of 97 pixels with colours for every second one, of
+                // which a quarter of the size cannot show more.
+                let allowed = match side {
+                    _ if reader.info.size.width >= 320 => 1.5,
+                    4 => 8.0,
+                    _ => 14.0,
+                };
+                assert!(mean < allowed, "{name} with {side}: {mean}, at most {most}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_progressive_thumbnail_needs_no_memory_for_details() {
+        let mut limits = Limits::for_thumbnail();
+        limits.max_output_bytes = 80 * 60 * 10;
+        let cancel = Cancel::new();
+        let ctx = DecodeCtx::new(&cancel, &limits);
+        let small = reader("b.jpg").decode(&DecodeReq::fit(Size::new(120, 160)), &ctx);
+        assert_eq!(small.unwrap().base.size(), Size::new(80, 60));
+    }
+
+    #[test]
+    fn a_damaged_thumbnail_comes_from_the_general_decoder() {
+        let (cancel, limits) = (Cancel::new(), Limits::for_thumbnail());
+        let ctx = DecodeCtx::new(&cancel, &limits);
+        let bytes = corpus_bytes("a.jpg");
+        let cut = bytes[..bytes.len() / 2].to_vec();
+        let reader = JpegReader::new(cut.into(), &ctx).unwrap();
+        assert!(reader.small(Size::new(160, 120), &ctx).unwrap().is_none());
+        let result = reader.decode_with(
+            Target::Fit {
+                width: 160,
+                height: 120,
+            },
+            &ctx,
+            || false,
+        );
+        assert!(matches!(
+            result,
+            Err(DecodeError::Damaged {
+                partial: Some(_),
+                ..
+            })
+        ));
     }
 
     #[test]

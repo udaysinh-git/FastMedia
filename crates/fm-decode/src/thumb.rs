@@ -43,7 +43,7 @@ pub fn embedded_thumb(
     let _span = trace::span(Stage::Preview);
     match reader.preview(least, ctx) {
         Ok(Some(preview)) if preview.base.size().long_edge() >= least => {
-            finish(&preview, most, ctx).map(Some)
+            finish(preview, most, ctx).map(Some)
         }
         Err(e @ (DecodeError::Cancelled | DecodeError::TimedOut)) => Err(e),
         // The picture itself may still be fine.
@@ -67,7 +67,7 @@ pub fn decode_thumb(
         }) => *partial,
         result => result?,
     };
-    finish(&picture, edge, ctx)
+    finish(picture, edge, ctx)
 }
 
 /// Reduces the pixels of a thumbnail until the long edge is `edge`. Never enlarges.
@@ -83,13 +83,30 @@ pub fn shrink_thumb(
     resize(pixels, fitted(pixels.size(), edge), ctx).map(Arc::new)
 }
 
-fn finish(picture: &Decoded, edge: u32, ctx: &DecodeCtx) -> Result<Thumb, DecodeError> {
-    let small = shrink_thumb(&picture.base, edge, ctx)?;
+fn finish(picture: Decoded, edge: u32, ctx: &DecodeCtx) -> Result<Thumb, DecodeError> {
+    let Decoded {
+        base,
+        orientation,
+        full_size,
+        ..
+    } = picture;
+    let small = shrink_thumb(&base, edge, ctx)?;
+    drop(base);
     let _span = trace::span(Stage::Color);
-    let pixels = turned(to_srgb(&small, ctx)?, picture.orientation)?;
+    let is_done = small.format == PixelFormat::Rgba8
+        && small.color == ColorInfo::Srgb
+        && u64::from(small.stride) == small.format.row_bytes(small.width);
+    let pixels = match Arc::try_unwrap(small) {
+        Ok(mut pixels) if is_done => {
+            pixels.color_assumed = false;
+            pixels
+        }
+        Ok(pixels) => to_srgb(&pixels, ctx)?,
+        Err(shared) => to_srgb(&shared, ctx)?,
+    };
     Ok(Thumb {
-        pixels: Arc::new(pixels),
-        full_size: picture.full_size,
+        pixels: Arc::new(turned(pixels, orientation)?),
+        full_size,
     })
 }
 
