@@ -81,6 +81,11 @@ impl TinyBatch {
 }
 
 impl Memory {
+    /// The store has been asked about the folder and has not answered yet.
+    pub fn waits_for_index(&self) -> bool {
+        matches!(self.asked, Asked::Waits | Asked::WaitsUntil(_))
+    }
+
     pub fn has(&self, set: &SetSnapshot, item: ItemId, bucket: ThumbBucket) -> bool {
         let known = self.known.as_ref();
         known.is_some_and(|known| known.has(set, item, bucket))

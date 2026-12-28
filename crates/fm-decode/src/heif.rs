@@ -18,7 +18,7 @@ use crate::anim::{Clock, no_checkpoints};
 use crate::buffer::{rgba8, rgba16};
 use crate::exif::ExifData;
 use crate::rows::{decode_whole, decoded, no_regions, still};
-use crate::{input, profile};
+use crate::{coded, input, profile};
 
 /// Several pictures are decoded at the same time, so one does not take all cores.
 const THREADS: usize = 4;
@@ -219,6 +219,16 @@ impl ImageReader for HeifReader {
         } else {
             PixelFormat::Rgba8
         };
+        if let Target::Fit { width, height } = req.target
+            && ctx.limits.thumbnail
+            && self.has_still
+        {
+            let small = coded::heif(&self.bytes, &self.info, width.max(height), ctx);
+            ctx.check()?;
+            if let Some(small) = small {
+                return Ok(decoded(small, &self.info, true));
+            }
+        }
         let control = control(ctx);
         let picture = match req.target {
             Target::Region { .. } => return Err(no_regions(self.info.format)),
