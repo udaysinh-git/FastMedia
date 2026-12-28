@@ -44,7 +44,7 @@ pub use anim::Animation;
 pub use blocks::{TINY_SIDE, Tiny, thumb_blocks, thumb_pixels, tiny_blocks};
 pub use coded::allow_native;
 pub use convert::Prepared;
-pub use registry::{Isolation, Opened, decoders, isolate, open};
+pub use registry::{Away, Isolation, Opened, decoders, isolate, open};
 pub use resize::resize;
 pub use thumb::{
     Thumb, decode_thumb, embedded_thumb, frame_to_srgb, pack_thumb, shrink_thumb, to_srgb, turned,

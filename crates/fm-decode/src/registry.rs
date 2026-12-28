@@ -88,16 +88,19 @@ const ISOLATED: &[FormatId] = &[
     FormatId::Tar,
 ];
 
+/// The name of the decoder and its reader.
+pub type Away = Result<(String, Box<dyn ImageReader>), DecodeError>;
+
 /// Opens files in another process.
 pub trait Isolation: Send + Sync {
-    /// Gives the name of the decoder and its reader. `None` leaves the file to this process.
+    /// `None` leaves the file to this process.
     fn open(
         &self,
         src: &Arc<dyn ByteSource>,
         name_hint: Option<&str>,
         format: FormatId,
         ctx: &DecodeCtx,
-    ) -> Option<Result<(String, Box<dyn ImageReader>), DecodeError>>;
+    ) -> Option<Away>;
 }
 
 static ISOLATION: OnceLock<Box<dyn Isolation>> = OnceLock::new();

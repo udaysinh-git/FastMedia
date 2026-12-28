@@ -6,9 +6,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs};
 
 use fm_core::trace::{self, Stage};
-use fm_core::{
-    ByteSource, Cancel, DecodeCtx, DecodeError, FormatId, ImageReader, Limits, MediaKind, tune,
-};
+use fm_core::{ByteSource, Cancel, DecodeCtx, DecodeError, FormatId, Limits, MediaKind, tune};
 use fm_isolate::{FilmAsk, Host};
 
 use crate::MediaPicture;
@@ -99,7 +97,7 @@ impl fm_decode::Isolation for Isolated {
         name_hint: Option<&str>,
         format: FormatId,
         ctx: &DecodeCtx,
-    ) -> Option<Result<(String, Box<dyn ImageReader>), DecodeError>> {
+    ) -> Option<fm_decode::Away> {
         let opened = self.0.open(src, name_hint, format, ctx)?;
         Some(opened.map(|remote| (remote.decoder, remote.reader)))
     }
