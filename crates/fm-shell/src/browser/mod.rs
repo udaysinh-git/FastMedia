@@ -47,7 +47,7 @@ use fm_ui::t;
 use fm_ui::widgets::Message;
 
 use crate::args::remote_url;
-use crate::commands::Command;
+use crate::commands::{Command, external};
 use crate::files;
 use crate::places::{self, PlaceState};
 use crate::redraw::Dirty;
@@ -637,6 +637,7 @@ fn stand_in(
 /// Makes the grid fit the window and the set. The loop calls it in each frame and in every mode, so
 /// that the grid is right before the viewer goes back to it. `size` is in physical pixels.
 pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], scale: f32) {
+    external::tell(window);
     let is_empty = starts_empty(window);
     let since = *window.browser.empty.get_or_insert_with(Instant::now);
     let waits = is_empty && cfg!(target_os = "macos") && since.elapsed() < FILES_COME;
@@ -918,6 +919,9 @@ pub(crate) fn draw(
         Some(set) if is_listing(set) => {}
         None if browser.pending.is_some() || browser.target().is_none() && !failed => {}
         set => {
+            if set.is_some() {
+                menu::show_on_page(ui, browser, area, out);
+            }
             let (message, actions) = empty::message(browser, cx, set.as_deref());
             let pressed = empty::in_middle(ui, area, &message);
             out.commands
@@ -1028,7 +1032,7 @@ fn grid(
         });
     }
     if let Some(response) = &shown.response {
-        menu::show(cx, browser, response, set, *focus, out);
+        menu::show(ui, browser, response, out);
         drag::show(ui, cx, browser, response, shown.dragged, out);
     }
     if let Some((item, frame)) = shown.hovered {

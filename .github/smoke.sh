@@ -232,3 +232,52 @@ cp "$corpus/../crates/fm-video/tests/song.mp3" menu/4.mp3
 cp "$corpus/models/spheres.glb" menu/5.glb
 limited 300 "$program" --script "$(dirname "$script")/menu.script" --data-dir data menu/1.gif
 echo "The script opened the menu of each kind of file"
+
+# Last, since the windows of other programs stay in front.
+rm -rf outside bin opened.txt
+mkdir -p outside/sub bin
+cp "$corpus/a.jpg" "$corpus/b.jpg" outside
+echo "a few words" >outside/notes.txt
+printf '@echo ran > "%%~dp0ran.txt"\r\n' >outside/run.bat
+printf '#!/bin/sh\necho ran > "$(dirname "$0")/ran.txt"\n' >outside/run.sh
+chmod +x outside/run.sh
+# The virtual screen of Linux has neither an editor nor a file manager, so this notes what is asked.
+printf '#!/bin/sh\necho "$1" >> "%s/opened.txt"\n' "$PWD" >bin/xdg-open
+chmod +x bin/xdg-open
+script=$(dirname "$script")/browser-menu.script
+cp "$script" browser-menu.script
+# macOS draws no frame for a window that others cover.
+[ "${RUNNER_OS:-}" = macOS ] || echo "shot 34-program.png" >>browser-menu.script
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  explorer=$(cygpath -w "$(dirname "$script")/explorer.ps1")
+  powershell -NoProfile -ExecutionPolicy Bypass -File "$explorer" "$(cygpath -w "$PWD/outside")"
+fi
+PATH="$PWD/bin:$PATH" limited 300 "$program" --script browser-menu.script --data-dir data outside
+if [ -e outside/ran.txt ]; then
+  echo "A script in the folder was run"
+  exit 1
+fi
+case "${RUNNER_OS:-}" in
+  Linux)
+    cat opened.txt
+    grep -q '/outside/notes.txt$' opened.txt
+    grep -q '/outside$' opened.txt
+    if grep -q 'run\.' opened.txt; then exit 1; fi
+    ;;
+  Windows)
+    tasklist | grep -i notepad
+    chosen=$(powershell -NoProfile -ExecutionPolicy Bypass -File "$explorer")
+    echo "$chosen"
+    grep -q 'Chosen: .*outside.run\.' <<<"$chosen"
+    taskkill //F //IM notepad.exe || true
+    ;;
+  macOS)
+    sleep 5
+    pgrep -l TextEdit
+    chosen=$(limited 30 osascript -e 'tell application "Finder" to get POSIX path of (item 1 of (get selection) as alias)' || true)
+    echo "Chosen in Finder: $chosen"
+    grep -q '/outside/run.sh$' <<<"$chosen"
+    pkill TextEdit || true
+    ;;
+esac
+echo "The script used the menu and other programs"
