@@ -221,8 +221,8 @@ Problems found during development. They get fixed after the first working build.
 | 215 | Morph | Low. The file is decoded when the item is opened. Starting on the press of the button would gain the time of the click. | M2.9 | Open |
 | 216 | Morph | Low. Space opens the item in the viewer, as Enter does, until the quick look `browse.look` exists (row 188). | M2.9 | Open |
 | 217 | GPU | Low. Row 110 is done: `MediaQuad` has `next_orient` for the second picture. | M2.9 | Closed |
-| 218 | Remote places | Medium. A `copypartys://` server with a certificate that the system does not trust cannot be opened: there is no way to approve a self-signed certificate, and it shows as a protocol error. | M4 | Open |
-| 219 | Remote places | Low. `copyparty://` is plain HTTP, so its password can be read on the way. The add dialog should say so. | M4 | Open |
+| 218 | Remote places | Medium. A `copypartys://` server with a certificate that the system does not trust cannot be opened: there is no way to approve a self-signed certificate, and it shows as a protocol error. | M4 | Fixed in 0f9e183 |
+| 219 | Remote places | Low. `copyparty://` is plain HTTP, so its password can be read on the way. The add dialog should say so. | M4 | Fixed in 0f9e183 |
 | 220 | Remote places | Low. SFTP uses key files only. An ssh agent is not asked. | M4 | Open |
 | 221 | Remote places | Medium. SFTP has no small copies, so each thumbnail fetches the whole original. Embedded previews could be read with ranges. | M4 | Open |
 | 222 | Remote places | Medium. The ranged reader fetches more when it is asked, not ahead of time in the background, and there is no limit for each class of work. Thumbnails can slow down an open picture. | M4 | Open |
@@ -285,7 +285,7 @@ Problems found during development. They get fixed after the first working build.
 | 279 | Places | Low. Drives and volumes are read when the program starts, so a drive that is plugged in later is missing until the next start. | M2.10 | Open |
 | 280 | Places | Low. On macOS a start without a file still shows the empty viewer in place of the browser, because the files of a double click come later as an event. | M2.10 | fixed |
 | 281 | Places | Low. `Ctrl+G` is bound to `places.go`, which does not exist yet: an address or path cannot be typed. | M2.10 | Open |
-| 282 | Places | Low. A password lives until the program closes when the system has no key store, as on the CI runner. The key store of the three systems has not been tried from the dialog. | M4 | Open |
+| 282 | Places | Low. A password lives until the program closes when the system has no key store, as on the CI runner. | M4 | Open |
 | 283 | Remote places | Medium. Video and songs from a server are read with blocking requests of the player thread. Seeking on a slow server and closing during a stall have not been tried. | M4 | Open |
 | 284 | Open dialog | Low. The dialog of the system does not know the window it belongs to, so it can go behind it. Nobody has used it by hand on the three systems yet, since CI cannot click in it. | M2.10 | Open |
 | 285 | Open dialog | Low. On Linux without a desktop portal `Open files` may do nothing and says nothing. | M2.10 | Open |
@@ -313,3 +313,8 @@ Problems found during development. They get fixed after the first working build.
 | 307 | Build | Low. `fm-shell` does not compile without the features `video` and `model3d`, since `window.rs` uses `waker` in every build. CI does not build it that way. | M5 | Fixed in 093cb62 |
 | 308 | Settings | Low. A change of settings.toml reaches the viewer and a running film when a window gets the focus. Theme, motion speed, the browser and the keys follow at the next start only. | S1 | Open |
 | 309 | Settings | Low. docs/research/10-settings.md has other names for some settings of films and documents than fm-config/src/settings/media.rs. The settings page has to use those of the file. | S1 | Open |
+| 310 | Remote places | Low. The question about the host key of an SFTP server is asked inside the limit of 120 seconds for one request. An answer that takes longer ends as a timeout, and the next try works. | M4 | Open |
+| 311 | Remote places | Low. The connection form has no button that finds out by itself whether a host speaks copyparty or SFTP. The address decides, and a wrong choice is named in the error after a test. | M4 | Open |
+| 312 | Remote places | Low. `read_only` of a connection is saved and nothing obeys it yet, since nothing writes to servers. `cache_files` works and can only be changed in `connections.toml`. | M4 | Open |
+| 313 | Settings | Low. The keys of the sections `cache`, `remote` and `transfers`, `video.network_*` and `files.confirm_remote_delete` are read and saved with texts for the settings page. The features behind them do not use them yet. | M5 | Open |
+| 314 | Remote places | Low. The key store is tried in CI on Windows and macOS through `fm-net`, not through the dialog. By hand on Windows: save a place with a password, close FastMedia, open it again and click the place (it opens without a question), edit its port and save without typing the password, click it again. "Credential Manager", "Windows Credentials" then has one entry `FastMedia` for it. | M4 | Open |
