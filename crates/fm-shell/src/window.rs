@@ -100,6 +100,9 @@ pub(crate) struct AppWindow {
     pub occluded: bool,
     /// Shows the picture of `Startup`.
     pub first: bool,
+    /// The interface comes in a moment, so an empty frame is not worth it. The next frame would
+    /// also have to wait until the system has shown that one.
+    pub waits: bool,
     /// A frame has been presented.
     pub drawn: bool,
     /// A frame with the final picture has been presented.
@@ -116,7 +119,7 @@ pub(crate) struct Interface {
     pub host: EguiHost,
     pub input: egui_winit::State,
     /// The pointer is over the interface.
-    over: bool,
+    pub over: bool,
     /// Arrival of the newest press or release that no pass has seen.
     clicked: Option<Instant>,
 }
@@ -241,6 +244,7 @@ impl AppWindow {
             shown: false,
             occluded: false,
             first: false,
+            waits: false,
             drawn: false,
             finished: false,
             window,
@@ -831,6 +835,7 @@ impl AppWindow {
     pub fn wants_frame(&self) -> bool {
         let size = self.window.inner_size();
         self.shown
+            && !self.waits
             // The loop would spin until the device is there.
             && self.screen.is_some()
             && !self.state.dirty.is_empty()

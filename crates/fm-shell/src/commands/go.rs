@@ -252,7 +252,7 @@ fn step(cx: &mut CommandCx<'_>, by: isize) -> Outcome {
     Outcome::Done
 }
 
-fn end_of(by: isize) -> TextId {
+pub(super) fn end_of(by: isize) -> TextId {
     if by > 0 {
         text_id!("goto-last")
     } else {
@@ -261,7 +261,7 @@ fn end_of(by: isize) -> TextId {
 }
 
 /// `None` at the end. Too many steps go to the last one.
-fn beside<'a>(folders: &'a [PathBuf], name: &str, by: isize) -> Option<&'a PathBuf> {
+pub(super) fn beside<'a>(folders: &'a [PathBuf], name: &str, by: isize) -> Option<&'a PathBuf> {
     let names: Vec<_> = folders.iter().map(|folder| name_of(folder)).collect();
     let small = name.to_lowercase();
     let exact = names.iter().position(|known| known == name);

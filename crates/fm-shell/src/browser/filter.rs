@@ -215,9 +215,17 @@ fn choose_kind(cx: &mut CommandCx<'_>) -> Outcome {
     Outcome::Done
 }
 
+/// Ends the search in the folders below and keeps the files that are there.
+const STOP: &str = "stop";
+
 fn subfolders(cx: &mut CommandCx<'_>) -> Outcome {
-    if browser::current(cx.window, cx.engine).is_none() {
+    let Some(set) = browser::current(cx.window, cx.engine) else {
         return Outcome::Ignored;
+    };
+    if cx.arg == Some(STOP) {
+        cx.engine
+            .send(fm_engine::Command::StopListing { set: set.id });
+        return Outcome::Done;
     }
     let view = &mut cx.window.browser.view;
     view.subfolders = !view.subfolders;
@@ -255,13 +263,16 @@ pub(super) fn show(
             let count = tally(browser, set, |tally| tally.count(&[MediaKind::Folder]));
             let text = t!("filter-subfolders", count = count);
             ui.add(Text::new(text).role(TextRole::Secondary));
-            let end = if is_listing(set) {
-                t!("filter-stop")
+            let (end, arg) = if is_listing(set) {
+                (t!("filter-stop"), Some(STOP.into()))
             } else {
-                t!("filter-close")
+                (t!("filter-close"), None)
             };
             if ui.add(Button::new(&end)).clicked() {
-                out.commands.push(Command::new("browse.subfolders"));
+                out.commands.push(Command {
+                    arg,
+                    ..Command::new("browse.subfolders")
+                });
             }
         });
     }

@@ -1,0 +1,95 @@
+# Measures how long the program takes to show a picture and a folder. A pull request that changes
+# start.sh, the limits or this file also measures the program of its base on the same computer.
+name: start
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/start.yml
+      - .github/start*
+      - .github/bench-limits.json
+      - "apps/fastmedia/src/**"
+      - "crates/fm-config/src/**"
+      - "crates/fm-gpu/src/**"
+      - "crates/fm-shell/src/**"
+      - "crates/fm-ui/src/theme/**"
+  pull_request:
+    paths:
+      - .github/workflows/start.yml
+      - .github/start*
+      - .github/bench-limits.json
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  # On main a run is never stopped, and of those that wait only the last one stays.
+  group: start-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
+jobs:
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, name: windows, end: .exe }
+          - { os: ubuntu-24.04, name: linux }
+          - { os: macos-26, name: macos }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # As text, since the number 0 counts as false.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - if: matrix.name == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev libmpv2 xvfb mesa-vulkan-drivers
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The bench builds the same program.
+          shared-key: bench-${{ matrix.name }}
+          save-if: false
+      - name: Build the program of before
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p target/before
+          if git grep -q 'measure-start' "$BASE" -- crates/fm-shell/src/bench; then
+            git checkout -q "$BASE"
+            cargo build --package fastmedia --features full --profile dist --locked
+            cp "target/dist/fastmedia${{ matrix.end }}" target/before/
+            git checkout -q "$GITHUB_SHA"
+          fi
+      - run: cargo build --package fastmedia --features full --profile dist --locked
+      - if: matrix.name == 'windows'
+        # As in the package, although no start needs them.
+        run: |
+          cargo xtask fetch-native libmpv-windows-x64
+          cargo xtask fetch-native ffmpeg-windows-x64
+          for folder in dist before; do find target/native -name '*.dll' -exec cp {} "target/$folder/" \;; done
+      - name: Measure
+        run: |
+          before=target/before/fastmedia${{ matrix.end }}
+          [ -e "$before" ] || before=
+          screen=()
+          [ "${{ matrix.name }}" != linux ] || screen=(xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24")
+          ${screen[@]+"${screen[@]}"} bash .github/start.sh ${{ matrix.name }} "target/dist/fastmedia${{ matrix.end }}" $before
+        env:
+          WINIT_X11_SCALE_FACTOR: 1
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: start-${{ matrix.name }}
+          path: |
+            target/start/*.json
+            target/start/marks/*.json
+            target/start/marks/*.slow
+          retention-days: 30

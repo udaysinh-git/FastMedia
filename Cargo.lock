@@ -1616,6 +1616,7 @@ dependencies = [
  "fm-shell",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -1906,6 +1907,7 @@ dependencies = [
  "bcdec_rs",
  "blake3",
  "bytes",
+ "bzip2",
  "exr",
  "fast_image_resize",
  "flate2",
@@ -2202,6 +2204,7 @@ dependencies = [
  "fm-scene",
  "thiserror 2.0.24",
  "tracing",
+ "windows",
 ]
 
 [[package]]

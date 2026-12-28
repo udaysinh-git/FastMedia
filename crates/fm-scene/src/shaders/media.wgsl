@@ -16,6 +16,7 @@ struct Picture {
     encoding: u32,           // 0: the sampler returns linear light
     filter_mode: u32,        // 0: one texel, 1: mips, 2: Catmull-Rom, 3: nearest with soft edges
     has_alpha: u32,          // premultiplied
+    is_hdr: u32,             // light above SDR white
 }
 
 struct MediaDraw {
@@ -114,7 +115,11 @@ fn sample_picture(source: texture_2d<f32>, about: Picture, uv: vec2<f32>) -> vec
     } else if about.encoding == ENCODING_PQ {
         rgb = pq_decode(rgb / max(alpha, 0.00001)) / about.white * alpha;
     }
-    return vec4(about.to_working * rgb, alpha);
+    var light = about.to_working * rgb;
+    if about.is_hdr == 1u {
+        light = roll_off(light / max(alpha, 0.00001)) * alpha;
+    }
+    return vec4(light, alpha);
 }
 
 // The target blends encoded, premultiplied values.

@@ -81,6 +81,8 @@ pub struct Startup {
     asked: Size,
     jobs: Option<Sender<Job>>,
     options: GpuOptions,
+    /// No file was named, so the interface is the first thing to see.
+    is_plain: bool,
     /// The GPU thread needs the display connection of the event loop.
     waiting: Option<(Sender<Job>, Receiver<Job>)>,
     gpu_thread: Option<JoinHandle<()>>,
@@ -182,6 +184,10 @@ pub(crate) enum Message {
     Fonts(egui::Context),
     /// The later pipelines of one window.
     Layers(WindowId, Box<Layers>),
+    /// Those of a start without a picture. `None` when they cannot be made without the window.
+    EarlyLayers(Option<Box<Layers>>),
+    /// It uses the driver, so the program waits for it at the end.
+    Thread(JoinHandle<()>),
     LayersFailed(FatalError),
     /// Events of the engine wait.
     Engine,
@@ -192,6 +198,31 @@ pub(crate) enum Message {
     Open(OpenRequest, bool),
 }
 
+impl Message {
+    /// For the report of slow steps.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Picture(_) => "picture",
+            Self::Damaged | Self::Failed(_) => "failure",
+            Self::Folder => "folder",
+            Self::Config(_) => "config",
+            Self::Settings(_) => "settings",
+            Self::Keys(..) => "keys",
+            Self::Repaint(_) => "repaint",
+            Self::Gpu(_) => "gpu",
+            Self::Pool(..) => "pool",
+            Self::Lost(_) => "lost device",
+            Self::Fonts(_) => "fonts",
+            Self::Layers(..) | Self::EarlyLayers(_) | Self::LayersFailed(_) => "layers",
+            Self::Thread(_) => "thread",
+            Self::Engine => "engine",
+            Self::Upload => "upload",
+            Self::Platform(_) => "platform",
+            Self::Open(..) => "open",
+        }
+    }
+}
+
 /// What the user has set, read beside the first picture.
 pub(crate) struct Config {
     pub settings: Settings,
@@ -199,6 +230,8 @@ pub(crate) struct Config {
     /// What is wrong with the files.
     pub problems: Vec<String>,
     pub reload: Arc<Reload>,
+    /// Where a start without a file begins.
+    pub first_folder: Option<PathBuf>,
     /// For `Engine::set_thumb_folder`.
     pub thumbs: PathBuf,
     /// Bytes that it may take.
@@ -206,7 +239,7 @@ pub(crate) struct Config {
 }
 
 impl Config {
-    fn load(data_dir: Option<PathBuf>) -> Self {
+    fn load(data_dir: Option<PathBuf>, is_plain: bool) -> Self {
         let paths = Paths::resolve(data_dir);
         let reload = Arc::new(Reload::new(&paths));
         let (settings, mut problems) = reload.read();
@@ -215,6 +248,9 @@ impl Config {
         }
         crate::settings::tune(&settings);
         crate::keep::load(&paths);
+        let first_folder = is_plain
+            .then(|| crate::browser::at_start(&settings))
+            .flatten();
         // The palette opens within a frame when its list is there.
         if let Err(error) = spawn("index", crate::palette::warm_up) {
             tracing::warn!(%error, "the list of commands is made later");
@@ -226,14 +262,17 @@ impl Config {
             tracing::warn!(?problem, "keys.toml");
         }
         let thumbs = settings.cache_folder(&paths).join("thumbs");
-        Self {
+        let config = Self {
             keymap: Arc::new(keymap),
             problems,
             reload,
+            first_folder,
             thumbs_limit: crate::ahead::limit(&settings, &thumbs),
             thumbs,
             settings,
-        }
+        };
+        Timeline::global().mark(Mark::ConfigReady);
+        config
     }
 }
 
@@ -245,6 +284,8 @@ pub(crate) struct Layers {
     pub thumbs: ThumbPainter,
     /// For a window that has none.
     pub ctx: Option<egui::Context>,
+    /// Of the surface that they draw into.
+    pub format: wgpu::TextureFormat,
     pub generation: u64,
 }
 
@@ -257,6 +298,8 @@ struct Inbox {
     messages: Vec<Message>,
     /// The loop knows that pictures wait for the next frame.
     knows_uploads: bool,
+    /// The first frame that is final has been presented.
+    is_started: bool,
     waker: Option<Waker>,
 }
 
@@ -277,6 +320,15 @@ impl Mailbox {
         self.lock().knows_uploads = false;
     }
 
+    /// The first window shows what it can of its file, which may be a message.
+    pub fn started(&self) {
+        self.lock().is_started = true;
+    }
+
+    pub fn is_started(&self) -> bool {
+        self.lock().is_started
+    }
+
     pub fn take(&self) -> Vec<Message> {
         std::mem::take(&mut self.lock().messages)
     }
@@ -291,7 +343,8 @@ impl Mailbox {
 struct First {
     preference: GpuPreference,
     backend: Option<wgpu::Backend>,
-    window: Option<WindowGeometry>,
+    /// Its place, and whether it filled the screen.
+    window: (Option<WindowGeometry>, bool),
 }
 
 static FIRST: OnceLock<First> = OnceLock::new();
@@ -317,10 +370,11 @@ pub fn read_first(data_dir: Option<PathBuf>) -> bool {
             "gl" => Some(wgpu::Backend::Gl),
             _ => None,
         },
-        window: settings
-            .is_on("general.remember_windows")
-            .then(|| State::last_window(&paths))
-            .flatten(),
+        window: if settings.is_on("general.remember_windows") {
+            State::last_window(&paths)
+        } else {
+            Default::default()
+        },
     };
     // Only the first call counts.
     let _ = FIRST.set(first);
@@ -329,7 +383,12 @@ pub fn read_first(data_dir: Option<PathBuf>) -> bool {
 
 /// Where the last window of the run before was.
 pub(crate) fn last_window() -> Option<WindowGeometry> {
-    FIRST.get()?.window
+    FIRST.get()?.window.0
+}
+
+/// Whether it filled the screen at its end.
+pub(crate) fn was_full_screen() -> bool {
+    FIRST.get().is_some_and(|first| first.window.1)
 }
 
 impl Startup {
@@ -359,6 +418,11 @@ impl Startup {
         // The engine opens what is on a server.
         let local = files.first().filter(|file| remote_url(file).is_none());
         let decoding = local.is_some();
+        if !decoding {
+            // The engine waits for the pool, and nothing comes before it.
+            let _ = jobs.send(Job::Forget);
+        }
+        let is_plain = files.is_empty() && !must_open;
         if let Some(file) = local.cloned() {
             let mailbox = mailbox.clone();
             let jobs = jobs.clone();
@@ -389,13 +453,7 @@ impl Startup {
                 }
             })?;
         }
-        {
-            let mailbox = mailbox.clone();
-            spawn("fonts", move || {
-                let ctx = host::prepare(&Theme::new(Default::default()));
-                mailbox.send(Message::Fonts(ctx));
-            })?;
-        }
+        fm_core::set_volumes(fm_platform::volume_of);
         let engine = {
             let mailbox = mailbox.clone();
             let config = EngineConfig {
@@ -409,6 +467,7 @@ impl Startup {
         #[cfg(any(feature = "video", feature = "model3d"))]
         engine.set_media_thumbs(thumbs.clone());
         engine.set_thumb_priority(fm_platform::step_back);
+        engine.set_unplugs(fm_platform::can_be_unplugged);
         engine.set_index_host(crate::ahead::HOST);
         // On Linux the engine knows by itself.
         if cfg!(any(windows, target_os = "macos")) {
@@ -447,6 +506,7 @@ impl Startup {
             asked: expected,
             jobs: Some(jobs.clone()),
             options,
+            is_plain,
             waiting: Some((jobs, work)),
             gpu_thread: None,
             #[cfg(feature = "model3d")]
@@ -457,6 +517,16 @@ impl Startup {
         if !cfg!(target_os = "linux") {
             startup.open_gpu()?;
         }
+        let mailbox = startup.mailbox.clone();
+        spawn("fonts", move || {
+            let ctx = host::prepare(&Theme::new(Default::default()));
+            if is_plain {
+                // No frame comes before the interface.
+                install_fonts(&ctx, FontStage::Bundled);
+                host::warm_up(&ctx);
+            }
+            mailbox.send(Message::Fonts(ctx));
+        })?;
         Ok(startup)
     }
 
@@ -472,8 +542,9 @@ impl Startup {
         self.mailbox.lock().waker = Some(shell.waker());
         self.options.display = Some(Arc::new(shell.display()));
         let (mailbox, data_dir) = (self.mailbox.clone(), self.data_dir.take());
+        let is_plain = self.is_plain;
         spawn("config", move || {
-            mailbox.send(Message::Config(Box::new(Config::load(data_dir))));
+            mailbox.send(Message::Config(Box::new(Config::load(data_dir, is_plain))));
         })?;
         self.open_gpu()
     }
@@ -487,6 +558,7 @@ impl Startup {
             engine: self.engine.clone(),
             options: self.options.clone(),
             cancel: self.cancel.clone(),
+            layers_first: self.is_plain,
             latest: None,
             forgotten: false,
             #[cfg(feature = "model3d")]
@@ -616,6 +688,11 @@ impl Startup {
             .render(&gpu.context, view, size, display, &frame);
     }
 
+    /// No file was named, and the program does not end after the first frame.
+    pub(crate) fn is_plain(&self) -> bool {
+        self.is_plain
+    }
+
     pub(crate) fn has_picture(&self) -> bool {
         self.picture.is_some()
     }
@@ -697,6 +774,8 @@ struct GpuWorker {
     engine: Engine,
     options: GpuOptions,
     cancel: Cancel,
+    /// No picture comes before the interface.
+    layers_first: bool,
     /// For the upload to the next device.
     latest: Option<Prepared>,
     /// The pool does not wait for a picture any more.
@@ -757,11 +836,15 @@ impl GpuWorker {
     fn ready(&self, context: GpuContext) -> Result<GpuContext, FatalError> {
         Timeline::global().mark(Mark::DeviceReady);
         let mut shaders = ShaderLibrary::new();
-        let pipeline = FirstPipeline::new(&context, &shaders, SDR_FORMAT)?;
-        #[cfg(feature = "model3d")]
-        self.thumbs.set_gpu(Some(context.clone()));
         fm_scene::add_shaders(&mut shaders);
         fm_canvas::add_shaders(&mut shaders);
+        if self.layers_first && context.generation == 0 {
+            self.build_early(&context, &shaders)?;
+        }
+        let pipeline = FirstPipeline::new(&context, &shaders, SDR_FORMAT)?;
+        Timeline::global().mark(Mark::PipelineReady);
+        #[cfg(feature = "model3d")]
+        self.thumbs.set_gpu(Some(context.clone()));
         self.mailbox.send(Message::Gpu(Ok(Box::new(Gpu {
             context: context.clone(),
             pipeline,
@@ -769,6 +852,22 @@ impl GpuWorker {
             pool: None,
         }))));
         Ok(context)
+    }
+
+    /// Starts the pipelines of the interface before the window has a surface, with the format that
+    /// nearly every one has.
+    fn build_early(&self, gpu: &GpuContext, shaders: &ShaderLibrary) -> Result<(), FatalError> {
+        let (gpu, shaders) = (gpu.clone(), shaders.clone());
+        let mailbox = self.mailbox.clone();
+        let thread = spawn("layers", move || {
+            let made = make_layers(&gpu, &shaders, SDR_FORMAT, || None);
+            if let Err(error) = &made {
+                tracing::warn!(%error, "the interface waits for the window");
+            }
+            mailbox.send(Message::EarlyLayers(made.ok().map(Box::new)));
+        })?;
+        self.mailbox.send(Message::Thread(thread));
+        Ok(())
     }
 
     fn show(&self, gpu: &GpuContext, pool: &mut Option<Arc<TexturePool>>, image: &Prepared) {
@@ -832,42 +931,65 @@ pub(crate) fn build_layers(
     let context = gpu.context.clone();
     let shaders = gpu.shaders.clone();
     spawn("layers", move || {
-        fm_core::StartupGuard::global().started(fm_core::Subsystem::LaterPipelines);
-        let built = catch_unwind(AssertUnwindSafe(|| -> Result<Layers, FatalError> {
-            let compositor = Compositor::new(&context, &shaders, format)?;
-            let canvas = ImageCanvas::new(&context, &shaders, format)?;
-            let thumbs = ThumbPainter::new(&context, &shaders)?;
-            let renderers = Renderers::new(&context);
-            let ctx = ctx.map(|ctx| {
+        let fonts = || {
+            ctx.map(|ctx| {
                 let ctx = ctx.unwrap_or_else(|| host::prepare(&theme));
                 // The first frame needed none of the icons.
                 install_fonts(&ctx, FontStage::All);
                 host::warm_up(&ctx);
                 ctx
-            });
-            Ok(Layers {
-                compositor,
-                renderers,
-                canvas,
-                thumbs,
-                ctx,
-                generation: context.generation,
             })
-        }));
-        mailbox.send(
-            match built.unwrap_or_else(|_| Err("the GPU driver crashed".into())) {
-                Ok(layers) => Message::Layers(window, Box::new(layers)),
-                Err(error) => Message::LayersFailed(error),
-            },
-        );
+        };
+        mailbox.send(match make_layers(&context, &shaders, format, fonts) {
+            Ok(layers) => Message::Layers(window, Box::new(layers)),
+            Err(error) => Message::LayersFailed(error),
+        });
     })
 }
+
+/// Compiles the pipelines side by side, since each one costs many milliseconds.
+fn make_layers(
+    gpu: &GpuContext,
+    shaders: &ShaderLibrary,
+    format: wgpu::TextureFormat,
+    fonts: impl FnOnce() -> Option<egui::Context>,
+) -> Result<Layers, FatalError> {
+    fm_core::StartupGuard::global().started(fm_core::Subsystem::LaterPipelines);
+    let crashed = |_| FatalError::from("the GPU driver crashed");
+    let thread = |name: &str| thread::Builder::new().name(name.into()).stack_size(STACK);
+    thread::scope(|scope| {
+        let compositor =
+            thread("compositor").spawn_scoped(scope, || Compositor::new(gpu, shaders, format))?;
+        let canvas =
+            thread("canvas").spawn_scoped(scope, || ImageCanvas::new(gpu, shaders, format))?;
+        let thumbs = thread("thumbs").spawn_scoped(scope, || ThumbPainter::new(gpu, shaders))?;
+        let renderers = thread("renderers").spawn_scoped(scope, || Renderers::new(gpu))?;
+        let ctx = catch_unwind(AssertUnwindSafe(fonts));
+        // All of them end before the first error counts.
+        let (compositor, canvas) = (compositor.join(), canvas.join());
+        let (thumbs, renderers) = (thumbs.join(), renderers.join());
+        Ok(Layers {
+            compositor: compositor.map_err(crashed)??,
+            canvas: canvas.map_err(crashed)??,
+            thumbs: thumbs.map_err(crashed)??,
+            renderers: renderers.map_err(crashed)?,
+            ctx: ctx.map_err(crashed)?,
+            format,
+            generation: gpu.generation,
+        })
+    })
+}
+
+/// As for the threads of the engine, since the first picture is decoded here. A decoder that needs
+/// more ends the whole program.
+const STACK: usize = 8 << 20;
 
 pub(crate) fn spawn(
     name: &str,
     run: impl FnOnce() + Send + 'static,
 ) -> Result<JoinHandle<()>, ShellError> {
-    let thread = thread::Builder::new().name(name.into()).spawn(run);
+    let thread = thread::Builder::new().name(name.into()).stack_size(STACK);
+    let thread = thread.spawn(run);
     thread.map_err(ShellError::Thread)
 }
 
@@ -899,7 +1021,9 @@ fn describe(error: &DecodeError) -> String {
         DecodeError::Unsupported { detail, .. } => {
             format!("FastMedia cannot show this file ({detail})")
         }
-        DecodeError::TooLarge { .. } => "the picture is too large".into(),
+        DecodeError::TooLarge { .. } | DecodeError::TooWide { .. } => {
+            "the picture is too large".into()
+        }
         other => other.to_string(),
     }
 }
@@ -1099,6 +1223,7 @@ fn upload(gpu: &GpuContext, pixels: &Prepared) -> Result<PictureTexture, Picture
         pixels: &pixels.rows,
         format: match pixels.format {
             UploadFormat::Rgba16Float => PictureFormat::Rgba16Float,
+            UploadFormat::Rgba16FloatHdr => PictureFormat::Rgba16FloatHdr,
             _ => PictureFormat::Rgba8Srgb,
         },
         alpha: match pixels.alpha {

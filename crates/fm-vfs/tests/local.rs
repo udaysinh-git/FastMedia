@@ -10,7 +10,9 @@ use fm_core::{
     Cancel, EntryFlags, GridSource, ListState, Location, MediaKind, PlaceId, SetId, SetSnapshot,
     VPath, VfsErrorKind,
 };
-use fm_vfs::{FolderView, ListRequest, ListSource, Lister, LocalLister, known_files, open_local};
+use fm_vfs::{
+    FolderView, ListRequest, ListSource, Lister, LocalLister, OnScreen, known_files, open_local,
+};
 
 const SET: SetId = SetId(1);
 
@@ -28,6 +30,7 @@ fn list_with(folder: &Path, known: Option<SetSnapshot>, view: FolderView) -> Set
         source: ListSource::Folder(at(folder)),
         view,
         known,
+        visible: OnScreen::default(),
     };
     let mut last = None;
     let publish = &mut |snapshot| last = Some(snapshot);
@@ -111,6 +114,31 @@ fn an_opened_file_finds_its_neighbours() {
     assert_eq!(names(&set), ["b.jpg"]);
 }
 
+/// A short name on Windows and another Unicode form on macOS lead to the same file.
+#[test]
+fn a_file_opened_by_another_name_is_there_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let (name, other) = if cfg!(windows) {
+        ("long name of a picture.jpg", "LONGNA~1.JPG")
+    } else {
+        ("caf\u{e9}.jpg", "cafe\u{301}.jpg")
+    };
+    for name in [name, "a.jpg", "z.jpg"] {
+        fs::write(folder.path().join(name), "x").unwrap();
+    }
+    let opened = folder.path().join(other);
+    if !opened.exists() {
+        eprintln!("this disk knows no other names");
+        return;
+    }
+    let known = known_files(SET, &[at(opened)]);
+    let set = list_with(folder.path(), Some(known), FolderView::default());
+    assert_eq!(names(&set), ["a.jpg", name, "z.jpg"]);
+    assert_eq!(slot(&set, name), 0, "it stays on screen");
+    let again = list_with(folder.path(), Some(set), FolderView::default());
+    assert_eq!(names(&again), ["a.jpg", name, "z.jpg"]);
+}
+
 #[test]
 fn a_file_name_without_a_folder() {
     // Tests run in the folder of the crate.
@@ -146,6 +174,24 @@ fn long_paths() {
 }
 
 #[test]
+fn source_code_is_no_film() {
+    let folder = tempfile::tempdir().unwrap();
+    let packets: Vec<u8> = (0..2000)
+        .map(|at| if at % 188 == 0 { 0x47 } else { 0 })
+        .collect();
+    fs::write(folder.path().join("film.ts"), packets).unwrap();
+    fs::write(folder.path().join("main.ts"), "export const a = 1;").unwrap();
+    fs::write(folder.path().join("main.obj"), b"\x64\x86\x05\0\0\0").unwrap();
+    fs::write(folder.path().join("cube.obj"), "v 0 0 0").unwrap();
+    let set = list(folder.path());
+    let kind = |name| set.store.row(slot(&set, name)).unwrap().kind;
+    assert_eq!(kind("film.ts"), MediaKind::Video);
+    assert_eq!(kind("main.ts"), MediaKind::Other);
+    assert_eq!(kind("main.obj"), MediaKind::Other);
+    assert_eq!(kind("cube.obj"), MediaKind::Model);
+}
+
+#[test]
 fn errors_name_the_problem() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("a.jpg");
@@ -156,6 +202,7 @@ fn errors_name_the_problem() {
             source: ListSource::Folder(at(path)),
             view: FolderView::default(),
             known: None,
+            visible: OnScreen::default(),
         };
         let result = LocalLister.list(&request, &Cancel::new(), &mut |_| {});
         result.unwrap_err().kind

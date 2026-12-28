@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering as Atomic};
+use std::sync::{Condvar, Mutex};
 
 use fm_core::{ByteSource, GridSource, ItemDetails, ItemId, PlaceId, Version};
 use proptest::prelude::*;
@@ -25,6 +26,15 @@ struct Fake {
     /// Cancels after so many pages.
     cancel_after: Option<usize>,
     stats: Arc<AtomicUsize>,
+    /// Folders below wait for each other, until this many are read at the same time.
+    together: Option<Arc<Together>>,
+}
+
+struct Together {
+    wanted: usize,
+    /// Those that are read now, and the most so far.
+    count: Mutex<[usize; 2]>,
+    changed: Condvar,
 }
 
 fn file(name: &str, size: u64, mtime_ns: i64) -> Entry {
@@ -84,6 +94,16 @@ impl Storage for Fake {
         page: &mut dyn FnMut(ListPage) -> Result<(), VfsError>,
     ) -> Result<(), VfsError> {
         let path = folder.to_string_lossy();
+        if let Some(together) = self.together.as_ref().filter(|_| path != "top") {
+            let mut count = together.count.lock().unwrap();
+            count[0] += 1;
+            count[1] = count[1].max(count[0]);
+            together.changed.notify_all();
+            let waits = |count: &mut [usize; 2]| count[1] < together.wanted;
+            let patience = Duration::from_secs(10);
+            let waited = together.changed.wait_timeout_while(count, patience, waits);
+            waited.unwrap().0[0] -= 1;
+        }
         let entries = self.folders.get(&*path).ok_or(VfsErrorKind::NotFound)?;
         for (n, entries) in entries.chunks(self.page).enumerate() {
             if self.cancel_after == Some(n) {
@@ -134,6 +154,7 @@ fn request(known: Option<SetSnapshot>, view: FolderView) -> ListRequest {
         source: ListSource::Folder(at("top")),
         view,
         known,
+        visible: OnScreen::default(),
     }
 }
 
@@ -295,6 +316,50 @@ fn a_second_listing_patches_the_first() {
 }
 
 #[test]
+fn a_file_renamed_between_two_listings_keeps_its_slot() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = |name: &str| folder.path().join(name);
+    for (name, text) in [("a.jpg", "1"), ("b.jpg", "22"), ("c.jpg", "333")] {
+        std::fs::write(path(name), text).unwrap();
+    }
+    let list = |known: Option<SetSnapshot>| {
+        let source = ListSource::Folder(Location {
+            place: PlaceId::LOCAL,
+            path: VPath::local(folder.path()),
+            member: None,
+        });
+        let request = ListRequest {
+            source,
+            ..request(known, FolderView::default())
+        };
+        let mut last = None;
+        let publish = &mut |set| last = Some(set);
+        LocalLister.list(&request, &Cancel::new(), publish).unwrap();
+        last.unwrap()
+    };
+    let first = list(None);
+    std::fs::rename(path("b.jpg"), path("z.jpg")).unwrap();
+    std::fs::remove_file(path("c.jpg")).unwrap();
+    std::fs::write(path("new.jpg"), "4444").unwrap();
+    let second = list(Some(first.clone()));
+    let slot = |set: &SetSnapshot, name: &str| {
+        let slots = 0..set.rank.len() as u32;
+        let shown = |slot: &u32| set.rank[*slot as usize] != u32::MAX;
+        let mut slots = slots.filter(shown);
+        slots.find(|slot| set.store.row(*slot).unwrap().name == name)
+    };
+    assert_eq!(names(&second), ["a.jpg", "new.jpg", "z.jpg"]);
+    assert_eq!(slot(&second, "a.jpg"), slot(&first, "a.jpg"));
+    assert_eq!(slot(&second, "z.jpg"), slot(&first, "b.jpg"));
+    let renamed = slot(&second, "z.jpg").unwrap();
+    let at = second.store.location(renamed).unwrap();
+    assert_eq!(at.path, VPath::local(path("z.jpg")));
+    let third = list(Some(second.clone()));
+    assert_eq!(slot(&third, "z.jpg"), Some(renamed));
+    assert_eq!(third.order, second.order);
+}
+
+#[test]
 fn another_spelling_is_the_same_file() {
     let mut fake = Fake::of(&["A.jpg", "b.jpg"]);
     fake.caps.ignores_case = true;
@@ -355,6 +420,34 @@ fn sizes_come_after_the_names() {
     let all = complete(&request(None, sorted_by(SortKey::Size, false)));
     assert_eq!(all.len(), 1);
     assert_eq!(fake.stats.load(Atomic::Relaxed), asked);
+}
+
+#[test]
+fn sizes_of_what_is_on_screen_come_first() {
+    let many: Vec<String> = (0..50).map(|n| format!("{n}.jpg")).collect();
+    let mut fake = Fake::new(many.iter().map(|name| file(name, 1, 1)).collect());
+    fake.caps.stats_in_list = false;
+    let request = request(None, FolderView::default());
+    request.visible.set(30..33);
+    let (all, result) = run(&fake, &request);
+    result.unwrap();
+    let known = |set: &SetSnapshot| -> Vec<usize> {
+        let size = |at: usize| set.store.row(set.order[at]).unwrap().size;
+        (0..set.len()).filter(|at| size(*at).is_some()).collect()
+    };
+    let first = all.iter().map(known).find(|known| !known.is_empty());
+    assert_eq!(first.unwrap(), [30, 31, 32]);
+    assert_eq!(known(all.last().unwrap()).len(), 50);
+    assert_eq!(fake.stats.load(Atomic::Relaxed), 50);
+}
+
+#[test]
+fn a_film_that_was_opened_on_a_server_stays_one() {
+    let fake = Fake::of(&["a.ts", "b.ts"]);
+    let known = known_files(SET, &[at("top/a.ts")]);
+    let set = last(&fake, &request(Some(known), FolderView::default()));
+    assert_eq!(set.store.row(0).unwrap().kind, MediaKind::Video);
+    assert_eq!(set.store.row(1).unwrap().kind, MediaKind::Other);
 }
 
 #[test]
@@ -429,6 +522,35 @@ fn folders_below() {
     fake.top().retain(|entry| entry.name.display() != "broken");
     let set = last(&fake, &request(Some(set), view));
     assert_eq!(paths(&set), all[..2]);
+}
+
+#[test]
+fn four_folders_below_are_read_at_the_same_time() {
+    let mut fake = Fake::of(&["a.jpg"]);
+    let together = Arc::new(Together {
+        wanted: 4,
+        count: Mutex::default(),
+        changed: Condvar::new(),
+    });
+    fake.together = Some(Arc::clone(&together));
+    for n in 0..9 {
+        fake.top().push(folder(&format!("{n}")));
+        let mut entries = vec![file("b.jpg", 1, 1)];
+        if n == 0 {
+            entries.push(folder("deep"));
+        }
+        fake.folders.insert(format!("top/{n}"), entries);
+    }
+    let one = vec![file("c.jpg", 1, 1)];
+    fake.folders.insert("top/0/deep".into(), one);
+    let view = FolderView {
+        subfolders: true,
+        media_only: true,
+        ..FolderView::default()
+    };
+    let set = last(&fake, &request(None, view));
+    assert_eq!(set.len(), 11);
+    assert_eq!(*together.count.lock().unwrap(), [0, 4]);
 }
 
 #[test]

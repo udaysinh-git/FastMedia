@@ -240,7 +240,11 @@ impl Thumbs {
     /// Side of the layers that take this picture.
     fn edge_for(&self, desc: &TextureDesc) -> Result<u32, UploadError> {
         let edge = edge(&desc.key).filter(|_| !desc.size.is_empty());
-        let Some(edge) = edge.filter(|_| desc.format != UploadFormat::Rgba16Float) else {
+        let is_float = matches!(
+            desc.format,
+            UploadFormat::Rgba16Float | UploadFormat::Rgba16FloatHdr
+        );
+        let Some(edge) = edge.filter(|_| !is_float) else {
             return Err(UploadError::Gpu("not a thumbnail".into()));
         };
         if desc.size.long_edge() > edge {
@@ -501,6 +505,7 @@ impl Thumbs {
             size: entry.size,
             alpha: entry.alpha,
             to_working: entry.to_working,
+            is_hdr: false,
             mips: 1,
             generation: self.gpu.generation,
             revision: SINGLE_REVISIONS + state.revision,

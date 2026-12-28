@@ -3,37 +3,106 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// The fixed points of a start, in the order of the budget.
+/// The fixed points of a start. Several threads work side by side, so the order can differ.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 #[repr(u8)]
 pub enum Mark {
+    /// The system has made the process.
     T0,
+    /// The program is loaded and `main` runs.
+    Main,
+    /// The settings that count from the first moment on are read.
+    SettingsRead,
+    /// No other process has taken the files.
+    Claimed,
     FileRead,
     PreviewReady,
     FitReady,
+    /// The event loop can run.
+    LoopReady,
+    /// The first window exists, still hidden.
+    WindowReady,
+    /// The libraries of the graphics system are loaded.
+    DriversLoaded,
+    AdaptersFound,
     DeviceReady,
+    /// The pipeline of the first frame is compiled.
+    PipelineReady,
+    /// The window has a swapchain.
+    SurfaceReady,
+    /// The picture or its preview is on its way to the screen. Without a file, the empty window.
     FirstPresent,
+    /// The same for the final picture.
+    SharpPresent,
+    /// The window is visible.
+    Shown,
+    /// All files of the user are read.
+    ConfigReady,
+    /// The pipelines and fonts of the interface are there.
+    LayersReady,
+    /// The first folder is listed.
+    Listed,
+    /// The first frame with the interface.
+    InterfacePresent,
+    /// The first frame with cells. Only a measurement sets this one and the next.
+    GridPresent,
+    /// Every cell on screen has its thumbnail.
+    ThumbsPresent,
 }
 
 impl Mark {
-    pub const ALL: [Mark; 6] = [
+    pub const ALL: [Mark; 23] = [
         Mark::T0,
+        Mark::Main,
+        Mark::SettingsRead,
+        Mark::Claimed,
         Mark::FileRead,
         Mark::PreviewReady,
         Mark::FitReady,
+        Mark::LoopReady,
+        Mark::WindowReady,
+        Mark::DriversLoaded,
+        Mark::AdaptersFound,
         Mark::DeviceReady,
+        Mark::PipelineReady,
+        Mark::SurfaceReady,
         Mark::FirstPresent,
+        Mark::SharpPresent,
+        Mark::Shown,
+        Mark::ConfigReady,
+        Mark::LayersReady,
+        Mark::Listed,
+        Mark::InterfacePresent,
+        Mark::GridPresent,
+        Mark::ThumbsPresent,
     ];
 
     /// The name in the timing file.
     pub const fn name(self) -> &'static str {
         match self {
             Mark::T0 => "t0",
+            Mark::Main => "main",
+            Mark::SettingsRead => "settings_read",
+            Mark::Claimed => "claimed",
             Mark::FileRead => "file_read",
             Mark::PreviewReady => "preview_ready",
             Mark::FitReady => "fit_ready",
+            Mark::LoopReady => "loop_ready",
+            Mark::WindowReady => "window_ready",
+            Mark::DriversLoaded => "drivers_loaded",
+            Mark::AdaptersFound => "adapters_found",
             Mark::DeviceReady => "device_ready",
+            Mark::PipelineReady => "pipeline_ready",
+            Mark::SurfaceReady => "surface_ready",
             Mark::FirstPresent => "first_present",
+            Mark::SharpPresent => "sharp_present",
+            Mark::Shown => "shown",
+            Mark::ConfigReady => "config_ready",
+            Mark::LayersReady => "layers_ready",
+            Mark::Listed => "listed",
+            Mark::InterfacePresent => "interface_present",
+            Mark::GridPresent => "grid_present",
+            Mark::ThumbsPresent => "thumbs_present",
         }
     }
 }
@@ -54,10 +123,18 @@ impl Timeline {
         Self { t0, marks }
     }
 
-    /// The timeline of this process. The first call sets `t0`, so make it early in `main`.
+    /// The timeline of this process. Without a call of [`Timeline::begin`] it starts now.
     pub fn global() -> &'static Timeline {
+        Self::begin(Duration::ZERO)
+    }
+
+    /// The same, for the first line of `main`: the process is `age` old. Later calls change nothing.
+    pub fn begin(age: Duration) -> &'static Timeline {
         static GLOBAL: OnceLock<Timeline> = OnceLock::new();
-        GLOBAL.get_or_init(|| Timeline::new(Instant::now()))
+        GLOBAL.get_or_init(|| {
+            let now = Instant::now();
+            Timeline::new(now.checked_sub(age).unwrap_or(now))
+        })
     }
 
     pub fn mark(&self, mark: Mark) {
@@ -69,6 +146,11 @@ impl Timeline {
             Ordering::Relaxed,
             Ordering::Relaxed,
         );
+    }
+
+    /// Time since `t0`.
+    pub fn elapsed(&self) -> Duration {
+        self.t0.elapsed()
     }
 
     /// Time since `t0`, or `None` while the mark is not set.
@@ -112,10 +194,14 @@ mod tests {
 
     #[test]
     fn json_names_all_marks() {
-        let timeline = Timeline::new(Instant::now());
-        assert_eq!(
-            timeline.to_json(),
-            r#"{"t0": 0.000, "file_read": null, "preview_ready": null, "fit_ready": null, "device_ready": null, "first_present": null}"#
+        let json = Timeline::new(Instant::now()).to_json();
+        assert!(
+            json.starts_with(r#"{"t0": 0.000, "main": null, "#),
+            "{json}"
         );
+        for mark in Mark::ALL {
+            let name = format!("\"{}\": ", mark.name());
+            assert_eq!(json.matches(&name).count(), 1, "{name}");
+        }
     }
 }

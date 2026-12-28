@@ -13,7 +13,7 @@ use fm_core::{
 use crate::anim::GifFrames;
 use crate::input;
 use crate::linear::zeroed;
-use crate::rows::{cut_off, decode_whole, no_regions, still};
+use crate::rows::{cut_off, decode_whole, no_regions, spoiled, still};
 
 const FORMAT: FormatId = FormatId::Gif;
 
@@ -215,7 +215,7 @@ pub(crate) fn map_error(error: DecodingError) -> DecodeError {
     match error {
         DecodingError::Io(e) => e.into(),
         DecodingError::UnexpectedEof => cut_off(),
-        other => DecodeError::damaged(other.to_string()),
+        other => spoiled(other),
     }
 }
 

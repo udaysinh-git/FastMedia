@@ -38,7 +38,7 @@ for picture in a.jpg b.jpg c.png a.jpg; do
   timing="$out/$picture.json"
   rm -f "$timing"
   limited 120 "$program" "$corpus/$picture" --exit-after-first-frame --timing-json "$timing"
-  jq -e 'length == 6 and all(.[]; . != null)' "$timing" >/dev/null || {
+  jq -e 'all(.file_read, .preview_ready, .fit_ready, .device_ready, .first_present, .sharp_present; . != null)' "$timing" >/dev/null || {
     echo "$picture: a mark is missing in $(cat "$timing")"
     exit 1
   }

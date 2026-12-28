@@ -12,6 +12,7 @@ pub(crate) mod confirm;
 mod conflict;
 pub(crate) mod done;
 pub(crate) mod history;
+pub(crate) mod leave;
 pub(crate) mod progress;
 mod properties;
 pub(crate) mod targets;
@@ -41,6 +42,7 @@ struct Parts {
     confirm: confirm::State,
     conflict: conflict::State,
     done: done::State,
+    leave: leave::State,
     progress: progress::State,
     targets: targets::State,
 }
@@ -49,7 +51,10 @@ impl WindowFiles {
     /// Whether a dialog waits for an answer. It gets every key.
     pub(crate) fn asks(&self) -> bool {
         let parts = &self.parts;
-        parts.confirm.is_open() || parts.conflict.is_open() || parts.targets.is_open()
+        parts.confirm.is_open()
+            || parts.conflict.is_open()
+            || parts.leave.is_open()
+            || parts.targets.is_open()
     }
 
     /// The operation that this window has begun last, if it is not at its end.
@@ -102,7 +107,12 @@ fn is_in<'a>(file: &Path, files: impl IntoIterator<Item = &'a PathBuf>) -> bool 
 
 /// The files that an operation moves or deletes.
 fn taken_by(op: &FileOp) -> Vec<PathBuf> {
+    let renamed: Vec<_>;
     let items = match op {
+        FileOp::RenameMany { items } => {
+            renamed = items.iter().map(|(item, _)| item.clone()).collect();
+            &renamed[..]
+        }
         FileOp::Trash { items }
         | FileOp::Delete { items }
         | FileOp::NewFolder { items, .. }
@@ -134,6 +144,7 @@ pub(crate) fn send(window: &mut WindowState, engine: &Engine, op: FileOp) -> OpI
     let id = engine.send(Command::File(op));
     window.files.ops.push(id);
     window.files.taken.push((id, taken));
+    leave::began(id);
     id
 }
 
@@ -149,6 +160,9 @@ pub(crate) fn event(window: &mut WindowState, event: &Event, engine: &Engine) {
     else {
         return;
     };
+    if let Event::FilesDone { op, .. } = event {
+        leave::ended(window, *op);
+    }
     if !window.files.ops.contains(op) {
         return;
     }
@@ -171,4 +185,5 @@ pub(crate) fn show(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     confirm::show(ui, cx, out);
     conflict::show(ui, cx, out);
     targets::show(ui, cx, out);
+    leave::show(ui, cx, out);
 }

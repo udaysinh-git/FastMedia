@@ -16,10 +16,10 @@ use crate::shutdown;
 use crate::startup::{Mailbox, Message, Startup, leave, spawn};
 use crate::state::{Mode, Origin};
 
-/// The folder is listed after this time even if the first file shows no picture.
+/// The folder is listed after this time even if no frame of the first file could be presented.
 const LIST_AFTER: Duration = Duration::from_secs(2);
-/// Nothing tells other threads about the first picture, so they have to look. This happens only
-/// while the program starts.
+/// The thread waits for other processes and cannot wait for the window as well, so it looks. This
+/// happens only while the program starts.
 const LOOK: Duration = Duration::from_millis(10);
 
 /// Files that were opened together, from the command line, another instance or the system.
@@ -175,7 +175,8 @@ fn collect(mailbox: &Mailbox, arrivals: &Receiver<Arrival>, own: Request) {
     }
     loop {
         let now = Instant::now();
-        let is_shown = || Timeline::global().get(Mark::FirstPresent).is_some();
+        let is_shown =
+            || Timeline::global().get(Mark::FirstPresent).is_some() || mailbox.is_started();
         list_at = list_at.filter(|at| now < *at && !is_shown());
         if list_at.is_none() {
             send(mailbox, &mut queued);
@@ -439,6 +440,25 @@ mod tests {
             ..files(&["a", "b", "c"])
         };
         assert_eq!(opened(&mailbox), [(set, false)]);
+    }
+
+    /// A damaged file shows a message and no picture, and its folder does not wait for one.
+    #[test]
+    fn a_first_file_without_a_picture_gets_its_folder_at_once() {
+        let (sender, arrivals) = channel();
+        let mailbox = Arc::<Mailbox>::default();
+        let begun = Instant::now();
+        let thread = {
+            let mailbox = mailbox.clone();
+            thread::spawn(move || collect(&mailbox, &arrivals, arrival("a").request))
+        };
+        mailbox.started();
+        while opened(&mailbox).is_empty() {
+            assert!(begun.elapsed() < LIST_AFTER, "it has waited for a picture");
+            thread::sleep(Duration::from_millis(1));
+        }
+        drop(sender);
+        thread.join().unwrap();
     }
 
     #[test]

@@ -220,7 +220,8 @@ fn schedule(shared: &Arc<Shared>, mut core: Core, mut pool: Pool) {
             watch,
         } = core.step(start.elapsed(), inputs);
         if let Some(folders) = watch {
-            watcher.watch(&folders);
+            let unplugs = shared.bench.unplugs.get().copied();
+            watcher.watch(&folders, unplugs.unwrap_or(|_| false));
         }
         for slot in abandoned {
             pool.replace(slot);

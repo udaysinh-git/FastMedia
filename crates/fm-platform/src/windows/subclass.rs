@@ -11,7 +11,7 @@ use std::ptr::null_mut;
 use std::rc::Rc;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+use windows_sys::Win32::Graphics::Gdi::{HDC, ScreenToClient};
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi,
@@ -21,22 +21,22 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnableMenuItem, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetSystemMenu, GetWindowLongW,
-    GetWindowRect, HTCAPTION, IsIconic, IsZoomed, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MINMAXINFO,
-    PostMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE,
-    SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    EnableMenuItem, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetCursorPos, GetSystemMenu,
+    GetWindowLongW, GetWindowRect, HTCAPTION, IsIconic, IsZoomed, MF_BYCOMMAND, MF_ENABLED,
+    MF_GRAYED, MINMAXINFO, PostMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE,
+    SC_SIZE, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOREPOSITION, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetMenuDefaultItem,
     SetWindowPos, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WINDOWPOS, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
-    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
-    WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_WINDOWPOSCHANGING,
-    WS_THICKFRAME,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY,
+    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
+    WM_NCMOUSEMOVE, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOMMAND,
+    WM_WINDOWPOSCHANGING, WS_THICKFRAME, WindowFromPoint,
 };
 use winit::window::WindowId;
 
 use super::hit::{self, Client, Shape};
 use super::taskbar::{self, Edges};
-use crate::{EventSink, FrameError, PlatformEvent, StripButton, StripLayout};
+use crate::{EventSink, FrameError, PlatformEvent, StripButton, StripLayout, canvas};
 
 /// Tells this subclass from others with the same procedure. There is one per window.
 const ID: usize = 1;
@@ -51,6 +51,8 @@ pub struct State {
     strip: RefCell<Option<StripLayout>>,
     hover: Cell<Option<StripButton>>,
     pressed: Cell<Option<StripButton>>,
+    /// Where the pointer is on the strip itself, in the client area.
+    pointer: Cell<Option<[i32; 2]>>,
     /// winit handles a change of the scale at the moment.
     scaling: Cell<bool>,
     /// The monitor that was last asked about, and the answer when it is there.
@@ -67,6 +69,7 @@ impl State {
             strip: RefCell::default(),
             hover: Cell::default(),
             pressed: Cell::default(),
+            pointer: Cell::default(),
             scaling: Cell::default(),
             taskbar: Cell::default(),
             attached: Cell::new(true),
@@ -100,8 +103,7 @@ impl State {
         }
     }
 
-    fn hit_test(&self, hwnd: HWND, lparam: LPARAM) -> u32 {
-        let mut point = screen_point(lparam);
+    fn hit_test(&self, hwnd: HWND, mut point: POINT) -> u32 {
         let mut rect = RECT::default();
         // SAFETY: both structures outlive the calls.
         unsafe {
@@ -138,11 +140,11 @@ impl State {
     }
 
     fn hidden_taskbar(&self, hwnd: HWND, client: &RECT) -> Edges {
-        let Some(monitor) = taskbar::unreserved_monitor(client) else {
+        let Some((monitor, free)) = taskbar::free_sides(client) else {
             return Edges::default();
         };
         match self.taskbar.get() {
-            Some((known, edges)) if known == monitor => edges.unwrap_or_default(),
+            Some((known, edges)) if known == monitor => edges.unwrap_or_default().both(free),
             _ => {
                 self.taskbar.set(Some((monitor, None)));
                 taskbar::ask(hwnd, monitor);
@@ -170,16 +172,41 @@ impl State {
             return;
         }
         if before.is_none() {
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE | TME_NONCLIENT,
-                hwndTrack: hwnd,
-                dwHoverTime: 0,
-            };
-            // SAFETY: `track` has its size set and outlives the call.
-            unsafe { TrackMouseEvent(&mut track) };
+            track_leave(hwnd);
         }
         (self.sink)(PlatformEvent::StripHover(self.window, button));
+    }
+
+    /// The pointer is on the strip, where winit believes that it has left the window.
+    fn set_pointer(&self, hwnd: HWND, mut point: POINT) {
+        // SAFETY: `point` outlives the call.
+        unsafe { ScreenToClient(hwnd, &mut point) };
+        let at = [point.x, point.y];
+        let before = self.pointer.replace(Some(at));
+        if before.is_none() {
+            track_leave(hwnd);
+        }
+        if before != Some(at) {
+            let at = at.map(|side| side as f32);
+            (self.sink)(PlatformEvent::StripPointer(self.window, Some(at)));
+        }
+    }
+
+    /// The pointer has gone from the client area to the strip, or from the strip to another place.
+    fn pointer_left(&self, hwnd: HWND, from_strip: bool) {
+        let mut point = POINT::default();
+        // SAFETY: `point` outlives the call. The other one takes numbers.
+        let is_inside = unsafe { GetCursorPos(&mut point) != 0 && WindowFromPoint(point) == hwnd };
+        if from_strip {
+            // Inside of the window winit tells the next place.
+            if self.pointer.take().is_some() && !is_inside {
+                (self.sink)(PlatformEvent::StripPointer(self.window, None));
+            }
+        } else if is_inside && self.hit_test(hwnd, point) == HTCAPTION {
+            // The message of winit about it may have come after ours about the strip.
+            self.pointer.set(None);
+            self.set_pointer(hwnd, point);
+        }
     }
 
     /// Mouse messages outside of the client area. Without an answer they go on to Windows, which
@@ -188,7 +215,12 @@ impl State {
         let button = hit::button(wparam);
         let caption = wparam == HTCAPTION as usize;
         match msg {
-            WM_NCMOUSEMOVE => self.set_hover(hwnd, button),
+            WM_NCMOUSEMOVE => {
+                self.set_hover(hwnd, button);
+                if caption {
+                    self.set_pointer(hwnd, screen_point(lparam));
+                }
+            }
             WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => self.pressed.set(button),
             WM_NCLBUTTONUP => {
                 let pressed = self.pressed.take();
@@ -237,15 +269,21 @@ unsafe extern "system" fn procedure(
             state.give_caption_to_client(hwnd, window, unsafe { &mut *rect });
             result
         }
-        WM_NCHITTEST => state.hit_test(hwnd, lparam) as LRESULT,
+        WM_NCHITTEST => state.hit_test(hwnd, screen_point(lparam)) as LRESULT,
         WM_NCMOUSEMOVE | WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK | WM_NCLBUTTONUP
         | WM_NCRBUTTONDOWN | WM_NCRBUTTONUP => {
             state.mouse(hwnd, msg, wparam, lparam).unwrap_or_else(next)
         }
         WM_NCMOUSELEAVE | WM_MOUSEMOVE | WM_MOUSELEAVE => {
             state.set_hover(hwnd, None);
-            next()
+            let result = next();
+            match msg {
+                WM_MOUSEMOVE => state.pointer.set(None),
+                _ => state.pointer_left(hwnd, msg == WM_NCMOUSELEAVE),
+            }
+            result
         }
+        WM_ERASEBKGND if canvas::erase(hwnd, wparam as HDC) => 1,
         WM_WINDOWPOSCHANGING => {
             // SAFETY: `lparam` points to the WINDOWPOS that the receiver may change.
             let position = unsafe { &mut *(lparam as *mut WINDOWPOS) };
@@ -281,6 +319,18 @@ unsafe extern "system" fn procedure(
         }
         _ => next(),
     }
+}
+
+/// Asks for `WM_NCMOUSELEAVE`.
+fn track_leave(hwnd: HWND) {
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE | TME_NONCLIENT,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    // SAFETY: `track` has its size set and outlives the call.
+    unsafe { TrackMouseEvent(&mut track) };
 }
 
 /// Whether a new size comes from winit, which has added a caption to the inner size.

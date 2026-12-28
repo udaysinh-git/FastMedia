@@ -4,13 +4,14 @@ use std::time::{Duration, Instant};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    ClientToScreen, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+    GetPixel, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC, SelectObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, HTBORDER, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTCLOSE,
     HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, SendMessageW,
-    WM_DPICHANGED, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-    WM_NCMOUSEMOVE,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+    WM_NCLBUTTONUP, WM_NCMOUSEMOVE,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -125,6 +126,33 @@ fn a_hidden_taskbar_gets_its_edge() {
     assert_eq!([rect.right, rect.bottom], [100, 98]);
 }
 
+#[test]
+fn a_hidden_taskbar_is_looked_for_beside_another_bar() {
+    let rect = |left, bottom| RECT {
+        left,
+        top: 0,
+        right: 100,
+        bottom,
+    };
+    let monitor = rect(0, 100);
+    assert_eq!(Edges::unreserved(&monitor, &rect(0, 100)), Edges(0b1111));
+    // A bar docked at the left, and a hidden taskbar at the bottom.
+    let free = Edges::unreserved(&monitor, &rect(20, 100));
+    assert_eq!(free, Edges(0b1110));
+    assert_eq!(Edges(1 << 3).both(free), Edges(1 << 3));
+    // The taskbar has come out for good since the question.
+    let free = Edges::unreserved(&monitor, &rect(0, 60));
+    assert_eq!(Edges(1 << 3).both(free), Edges(0));
+}
+
+/// Windows takes the name for the media panel from the shortcut with the same id.
+#[test]
+fn the_installer_knows_the_id_of_the_program() {
+    let script = include_str!("../../../../packaging/windows/fastmedia.iss");
+    let id = super::APP_ID.to_string_lossy();
+    assert!(script.contains(&format!("AppUserModelID: \"{id}\"")));
+}
+
 /// The whole frame on a real window of winit. All messages are sent on the thread of the window,
 /// so each call returns with the answer. The event loop has a deadline.
 #[test]
@@ -235,7 +263,16 @@ fn check(event_loop: &ActiveEventLoop) {
     let hover = PlatformEvent::StripHover(id, Some(StripButton::Maximize));
     assert_eq!(take(), [hover]);
     mouse(WM_NCMOUSEMOVE, HTCAPTION);
-    assert_eq!(take(), [PlatformEvent::StripHover(id, None)]);
+    let there = Some(close.map(|side| side as f32));
+    assert_eq!(
+        take(),
+        [
+            PlatformEvent::StripHover(id, None),
+            PlatformEvent::StripPointer(id, there),
+        ]
+    );
+    mouse(WM_NCMOUSEMOVE, HTCAPTION);
+    assert!(take().is_empty(), "the pointer has not moved");
 
     // Sizes that the program asks for are inner sizes, down to the smallest.
     let ask = |size: PhysicalSize<u32>| {
@@ -248,6 +285,11 @@ fn check(event_loop: &ActiveEventLoop) {
     );
     assert_eq!(ask(LEAST), LEAST);
     assert_eq!(ask(SIZE), SIZE);
+
+    // A colour that is painted while the window is hidden fills it as it appears, and only then.
+    crate::paint_canvas(&window, [0xF0, 0x20, 0x10]);
+    assert_eq!(erased(hwnd), Some(0x0010_20F0));
+    assert_eq!(erased(hwnd), None);
 
     // A double click on the caption maximises, and the client area fills the work area.
     window.set_visible(true);
@@ -307,6 +349,24 @@ fn send(hwnd: HWND, msg: u32, wparam: usize, x: i32, y: i32) -> u32 {
     let point = ((u32::from(y) << 16) | u32::from(x)) as i32 as isize;
     // SAFETY: the message holds numbers only, and the window belongs to this thread.
     unsafe { SendMessageW(hwnd, msg, wparam, point) as u32 }
+}
+
+/// What the window paints on a small picture when Windows asks it to erase its background.
+fn erased(hwnd: HWND) -> Option<u32> {
+    // SAFETY: everything that is made here is released here, and the window belongs to this thread.
+    unsafe {
+        let screen = GetDC(std::ptr::null_mut());
+        let dc = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, 8, 8);
+        let before = SelectObject(dc, bitmap);
+        let is_done = SendMessageW(hwnd, WM_ERASEBKGND, dc as usize, 0) != 0;
+        let color = GetPixel(dc, 4, 4);
+        SelectObject(dc, before);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        is_done.then_some(color)
+    }
 }
 
 fn client_origin(hwnd: HWND) -> [i32; 2] {
