@@ -14,7 +14,7 @@ expect time "0:00"
 run nav.next
 expect name "2.mp3"
 expect playback "paused"
-run playback.seek_to 100
+run playback.seek_to 100.5
 expect time "1:40"
 run nav.previous
 expect name "1.mp4"
