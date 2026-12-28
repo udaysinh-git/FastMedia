@@ -8,7 +8,10 @@ shot keys-list.png
 run app.keys view.info
 expect keys "Info panel: I, Alt+Enter"
 wait 700
+shot keys-found.png
 move binding view.info
+wait 200
+shot keys-over.png
 press
 release
 expect keys "waits"

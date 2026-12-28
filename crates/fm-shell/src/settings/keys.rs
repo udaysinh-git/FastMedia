@@ -451,7 +451,7 @@ pub(super) fn draw(
     let mut y = line.bottom() + space::S8;
     // A short list keeps the place of a long one, so that the search stays where it is while the
     // user types.
-    let least = top + ui.clip_rect().height() - space::S32;
+    let least = top + ui.clip_rect().height();
     let found = page.keys.found();
     if found.is_empty() {
         let text = if page.keys.filter == CONFLICTS && page.keys.typed.is_empty() {
