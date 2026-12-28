@@ -1164,6 +1164,10 @@ impl ApplicationHandler<Wake> for App {
         if !event_loop.exiting() {
             let result = self.turn(event_loop);
             self.check(event_loop, result);
+            if event_loop.exiting() {
+                // On Windows winit still sleeps after this, until a message or the next timer.
+                event_loop.set_control_flow(ControlFlow::Poll);
+            }
         }
     }
 }
