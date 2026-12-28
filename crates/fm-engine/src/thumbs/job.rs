@@ -431,7 +431,12 @@ impl ThumbJob {
             None => {
                 let area = Size::new(2 * tier.edge(), 2 * tier.edge());
                 let stage = Stage::Fit(area);
-                let needed = output_bytes(&info, scaled(opened.decoder, info.format), stage);
+                let is_scaled = scaled(opened.decoder, info.format);
+                let mut needed = output_bytes(&info, is_scaled, stage);
+                if !is_scaled {
+                    // The picture and what the decoder keeps beside it.
+                    needed = needed.saturating_mul(2);
+                }
                 let needed = needed.min(limits.max_output_bytes);
                 let _reserved = bench.budget.reserve(needed, false, &self.cancel)?;
                 // The wait for memory does not count against the decoder.

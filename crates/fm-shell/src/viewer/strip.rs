@@ -184,6 +184,8 @@ fn ways_out(
             text_id!("cmd-window-full-screen"),
             "F11",
         ),
+        MenuEntry::Line,
+        item("app.settings", text_id!("cmd-app-settings"), "Ctrl+,"),
     ]);
     if let Some(chosen) = Menu::button(&menu).name(&name).show(&entries) {
         out.commands.push(chosen.clone());

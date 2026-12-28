@@ -121,15 +121,34 @@ fn contents(
     let edge = place.right() - theme.line_width() / 2.0;
     ui.painter().vline(edge, place.y_range(), line);
 
+    let foot = place.bottom() - theme.row_height() - space::S8;
+    let right = place.right() - theme.line_width();
     let rest = Rect::from_min_max(
         pos2(place.left(), place.top() + space::S4),
-        pos2(place.right() - theme.line_width(), place.bottom()),
+        pos2(right, foot),
     );
     let builder = UiBuilder::new().max_rect(rest).id_salt("sidebar rows");
     ui.scope_builder(builder, |ui| {
         ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| rows(ui, cx, browser, out));
+    });
+    ui.painter().hline(place.left()..=right, foot, line);
+    let rest = Rect::from_min_max(
+        pos2(place.left(), foot + space::S4),
+        pos2(right, place.bottom()),
+    );
+    let builder = UiBuilder::new().max_rect(rest).id_salt("sidebar foot");
+    ui.scope_builder(builder, |ui| {
+        let row = Row {
+            icon: icon::GEAR,
+            name: &t!("cmd-app-settings"),
+            selected: false,
+            state: None,
+        };
+        if row.show(ui, cx).clicked() {
+            out.commands.push(Command::new("app.settings"));
+        }
     });
 }
 

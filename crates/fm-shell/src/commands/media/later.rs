@@ -6,7 +6,6 @@ use crate::commands::{CommandDef, Contexts, not_yet};
 pub(super) const COMMANDS: &[CommandDef] = &[
     not_yet("app.palette", Contexts::EVERYWHERE),
     not_yet("app.keys", Contexts::EVERYWHERE),
-    not_yet("app.settings", Contexts::EVERYWHERE),
     not_yet("app.undo", Contexts::EVERYWHERE),
     not_yet("app.redo", Contexts::EVERYWHERE),
     not_yet("app.scale_up", Contexts::EVERYWHERE),
