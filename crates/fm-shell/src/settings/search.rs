@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn words_are_found_by_their_beginning_everywhere() {
         assert!(keys("Fold").contains(&"browser.folder_thumbnails"));
-        assert!(keys("older").is_empty());
+        assert!(!keys("umbnail").contains(&"browser.folder_thumbnails"));
         assert_eq!(keys("viewer.fit"), ["viewer.fit"]);
         // One of the hidden words.
         assert!(keys("night").contains(&"appearance.theme"));
