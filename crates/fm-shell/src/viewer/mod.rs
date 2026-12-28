@@ -64,7 +64,7 @@ use std::time::{Duration, Instant};
 use fm_canvas::{
     CanvasOptions, CanvasPicture, Checkerboard, FitMode, FramePlayer, ImageCanvas, ViewTransform,
 };
-use fm_config::{CanvasColor, DefaultFit, Settings};
+use fm_config::{CanvasColor, DefaultFit, Motion, Settings};
 use fm_core::{
     DecodeError, Demand, DemandMode, FocusItem, FocusNeed, GridSource as _, ItemId, ListState,
     MediaKind, Orientation, Size, Uploader as _, VfsErrorKind,
@@ -841,7 +841,9 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
                 let max_side = textures.limits().max_side;
                 let frames = cx.engine.animate(location, max_side, Arc::clone(wake));
                 let mut player = FramePlayer::new(&key, Box::new(frames));
-                if !window.settings.image.play_animations {
+                let settings = &window.settings;
+                let is_calm = matches!(settings.appearance.motion, Motion::Reduced | Motion::Off);
+                if is_calm || !settings.image.play_animations {
                     player.toggle();
                 }
                 stage.frames = Some(player);
