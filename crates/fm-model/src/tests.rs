@@ -158,6 +158,20 @@ fn known_models_are_where_they_should_be() {
     near(bounds("AnimatedMorphCube.glb", 0, 1.0), shape);
 }
 
+#[test]
+fn a_clip_reaches_further_than_the_resting_model() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/animated/");
+    let cancel = Cancel::new();
+    let scene = open(Path::new(&format!("{folder}BoxAnimated.glb")), &cancel).unwrap();
+    let reaches = scene.reaches(&cancel);
+    let (bounds, radius) = reaches[0].unwrap();
+    // At 1.0 s its upper end is at 2.516.
+    assert!(bounds.max.y > 2.5 && bounds.max.y < 4.0, "{bounds:?}");
+    assert!(radius > scene.radius, "{radius}");
+    let corner = (bounds.max - bounds.middle()).length();
+    assert!(radius <= corner * 1.001, "{radius} of {corner}");
+}
+
 /// Every prefix, and every byte replaced in turn. The answers do not matter.
 #[test]
 fn damaged_files_do_not_panic() {

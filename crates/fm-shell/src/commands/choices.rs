@@ -85,6 +85,7 @@ const ALL: &[(&str, Choices)] = &[
             "last extend",
         ]),
     ),
+    ("browse.cell", more(&["whole", "square"])),
     ("browse.open", more(&["aside"])),
     ("browse.dismiss", more(&[])),
     ("view.pan", keys_only(SIDES)),

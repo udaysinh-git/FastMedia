@@ -2,12 +2,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use fm_core::Cancel;
-use fm_gpu::{GpuContext, UniformWords, wgpu};
+use fm_gpu::{Claim, GpuContext, UniformWords, wgpu};
 use fm_model::glam::{Mat3, Mat4, Vec3};
 use fm_model::{AlphaMode, Material, Mesh, Scene, Texture, TextureRef, Topology, Wrap};
 use wgpu::util::DeviceExt as _;
 
 use crate::mips;
+use crate::order::Triangles;
 use crate::renderer::{Kind, MATERIAL_BYTES, PLACE_BYTES, RenderError, Renderer};
 
 /// Position, normal, two texture coordinates and a colour.
@@ -27,6 +28,8 @@ pub struct GpuModel {
     pub(crate) grid: wgpu::RenderPipeline,
     /// Side of the square that a point of a cloud covers, in units of the file.
     pub(crate) point: f32,
+    /// What its buffers and textures take from the budget.
+    _memory: Claim,
 }
 
 pub(crate) struct GpuMesh {
@@ -34,6 +37,14 @@ pub(crate) struct GpuMesh {
     /// Without one the vertices are points.
     pub indices: Option<wgpu::Buffer>,
     pub count: u32,
+    /// For a transparent part, whose triangles are drawn from back to front.
+    pub triangles: Option<Triangles>,
+}
+
+impl GpuMesh {
+    fn bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.as_ref().map_or(0, wgpu::Buffer::size)
+    }
 }
 
 pub(crate) struct Draw {
@@ -43,6 +54,7 @@ pub(crate) struct Draw {
     pub material: usize,
     /// Offset into the buffer of the places.
     pub place: u32,
+    pub world: Mat4,
     pub is_faces: bool,
     /// The middle of a part that lets the ones behind it through, in the axes of the file. These
     /// are drawn from back to front.
@@ -76,7 +88,13 @@ impl GpuModel {
         let mut meshes = Vec::with_capacity(scene.meshes.len());
         for mesh in &scene.meshes {
             check()?;
-            meshes.push(upload(gpu, mesh)?);
+            let material = mesh.material.and_then(|at| scene.materials.get(at));
+            let blends = material.is_some_and(|material| material.alpha == AlphaMode::Blend);
+            let triangles = blends.then(|| Triangles::new(mesh)).flatten();
+            meshes.push(GpuMesh {
+                triangles,
+                ..upload(gpu, mesh)?
+            });
         }
         let plain = Material::default();
         let mut textures = Textures {
@@ -84,6 +102,7 @@ impl GpuModel {
             scene,
             blank: texture(gpu, &[255; 4], [1, 1], false),
             views: HashMap::new(),
+            bytes: 0,
         };
         let mut materials = Vec::with_capacity(scene.materials.len() + 1);
         for material in scene.materials.iter().chain([&plain]) {
@@ -124,6 +143,7 @@ impl GpuModel {
                     mesh: *index,
                     material,
                     place: number as u32 * stride,
+                    world: node.world,
                     is_faces,
                     blends: (is_faces && blend).then_some(middle),
                 });
@@ -131,6 +151,7 @@ impl GpuModel {
         }
         draws.sort_by_key(|draw| (draw.blends.is_some(), draw.is_faces, draw.material));
         let points = scene.vertices().max(1) as f32;
+        let memory = textures.bytes + meshes.iter().map(GpuMesh::bytes).sum::<u64>();
         let wire = gpu.caps.wire_lines && draws.iter().any(|draw| draw.is_faces);
         Ok(Self {
             meshes,
@@ -143,6 +164,7 @@ impl GpuModel {
             // The points of a scan lie on surfaces, so their distance falls with the square root.
             point: scene.radius * 2.5 / points.sqrt(),
             renderer: Arc::clone(renderer),
+            _memory: gpu.claim(memory),
         })
     }
 
@@ -213,6 +235,7 @@ fn upload(gpu: &GpuContext, mesh: &Mesh) -> Result<GpuMesh, RenderError> {
             vertices,
             indices: None,
             count: mesh.positions.len() as u32,
+            triangles: None,
         });
     }
     let indices = bytemuck::cast_slice(&mesh.indices);
@@ -221,6 +244,7 @@ fn upload(gpu: &GpuContext, mesh: &Mesh) -> Result<GpuMesh, RenderError> {
         vertices,
         indices: Some(indices),
         count: mesh.indices.len() as u32,
+        triangles: None,
     })
 }
 
@@ -275,6 +299,8 @@ struct Textures<'a> {
     scene: &'a Scene,
     blank: wgpu::TextureView,
     views: HashMap<(usize, bool), wgpu::TextureView>,
+    /// Of all textures so far.
+    bytes: u64,
 }
 
 impl Textures<'_> {
@@ -284,8 +310,11 @@ impl Textures<'_> {
             return self.blank.clone();
         };
         let gpu = self.gpu;
+        let bytes = &mut self.bytes;
         let view = self.views.entry((index, is_color)).or_insert_with(|| {
             let pixels = &found.pixels;
+            // The smaller versions add a third.
+            *bytes += pixels.bytes().len() as u64 * 4 / 3;
             texture(gpu, pixels.bytes(), [pixels.width, pixels.height], is_color)
         });
         view.clone()

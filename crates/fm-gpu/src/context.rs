@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use fm_core::{Mark, Timeline};
@@ -172,6 +172,22 @@ pub struct GpuContext {
     /// Increases after each device loss.
     pub generation: u64,
     lost: Arc<AtomicBool>,
+    /// Bytes of what is not in the pool.
+    claimed: Arc<AtomicU64>,
+}
+
+/// GPU memory that something besides the pool of textures uses. The pool keeps to what is left of
+/// the budget until this is dropped.
+#[derive(Debug)]
+pub struct Claim {
+    bytes: u64,
+    all: Arc<AtomicU64>,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.all.fetch_sub(self.bytes, Ordering::Relaxed);
+    }
 }
 
 /// What an adapter has to be able to draw into.
@@ -201,6 +217,19 @@ impl GpuContext {
     /// The driver was reset or the device destroyed. Nothing drawn with it arrives any more.
     pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Acquire)
+    }
+
+    /// Counts so many bytes towards the budget of the pool.
+    pub fn claim(&self, bytes: u64) -> Claim {
+        self.claimed.fetch_add(bytes, Ordering::Relaxed);
+        Claim {
+            bytes,
+            all: Arc::clone(&self.claimed),
+        }
+    }
+
+    pub(crate) fn claimed(&self) -> u64 {
+        self.claimed.load(Ordering::Relaxed)
     }
 
     /// Waits until the GPU has done all it was given, but not longer than `limit`. Returns whether it
@@ -356,6 +385,7 @@ impl GpuContext {
             caps,
             generation,
             lost,
+            claimed: Arc::default(),
         })
     }
 }

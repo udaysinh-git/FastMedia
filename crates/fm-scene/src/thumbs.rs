@@ -35,6 +35,8 @@ pub enum ThumbFit {
     Contain,
     /// Fills the cell and cuts off the rest.
     Cover,
+    /// The same for a picture with sides like these. A tiny one does not know its shape.
+    Crop([u32; 2]),
 }
 
 /// Draws thumbnails into [`crate::Layer::Browser`]. One per window, dropped after a device loss.
@@ -382,10 +384,18 @@ impl ThumbQuad {
         // The largest part of the picture with the shape of the area.
         let scale = (width / dst.width).min(height / dst.height);
         let shown = match self.fit {
+            ThumbFit::Crop(shape) if layer.is_tiny => {
+                let [across, down] = shape.map(|side| side.max(1) as f32);
+                let scale = (across / dst.width).min(down / dst.height);
+                [
+                    dst.width * scale / across * width,
+                    dst.height * scale / down * height,
+                ]
+            }
             // The grid has given it the shape of the picture.
             _ if layer.is_tiny => [width, height],
             ThumbFit::Contain => [width, height],
-            ThumbFit::Cover => [dst.width * scale, dst.height * scale],
+            ThumbFit::Cover | ThumbFit::Crop(_) => [dst.width * scale, dst.height * scale],
         };
         let [left, top] = [(width - shown[0]) / 2.0, (height - shown[1]) / 2.0];
         self.instance(
@@ -427,7 +437,7 @@ impl ThumbQuad {
 /// Where a picture of `size` texels lies inside its cell. The start and the end of a morph.
 /// `bucket` is the edge of the thumbnail that was asked for.
 pub fn thumb_rect(cell: Rect, size: [u32; 2], bucket: u32, fit: ThumbFit) -> Rect {
-    if fit == ThumbFit::Cover {
+    if fit != ThumbFit::Contain {
         return cell;
     }
     let [width, height] = size.map(|side| side.max(1) as f32);

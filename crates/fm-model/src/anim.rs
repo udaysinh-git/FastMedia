@@ -8,7 +8,9 @@ use std::ops::Range;
 
 use glam::{Mat3, Mat4, Quat, Vec3};
 
-use crate::{Mesh, Scene};
+use fm_core::Cancel;
+
+use crate::{Aabb, Mesh, Scene};
 
 /// From here on a mesh is worth more than one thread.
 const MANY: usize = 40_000;
@@ -267,6 +269,62 @@ impl Scene {
                 .push(if is_placed { Mat4::IDENTITY } else { world });
         }
         Some(pose)
+    }
+}
+
+/// Moments of each clip that are looked at to find out how far it goes.
+const MOMENTS: usize = 24;
+/// Vertices that may be moved for that in all, twice.
+const MOST_MOVED: usize = 4_000_000;
+/// A clip that carries the model further than so many times its own size would leave it tiny.
+const FURTHEST: f32 = 4.0;
+
+impl Scene {
+    /// For each clip, a box and the sphere around its middle that hold the model all the time.
+    /// `None` for a clip that goes too far, and for the last ones when there is too much to do.
+    pub fn reaches(&self, cancel: &Cancel) -> Vec<Option<(Aabb, f32)>> {
+        let clips = self.rig.as_ref().map_or(&[][..], |rig| &rig.clips);
+        let mut left = MOST_MOVED / self.vertices().max(1);
+        let each = (left / clips.len().max(1)).clamp(3, MOMENTS);
+        let reach = |clip: usize| {
+            if left < each || cancel.is_cancelled() {
+                return None;
+            }
+            left -= each;
+            self.reach(clip, each)
+        };
+        (0..clips.len()).map(reach).collect()
+    }
+
+    fn reach(&self, clip: usize, moments: usize) -> Option<(Aabb, f32)> {
+        let length = self.rig.as_ref()?.clips.get(clip)?.length;
+        let mut bounds = Aabb::EMPTY;
+        let points = |each: &mut dyn FnMut(Vec3)| {
+            for moment in 0..moments {
+                let at = length * moment as f32 / (moments - 1) as f32;
+                let pose = self.pose(clip, at)?;
+                for (number, node) in self.nodes.iter().enumerate() {
+                    let place = pose.places.get(number)?;
+                    for index in &node.meshes {
+                        let bent = pose.bent(number, *index);
+                        let still = || self.meshes.get(*index).map(|mesh| &mesh.positions);
+                        for point in bent.map(|bent| &bent.positions).or_else(still)? {
+                            let point = place.transform_point3(Vec3::from_array(*point));
+                            if point.is_finite() {
+                                each(point);
+                            }
+                        }
+                    }
+                }
+            }
+            Some(())
+        };
+        points(&mut |point| bounds.add(point))?;
+        let middle = bounds.middle();
+        let mut most = 0.0_f32;
+        points(&mut |point| most = most.max(point.distance_squared(middle)))?;
+        let radius = most.sqrt();
+        (!bounds.is_empty() && radius <= self.radius * FURTHEST).then_some((bounds, radius))
     }
 }
 

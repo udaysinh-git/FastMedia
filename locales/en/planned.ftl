@@ -49,7 +49,6 @@ cmd-model-projection = Projection of the panorama
 cmd-model-stereo-layout = Layout of the two eyes
 cmd-playback-sound-panel = Sound
 cmd-playback-night-mode = Night mode
-cmd-playback-show-progress = Show the time
 cmd-playback-bookmark = Set a bookmark
 cmd-playback-next-bookmark = Next bookmark
 cmd-playback-previous-bookmark = Previous bookmark

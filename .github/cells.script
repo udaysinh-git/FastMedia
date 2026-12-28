@@ -1,0 +1,25 @@
+# Replayed by smoke.sh in target/smoke with the folder kinds/ in the window: a file for each text
+# and mark that a cell can have.
+wait idle
+run browse.sidebar off
+run browse.size 160
+wait idle
+# A debug build takes long for each thumbnail.
+wait 20000
+wait idle
+shot cells-1-small.png
+move 120 150
+wait 1200
+shot cells-2-card.png
+run browse.size 208
+wait idle
+wait 5000
+shot cells-3-large.png
+run browse.cell square
+expect setting "browser.cell = "square""
+wait idle
+wait 2000
+shot cells-4-square.png
+run browse.cell whole
+run browse.size 160
+wait idle

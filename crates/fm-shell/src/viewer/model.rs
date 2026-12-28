@@ -19,7 +19,7 @@ use fm_core::{Cancel, DecodeError, FormatId, GridSource as _, ItemId, Location, 
 use fm_engine::{Engine, ItemView, Servers};
 use fm_gpu::{GpuContext, Rect, wgpu};
 use fm_model::glam::{Vec2, Vec3};
-use fm_model::{Orbit, Scene, Unit, UpAxis, Warning, notch, size_text};
+use fm_model::{Aabb, Orbit, Scene, Unit, UpAxis, Warning, notch, size_text};
 use fm_motion::{Animated, MotionMode, Rest, Step, tokens};
 use fm_scene::{DrawCx, FrameCx, MediaQuad, MediaSurface, Next, SurfaceFrame};
 use fm_ui::widgets::Notice;
@@ -114,6 +114,8 @@ pub(crate) struct ModelStage {
     renderer: Option<Arc<Renderer>>,
     /// The camera still stands where the window has put it, for a view of these proportions.
     fitted: Option<f32>,
+    /// The clip that it was put there for.
+    framed: Option<usize>,
     glide: Option<Glide>,
     /// For a model that moves.
     pub player: Option<Player>,
@@ -171,6 +173,8 @@ enum Phase {
 
 struct Loaded {
     scene: Arc<Scene>,
+    /// How far each clip carries the model.
+    reaches: Vec<Option<(Aabb, f32)>>,
     model: Arc<GpuModel>,
     renderer: Arc<Renderer>,
 }
@@ -380,6 +384,7 @@ impl ModelStage {
             fitted: None,
             glide: None,
             player: None,
+            framed: None,
             turns: false,
             folder,
             chosen: None,
@@ -451,13 +456,19 @@ impl ModelStage {
         self.fit(&mut camera, aspect);
         self.go_to(camera);
         self.fitted = Some(aspect);
+        self.framed = self.player.as_ref().map(Player::clip);
     }
 
     fn fit(&self, camera: &mut Orbit, aspect: f32) {
-        if let Some(scene) = self.scene() {
-            let middle = self.look.root.transform_point3(scene.bounds.middle());
-            camera.frame(middle, scene.radius, aspect);
-        }
+        let Phase::Ready(loaded) = &self.phase else {
+            return;
+        };
+        // All that the clip shows, so that nothing leaves the window while it plays.
+        let clip = self.player.as_ref().map(Player::clip);
+        let reach = clip.and_then(|clip| *loaded.reaches.get(clip)?);
+        let (bounds, radius) = reach.unwrap_or((loaded.scene.bounds, loaded.scene.radius));
+        let middle = self.look.root.transform_point3(bounds.middle());
+        camera.frame(middle, radius, aspect);
     }
 
     /// Shows all of the model from where the camera is, at once.
@@ -476,6 +487,7 @@ impl ModelStage {
         self.fit(&mut camera, aspect);
         self.look.camera = camera;
         self.fitted = Some(aspect);
+        self.framed = self.player.as_ref().map(Player::clip);
     }
 
     fn go_to(&mut self, camera: Orbit) {
@@ -686,8 +698,10 @@ fn load(
         None => Arc::new(Renderer::new(gpu).map_err(refused)?),
     };
     let model = GpuModel::new(gpu, &renderer, &scene, cancel).map_err(refused)?;
+    let reaches = scene.reaches(cancel);
     tracing::debug!(?read, all = ?begun.elapsed(), "a model is ready");
     Ok(Loaded {
+        reaches,
         scene: Arc::new(scene),
         model: Arc::new(model),
         renderer,
@@ -842,7 +856,9 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
     if stage.scene().is_some() {
         viewer.shown = Some(item);
         let is_other = |fitted: f32| (fitted - aspect(cx.viewport)).abs() > 1e-4;
-        if stage.fitted.is_some_and(is_other) {
+        let clip = stage.player.as_ref().map(Player::clip);
+        let is_other_clip = stage.fitted.is_some() && stage.framed != clip;
+        if is_other_clip || stage.fitted.is_some_and(is_other) {
             stage.frame(cx.viewport);
             window.dirty |= Dirty::MEDIA;
         }

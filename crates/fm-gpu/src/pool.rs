@@ -409,7 +409,10 @@ impl Shared {
 
     /// Makes room for a texture and returns its revision.
     fn reserve(&self, desc: &TextureDesc, bytes: u64) -> Result<u64, UploadError> {
-        let budget = self.budget().saturating_sub(self.thumbs.bytes());
+        let budget = self.budget();
+        // Something large outside of the pool leaves room for the pictures all the same.
+        let budget = budget.saturating_sub(self.gpu.claimed()).max(budget / 4);
+        let budget = budget.saturating_sub(self.thumbs.bytes());
         let mut state = self.lock();
         let evicted = state.make_room(&desc.key, bytes, budget)?;
         state.revision += 1;

@@ -23,6 +23,8 @@ const MARK: Vec2 = vec2(2.0, 12.0);
 /// A bookmark.
 const TICK: Vec2 = vec2(2.0, 8.0);
 const CHAPTER_GAP: f32 = 2.0;
+/// Below this length the times have tenths.
+const SHORT: Duration = Duration::from_secs(10);
 /// What a trackpad sends in place of one line of a wheel.
 const POINTS_PER_LINE: f32 = 50.0;
 
@@ -175,7 +177,7 @@ fn time_label(ui: &Ui, model: &TimelineModel, at: Duration, x: f32, bottom: f32)
     let color = Theme::of(ui.ctx()).on(surface(ui));
     let mut chapters = model.chapters.iter().rev();
     let chapter = chapters.find(|(start, _)| *start <= at);
-    let mut text = duration(at);
+    let mut text = clock(at, model.length);
     if let Some((_, Some(title))) = chapter {
         text = format!("{text}  {title}");
     }
@@ -224,6 +226,15 @@ pub(crate) fn time_text(ui: &mut Ui, width: f32, name: &str, text: impl Fn(bool)
     }
 }
 
+/// The time as text. Something so short that whole seconds say little gets tenths, `0:00.7`.
+pub(crate) fn clock(time: Duration, length: Duration) -> String {
+    if (Duration::from_nanos(1)..SHORT).contains(&length) {
+        format!("{}.{}", duration(time), time.subsec_millis() / 100)
+    } else {
+        duration(time)
+    }
+}
+
 /// `1:02.250`
 pub(crate) fn exact(time: Duration) -> String {
     format!("{}.{:03}", duration(time), time.subsec_millis())
@@ -253,6 +264,15 @@ mod tests {
         let pieces = pieces(line, [100.0, 150.0, 300.0].into_iter());
         let sides: Vec<_> = pieces.iter().map(|p| (p.left(), p.right())).collect();
         assert_eq!(sides, [(100.0, 149.0), (151.0, 300.0)]);
+    }
+
+    #[test]
+    fn a_short_clip_has_tenths() {
+        let at = Duration::from_millis;
+        assert_eq!(clock(at(0), at(708)), "0:00.0");
+        assert_eq!(clock(at(708), at(708)), "0:00.7");
+        assert_eq!(clock(at(708), at(12_000)), "0:00");
+        assert_eq!(clock(at(0), at(0)), "0:00");
     }
 
     #[test]

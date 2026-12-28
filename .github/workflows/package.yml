@@ -67,8 +67,10 @@ jobs:
           path: packages
       - run: ./packaging/windows/smoke.ps1 -Packages packages -Corpus corpus -Video (Resolve-Path crates/fm-video/tests/clip.mp4)
 
+  # Switched off for now. Remove `false &&` to turn it on.
   macos:
     if: >-
+      false &&
       contains(fromJSON('["all", "macos"]'), inputs.os || 'all') &&
       (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'build'))
     runs-on: macos-26

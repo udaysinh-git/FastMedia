@@ -252,6 +252,22 @@ fn unfinished_and_impossible_uploads_leave_nothing_behind() {
 }
 
 #[test]
+fn a_model_takes_room_from_the_pictures() {
+    let Some(setup) = setup(4 * MIB) else { return };
+    let size = Size::new(512, 512);
+    let model = setup.gpu.claim(2 * MIB);
+    for id in 1..=3 {
+        setup.add(id, size, TextureClass::Neighbour).unwrap();
+    }
+    assert_eq!(*setup.evicted.lock().unwrap(), [key(1)]);
+    drop(model);
+    for id in 4..=5 {
+        setup.add(id, size, TextureClass::Neighbour).unwrap();
+    }
+    assert_eq!(*setup.evicted.lock().unwrap(), [key(1)]);
+}
+
+#[test]
 fn the_least_wanted_textures_make_room() {
     // Three textures of 1 MiB fit.
     let Some(setup) = setup(3 * MIB) else { return };

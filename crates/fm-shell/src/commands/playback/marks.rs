@@ -3,7 +3,7 @@
 use fm_video::Command as Order;
 
 use super::{once, order, say};
-use crate::commands::{CommandDef, Contexts, not_yet};
+use crate::commands::{CommandDef, Contexts, Outcome, not_yet};
 use crate::viewer::controls::Readout;
 
 /// Properties of mpv whose value `Playback::watched` has.
@@ -18,7 +18,14 @@ pub(super) const COMMANDS: &[CommandDef] = &[
         let done = order(cx, Order::Chapter(-1));
         say(cx, done, Readout::Time)
     }),
-    not_yet("playback.show_progress", Contexts::PLAYBACK),
+    // The bar with the timeline, and the time as text.
+    once("playback.show_progress", |cx| {
+        if cx.window.viewer.film.kind().is_none() {
+            return Outcome::Ignored;
+        }
+        cx.window.viewer.controls.call(cx.now);
+        say(cx, Outcome::Done, Readout::Time)
+    }),
     not_yet("playback.bookmark", Contexts::PLAYBACK),
     not_yet("playback.next_bookmark", Contexts::PLAYBACK),
     not_yet("playback.previous_bookmark", Contexts::PLAYBACK),

@@ -27,7 +27,7 @@ use fm_core::{
 
 use crate::core::{Core, View};
 use crate::job::{Gpu, JobId};
-use crate::{Event, MediaThumbs, ThumbState};
+use crate::{Event, MediaThumbs, ThumbFacts, ThumbState};
 pub(crate) use folder::Folders;
 pub(crate) use job::{Maker, Picture, ThumbDone, ThumbJob, ThumbOutcome, run};
 use job::{is_exact, thumb_key};
@@ -688,6 +688,9 @@ impl Core {
         if let Some(duration) = done.duration {
             let durations = &mut self.out.changes.durations;
             durations.insert(job.wanted.0, duration);
+        }
+        if done.facts != ThumbFacts::default() {
+            self.out.changes.facts.insert(job.wanted.0, done.facts);
         }
         self.know(job.wanted, state, job.version);
     }
