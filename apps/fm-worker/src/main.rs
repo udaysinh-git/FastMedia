@@ -4,7 +4,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
-use fm_core::{ByteSource, Cancel, DecodeCtx, DecodeError, ImageReader, tune};
+use fm_core::{
+    ByteSource, Cancel, DecodeCtx, DecodeError, DecodeReq, Decoded, FrameReader, ImageInfo,
+    ImageReader, tune,
+};
 use fm_isolate::{Film, FilmAsk, Service};
 use fm_video::{ExtractError, Films};
 
@@ -22,6 +25,31 @@ struct Decoders {
     films: Films,
 }
 
+/// Reduces thumbnails before they go to the program.
+struct Small(Box<dyn ImageReader>);
+
+impl ImageReader for Small {
+    fn info(&self) -> &ImageInfo {
+        self.0.info()
+    }
+
+    fn turn_to(&mut self, page: u32, ctx: &DecodeCtx) -> Result<(), DecodeError> {
+        self.0.turn_to(page, ctx)
+    }
+
+    fn preview(&mut self, least: u32, ctx: &DecodeCtx) -> Result<Option<Decoded>, DecodeError> {
+        self.0.preview(least, ctx)
+    }
+
+    fn decode(&mut self, request: &DecodeReq, ctx: &DecodeCtx) -> Result<Decoded, DecodeError> {
+        fm_decode::decode_small(&mut *self.0, request, ctx)
+    }
+
+    fn frames(self: Box<Self>) -> Option<Box<dyn FrameReader>> {
+        self.0.frames()
+    }
+}
+
 impl Service for Decoders {
     fn prepare(&self, libmpv: &str) {
         fm_video::use_library(libmpv.into());
@@ -36,7 +64,7 @@ impl Service for Decoders {
         #[cfg(debug_assertions)]
         misbehave(&*file);
         let opened = fm_decode::open(&file, name, ctx)?;
-        Ok((opened.decoder.0, opened.reader))
+        Ok((opened.decoder.0, Box::new(Small(opened.reader))))
     }
 
     fn film(

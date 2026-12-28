@@ -119,6 +119,32 @@ fn a_worker_decodes_what_this_process_decodes() {
     }
 }
 
+#[test]
+fn thumbnails_are_the_same_and_leave_the_worker_small() {
+    let host = host();
+    let cancel = Cancel::new();
+    let limits = Limits {
+        deadline: Instant::now() + LONG,
+        ..Limits::for_thumbnail()
+    };
+    let ctx = DecodeCtx::new(&cancel, &limits);
+    // The others may be decoded by a library that this process does not use.
+    for (name, format) in PICTURES.into_iter().skip(6) {
+        let file: Arc<dyn ByteSource> = corpus(name);
+        let mut here = fm_decode::open(&file, Some(name), &ctx).unwrap();
+        let mut there = open(&host, &file, name, format).unwrap();
+        let old = fm_decode::decode_thumb(&mut *here.reader, 24, &ctx).unwrap();
+        let new = fm_decode::decode_thumb(&mut *there.reader, 24, &ctx).unwrap();
+        assert_equal(name, &new.pixels, &old.pixels);
+        assert_eq!(new.full_size, old.full_size, "{name}");
+        if old.full_size.long_edge() > 48 {
+            let request = DecodeReq::fit(Size::new(48, 48));
+            let small = there.reader.decode(&request, &ctx).unwrap();
+            assert_eq!(small.base.size().long_edge(), 24, "{name}");
+        }
+    }
+}
+
 /// A file that is read in parts, as large ones are.
 struct Parts(Arc<MemorySource>);
 
