@@ -85,7 +85,7 @@ fn shared() -> MutexGuard<'static, Shared> {
 }
 
 /// From a worker thread, since a pass on the interface thread would wait for its own context.
-fn wake() {
+pub(crate) fn wake() {
     let contexts = shared().contexts.clone();
     for ctx in contexts {
         ctx.request_repaint();

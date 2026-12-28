@@ -23,7 +23,7 @@
 //! | `move edge <panel>` | where the pointer calls `filmstrip`, `tools` or `info` |
 //! | `move frame <n>` | the item with this position in the filmstrip, counted from 1 |
 //! | `wheel <notches> [ctrl]` | above zero is up |
-//! | `press`, `release` | the left button |
+//! | `press [right]`, `release [right]` | the left button or the right one |
 //! | `move server <name>` | a row in the list of places |
 //! | `fill <field> <text>` | types into the open dialog about a server, `$NAME` is taken from the environment |
 //! | `choose <button>` | presses a button of that dialog, for instance `test` or `save` |
@@ -81,7 +81,7 @@ enum Step {
     Move(f64, f64),
     MoveTo(Place),
     Wheel(f32, bool),
-    Button(ElementState),
+    Button(ElementState, MouseButton),
     Fill(String, String),
     Choose(String),
     Expect(What, String),
@@ -250,11 +250,13 @@ impl Script {
                     Step::Speed(speed) => ScriptStep::Speed(speed),
                     Step::Move(x, y) => ScriptStep::Input(vec![pointer(x, y)]),
                     Step::Wheel(notches, ctrl) => ScriptStep::Input(wheel(notches, ctrl)),
-                    Step::Button(state) => ScriptStep::Input(vec![WindowEvent::MouseInput {
-                        device_id: DeviceId::dummy(),
-                        state,
-                        button: MouseButton::Left,
-                    }]),
+                    Step::Button(state, button) => {
+                        ScriptStep::Input(vec![WindowEvent::MouseInput {
+                            device_id: DeviceId::dummy(),
+                            state,
+                            button,
+                        }])
+                    }
                     _ => ScriptStep::Wait(Some(now)),
                 };
             }
@@ -322,6 +324,14 @@ fn wheel(notches: f32, ctrl: bool) -> Vec<WindowEvent> {
     }
 }
 
+fn button(name: &str) -> Option<MouseButton> {
+    match name {
+        "" => Some(MouseButton::Left),
+        "right" => Some(MouseButton::Right),
+        _ => None,
+    }
+}
+
 fn step(line: &str) -> Option<Step> {
     let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
     let rest = rest.trim();
@@ -360,10 +370,10 @@ fn step(line: &str) -> Option<Step> {
             Step::Fill(field.into(), text.trim().into())
         }
         "choose" if !rest.is_empty() => Step::Choose(rest.into()),
-        "press" => Step::Button(ElementState::Pressed),
+        "press" => Step::Button(ElementState::Pressed, button(rest)?),
         "keep" => Step::Keep,
         "kept" => Step::Kept,
-        "release" => Step::Button(ElementState::Released),
+        "release" => Step::Button(ElementState::Released, button(rest)?),
         "expect" => {
             let (what, text) = rest.split_once(' ')?;
             let what = match what {

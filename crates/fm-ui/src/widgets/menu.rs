@@ -563,6 +563,35 @@ mod tests {
     }
 
     #[test]
+    fn the_keys_work_in_a_menu_without_a_button() {
+        let entries = entries();
+        let mut harness = Harness::builder()
+            .with_context_setup(|ctx| {
+                install_bundled_fonts(ctx);
+                Theme::default().apply(ctx);
+            })
+            .build_ui_state(
+                move |ui, (open, chosen): &mut (bool, Vec<&'static str>)| {
+                    let id = Id::unique("menu");
+                    let menu = Menu::at(ui, id, pos2(20.0, 20.0), open);
+                    chosen.extend(menu.show(&entries));
+                },
+                (true, Vec::new()),
+            );
+        harness.run();
+        for key in [Key::ArrowDown, Key::ArrowDown, Key::Enter] {
+            harness.key_press(key);
+            harness.run();
+        }
+        assert_eq!(*harness.state(), (false, vec!["strip"]));
+        harness.state_mut().0 = true;
+        harness.run();
+        harness.key_press(Key::Escape);
+        harness.run();
+        assert_eq!(*harness.state(), (false, vec!["strip"]));
+    }
+
+    #[test]
     fn esc_closes() {
         let mut harness = harness();
         harness.get_by_label("More").click();

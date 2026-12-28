@@ -168,3 +168,43 @@ cp "$corpus/documents/pages.pdf" documents/6.pdf
 cp "$corpus/documents/locked.pdf" documents/7.pdf
 limited 300 "$program" --script "$(dirname "$script")/documents.script" --data-dir data documents
 echo "The script read comics and a PDF"
+
+rm -rf outside bin opened.txt
+mkdir -p outside/sub bin
+cp "$corpus/a.jpg" "$corpus/b.jpg" outside
+echo "a few words" >outside/notes.txt
+printf '@echo ran > "%%~dp0ran.txt"\r\n' >outside/run.bat
+printf '#!/bin/sh\necho ran > "$(dirname "$0")/ran.txt"\n' >outside/run.sh
+chmod +x outside/run.sh
+# The virtual screen of Linux has neither an editor nor a file manager, so this notes what is asked.
+printf '#!/bin/sh\necho "$1" >> "%s/opened.txt"\n' "$PWD" >bin/xdg-open
+chmod +x bin/xdg-open
+script=$(dirname "$script")/menu.script
+PATH="$PWD/bin:$PATH" limited 300 "$program" --script "$script" --data-dir data outside
+if [ -e outside/ran.txt ]; then
+  echo "A script in the folder was run"
+  exit 1
+fi
+case "${RUNNER_OS:-}" in
+  Linux)
+    cat opened.txt
+    grep -q '/outside/notes.txt$' opened.txt
+    grep -q '/outside$' opened.txt
+    if grep -q 'run\.' opened.txt; then exit 1; fi
+    ;;
+  Windows)
+    tasklist | grep -i notepad
+    windows='(New-Object -ComObject Shell.Application).Windows()'
+    chosen=$(powershell -NoProfile -Command "$windows | % { \$_.Document.SelectedItems() } | % { \$_.Path }")
+    echo "Chosen in Explorer: $chosen"
+    grep -q 'outside.run\.' <<<"$chosen"
+    taskkill //F //IM notepad.exe || true
+    ;;
+  macOS)
+    pgrep -l TextEdit
+    chosen=$(limited 30 osascript -e 'tell application "Finder" to get name of selection' || true)
+    echo "Chosen in Finder: $chosen"
+    pkill TextEdit || true
+    ;;
+esac
+echo "The script used the menu and other programs"
