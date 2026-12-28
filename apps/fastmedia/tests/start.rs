@@ -85,6 +85,54 @@ fn pictures_open_and_all_marks_are_set() {
         assert!(time("preview_ready") <= time("fit_ready"), "{timing}");
         assert!(time("preview_ready") < time("first_present"), "{timing}");
         assert!(time("device_ready") < time("first_present"), "{timing}");
+        assert!(time("main") < time("window_ready"), "{timing}");
+        assert!(time("first_present") <= time("sharp_present"), "{timing}");
+    }
+}
+
+/// The first line holds the names of the columns, and each other one a mark with its times.
+fn stages(text: &str) -> Vec<&str> {
+    let lines = text.lines().skip_while(|line| !line.contains("median"));
+    let names = lines.skip(1).filter_map(|line| line.split(' ').next());
+    names.collect()
+}
+
+#[test]
+fn a_start_is_measured_up_to_the_interface_and_the_thumbnails() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("pictures");
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["a.jpg", "b.jpg", "c.png"] {
+        fs::copy(Path::new(CORPUS).join(name), folder.join(name)).unwrap();
+    }
+    let data = dir.path().join("data");
+    fs::create_dir_all(data.join("config")).unwrap();
+    let start = folder.to_str().unwrap().replace('\\', "/");
+    let settings = format!("[browser]\nstart = \"{start}\"\n");
+    fs::write(data.join("config/settings.toml"), settings).unwrap();
+    let measure = |file: Option<&Path>| {
+        let mut args: Vec<&OsStr> = vec!["--bench-start".as_ref(), "--runs".as_ref(), "1".as_ref()];
+        args.extend(["--data-dir".as_ref(), data.as_os_str()]);
+        args.extend(file.map(Path::as_os_str));
+        let (code, text) = run(args);
+        assert_eq!(code, Some(0), "{text}");
+        text
+    };
+    let text = measure(Some(&folder.join("a.jpg")));
+    let names = stages(&text);
+    for name in [
+        "main",
+        "claimed",
+        "sharp_present",
+        "shown",
+        "interface_present",
+    ] {
+        assert!(names.contains(&name), "{name}: {text}");
+    }
+    let text = measure(None);
+    let names = stages(&text);
+    for name in ["listed", "grid_present", "thumbs_present"] {
+        assert!(names.contains(&name), "{name}: {text}");
     }
 }
 

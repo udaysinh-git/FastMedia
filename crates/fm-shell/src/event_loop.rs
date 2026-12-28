@@ -223,6 +223,7 @@ impl Shell {
             return Err(ShellError::MissingLibrary(library));
         }
         let event_loop = EventLoop::with_user_event().build()?;
+        Timeline::global().mark(Mark::LoopReady);
         let waker = Waker {
             proxy: event_loop.create_proxy(),
             pending: Arc::default(),
@@ -356,6 +357,7 @@ impl App {
         let title = if first { &self.startup.title } else { "" };
         let view = ViewId(self.views);
         let mut window = AppWindow::open(event_loop, &self.shared, view, mode, title, activation)?;
+        Timeline::global().mark(Mark::WindowReady);
         self.views += 1;
         window.first = first;
         if let Some(config) = &self.config {
@@ -450,6 +452,7 @@ impl App {
         let window = &mut self.windows[index];
         match Screen::new(&gpu.context, window.window.clone()) {
             Ok(screen) => {
+                Timeline::global().mark(Mark::SurfaceReady);
                 window.screen = Some(screen);
                 window.slow_queue = false;
                 window.state.dirty |= Dirty::DISPLAY;
@@ -594,6 +597,7 @@ impl App {
                 Message::Layers(id, layers) => {
                     if let Some(window) = self.windows.iter_mut().find(|w| w.window.id() == id) {
                         window.attach_layers(&self.shared, &self.startup.mailbox, *layers);
+                        Timeline::global().mark(Mark::LayersReady);
                     }
                 }
                 Message::LayersFailed(error) => {
@@ -706,6 +710,7 @@ impl App {
         for event in &events {
             match event {
                 Event::SetOpened { op, set, focus } => {
+                    Timeline::global().mark(Mark::Listed);
                     if let Some(config) = &self.config {
                         // With the places as they are now.
                         let rules = ahead::rules(&config.settings);
@@ -1083,6 +1088,7 @@ impl App {
             window.set_full_screen(true);
         }
         window.shown = true;
+        Timeline::global().mark(Mark::Shown);
         window.timers.clear(Timer::Show);
         if !drawn {
             // Some systems have no swapchain image for a hidden window. Now they have.
@@ -1175,6 +1181,7 @@ impl App {
             return Ok(());
         }
         self.finished = true;
+        Timeline::global().mark(Mark::SharpPresent);
         self.startup.mailbox.started();
         if let Some(path) = self.options.timing_json.take() {
             fs::write(path, Timeline::global().to_json()).map_err(ShellError::Timing)?;
