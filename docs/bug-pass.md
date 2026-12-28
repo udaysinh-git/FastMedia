@@ -13,10 +13,6 @@ Files: `fm-shell`: `shutdown.rs`, `open.rs`, `event_loop.rs`, `startup.rs`, `com
 
 Files: `fm-decode`, `fm-isolate`, `fm-engine/src/runtime.rs`, `fm-engine/src/thumbs/mod.rs`, `apps/fm-worker`, `fm-core/src/cancel.rs`, `xtask/src/package.rs`.
 
-- 417: Every decoder runs inside the program.
-- 120: `image-webp` 0.2.5 decodes a lossy picture in one call that never asks for more input, so a cancelled or late WebP decode runs to its end.
-- 297: The PDF library cannot be stopped.
-- 271: TIFF, OpenEXR and SVG files cannot be cancelled in the middle of the decode, only before and after.
 
 ### 1.3 What saving a picture leaves out
 

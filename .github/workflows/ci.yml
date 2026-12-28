@@ -243,7 +243,7 @@ jobs:
         with:
           shared-key: ${{ matrix.name }}
           save-if: false
-      - run: cargo build --package fastmedia --features full,automation --locked
+      - run: cargo build --package fastmedia --package fm-worker --features fastmedia/full,fastmedia/automation --locked
       - if: matrix.name == 'windows'
         run: cargo xtask fetch-native libmpv-windows-x64 && cargo xtask fetch-native ffmpeg-windows-x64
       - if: matrix.name == 'macos'
