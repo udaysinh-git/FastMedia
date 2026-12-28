@@ -146,8 +146,13 @@ impl AppWindow {
             self.state.viewer.maximized = maximized;
             self.state.dirty |= Dirty::CHROME;
         }
-        // Before the layout, so that this frame can draw what has come.
-        let mut thumbs_wait = false;
+        let mut encoder = gpu
+            .context
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        // Before the viewer and the layout, so that this frame can draw what has come. The first
+        // view of a picture is made only when its texture is there, and no other frame would follow
+        // to look again.
         if let Some(pool) = &gpu.pool {
             let _copying = trace::span(Stage::Copy);
             let is_new = self.state.browser.is_new(now);
@@ -157,7 +162,11 @@ impl AppWindow {
                 (THUMB_BYTES, Some(THUMB_TIME))
             };
             startup.mailbox.records_uploads();
-            thumbs_wait = pool.record_thumbs(&gpu.context, most, time);
+            let thumbs_wait = pool.record_thumbs(&gpu.context, most, time);
+            *uploads = pool.record_pictures(&gpu.context, &mut encoder, COPY_BYTES) || thumbs_wait;
+            if *uploads {
+                self.state.dirty |= Dirty::MEDIA;
+            }
             // A pass is worth it only for a cell that has waited for one of them.
             let waits = self.state.browser.waits_for_textures();
             let has_new = self.painted.0 != pool.thumb_revision();
@@ -243,15 +252,7 @@ impl AppWindow {
         let view = texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = gpu
-            .context
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         if let Some(pool) = &gpu.pool {
-            *uploads = pool.record_pictures(&gpu.context, &mut encoder, COPY_BYTES) || thumbs_wait;
-            if *uploads {
-                self.state.dirty |= Dirty::MEDIA;
-            }
             let is_old = self.state.viewer.panels.is_old(pool.thumb_revision());
             if layered && !self.shows_browser() && is_old {
                 self.state.dirty |= Dirty::CHROME;
@@ -404,7 +405,7 @@ impl AppWindow {
         let notices = std::mem::take(&mut self.state.viewer.notices);
         let mut browser = std::mem::take(&mut self.state.browser);
         let mut focus = self.state.focus;
-        let mut input = ui.input.take_egui_input(&self.window);
+        let mut input = ui.take_input(&self.window);
         input.predicted_dt = if dt > 0.0 {
             dt
         } else {
