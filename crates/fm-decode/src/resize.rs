@@ -151,8 +151,9 @@ fn narrow(rows: &mut LinearRows, out: &mut PixelBuf, ctx: &DecodeCtx) -> Result<
     let width = to.width as usize;
     // The filter may look at pixels behind the end, whose weight is zero.
     let mut row = zeroed::<Pixel>(from.width as usize + across.taps)?;
-    let mut kept = zeroed::<Pixel>(width * down.taps)?;
-    let mut line = zeroed::<Pixel>(width)?;
+    let mut kept = zeroed::<[f32; 4]>(width * down.taps)?;
+    let mut line = zeroed::<[f32; 4]>(width)?;
+    let mut done = zeroed::<Pixel>(width)?;
     let mut read = 0;
     let stride = out.stride as usize;
     for (y, out) in out.bytes_mut().chunks_exact_mut(stride).enumerate() {
@@ -167,7 +168,7 @@ fn narrow(rows: &mut LinearRows, out: &mut PixelBuf, ctx: &DecodeCtx) -> Result<
             filter_row(&row, &across, kept);
             read += 1;
         }
-        line.fill(Pixel::default());
+        line.fill([0.0; 4]);
         for (n, parts) in parts.as_chunks::<4>().0.iter().enumerate() {
             let four = std::array::from_fn(|k| {
                 let at = (first + n * 4 + k) % down.taps;
@@ -175,12 +176,15 @@ fn narrow(rows: &mut LinearRows, out: &mut PixelBuf, ctx: &DecodeCtx) -> Result<
             });
             add_rows(&mut line, four, *parts);
         }
-        rows.linear.encode(&line, out);
+        for (done, line) in done.iter_mut().zip(&line) {
+            done.0 = *line;
+        }
+        rows.linear.encode(&done, out);
     }
     Ok(())
 }
 
-fn filter_row(row: &[Pixel], weights: &Weights, out: &mut [Pixel]) {
+fn filter_row(row: &[Pixel], weights: &Weights, out: &mut [[f32; 4]]) {
     for (i, out) in out.iter_mut().enumerate() {
         let (first, parts) = weights.of(i);
         // Four sums at the same time, since each addition waits for the one before it.
@@ -194,19 +198,17 @@ fn filter_row(row: &[Pixel], weights: &Weights, out: &mut [Pixel]) {
             }
         }
         let [a, b, c, d] = sums;
-        out.0 = std::array::from_fn(|i| (a[i] + b[i]) + (c[i] + d[i]));
+        *out = std::array::from_fn(|i| (a[i] + b[i]) + (c[i] + d[i]));
     }
 }
 
-fn add_rows(line: &mut [Pixel], rows: [&[Pixel]; 4], parts: [f32; 4]) {
-    let [a, b, c, d] = rows;
-    let rows = a.iter().zip(b).zip(c.iter().zip(d));
-    for (out, ((a, b), (c, d))) in line.iter_mut().zip(rows) {
-        for i in 0..4 {
-            let one = a.0[i] * parts[0] + b.0[i] * parts[1];
-            let two = c.0[i] * parts[2] + d.0[i] * parts[3];
-            out.0[i] += one + two;
-        }
+/// Plain numbers, since the compiler makes vectors only of those.
+fn add_rows(line: &mut [[f32; 4]], rows: [&[[f32; 4]]; 4], parts: [f32; 4]) {
+    let line = line.as_flattened_mut();
+    let rows = rows.map(|row| &row.as_flattened()[..line.len()]);
+    for i in 0..line.len() {
+        line[i] += (rows[0][i] * parts[0] + rows[1][i] * parts[1])
+            + (rows[2][i] * parts[2] + rows[3][i] * parts[3]);
     }
 }
 
