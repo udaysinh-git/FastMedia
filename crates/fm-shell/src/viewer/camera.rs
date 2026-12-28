@@ -369,6 +369,32 @@ impl Camera {
         view.orient
     }
 
+    /// For the tools: shows a part of the picture, which is turned by `angle` around its middle. The
+    /// part does not turn with it, and `middle` counts from that of the picture.
+    pub fn show_part(&mut self, middle: [f64; 2], size: [f64; 2], angle: f64, margin: f32) {
+        let room = |side: f32, part: f64| {
+            let side = f64::from(side - 2.0 * margin).max(f64::from(side) / 4.0);
+            side / part.max(1.0)
+        };
+        let zoom = room(self.viewport.width, size[0]).min(room(self.viewport.height, size[1]));
+        let zoom = zoom.min(1.0);
+        self.held = None;
+        self.fitted = false;
+        self.jump(ViewTransform {
+            centre: self.middle() - DVec2::new(middle[0], middle[1]) * zoom,
+            zoom,
+            straighten: angle,
+            ..self.goal
+        });
+    }
+
+    /// Back to the fit mode after [`Self::show_part`].
+    pub fn show_all(&mut self) {
+        self.held = None;
+        self.fitted = true;
+        self.jump(self.fit_view());
+    }
+
     /// The zoom shows more detail than a picture of the size of the window has.
     pub fn needs_full(&self) -> bool {
         let zoom = if self.held.is_some() {

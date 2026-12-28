@@ -19,7 +19,8 @@ pub(super) const ROWS: &[Setting] = &[
         "playback.crop_bars",
         "manual",
         &["manual", "automatic", "off"],
-    ),
+    )
+    .wired(),
     choice(
         "playback.tone_mapping",
         "automatic",
@@ -164,6 +165,10 @@ pub(super) const ROWS: &[Setting] = &[
     )
     .wired(),
     toggle("subtitles.override_styled", false).wired(),
-    folder("playback.frame_folder").group("playback-frames"),
-    choice("playback.frame_format", "png", &["png", "jpg"]).look(Look::Segments),
+    folder("playback.frame_folder")
+        .group("playback-frames")
+        .wired(),
+    choice("playback.frame_format", "png", &["png", "jpg"])
+        .look(Look::Segments)
+        .wired(),
 ];

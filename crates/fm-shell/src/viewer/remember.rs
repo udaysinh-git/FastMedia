@@ -248,8 +248,8 @@ mod films {
         FilePlace, FolderTracks, RememberSpeed, Settings, Sound, TrackChoice, WhenPaging,
     };
     use fm_core::{
-        GridSource as _, ItemId, Location, MediaKind, PlaceId, SetId, SourceKey, VPath, Version,
-        tune,
+        GridSource as _, ItemId, Location, MediaKind, Orientation, PlaceId, SetId, SourceKey,
+        VPath, Version, tune,
     };
     use fm_engine::Engine;
     use fm_ui::t;
@@ -316,6 +316,8 @@ mod films {
         start: Option<Duration>,
         resumes: bool,
         speed: RememberSpeed,
+        /// What the user has added to the turn of the file.
+        turn: Orientation,
         /// The player has told a position.
         has_begun: bool,
         tracks: Known,
@@ -439,6 +441,7 @@ mod films {
             let seconds = kept.as_ref().and_then(|kept| kept.seconds);
             let start = seconds.filter(|_| resumes);
             let start = start.and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+            let turn = kept.as_ref().and_then(|kept| kept.turn);
             self.open = Some(Open {
                 item,
                 kind,
@@ -448,6 +451,7 @@ mod films {
                 start,
                 resumes,
                 speed: settings.playback.remember_speed,
+                turn: Orientation::from_exif(turn.unwrap_or_default().into()),
                 has_begun: false,
                 tracks: Known::New,
                 told: false,
@@ -500,6 +504,17 @@ mod films {
             }
         }
 
+        /// How the user has turned the film.
+        pub fn turn(&self) -> Orientation {
+            self.open.as_ref().map(|open| open.turn).unwrap_or_default()
+        }
+
+        pub fn set_turn(&mut self, turn: Orientation) {
+            if let Some(open) = &mut self.open {
+                open.turn = turn;
+            }
+        }
+
         /// Whether the sound was off only because of the way here. It is on from now on.
         pub fn unhush(&mut self) -> bool {
             std::mem::take(&mut self.hush) != Hush::No
@@ -549,8 +564,9 @@ mod films {
                 date: open.version.and_then(|(_, date)| date),
                 seconds,
                 speed,
+                turn: Some(open.turn.exif()).filter(|turn| *turn != 1),
             };
-            let is_empty = place.seconds.is_none() && place.speed.is_none();
+            let is_empty = place.is_empty();
             let is_known = keep::read(|state| match state.progress.file(&keys.file) {
                 Some(known) => *known == place,
                 None => is_empty,

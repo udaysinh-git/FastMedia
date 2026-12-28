@@ -9,15 +9,18 @@ use fm_core::{Alpha, Cancel, Location, Orientation, PixelBuf, PixelFormat, Ready
 use fm_engine::{Original, encode_png, frame_pixels};
 use fm_platform::clipboard;
 use fm_platform::picture_clip::{self, Mark, Pasted, Picture};
+use fm_ui::widgets::Notice;
 use fm_ui::{TextId, t, text_id};
 
 use crate::commands::{
-    CommandCx, CommandDef, CommandState, Contexts, Outcome, Repeat, Request, StateCx,
+    Command, CommandCx, CommandDef, CommandState, Contexts, Outcome, Repeat, Request, StateCx,
 };
 use crate::startup::spawn;
 use crate::system::Reply;
 
 pub(super) const NO_PICTURE: TextId = text_id!("clip-no-picture");
+#[cfg(feature = "video")]
+const NO_FOLDER: TextId = text_id!("clip-no-folder");
 
 pub(super) const COMMANDS: &[CommandDef] = &[
     CommandDef {
@@ -162,21 +165,24 @@ fn put(mut pixels: PixelBuf, beside: Option<Mark>) -> io::Result<bool> {
     }
 }
 
-/// `Copied frame`: what mpv shows, with its subtitles.
+/// What mpv shows, upright and at the size of the file. The rest is work for another thread.
 #[cfg(feature = "video")]
-pub(crate) fn copy_film_frame(cx: &mut CommandCx<'_>) -> Outcome {
+fn film_frame(
+    cx: &CommandCx<'_>,
+    subtitles: bool,
+) -> Result<impl FnOnce() -> io::Result<PixelBuf> + Send + 'static, Outcome> {
     use fm_core::{MediaKind, PlaceId, VPath};
     use fm_video::{Command as Order, file_name};
 
     let film = &cx.window.viewer.film;
     let Some(now) = film.playback().filter(|now| now.size.is_some()) else {
-        return Outcome::Refused(NO_PICTURE);
+        return Err(Outcome::Refused(NO_PICTURE));
     };
     let folder = match folder() {
         Ok(folder) => folder,
         Err(error) => {
             tracing::warn!(%error, "no folder for the frame of the film");
-            return Outcome::Ignored;
+            return Err(Outcome::Ignored);
         }
     };
     let file = folder.join("frame.png");
@@ -184,7 +190,7 @@ pub(crate) fn copy_film_frame(cx: &mut CommandCx<'_>) -> Outcome {
         b"screenshot-to-file".to_vec(),
         file_name(&file),
         // A song has no subtitles in its cover.
-        if film.kind() == Some(MediaKind::Audio) {
+        if film.kind() == Some(MediaKind::Audio) || !subtitles {
             b"video".to_vec()
         } else {
             b"subtitles".to_vec()
@@ -199,7 +205,7 @@ pub(crate) fn copy_film_frame(cx: &mut CommandCx<'_>) -> Outcome {
         },
         0,
     );
-    let read = move || {
+    Ok(move || {
         let pixels = wait_for_png(&file).and_then(|()| {
             let pixels = original.read(Some(now.orientation), &Cancel::new());
             pixels.map_err(io::Error::other)
@@ -208,8 +214,133 @@ pub(crate) fn copy_film_frame(cx: &mut CommandCx<'_>) -> Outcome {
             tracing::debug!(%error, "a frame of the film stays in the folder for temporary files");
         }
         pixels
+    })
+}
+
+/// `Copied frame`: what mpv shows, with its subtitles.
+#[cfg(feature = "video")]
+pub(crate) fn copy_film_frame(cx: &mut CommandCx<'_>) -> Outcome {
+    match film_frame(cx, true) {
+        Ok(read) => copy(&Reply::to(cx.window), read, None),
+        Err(outcome) => outcome,
+    }
+}
+
+/// Into the folder of the settings. With `plain` without subtitles.
+#[cfg(feature = "video")]
+pub(crate) fn save_film_frame(cx: &mut CommandCx<'_>) -> Outcome {
+    use fm_config::{FrameFormat, UserFolder, user_folders};
+    use fm_engine::encode_jpeg;
+
+    let settings = &cx.window.settings.playback;
+    let folder = settings.frame_folder.clone().or_else(|| {
+        let mut all = user_folders().into_iter();
+        let pictures = all.find(|(folder, _)| *folder == UserFolder::Pictures)?;
+        Some(pictures.1.join("FastMedia"))
+    });
+    let Some(folder) = folder else {
+        return Outcome::Refused(NO_FOLDER);
     };
-    copy(&Reply::to(cx.window), read, None)
+    let is_jpeg = settings.frame_format == FrameFormat::Jpg;
+    let film = &cx.window.viewer.film;
+    let name = film.file().and_then(|file| file.file_stem());
+    let position = film.playback().unwrap_or_default().position;
+    let name = format!(
+        "{} {}",
+        name.unwrap_or_default().to_string_lossy(),
+        moment(position)
+    );
+    let read = match film_frame(cx, cx.arg != Some("plain")) {
+        Ok(read) => read,
+        Err(outcome) => return outcome,
+    };
+    let encode = move || {
+        let pixels = read()?;
+        let bytes = if is_jpeg {
+            encode_jpeg(&pixels, 95)
+        } else {
+            encode_png(&pixels)
+        };
+        bytes.map_err(io::Error::other)
+    };
+    save(
+        &Reply::to(cx.window),
+        folder,
+        name,
+        if is_jpeg { "jpg" } else { "png" },
+        encode,
+    )
+}
+
+/// `1-02-03.450`
+#[cfg(feature = "video")]
+fn moment(position: std::time::Duration) -> String {
+    let (seconds, thousandths) = (position.as_secs(), position.subsec_millis());
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+    format!("{hours}-{minutes:02}-{:02}.{thousandths:03}", seconds % 60)
+}
+
+/// Writes a new picture on another thread, and offers to show it in its folder.
+pub(crate) fn save(
+    reply: &Reply,
+    folder: PathBuf,
+    name: String,
+    extension: &'static str,
+    encode: impl FnOnce() -> io::Result<Vec<u8>> + Send + 'static,
+) -> Outcome {
+    let reply = reply.clone();
+    let work = move || {
+        let written = encode().and_then(|bytes| {
+            fs::create_dir_all(&folder)?;
+            write_new(&folder, &name, extension, &bytes)
+        });
+        match written {
+            Ok(file) => reply.send(move |window| {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                let notice = Notice::new(t!("clip-saved", name = name.into_owned()));
+                let show = Command {
+                    arg: Some(file.to_string_lossy().into()),
+                    ..Command::new("files.reveal")
+                };
+                let notice = notice.action(t!("clip-show"));
+                window.state.offers.say(notice, show);
+            }),
+            Err(error) => {
+                tracing::warn!(%error, folder = %folder.display(), "cannot save the picture");
+                reply.say(t!("clip-save-failed"));
+            }
+        }
+    };
+    match spawn("save picture", work) {
+        Ok(_) => Outcome::Done,
+        Err(error) => {
+            tracing::warn!(%error, "cannot save the picture");
+            Outcome::Ignored
+        }
+    }
+}
+
+/// Never over another file.
+fn write_new(folder: &Path, name: &str, extension: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    use std::io::Write as _;
+
+    let is_bad = |c: char| c.is_control() || "\\/:*?\"<>|".contains(c);
+    let name: String = name.chars().filter(|c| !is_bad(*c)).take(150).collect();
+    for number in 1..1000 {
+        let file = match number {
+            1 => folder.join(format!("{name}.{extension}")),
+            _ => folder.join(format!("{name} ({number}).{extension}")),
+        };
+        match fs::File::create_new(&file) {
+            Ok(mut open) => {
+                open.write_all(bytes)?;
+                return Ok(file);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
 }
 
 /// mpv does not say when the file is complete.

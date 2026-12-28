@@ -32,6 +32,8 @@ pub struct FilePlace {
     pub date: Option<i64>,
     pub seconds: Option<f64>,
     pub speed: Option<f32>,
+    /// How the user has turned a film, as a number of EXIF.
+    pub turn: Option<u8>,
 }
 
 /// What the user has chosen for a film of a folder.
@@ -54,6 +56,11 @@ pub struct TrackChoice {
 }
 
 impl FilePlace {
+    /// Nothing is worth keeping.
+    pub fn is_empty(&self) -> bool {
+        self.seconds.is_none() && self.speed.is_none() && self.turn.is_none()
+    }
+
     /// Whether it can be the same file. What is not known yet does not count.
     pub fn is_of(&self, size: Option<u64>, date: Option<i64>) -> bool {
         fn agree<T: PartialEq>(one: Option<T>, other: Option<T>) -> bool {
@@ -86,11 +93,10 @@ impl Progress {
         self.files.iter().find(|file| file.key == key)
     }
 
-    /// Takes the place of what was known of the file. One without a position and a speed is
-    /// forgotten.
+    /// Takes the place of what was known of the file. One that is empty is forgotten.
     pub fn note(&mut self, place: FilePlace) {
         self.files.retain(|file| file.key != place.key);
-        if place.seconds.is_some() || place.speed.is_some() {
+        if !place.is_empty() {
             self.files.insert(0, place);
             self.files.truncate(MOST_FILES);
         }
