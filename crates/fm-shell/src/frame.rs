@@ -306,6 +306,8 @@ impl AppWindow {
             input: self.input.take(),
             moving: !self.state.dirty.is_empty(),
             resized: std::mem::take(&mut self.resized),
+            #[cfg(feature = "automation")]
+            cause: dirty,
         });
         self.send_demand(engine);
         if trace::is_on() {

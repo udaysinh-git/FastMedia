@@ -1,0 +1,7 @@
+expect mode "browser"
+wait idle
+wait 500
+run app.open local/a.jpg
+expect mode "viewer"
+expect name "a.jpg"
+wait idle

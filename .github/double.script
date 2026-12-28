@@ -1,0 +1,15 @@
+wait idle
+run browse.sidebar off
+wait idle
+wait 3000
+run browse.move first
+wait idle
+move 498 180
+press
+release
+wait 50
+press
+release
+expect mode "viewer"
+wait idle
+expect name "picture 02.png"
