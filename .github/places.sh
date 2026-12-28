@@ -43,4 +43,19 @@ cmp local/a.jpg places-home/Downloads/a.jpg
 rm "$FM_TEST_DESK/a.jpg"
 grep -q 'name = "nas"' places-data/config/connections.toml
 grep -q 'host_key = "SHA256:' places-data/config/connections.toml
+# A film: no picture beside it is read while it plays, and a later start goes on where it was left.
+film() {
+  FASTMEDIA_PASSWORD=$FM_TEST_COPYPARTY_PASSWORD timeout 120 "$program" \
+    --script "$here/places-film-$1.script" --data-dir places-data copyparty://127.0.0.1:3923/photos/trip/1.mp4
+}
+lines=$(wc -l <"$FM_TEST_COPYPARTY_LOG")
+film 1
+# Small pictures for the strip are fine. They come from another request.
+if tail -n "+$((lines + 1))" "$FM_TEST_COPYPARTY_LOG" | grep -E 'trip/[23]\.jpg' | grep -vE '[?&]th'; then
+  echo "A picture was read while the film played"
+  exit 1
+fi
+tail -n "+$((lines + 1))" "$FM_TEST_COPYPARTY_LOG" | grep -q 'trip/1\.mp4'
+film 2
+film 3
 rm -rf places-data places-home

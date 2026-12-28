@@ -330,6 +330,12 @@ impl Film {
         self.playback().is_some_and(|now| now.is_playing())
     }
 
+    /// It plays or is about to, and needs the network for itself when it comes from a server.
+    pub fn is_reading(&self) -> bool {
+        self.playback()
+            .is_some_and(|now| now.is_playing() || now.stage == Phase::Opening)
+    }
+
     pub fn order(&self, order: Order) -> Outcome {
         let is_open = self.item.is_some() || self.aside.is_some();
         let Some(player) = self.player.as_ref().filter(|_| is_open) else {

@@ -32,6 +32,11 @@ printf '1\n00:00:00,000 --> 00:00:30,000\nHello\n' >"$album/4.de.srt"
 cp "$corpus/a.jpg" photos/cover.jpg
 # Two places in one server cannot share a folder.
 cp -r photos holiday
+# A film of two minutes among pictures.
+mkdir -p photos/trip
+cp "$corpus/../crates/fm-video/tests/long.mp4" photos/trip/1.mp4
+cp "$corpus/b.jpg" photos/trip/2.jpg
+cp "$corpus/a.jpg" photos/trip/3.jpg
 # A model with a list of materials beside it.
 cp "$corpus"/models/house.{mtl,obj} photos/
 chmod -R a+rX corpus photos holiday
@@ -97,7 +102,7 @@ start() {
     } >"$port.conf"
   )
   # Each one keeps its certificate and its sessions in a folder of its own.
-  XDG_CONFIG_HOME="$work/home$port" APPDATA="$work/home$port" PYTHONUTF8=1 \
+  XDG_CONFIG_HOME="$work/home$port" APPDATA="$work/home$port" PYTHONUTF8=1 PYTHONUNBUFFERED=1 \
     nohup "$bin/python" -m copyparty -c "$port.conf" >"$port.log" 2>&1 </dev/null &
 }
 
@@ -114,6 +119,7 @@ for port in 3923 3924 3925 3926 3927 3928; do wait_for "$port"; done
   echo "FM_TEST_COPYPARTY=copyparty://127.0.0.1/corpus"
   echo "FM_TEST_COPYPARTY_PASSWORD=$viewer"
   echo "FM_TEST_COPYPARTY_GUEST=$guest"
+  echo "FM_TEST_COPYPARTY_LOG=$work/3923.log"
   echo "FM_TEST_DESK=$work/desk"
   echo "FM_TEST_COPYPARTY_CERTIFICATE=$fingerprint"
 } >>"$GITHUB_ENV"
