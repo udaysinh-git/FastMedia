@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use fm_core::{
     Cancel, Size, SurfaceKey, SurfaceStage, TextureAlpha, TextureDesc, UploadError, UploadFormat,
@@ -26,6 +27,10 @@ const SINGLES: usize = 8;
 const TINY: u32 = 32;
 /// Where a picture may begin in the buffer of a frame. Direct3D 12 asks for it.
 const PLACEMENT: usize = 512;
+/// A copy of fewer bytes says little about the speed.
+const MEASURED: u64 = MIB / 2;
+/// Copied in each frame even by a slow driver, or a screen would take a second.
+const PER_FRAME: u64 = 2 * MIB;
 
 /// A thumbnail that can be drawn from its page.
 #[derive(Clone, Debug)]
@@ -63,6 +68,8 @@ struct State {
     frame: u64,
     revision: u64,
     last_page: u64,
+    /// Seconds that a byte takes from here to the buffer, as a moving average.
+    pace: f64,
 }
 
 /// Pages of one kind can take each other's pictures.
@@ -78,6 +85,8 @@ struct Page {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     layers: Vec<Option<SurfaceKey>>,
+    /// Layers that have been written once.
+    written: Vec<bool>,
 }
 
 struct Entry {
@@ -99,6 +108,8 @@ struct Part {
     /// Bytes of a row without and with the padding of the GPU.
     row: usize,
     padded: usize,
+    /// Rows of blocks, with those below the picture.
+    rows: usize,
     pixels: Vec<u8>,
     texture: wgpu::Texture,
     layer: u32,
@@ -295,10 +306,14 @@ impl Thumbs {
 
     /// Copies what fits into this frame, all of it from one buffer. The copies are submitted here,
     /// so that whatever draws or copies a thumbnail next finds it. Returns true when more is
-    /// waiting.
-    pub fn record(&self, max_bytes: u64) -> bool {
+    /// waiting. It takes about as long as `most` at the longest.
+    pub fn record(&self, max_bytes: u64, most: Option<Duration>) -> bool {
         let mut state = self.lock();
         let state = &mut *state;
+        let in_time =
+            |most: Duration| ((most.as_secs_f64() / state.pace.max(1e-12)) as u64).max(PER_FRAME);
+        let max_bytes = max_bytes.min(most.map_or(u64::MAX, in_time));
+        let start = Instant::now();
         let mut parts = Vec::new();
         let (mut copied, mut end) = (0, 0_usize);
         while copied < max_bytes
@@ -308,7 +323,7 @@ impl Thumbs {
             let Some(entry) = state.entries.get_mut(&key) else {
                 continue;
             };
-            let Some(page) = state.pages.iter().find(|page| page.id == entry.page) else {
+            let Some(page) = state.pages.iter_mut().find(|page| page.id == entry.page) else {
                 continue;
             };
             let Some(pixels) = entry.pixels.take() else {
@@ -317,24 +332,30 @@ impl Thumbs {
             let format = page.kind.format;
             let [width, height] = entry.size;
             let row = format.row_bytes(width) as usize;
-            let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
-            let offset = end.next_multiple_of(PLACEMENT);
-            end = offset + padded * format.rows(height) as usize;
-            copied += pixels.len() as u64;
+            // The first copy fills its layer. wgpu would clear it otherwise, one layer at a time.
+            let is_new = !std::mem::replace(&mut page.written[entry.layer as usize], true);
             let side = format.block_side();
+            let [across, down] = if is_new {
+                [page.kind.edge; 2]
+            } else {
+                [width, height].map(|pixels| pixels.next_multiple_of(side))
+            };
+            let padded = format.row_bytes(across) as usize;
+            let padded = padded.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+            let rows = format.rows(down) as usize;
+            let offset = end.next_multiple_of(PLACEMENT);
+            end = offset + padded * rows;
+            copied += pixels.len() as u64;
             parts.push(Part {
                 page: page.id,
                 offset,
                 row,
                 padded,
+                rows,
                 pixels,
                 texture: page.texture.clone(),
                 layer: entry.layer,
-                extent: extent(
-                    width.next_multiple_of(side),
-                    height.next_multiple_of(side),
-                    1,
-                ),
+                extent: extent(across, down, 1),
             });
             state.revision += 1;
         }
@@ -342,6 +363,11 @@ impl Thumbs {
             && let Err(error) = self.copy(&parts, end as u64)
         {
             tracing::warn!(%error, "cannot copy thumbnails");
+        }
+        if copied >= MEASURED {
+            let pace = start.elapsed().as_secs_f64() / copied as f64;
+            let old = if state.pace > 0.0 { state.pace } else { pace };
+            state.pace = (3.0 * old + pace) / 4.0;
         }
         !state.waiting.is_empty()
     }
@@ -369,12 +395,10 @@ impl Thumbs {
         // Neighbours in the buffer that are neighbours in their page too are one copy, which makes
         // hundreds of tiny pictures a handful.
         let follows = |a: &Part, b: &Part| {
-            let rows = (b.offset - a.offset) / a.padded;
             a.page == b.page
                 && a.extent == b.extent
                 && a.layer + 1 == b.layer
-                && rows * a.padded == b.offset - a.offset
-                && rows == a.pixels.len() / a.row
+                && a.offset + a.rows * a.padded == b.offset
         };
         for group in parts.chunk_by(follows) {
             let part = &group[0];
@@ -385,7 +409,7 @@ impl Thumbs {
                         offset: part.offset as u64,
                         bytes_per_row: Some(part.padded as u32),
                         // Of blocks, not of texels.
-                        rows_per_image: Some((part.pixels.len() / part.row) as u32),
+                        rows_per_image: Some(part.rows as u32),
                     },
                 },
                 wgpu::TexelCopyTextureInfo {
@@ -584,6 +608,7 @@ impl State {
             }),
             texture,
             layers: vec![None; layers as usize],
+            written: vec![false; layers as usize],
         });
         Ok((self.last_page, 0))
     }

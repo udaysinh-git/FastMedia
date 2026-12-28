@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use fm_core::{
     Cancel, GpuLimits, SurfaceKey, SurfaceStage, TextureAlpha, TextureClass, TextureDesc,
@@ -151,14 +151,15 @@ impl TexturePool {
         if gpu.generation != self.shared.gpu.generation {
             return false;
         }
-        let thumbs_wait = self.record_thumbs(gpu, max_bytes);
+        let thumbs_wait = self.record_thumbs(gpu, max_bytes, None);
         self.record_pictures(gpu, encoder, max_bytes) || thumbs_wait
     }
 
     /// The part of [`TexturePool::record`] for thumbnails. It submits its copies itself, so a grid
-    /// that is laid out afterwards can draw them in the same frame.
-    pub fn record_thumbs(&self, gpu: &GpuContext, max_bytes: u64) -> bool {
-        gpu.generation == self.shared.gpu.generation && self.shared.thumbs.record(max_bytes)
+    /// that is laid out afterwards can draw them in the same frame. With `most` it stops after about
+    /// that time too.
+    pub fn record_thumbs(&self, gpu: &GpuContext, max_bytes: u64, most: Option<Duration>) -> bool {
+        gpu.generation == self.shared.gpu.generation && self.shared.thumbs.record(max_bytes, most)
     }
 
     /// The part of [`TexturePool::record`] for all other pictures.

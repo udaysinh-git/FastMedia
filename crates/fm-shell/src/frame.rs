@@ -35,6 +35,7 @@ const LINGER: Duration = Duration::from_millis(250);
 const COPY_BYTES: u64 = 32 << 20;
 /// The same for thumbnails, about 80 of 320 texels.
 const THUMB_BYTES: u64 = 8 << 20;
+const THUMB_TIME: Duration = Duration::from_millis(1);
 /// For a folder that has just opened: a whole screen in one frame.
 const NEW_THUMB_BYTES: u64 = 32 << 20;
 
@@ -149,9 +150,13 @@ impl AppWindow {
         if let Some(pool) = &gpu.pool {
             let _copying = trace::span(Stage::Copy);
             let is_new = self.state.browser.is_new(now);
-            let most = if is_new { NEW_THUMB_BYTES } else { THUMB_BYTES };
+            let (most, time) = if is_new {
+                (NEW_THUMB_BYTES, None)
+            } else {
+                (THUMB_BYTES, Some(THUMB_TIME))
+            };
             startup.mailbox.records_uploads();
-            thumbs_wait = pool.record_thumbs(&gpu.context, most);
+            thumbs_wait = pool.record_thumbs(&gpu.context, most, time);
             // A pass is worth it only for a cell that has waited for one of them.
             let waits = self.state.browser.waits_for_textures();
             let has_new = self.painted.0 != pool.thumb_revision();
