@@ -311,3 +311,5 @@ Problems found during development. They get fixed after the first working build.
 | 305 | Thumbnails | Low. A folder without pictures and a song without a cover are looked at again after each start, because the store does not keep that there is nothing. | M5 | Open |
 | 306 | Thumbnails | Low. A model above 200 MB or 20 million triangles keeps the plate. The buffers and textures beside a model file do not count towards the 200 MB. | M5 | Open |
 | 307 | Build | Low. `fm-shell` does not compile without the features `video` and `model3d`, since `window.rs` uses `waker` in every build. CI does not build it that way. | M5 | Fixed in 093cb62 |
+| 308 | Settings | Low. A change of settings.toml reaches the viewer and a running film when a window gets the focus. Theme, motion speed, the browser and the keys follow at the next start only. | S1 | Open |
+| 309 | Settings | Low. docs/research/10-settings.md has other names for some settings of films and documents than fm-config/src/settings/media.rs. The settings page has to use those of the file. | S1 | Open |

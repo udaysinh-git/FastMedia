@@ -27,18 +27,9 @@ pub struct CommandDef {
 }
 
 impl CommandDef {
-    /// Holds the name and the key of a command that is still to come. Its key goes on to the next
-    /// command in the list of the key, as if this one were not there.
+    /// Of a command of the browser that is still to come, see [`not_yet`].
     pub const fn planned(name: &'static str, contexts: Contexts) -> Self {
-        Self {
-            name,
-            contexts,
-            repeat: Repeat::Ignored,
-            menu: None,
-            palette: true,
-            run: |_| Outcome::Ignored,
-            state: |_| CommandState::Enabled,
-        }
+        not_yet(name, contexts)
     }
 }
 
