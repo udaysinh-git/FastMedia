@@ -38,6 +38,8 @@ if [ "$colors" -lt 100 ]; then
   echo "The picture that was opened from the browser is not on screen"
   exit 1
 fi
+# What was asked about the file that was dropped there.
+grep 'a\.jpg' "${FM_TEST_COPYPARTY_LOG%/*}/3925.log" | tail -20 || true
 cmp local/a.jpg "$FM_TEST_DESK/a.jpg"
 cmp local/a.jpg places-home/Downloads/a.jpg
 rm "$FM_TEST_DESK/a.jpg"
