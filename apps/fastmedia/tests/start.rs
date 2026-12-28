@@ -131,24 +131,63 @@ fn quit_a_folder(dir: &Path, rest: Duration, variables: &[(&str, &str)]) -> (Opt
             fs::copy(Path::new(CORPUS).join(name), copy).unwrap();
         }
     }
+    let before = format!("wait idle\nwait {}\n", rest.as_millis());
+    quit(dir, &folder, &before, variables)
+}
+
+/// Plays a film that fills the window, without an end, and quits after some seconds.
+#[cfg(feature = "automation")]
+fn quit_a_film(dir: &Path, variables: &[(&str, &str)]) -> (Option<i32>, String) {
+    const CLIP: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../crates/fm-video/tests/clip.mp4"
+    );
+    let film = dir.join("1.mp4");
+    fs::copy(CLIP, &film).unwrap();
+    let before = "run playback.loop_file\nexpect playback \"playing\"\nrun view.fit.fill\nwait 5000\n\
+                  expect playback \"playing\"\n";
+    quit(dir, &film, before, variables)
+}
+
+/// Opens `file`, takes the steps `before` and quits from a thread, as the system menu does.
+#[cfg(feature = "automation")]
+fn quit(
+    dir: &Path,
+    file: &Path,
+    before: &str,
+    variables: &[(&str, &str)],
+) -> (Option<i32>, String) {
     let script = dir.join("quit.script");
     // The last step fails, so a program that ignores the command does not pass.
-    let steps = format!(
-        "wait idle\nwait {}\nsend app.quit\nwait 20000\nexpect mode \"ended\"\n",
-        rest.as_millis()
-    );
+    let steps = format!("{before}send app.quit\nwait 20000\nexpect mode \"ended\"\n");
     fs::write(&script, steps).unwrap();
     let data = dir.join("data");
     run_with(
         variables,
         [
-            folder.as_os_str(),
+            file.as_os_str(),
             "--script".as_ref(),
             script.as_os_str(),
             "--data-dir".as_ref(),
             data.as_os_str(),
         ],
     )
+}
+
+/// When the process ended, in milliseconds after the command. The program prints it when
+/// `FASTMEDIA_QUIT_LOG` is set.
+#[cfg(feature = "automation")]
+fn end_in(text: &str) -> Option<u64> {
+    text.lines().find_map(|line| {
+        let time = line.split_once("quit: end of the process at ")?.1;
+        time.strip_suffix(" ms")?.parse().ok()
+    })
+}
+
+/// The jobs that have libmpv ask for the tests that need it.
+#[cfg(feature = "automation")]
+fn has_films() -> bool {
+    env::var("FM_VIDEO_TESTS").is_ok_and(|value| value == "required")
 }
 
 #[cfg(feature = "automation")]
@@ -160,12 +199,42 @@ fn the_program_ends_after_a_folder_was_open() {
         let rest = Duration::from_millis(rest);
         let (code, text) = quit_a_folder(dir.path(), rest, &[("FASTMEDIA_QUIT_LOG", "1")]);
         assert_eq!(code, Some(0), "quit after {rest:?}: {text}");
-        let end = text.lines().find_map(|line| {
-            let time = line.split_once("quit: end of the process at ")?.1;
-            time.strip_suffix(" ms")?.parse::<u64>().ok()
-        });
-        assert!(end.is_some_and(|ms| ms < 4000), "after {rest:?}: {text}");
+        assert!(
+            end_in(&text).is_some_and(|ms| ms < 4000),
+            "after {rest:?}: {text}"
+        );
     }
+}
+
+/// Each frame of a film that fills the window costs a processor without a GPU many milliseconds. Frames
+/// that wait for the GPU would hold the window at the end.
+#[cfg(feature = "automation")]
+#[test]
+fn the_program_ends_after_a_film_has_played() {
+    if !has_films() {
+        return;
+    }
+    for run in 0..3 {
+        let dir = tempfile::tempdir().unwrap();
+        let (code, text) = quit_a_film(dir.path(), &[("FASTMEDIA_QUIT_LOG", "1")]);
+        assert_eq!(code, Some(0), "run {run}: {text}");
+        assert!(
+            end_in(&text).is_some_and(|ms| ms < 2000),
+            "run {run}: {text}"
+        );
+    }
+}
+
+#[cfg(feature = "automation")]
+#[test]
+fn a_shutdown_that_hangs_after_a_film_is_ended() {
+    if !has_films() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (code, text) = quit_a_film(dir.path(), &[("FASTMEDIA_HANG_AT", "windows")]);
+    assert_eq!(code, Some(70), "{text}");
+    assert!(text.contains("at: windows"), "{text}");
 }
 
 #[cfg(feature = "automation")]

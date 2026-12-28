@@ -163,8 +163,8 @@ fn old_originals_make_room() {
             file.set_modified(date).unwrap();
         }
     }
-    assert!(originals.get(PlaceId(7), &key(11), 1_000).is_some());
-    assert!(originals.get(PlaceId(7), &key(0), 1_000).is_none());
+    assert!(originals.get(PlaceId(7), &key(11), Some(1_000)).is_some());
+    assert!(originals.get(PlaceId(7), &key(0), Some(1_000)).is_none());
     let sum: u64 = originals.files().iter().map(|file| file.1).sum();
     assert!(sum <= 8_000, "{sum}");
 
@@ -174,5 +174,5 @@ fn old_originals_make_room() {
     originals.forget(PlaceId(7)).unwrap();
     originals.forget(PlaceId(9)).unwrap();
     assert_eq!(originals.size_of(PlaceId(7)), 0);
-    assert!(originals.get(PlaceId(8), &key(1), 500).is_some());
+    assert!(originals.get(PlaceId(8), &key(1), Some(500)).is_some());
 }
