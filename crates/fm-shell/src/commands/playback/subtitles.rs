@@ -218,7 +218,7 @@ fn load(cx: &mut CommandCx<'_>) -> Outcome {
     Outcome::Done
 }
 
-/// Changes the settings of this window, and with them the film.
+/// Changes the settings, and with them the film.
 fn change(
     cx: &mut CommandCx<'_>,
     what: Tell,
@@ -230,6 +230,7 @@ fn change(
     let window = &mut *cx.window;
     change(&mut Arc::make_mut(&mut window.settings).subtitles);
     window.viewer.film.configure(&window.settings);
+    window.viewer.parts.subtitles.changed(cx.now);
     tell(cx, Outcome::Done, what)
 }
 

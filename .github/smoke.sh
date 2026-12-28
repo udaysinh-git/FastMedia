@@ -13,6 +13,8 @@ mkdir -p "$out"
 limited() {
   local seconds=$1 code=0
   shift
+  # The scripts begin with the usual look and volume, whatever the last one has left.
+  rm -f data/config/state.toml data/config/progress.toml
   "$@" &
   local running=$!
   (
@@ -139,7 +141,19 @@ subtitle subtitles/1.srt "Beside the film"
 subtitle loose/other.srt "Loaded by a command"
 subtitle loose/dropped.srt "Dropped on the film"
 limited 300 "$program" --script "$(dirname "$script")/subtitles.script" --data-dir data subtitles/1.mp4
+grep -q "scale = 1.5" data/config/settings.toml
 echo "The script saw subtitles"
+rm -rf kept remembered
+mkdir -p kept
+cp "$corpus/../crates/fm-video/tests/long.mp4" kept/1.mp4
+cp "$corpus/../crates/fm-video/tests/long.mp3" kept/2.mp3
+limited 300 "$program" --script "$(dirname "$script")/remember-1.script" --data-dir remembered kept/1.mp4
+limited 300 "$program" --script "$(dirname "$script")/remember-2.script" --data-dir remembered kept/1.mp4
+if grep -q kept remembered/config/progress.toml; then
+  echo "A path is in progress.toml"
+  exit 1
+fi
+echo "The script found a film where it was left"
 limited 300 "$program" --script "$(dirname "$script")/morph-film.script" --data-dir data films
 echo "The script flew a video between the grid and the viewer"
 

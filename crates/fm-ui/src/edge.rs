@@ -269,6 +269,18 @@ impl Edges {
         }
     }
 
+    /// Which panels are pinned: above, left and right, each in a window and in full screen.
+    pub fn pins(&self) -> [[bool; 2]; 3] {
+        [Side::Top, Side::Left, Side::Right].map(|side| self.panels[side as usize].pinned)
+    }
+
+    /// Takes over what [`Self::pins`] has given.
+    pub fn set_pins(&mut self, pins: [[bool; 2]; 3]) {
+        for (side, pinned) in [Side::Top, Side::Left, Side::Right].into_iter().zip(pins) {
+            self.panels[side as usize].pinned = pinned;
+        }
+    }
+
     pub fn toggle_pin(&mut self, side: Side) {
         let mode = self.mode();
         let panel = &mut self.panels[side as usize];

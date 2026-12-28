@@ -52,7 +52,10 @@ pub(super) fn find(film: &Path, search: SubtitleSearch) -> Beside {
                 if !has_same_name(&name, &own) && may_belong(&name, &own) {
                     found.subtitles.push(file);
                 }
-            } else if file.file_name().is_some_and(|own| own.to_string_lossy().to_lowercase() == name) {
+            } else if file
+                .file_name()
+                .is_some_and(|own| own.to_string_lossy().to_lowercase() == name)
+            {
                 // A folder for each film.
                 let files = list(&file).into_iter();
                 found

@@ -1,0 +1,17 @@
+# The first of two runs in the same data folder: leaves a film of 2 minutes at 1:30.
+expect name "1.mp4"
+expect playback "playing"
+run playback.pause
+expect playback "paused"
+run playback.seek_to 90
+expect time "1:30"
+run playback.set_volume 40
+expect volume "40"
+run view.canvas_color
+run view.canvas_color
+expect canvas "dark"
+# No computer has it, so the player pauses and says so.
+run playback.set_device nowhere
+expect device "nowhere"
+wait 1000
+shot 90-left.png

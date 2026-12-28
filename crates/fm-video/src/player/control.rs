@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use fm_mpv_sys::{Error, Event, Format, Library, Mpv, RenderContext, Value};
 
+use super::command::Command;
 use super::stream::open_source;
 use super::watch::{LISTS, LISTS_FROM, OWN_FROM, WATCHED};
 use super::{File, Message, Options, PROTOCOL, Shared, Stage};
@@ -61,6 +62,8 @@ pub(super) struct Session {
     /// Its events have begun. Until then they belong to the file before it.
     started: bool,
     pub size: [i64; 2],
+    /// Orders for a file that has not begun. Before that, mpv takes them for the file before it.
+    waiting: Vec<Command>,
     /// See [`Options::watch`].
     pub watch: Vec<&'static str>,
 }
@@ -80,6 +83,7 @@ impl Control {
                             entry: None,
                             started: false,
                             size: [0; 2],
+                            waiting: Vec::new(),
                             watch: options.watch,
                         };
                         self.load(&mut session, serial, file);
@@ -150,11 +154,18 @@ impl Control {
                 match self.inbox.try_recv() {
                     Ok(Message::Load(serial, file)) => self.load(session, serial, file),
                     Ok(Message::Stop) => {
+                        self.leave(session);
                         session.started = false;
                         session.entry = None;
                         report(session.mpv.handle().command(&[b"stop"]), "stop");
                     }
-                    Ok(Message::Command(command)) => self.command(session, command),
+                    Ok(Message::Command(command)) => {
+                        if session.entry.is_some() && !session.started {
+                            session.waiting.push(command);
+                        } else {
+                            self.command(session, command);
+                        }
+                    }
                     Ok(Message::Quit) | Err(TryRecvError::Disconnected) => return,
                     Err(TryRecvError::Empty) => break,
                 }
@@ -167,7 +178,17 @@ impl Control {
         }
     }
 
+    /// Orders that waited for a file which nobody wants any more. Some are for all files.
+    fn leave(&self, session: &mut Session) {
+        for command in std::mem::take(&mut session.waiting) {
+            if command.is_for_all_files() {
+                self.command(session, command);
+            }
+        }
+    }
+
     fn load(&self, session: &mut Session, serial: u64, file: File) {
+        self.leave(session);
         if !self.shared.is_current(serial) {
             return;
         }
@@ -196,6 +217,7 @@ impl Control {
             _ => None,
         };
         if let Err(error) = result {
+            session.entry = None;
             self.fail(session, &error.to_string());
         }
     }
@@ -211,7 +233,14 @@ impl Control {
         match event {
             // Files that are opened in quick succession begin one after the other. A question for the
             // path would come too late for a file that fails at once.
-            Event::StartFile(entry) => session.started = session.entry == Some(entry),
+            Event::StartFile(entry) => {
+                session.started = session.entry == Some(entry);
+                if session.started {
+                    for command in std::mem::take(&mut session.waiting) {
+                        self.command(session, command);
+                    }
+                }
+            }
             Event::Log {
                 level,
                 prefix,
@@ -241,6 +270,7 @@ impl Control {
             }
             Event::EndFile(Some(error)) => {
                 session.started = false;
+                session.entry = None;
                 self.fail(session, &error.to_string());
             }
             // An unchanged value is not reported again for the next file.

@@ -38,6 +38,7 @@ cmd-playback-loop-point = Set a point of the A-B loop
 cmd-playback-set-speed = Set the speed
 cmd-playback-set-audio = Choose an audio track
 cmd-playback-set-subtitle = Choose a subtitle track
+cmd-playback-set-device = Choose the sound device
 
 # The controller
 playback-position = Position
@@ -63,4 +64,4 @@ playback-speed-now = Speed { $value }x
 playback-time-now = { $position } / { $length }
 playback-audio-now = Audio: { $track }
 playback-subtitles-now = Subtitles: { $track }
-playback-resumed = Resumed at { $time }. Press Home to start over.
+playback-resumed = Resumed at { $time }

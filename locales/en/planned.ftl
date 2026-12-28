@@ -78,7 +78,6 @@ cmd-model-projection = Projection of the panorama
 cmd-model-stereo-layout = Layout of the two eyes
 cmd-playback-sound-panel = Sound
 cmd-playback-night-mode = Night mode
-cmd-playback-set-device = Choose the sound device
 cmd-playback-save-frame = Save this picture
 cmd-playback-copy-frame = Copy this picture
 cmd-playback-crop-bars = Cut black bars away
