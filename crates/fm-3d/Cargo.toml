@@ -17,5 +17,8 @@ bytemuck.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+fm-gpu-test.workspace = true
+
 [lints]
 workspace = true
