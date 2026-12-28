@@ -79,7 +79,7 @@ pub(crate) fn order(store: &dyn StoreView, keys: &Keys, view: &FolderView) -> Or
         if is_file && !view.kinds.is_empty() && !view.kinds.contains(row.kind) {
             continue;
         }
-        if !filter.is_empty() && !fold(row.name).contains(&filter) {
+        if !filter.is_empty() && !has(row.name, &filter) {
             continue;
         }
         items.push(Item {
@@ -105,6 +105,16 @@ pub(crate) fn order(store: &dyn StoreView, keys: &Keys, view: &FolderView) -> Or
         order: items.iter().map(|item| item.slot).collect(),
         rank: rank.into(),
     }
+}
+
+/// Whether a part of `name` is `filter`, which is in lower case. Runs for every name after each
+/// typed letter, so it copies only names that are not ASCII.
+fn has(name: &str, filter: &str) -> bool {
+    if !name.is_ascii() {
+        return fold(name).contains(filter);
+    }
+    let mut parts = name.as_bytes().windows(filter.len());
+    parts.any(|part| part.eq_ignore_ascii_case(filter.as_bytes()))
 }
 
 fn has_viewer(kind: MediaKind) -> bool {

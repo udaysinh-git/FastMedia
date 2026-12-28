@@ -5,7 +5,8 @@ use fm_ui::t;
 use fm_ui::theme::icon;
 use fm_ui::widgets::Message;
 
-use super::BrowserState;
+use super::header::command;
+use super::{BrowserState, filter};
 use crate::args::remote_url;
 use crate::commands::Command;
 use crate::places;
@@ -14,6 +15,35 @@ use crate::screen::ScreenCx;
 pub(super) fn in_middle(ui: &mut egui::Ui, area: egui::Rect, message: &Message) -> Option<usize> {
     let builder = egui::UiBuilder::new().max_rect(area).id_salt("message");
     ui.scope_builder(builder, |ui| message.show(ui)).inner
+}
+
+/// A folder without anything to show, and the ways out of it.
+fn nothing(
+    browser: &BrowserState,
+    set: Option<&SetSnapshot>,
+    is_remote: bool,
+    message: &mut Message,
+) -> Vec<Command> {
+    if filter::is_narrowed(browser) {
+        message.icon = Some(icon::MAGNIFYING_GLASS);
+        message.title = t!("filter-nothing");
+        message.actions = vec![t!("filter-clear")];
+        return vec![command("browse.filter", "")];
+    }
+    message.title = t!("view-empty");
+    let mut commands = Vec::new();
+    let hidden = set.map_or(0, |set| filter::hidden(browser, set));
+    if hidden > 0 {
+        message.text = Some(t!("empty-hidden", count = hidden));
+        message.actions.push(t!("empty-show"));
+        commands.push(Command::new("browse.hidden_files"));
+    }
+    if is_remote {
+        return commands;
+    }
+    message.actions.push(t!("empty-new-folder"));
+    commands.push(Command::new("files.new_folder"));
+    commands
 }
 
 /// What stands in place of the grid, and what its buttons do.
@@ -33,8 +63,8 @@ pub(super) fn message(
         (Some(trouble), _) => &trouble.error,
         (None, Some(ListState::Partial(error))) => error,
         (None, Some(_)) => {
-            message.title = t!("view-empty");
-            return (message, Vec::new());
+            let commands = nothing(browser, set, is_remote, &mut message);
+            return (message, commands);
         }
         (None, None) => {
             message.title = match &cx.window.viewer.failed {

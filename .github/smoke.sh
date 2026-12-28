@@ -119,6 +119,8 @@ cp "$corpus/c.png" mixed/holiday/2.png
 cp "$corpus/../crates/fm-video/tests/clip.mp4" mixed/holiday/3.mp4
 limited 300 "$program" --script "$(dirname "$script")/thumbs.script" --data-dir data mixed
 echo "The script saw a folder with files of every kind"
+limited 300 "$program" --script "$(dirname "$script")/filter.script" --data-dir data mixed
+echo "The script narrowed a folder down"
 
 mkdir -p films
 cp "$corpus/a.jpg" films/1.jpg

@@ -738,7 +738,6 @@ pub(crate) fn draw(
         });
     }
 
-    let is_listing = |set: &SetSnapshot| matches!(set.state, ListState::Listing { .. });
     match &set {
         _ if is_waiting(ui, cx, browser) => {
             let message = Message {
@@ -770,6 +769,10 @@ pub(crate) fn draw(
         files::show(ui, cx, out);
         places::show(ui, cx, out);
     }
+}
+
+fn is_listing(set: &SetSnapshot) -> bool {
+    matches!(set.state, ListState::Listing { .. })
 }
 
 /// The set as cells.
