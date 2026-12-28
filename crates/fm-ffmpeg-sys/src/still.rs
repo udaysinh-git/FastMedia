@@ -39,14 +39,19 @@ pub struct Colors {
     pub is_full_range: Option<bool>,
 }
 
-/// Decodes any number of pictures, one after the other, on the thread that calls it.
+/// Decodes any number of pictures, one after the other.
 pub struct StillDecoder {
     library: &'static Library,
     context: *mut AVCodecContext,
 }
 
 impl StillDecoder {
-    pub fn open(library: &'static Library, codec: StillCodec) -> Result<Self, Error> {
+    /// More than one thread helps with large pictures, when the file is made for it.
+    pub fn open(
+        library: &'static Library,
+        codec: StillCodec,
+        threads: usize,
+    ) -> Result<Self, Error> {
         let functions = &library.functions;
         let found = codec.names().iter().find_map(|name| {
             // SAFETY: the name ends with zero.
@@ -60,10 +65,13 @@ impl StillDecoder {
             return Err(Error::MEMORY);
         }
         let decoder = Self { library, context };
+        let threads = threads.to_string();
         let mut options = Dictionary::new(
             library,
             &[
-                (c"threads", "1"),
+                (c"threads", &threads),
+                // The other kind works on many pictures at the same time.
+                (c"thread_type", "slice"),
                 // It changes no other pixel of a still picture, and nobody sees it in a small one.
                 (c"skip_loop_filter", "all"),
                 (c"err_detect", "explode"),

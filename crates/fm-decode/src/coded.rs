@@ -106,10 +106,12 @@ pub fn heif(bytes: &[u8], info: &ImageInfo, edge: u32, ctx: &DecodeCtx) -> Optio
         frame.scaled([small.width, small.height], is_deep).ok()
     };
 
+    // Either many tiles at the same time, or many rows of the only one.
+    let workers = tiles.len().min(THREADS);
     let next = AtomicUsize::new(0);
     let made = Mutex::new(Vec::new());
     let work = || -> Option<()> {
-        let mut decoder = StillDecoder::open(library, codec).ok()?;
+        let mut decoder = StillDecoder::open(library, codec, THREADS / workers).ok()?;
         loop {
             let index = next.fetch_add(1, Ordering::Relaxed);
             if index >= tiles.len() {
@@ -126,7 +128,7 @@ pub fn heif(bytes: &[u8], info: &ImageInfo, edge: u32, ctx: &DecodeCtx) -> Optio
         }
     };
     std::thread::scope(|scope| {
-        for _ in 1..tiles.len().min(THREADS) {
+        for _ in 1..workers {
             scope.spawn(work);
         }
         work();
@@ -170,7 +172,7 @@ pub fn webp(bytes: &[u8], info: &ImageInfo, edge: u32, ctx: &DecodeCtx) -> Optio
     let data = webp_frame(bytes)?;
     let library = Library::get().ok()?;
     ctx.check().ok()?;
-    let mut decoder = StillDecoder::open(library, StillCodec::Vp8).ok()?;
+    let mut decoder = StillDecoder::open(library, StillCodec::Vp8, 1).ok()?;
     let colors = Colors {
         space: Some(5),
         is_full_range: Some(false),
@@ -282,27 +284,31 @@ mod tests {
             let mut opened = crate::open(&source, Some(name), &ctx).unwrap();
             let info = opened.reader.info().clone();
             let bytes = corpus_bytes(name);
-            let edge = info.size.long_edge() / 3;
-            let found = if name.ends_with("webp") {
-                webp(&bytes, &info, edge, &ctx)
-            } else {
-                heif(&bytes, &info, edge, &ctx)
-            };
-            let found = Arc::new(found.expect(name));
-            assert!(found.size().long_edge() >= edge, "{name}");
-            assert_eq!(found.color, info.color);
             let open = Limits::for_open();
             let whole = DecodeCtx::new(&cancel, &open);
             let usual = opened.reader.decode(&fm_core::DecodeReq::FULL, &whole);
             let size = Size::new(32, 32);
             let usual = crate::resize(&usual.unwrap().base, size, &ctx).unwrap();
-            let found = crate::resize(&found, size, &ctx).unwrap();
-            assert_eq!(usual.format, found.format, "{name}");
-            let sum: u32 = { usual.bytes().iter().zip(found.bytes()) }
-                .map(|(a, b)| u32::from(a.abs_diff(*b)))
-                .sum();
-            let mean = f64::from(sum) / found.bytes().len() as f64;
-            assert!(mean < 2.0, "{name}: {mean}");
+            // The scaler averages the numbers of the file and not the light, which shows in tiny
+            // pictures with much contrast.
+            for (part, allowed) in [(1, 2.0), (2, 6.0)] {
+                let edge = info.size.long_edge() / part;
+                let found = if name.ends_with("webp") {
+                    webp(&bytes, &info, edge, &ctx)
+                } else {
+                    heif(&bytes, &info, edge, &ctx)
+                };
+                let found = found.expect(name);
+                assert_eq!(found.size().long_edge(), edge, "{name}");
+                assert_eq!(found.color, info.color);
+                let found = crate::resize(&found, size, &ctx).unwrap();
+                assert_eq!(usual.format, found.format, "{name}");
+                let sum: u32 = { usual.bytes().iter().zip(found.bytes()) }
+                    .map(|(a, b)| u32::from(a.abs_diff(*b)))
+                    .sum();
+                let mean = f64::from(sum) / found.bytes().len() as f64;
+                assert!(mean < allowed, "{name} with 1/{part}: {mean}");
+            }
         }
     }
 
