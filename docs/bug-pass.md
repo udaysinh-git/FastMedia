@@ -27,11 +27,9 @@ Files: `fm-engine/src/edit`, `fm-shell/src/viewer/tools/crop.rs`.
 
 Files: `fm-engine/src/ops`, `fm-engine/src/core/watch.rs`, `fm-shell/src/files`, `fm-vfs/src/list.rs`. `ops` belongs to pull request 45 and `files` to 47 and 48 until they are merged.
 
-- 378: On Windows an open folder is held by the program while it is watched.
 - 366: A file above 64 MB that is copied on Windows, any file on Linux, and any file that goes to another drive on macOS loses what is stored beside its contents: extended attributes, other streams, the owner.
 - 369: A file that was replaced on a drive without a trash cannot come back with Undo.
 - 341: On Windows a folder gets its new name after a check that the name is free, since `fm-engine` may not use unsafe code to do both in one step.
-- 382: A file that another program renames while its folder is being listed can count as a new one, and loses the focus and the selection.
 
 ### 1.5 Films that end the program
 

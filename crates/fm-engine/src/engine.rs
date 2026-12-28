@@ -96,6 +96,7 @@ impl Engine {
             budget: DecodeBudget::new(config.cache_bytes.unwrap_or(budget_for(total))),
             probe: Mutex::new(Arc::new(system_memory)),
             step_back: OnceLock::new(),
+            unplugs: OnceLock::new(),
             rates: Rates::default(),
         };
         let shared = Shared::new(wake, bench);
@@ -143,6 +144,12 @@ impl Engine {
     /// interface. Only the first call counts, and it comes right after the start.
     pub fn set_thumb_priority(&self, step_back: fn()) {
         let _ = self.handle.shared.bench.step_back.set(step_back);
+    }
+
+    /// Tells whether a folder lies on a disk that the user may want to unplug. Such a folder is not
+    /// held open while it is watched. Only the first call counts, and it comes right after the start.
+    pub fn set_unplugs(&self, unplugs: fn(&Path) -> bool) {
+        let _ = self.handle.shared.bench.unplugs.set(unplugs);
     }
 
     /// Where thumbnails are kept between two runs. Before this call they are made anew. The folder
