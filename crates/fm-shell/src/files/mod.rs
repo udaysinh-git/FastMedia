@@ -12,6 +12,7 @@ mod conflict;
 pub(crate) mod done;
 pub(crate) mod progress;
 mod properties;
+pub(crate) mod share;
 pub(crate) mod targets;
 pub(crate) mod unfinished;
 
@@ -43,6 +44,7 @@ struct Parts {
     conflict: conflict::State,
     done: done::State,
     progress: progress::State,
+    share: share::State,
     targets: targets::State,
 }
 
@@ -50,7 +52,10 @@ impl WindowFiles {
     /// Whether a dialog waits for an answer. It gets every key.
     pub(crate) fn asks(&self) -> bool {
         let parts = &self.parts;
-        parts.confirm.is_open() || parts.conflict.is_open() || parts.targets.is_open()
+        parts.confirm.is_open()
+            || parts.conflict.is_open()
+            || parts.share.is_open()
+            || parts.targets.is_open()
     }
 
     /// The operation in the status bar, or else the last one that is not at its end.
@@ -172,5 +177,6 @@ pub(crate) fn event(window: &mut WindowState, event: &Event, engine: &Engine) {
 pub(crate) fn show(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
     confirm::show(ui, cx, out);
     conflict::show(ui, cx, out);
+    share::show(ui, cx, out);
     targets::show(ui, cx, out);
 }

@@ -13,6 +13,7 @@ cmd-files-copy-to = Copy to
 cmd-files-move-to = Move to
 cmd-files-cancel = Cancel copying or moving
 cmd-files-save-copy = Save a copy
+cmd-files-share = Share a link
 cmd-files-pause = Pause the transfer
 cmd-files-resume = Go on with unfinished transfers
 cmd-files-discard = Forget unfinished transfers

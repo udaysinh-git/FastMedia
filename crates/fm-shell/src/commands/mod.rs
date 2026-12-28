@@ -20,6 +20,7 @@ pub mod panes;
 pub mod places;
 pub mod playback;
 pub mod select;
+pub mod share;
 pub mod transfer;
 pub mod view;
 pub mod window;
@@ -35,7 +36,7 @@ pub use def::{
 pub use def::{NOT_YET, not_yet};
 
 /// Every area in the order of the palette.
-pub static AREAS: [&[CommandDef]; 22] = [
+pub static AREAS: [&[CommandDef]; 23] = [
     app::COMMANDS,
     window::COMMANDS,
     menu::COMMANDS,
@@ -51,6 +52,7 @@ pub static AREAS: [&[CommandDef]; 22] = [
     additions::COMMANDS,
     panes::COMMANDS,
     files::COMMANDS,
+    share::COMMANDS,
     transfer::COMMANDS,
     external::COMMANDS,
     marks::COMMANDS,

@@ -45,4 +45,4 @@ pub use view::{ItemView, ThumbHint, ThumbState};
 pub use fm_core::{Demand, SetSnapshot, ViewId};
 /// The shell has no decoders of its own.
 pub use fm_decode::{Animation, Opened, Prepared, open, resize, turned};
-pub use fm_vfs::{FolderView, Kinds};
+pub use fm_vfs::{FolderView, Kinds, NewShare, Share};

@@ -45,3 +45,29 @@ targets-copy = Copy to
 targets-move = Move to
 targets-recent = Recent
 targets-other = Other folder
+share-title =
+    { $count ->
+        [one] Share { $name }
+       *[other] Share { $count } files
+    }
+share-text = Anyone with the link can open it, without an account.
+share-password = Password, if you want one
+share-for = Works for
+share-hour = An hour
+share-day = A day
+share-week = A week
+share-month = 30 days
+share-always = Until you end it
+share-write = Others may add files
+share-make = Make the link
+share-close = Close
+share-copied = The link is on the clipboard
+share-copy = Copy the link
+share-yours = Your links
+share-end = End
+share-left-minutes = { $count } min left
+share-left-hours = { $count } h left
+share-left-days = { $count } days left
+share-over = Ended
+share-has-password = With a password
+share-cannot = This server can't make links

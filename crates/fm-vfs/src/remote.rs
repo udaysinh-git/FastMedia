@@ -23,7 +23,7 @@ use fm_core::{
 pub use blocks::BlockFile;
 pub use listings::Listings;
 pub use originals::Originals;
-pub use write::{RemoteWrite, Upload};
+pub use write::{NewShare, RemoteWrite, Share, Upload};
 
 use crate::storage::{Caps, Entry, ListOpts, ListPage, Name, Stat, Storage, join};
 
@@ -282,6 +282,21 @@ impl RemoteStorage {
         sent: &mut dyn FnMut(u64),
     ) -> Result<VPath, VfsError> {
         self.change(upload.to, |writer| writer.upload(upload, cancel, sent))
+    }
+
+    /// See [`RemoteWrite::share`].
+    pub fn share(&self, new: &NewShare<'_>, cancel: &Cancel) -> Result<Share, VfsError> {
+        self.change(&VPath::remote("/"), |writer| writer.share(new, cancel))
+    }
+
+    /// See [`RemoteWrite::shares`].
+    pub fn shares(&self, cancel: &Cancel) -> Result<Vec<Share>, VfsError> {
+        self.change(&VPath::remote("/"), |writer| writer.shares(cancel))
+    }
+
+    /// See [`RemoteWrite::unshare`].
+    pub fn unshare(&self, key: &str, cancel: &Cancel) -> Result<(), VfsError> {
+        self.change(&VPath::remote("/"), |writer| writer.unshare(key, cancel))
     }
 
     /// See [`RemoteWrite::abandon`].

@@ -110,7 +110,7 @@ fn paste(cx: &mut CommandCx<'_>) -> Outcome {
             .places
             .take_dropped()
             .into_iter()
-            .map(at)
+            .map(|path| at(std::path::absolute(&path).unwrap_or(path)))
             .collect();
         if items.is_empty() {
             return Outcome::Ignored;

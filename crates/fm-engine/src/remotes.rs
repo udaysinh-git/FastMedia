@@ -18,7 +18,7 @@ use fm_core::{VPath, VfsErrorKind};
 use fm_net::{Net, SaveError, Secret};
 #[cfg(feature = "net")]
 use fm_vfs::ListOpts;
-use fm_vfs::{Places, RemoteStorage, Storage};
+use fm_vfs::{NewShare, Places, RemoteStorage, Share, Storage};
 
 use crate::FileOp;
 #[cfg(feature = "net")]
@@ -393,6 +393,31 @@ impl Servers {
         Some((stat.size, changed))
     }
 
+    /// Links to files on a server for people without an account. The three wait for it.
+    pub fn share(&self, at: &Location, new: &NewShare<'_>) -> Result<Share, VfsError> {
+        self.writable(at)?.share(new, &Cancel::new())
+    }
+
+    pub fn shares(&self, at: &Location) -> Result<Vec<Share>, VfsError> {
+        self.writable(at)?.shares(&Cancel::new())
+    }
+
+    pub fn unshare(&self, at: &Location, key: &str) -> Result<(), VfsError> {
+        self.writable(at)?.unshare(key, &Cancel::new())
+    }
+
+    fn writable(&self, at: &Location) -> Result<Arc<RemoteStorage>, VfsError> {
+        let storage = self.0.storage_of(at);
+        storage.ok_or_else(|| VfsErrorKind::Unsupported.into())
+    }
+
+    /// Whether this server can make links. Never blocks.
+    pub fn can_share(&self, at: &Location) -> bool {
+        let open = self.0.open();
+        let protocol = open.get(&at.place).map(|open| open.connection.protocol);
+        protocol.is_some_and(|protocol| protocol != Protocol::Sftp)
+    }
+
     /// Whether the user wants nothing changed in this place. Never blocks.
     pub fn is_read_only(&self, location: &Location) -> bool {
         let storage = self.0.storage_of(location);
@@ -594,6 +619,22 @@ impl Servers {
 
     pub fn about(&self, _: &Location) -> Option<(Option<u64>, Option<i64>)> {
         None
+    }
+
+    pub fn share(&self, _: &Location, _: &NewShare<'_>) -> Result<Share, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    pub fn shares(&self, _: &Location) -> Result<Vec<Share>, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    pub fn unshare(&self, _: &Location, _: &str) -> Result<(), VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    pub fn can_share(&self, _: &Location) -> bool {
+        false
     }
 
     pub fn is_read_only(&self, _: &Location) -> bool {

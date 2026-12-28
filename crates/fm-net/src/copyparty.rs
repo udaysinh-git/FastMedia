@@ -1,5 +1,6 @@
 //! Our client for copyparty, checked against its `docs/devnotes.md` and version 1.20.
 
+mod share;
 mod thumbs;
 mod write;
 mod zip;

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use fm_core::{Cancel, VPath, VfsError, VfsErrorKind};
-use fm_vfs::{RemoteWrite, Upload};
+use fm_vfs::{NewShare, RemoteWrite, Share, Upload};
 use reqwest::Method;
 use reqwest::header::{CONTENT_TYPE, HeaderValue};
 use serde::{Deserialize, Serialize};
@@ -68,7 +68,7 @@ fn piece_size(size: u64) -> u64 {
 }
 
 /// In the letters of base64 for addresses. The number of bytes is a multiple of three.
-fn letters(bytes: &[u8]) -> String {
+pub(super) fn letters(bytes: &[u8]) -> String {
     const ALL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut text = String::with_capacity(bytes.len() / 3 * 4);
     for three in bytes.chunks_exact(3) {
@@ -244,6 +244,18 @@ impl RemoteWrite for Copyparty {
 
     fn copy(&self, from: &VPath, to: &VPath, cancel: &Cancel) -> Result<(), VfsError> {
         self.order(from, "copy", Some(to), cancel)
+    }
+
+    fn share(&self, new: &NewShare<'_>, cancel: &Cancel) -> Result<Share, VfsError> {
+        self.new_share(new, cancel)
+    }
+
+    fn shares(&self, cancel: &Cancel) -> Result<Vec<Share>, VfsError> {
+        self.all_shares(cancel)
+    }
+
+    fn unshare(&self, key: &str, cancel: &Cancel) -> Result<(), VfsError> {
+        self.end_share(key, cancel)
     }
 
     fn upload(

@@ -214,3 +214,23 @@ wait 300
 shot places-86-certificate-works.png
 choose cancel
 expect dialog "none"
+
+# A server with a folder for writing. places.sh looks what is there afterwards.
+run places.open copyparty://127.0.0.1:3925/desk/
+expect dialog "login"
+fill password $FM_TEST_COPYPARTY_PASSWORD
+choose login
+expect dialog "none"
+expect place "connected"
+wait idle
+drop local/a.jpg
+expect name "a.jpg"
+wait 300
+shot places-94-uploaded.png
+run files.share
+wait 1500
+shot places-95-share.png
+key Escape
+run files.save_copy
+wait 2000
+shot places-96-saved.png

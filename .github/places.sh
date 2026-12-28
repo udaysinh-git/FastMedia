@@ -12,7 +12,8 @@ rm -rf local places-data places-home
 mkdir -p local places-home/Pictures places-home/.config
 cp "$here/../corpus/a.jpg" local/a.jpg
 cp "$here"/../corpus/{a.jpg,b.jpg,c.png} places-home/Pictures/
-echo 'XDG_PICTURES_DIR="$HOME/Pictures"' >places-home/.config/user-dirs.dirs
+mkdir -p places-home/Downloads
+printf 'XDG_PICTURES_DIR="$HOME/Pictures"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\n' >places-home/.config/user-dirs.dirs
 # The same server through a door, which is closed between two pictures of the script.
 rm -f closed places-90-kept.png places-92-cached.png
 python3 "$here/door.py" 3931 3923 closed &
@@ -37,6 +38,9 @@ if [ "$colors" -lt 100 ]; then
   echo "The picture that was opened from the browser is not on screen"
   exit 1
 fi
+cmp local/a.jpg "$FM_TEST_DESK/a.jpg"
+cmp local/a.jpg places-home/Downloads/a.jpg
+rm "$FM_TEST_DESK/a.jpg"
 grep -q 'name = "nas"' places-data/config/connections.toml
 grep -q 'host_key = "SHA256:' places-data/config/connections.toml
 rm -rf places-data places-home

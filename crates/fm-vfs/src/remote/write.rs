@@ -33,6 +33,46 @@ pub trait RemoteWrite: Send + Sync {
 
     /// Nobody goes on with an upload that has stopped, so what it left on the server can go.
     fn abandon(&self, _upload: &Upload<'_>) {}
+
+    /// Makes a link that works without an account. `Unsupported` when the server knows none.
+    fn share(&self, _new: &NewShare<'_>, _cancel: &Cancel) -> Result<Share, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    /// The links of this account.
+    fn shares(&self, _cancel: &Cancel) -> Result<Vec<Share>, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    /// Ends a link.
+    fn unshare(&self, _key: &str, _cancel: &Cancel) -> Result<(), VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+}
+
+/// A link that is wanted.
+pub struct NewShare<'a> {
+    /// Files of one folder, or a single folder, each with whether it is one.
+    pub items: &'a [(VPath, bool)],
+    /// Nothing for a link that opens without one.
+    pub password: &'a str,
+    /// How long it works. `None` is for good.
+    pub minutes: Option<u64>,
+    /// Others may add files to the folder.
+    pub may_write: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Share {
+    /// What the server calls it.
+    pub key: String,
+    /// The address, when it was made just now.
+    pub url: Option<String>,
+    /// Folder and files.
+    pub what: String,
+    /// How long it still works. `None` is for good.
+    pub minutes: Option<u64>,
+    pub has_password: bool,
 }
 
 pub struct Upload<'a> {
