@@ -1,5 +1,6 @@
 //! What mpv tells about the file and the playback.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -59,12 +60,19 @@ impl Control {
                 "sub" => TrackKind::Subtitle,
                 _ => return None,
             };
+            // mpv shortens the name of a file beside the film, sometimes to `srt`.
+            let file = text(&name("external-filename")).and_then(|file| {
+                let name = Path::new(&file).file_name()?;
+                Some(name.to_string_lossy().into_owned())
+            });
+            let is_chosen = handle.get(&name("selected"), Format::Flag) == Value::Flag(true);
             Some(Track {
                 kind,
                 id: int(&name("id"))?,
-                title: text(&name("title")),
+                title: file.or_else(|| text(&name("title"))),
                 language: text(&name("lang")),
-                chosen: handle.get(&name("selected"), Format::Flag) == Value::Flag(true),
+                // The second subtitles have the number 1 here.
+                chosen: is_chosen && int(&name("main-selection")).unwrap_or(0) == 0,
             })
         };
         let chapter = |index: i64| {

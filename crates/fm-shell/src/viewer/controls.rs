@@ -39,7 +39,6 @@ pub(crate) enum Readout {
     Speed,
     Time,
     Audio,
-    Subtitles,
     /// What [`Controls::tell`] was given.
     Text,
 }
