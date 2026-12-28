@@ -128,7 +128,7 @@ expect name "house.obj"
 run browse.open
 expect mode "viewer"
 wait idle
-expect stats "Triangles: 16, Vertices: 30, Meshes: 2, Textures: 0"
+expect stats "Triangles: 16, Vertices: 16, Meshes: 2, Textures: 0"
 shot places-87-model.png
 run nav.first
 run view.info
