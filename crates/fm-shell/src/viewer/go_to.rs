@@ -33,6 +33,7 @@ pub(crate) struct State {
 
 /// What the numbers mean for the item on screen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(not(feature = "video"), allow(dead_code))]
 enum Range {
     /// Zero while the length is not known.
     Time(Duration),
