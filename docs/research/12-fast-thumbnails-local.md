@@ -473,9 +473,28 @@ Targets that are still missed, on machines that are slower than the one of the t
 - JPEG 24 MP spends 46 ms in the entropy decoder, which has to walk through 9.6 MB of data.
 - PNG spends 139 ms on unpacking, which one thread does from start to end. A decoder that unpacks the whole file at once could be faster and was not tried.
 - HEIC in one piece is a file of 6.8 MB, about three times as large as that of a phone. The file with tiles is closer to a phone, with 2.4 MB.
-- Films spend nearly all their time in FFmpeg on the grain of the test films. One key frame, one thread and no loop filter were already in use.
+- Films spend nearly all their time in FFmpeg on the grain of the test films. The next section has more.
 
 A fault that the bench found: a photo of more than 8 MB with a camera preview stayed at that preview, because the lane for servers took the job to sharpen it. It is fixed, with a test.
+
+### Films
+
+Nothing around the decoder is left to remove. Of the 68 ms for a film of 1080p in H.264 on Linux, FFmpeg spends 53 on one key frame. Opening and seeking take 1 ms, scaling 1, blocks 8. No full frame is converted, libmpv is not asked first, and one thumbnail is on screen before the other sizes are made. The 20 and 70 ms from the tests of `ci.yml` and the 62 and 221 ms from here differ in the films: the key frames of the bench have 0.9 MB at 1080p and 3.5 MB at 4K with H.264.
+
+The bench has a second set since then, with key frames of 0.3 and 1.2 MB in H.264. That is an estimate of what the bit rate of a phone leaves for one, and no film of a phone was measured. The change is that FFmpeg may use 4 threads for the slices, rows or tiles of the one frame. Median ms without it ([run 52238046867](https://github.com/udaysinh-git/FastMedia/actions/runs/52238046867)) and with it ([run 52238050699](https://github.com/udaysinh-git/FastMedia/actions/runs/52238050699)):
+
+| Film | Target | Linux, small key frames | Linux, large | Windows, small | Windows, large |
+|---|---|---|---|---|---|
+| HEVC 1080p | 25 | 38 to 26 | 62 to 37 | 42 to 40 | 55 to 44 |
+| HEVC 4K | 90 | 125 to 77 | 212 to 123 | 148 to 93 | 153 to 133 |
+| H.264 1080p | 25 | 27 to 23 | 58 to 51 | 34 to 36 | 62 to 77 |
+| H.264 4K | 90 | 76 to 66 | 201 to 180 | 103 to 94 | 213 to 251 |
+| AV1 1080p | 25 | 42 to 36 | 63 to 61 | 57 to 63 | 66 to 94 |
+| AV1 4K | 90 | 139 to 118 | 220 to 199 | 167 to 203 | 223 to 298 |
+
+H.264 has one slice in these files, so its numbers show how different the runners were: the second one was up to 14 percent faster on Linux and up to 25 percent slower on Windows. HEVC gains a third to a half of its decode, since x265 writes rows that can be decoded side by side. AV1 gains nothing at these rates, because one tile is read from start to end by one thread. With few bits it does: a 4K frame of 8 KB went from 22 to 11 ms on a desktop.
+
+Two films are made at the same time on the runners, and the engine allows up to 11 on a processor with 16 threads, which was not measured.
 
 ### Files above the limit of 64 MB
 

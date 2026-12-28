@@ -78,6 +78,16 @@ pub const COMMANDS: &[CommandDef] = &[
         run: palette::command,
         state: |_| CommandState::Enabled,
     },
+    // The list of keys on the settings page. The argument is a command to look at.
+    CommandDef {
+        name: "app.keys",
+        contexts: Contexts::EVERYWHERE,
+        repeat: Repeat::Ignored,
+        menu: None,
+        palette: true,
+        run: settings::show_keys,
+        state: |_| CommandState::Enabled,
+    },
     CommandDef {
         name: "app.quit",
         contexts: Contexts::EVERYWHERE,

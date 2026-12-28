@@ -58,7 +58,7 @@ fn with_key(action: ControlAction, title: String) -> MenuEntry<ControlAction> {
         arg: action.arg.clone().map(Into::into),
         ..Command::new(action.command)
     };
-    let key = Keymap::standard().keys_of(&command).next();
+    let key = Keymap::current().keys_of(&command).next();
     let key = key.map(|key| key.to_string());
     let entry = MenuEntry::item(action, title);
     match key {

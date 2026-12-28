@@ -170,6 +170,8 @@ pub(crate) enum Message {
     /// The file of the settings was changed by another program, or could not be written. With what
     /// is wrong. The settings themselves are in [`Reload`].
     Settings(Vec<String>),
+    /// Another program has changed `keys.toml`. With what is wrong in it.
+    Keys(Keys, Vec<String>),
     /// Another thread has changed what the interface of a window shows.
     Repaint(WindowId),
     Gpu(Result<Box<Gpu>, FatalError>),
@@ -217,7 +219,7 @@ impl Config {
         if let Err(error) = spawn("index", crate::palette::warm_up) {
             tracing::warn!(%error, "the list of commands is made later");
         }
-        let (keys, wrong) = Keys::load(&paths);
+        let (keys, wrong) = reload.read_keys();
         problems.extend(wrong);
         let (keymap, wrong) = Keymap::with_user(&keys);
         for problem in wrong {

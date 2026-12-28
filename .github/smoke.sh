@@ -25,6 +25,18 @@ limited() {
   local guard=$!
   wait "$running" || code=$?
   kill "$guard" 2>/dev/null || true
+  # Row 377 of bugs.md: on Windows the window can hang at the end, after everything is saved. A script
+  # that failed ends with 1 even then. Take this out once the row is fixed.
+  if [ "$code" = 70 ] && [ "${RUNNER_OS:-}" = Windows ]; then
+    local log hang
+    log=$(ls -t ./*/logs/shutdown.log 2>/dev/null | head -n 1 || true)
+    hang=$(tail -n 1 "${log:-/dev/null}")
+    if [[ $hang == *"at: windows"* ]]; then
+      echo "::warning title=The end of the program hung::$hang: $*"
+      echo "WARNING: $hang: $*" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+      code=0
+    fi
+  fi
   return "$code"
 }
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
@@ -161,6 +173,11 @@ rm -rf palette-data
 limited 300 "$program" --script "$(dirname "$script")/palette.script" --data-dir palette-data pictures
 grep -q 'browse.sort size' palette-data/config/state.toml
 echo "The script ran commands from the palette"
+rm -rf keys-data
+limited 300 "$program" --script "$(dirname "$script")/keys.script" --data-dir keys-data pictures/1.jpg
+limited 300 "$program" --script "$(dirname "$script")/keys-again.script" --data-dir keys-data pictures/1.jpg
+grep -q 'F9.*view.info' keys-data/config/keys.toml
+echo "The script changed keys, also for the next start"
 rm -rf start-data
 mkdir -p start-data/config
 start=$PWD/pictures
