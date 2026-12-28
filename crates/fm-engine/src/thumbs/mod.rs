@@ -40,6 +40,9 @@ const LANDING: f32 = 0.1;
 /// Models and folders. More of them would only wait for the same disk.
 const SLOW_JOBS: usize = 2;
 
+/// These cannot be opened, or only after a download that nobody has asked for.
+const ABSENT: EntryFlags = EntryFlags::PLACEHOLDER.union(EntryFlags::DELETED);
+
 type Wanted = (ItemId, ThumbBucket);
 
 /// Which files have a thumbnail. The others have an icon.
@@ -111,6 +114,8 @@ struct Known {
     state: State,
     /// As the listing had it when the job started.
     version: Option<Version>,
+    /// The file is gone or in the cloud, so nothing was tried.
+    is_absent: bool,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -418,7 +423,7 @@ impl Core {
     /// screen in the direction of travel, then one behind. The number is 0 for those on screen.
     fn wanted_thumbs(&mut self) -> Vec<(u8, Wanted)> {
         let mut wanted = Vec::new();
-        let mut hopeless = Vec::new();
+        let mut hopeless: Vec<(Wanted, bool)> = Vec::new();
         let mut visible = HashSet::new();
         for (range, nav) in self.shown_ranges() {
             let Some(set) = self.sets.get(&range.set) else {
@@ -465,24 +470,29 @@ impl Core {
                 if (start..end).contains(&at) {
                     visible.insert(entry);
                 }
-                let absent = EntryFlags::PLACEHOLDER | EntryFlags::DELETED;
+                // The thumbnail of a file that is only in the cloud may be here from before.
+                let is_there = !row.flags.intersects(ABSENT)
+                    || !row.flags.contains(EntryFlags::DELETED) && self.is_stored(&entry);
                 let can_make = self.maker(snapshot, item).is_some();
-                if can_make && !row.flags.intersects(absent) {
+                if can_make && is_there {
                     // Files are not opened for cells that are about to leave.
                     let stays = !nav.held && landing.contains(&at);
                     if stays || lane > 0 || self.is_stored(&entry) {
                         wanted.push((lane, entry));
                     }
                 } else if !self.thumbs.known.contains_key(&entry) {
-                    hopeless.push(entry);
+                    hopeless.push((entry, row.flags.intersects(ABSENT)));
                 }
             }
         }
         // Stable, so the first view wins among equals.
         wanted.sort_by_key(|(lane, _)| *lane);
         self.thumbs.visible = visible;
-        for entry in hopeless {
+        for (entry, is_absent) in hopeless {
             self.know(entry, State::Failed, None);
+            if let Some(known) = self.thumbs.known.get_mut(&entry) {
+                known.is_absent = is_absent;
+            }
         }
         self.tell_quiet();
         wanted
@@ -545,7 +555,12 @@ impl Core {
 
     /// Writes a state to where the interface reads it.
     fn know(&mut self, wanted: Wanted, state: State, version: Option<Version>) {
-        self.thumbs.known.insert(wanted, Known { state, version });
+        let known = Known {
+            state,
+            version,
+            is_absent: false,
+        };
+        self.thumbs.known.insert(wanted, known);
         let shown = match state {
             State::Ready(key) => ThumbState::Ready(key),
             State::Failed => ThumbState::Failed,
@@ -682,6 +697,13 @@ impl Core {
             return;
         };
         let store = Arc::clone(store);
+        // A file has come from the cloud. Nobody has opened it before, so there was no version.
+        self.forget_thumbs(|(item, _), known| {
+            let row = store.row(item.slot).filter(|_| item.set == set);
+            known.state == State::Failed
+                && known.is_absent
+                && row.is_some_and(|row| !row.flags.intersects(ABSENT))
+        });
         let differs = |old: &Version, new: &Version| {
             matches!((old.size, new.size), (Some(a), Some(b)) if a != b)
                 || matches!((old.mtime_ns, new.mtime_ns), (Some(a), Some(b)) if a != b)
