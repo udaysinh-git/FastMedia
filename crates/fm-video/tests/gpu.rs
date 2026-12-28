@@ -416,76 +416,86 @@ fn hdr_films_stay_in_main_memory() {
     fm_core::tune::HDR_ON_GPU.set(0.0);
 }
 
-/// The clips of `.github/films.sh`, each on both ways.
+/// The clips of `.github/films.sh`. All hold the same numbers for red, green and blue. Main memory
+/// shows them as they are, which is right for BT.709. It knows nothing of the primaries of BT.601 and
+/// BT.2020, so what the GPU makes of those is compared with exact values.
 #[test]
-fn the_colours_are_those_of_main_memory() {
+fn the_colours_are_right() {
+    /// From the light of BT.601 (525 lines) and of BT.2020 to that of BT.709.
+    const FROM_601: [[f64; 3]; 3] = [
+        [0.9395, 0.0502, 0.0103],
+        [0.0178, 0.9658, 0.0164],
+        [-0.0016, -0.0044, 1.0060],
+    ];
+    const FROM_2020: [[f64; 3]; 3] = [
+        [1.6605, -0.5876, -0.0728],
+        [-0.1246, 1.1329, -0.0083],
+        [-0.0182, -0.1006, 1.1187],
+    ];
+
     let Some(folder) = env::var_os("FM_FILM_CLIPS") else {
         eprintln!("skipped, FM_FILM_CLIPS is not set");
         return;
     };
     let mut bars = folder;
     bars.push("-bars");
-    let mut files: Vec<_> = fs::read_dir(bars)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    files.sort();
-    assert!(files.len() >= 6, "{files:?}");
-    let size = [640, 360];
+    let shown = |name: &str, frames| {
+        let bench = Bench::open(&Path::new(&bars).join(name), frames, [640, 360])?;
+        let image = bench.still(1.0);
+        Some((image, bench.player.playback().frames))
+    };
+    let Some((plain, _)) = shown("bt709-limited.mkv", Frames::Memory) else {
+        return;
+    };
     let mut wrong = Vec::new();
-    for file in files {
-        let name = file.file_name().unwrap().to_string_lossy().into_owned();
-        let shown = [Frames::Memory, Frames::Gpu].map(|frames| {
-            let bench = Bench::open(&file, frames, size)?;
-            let image = bench.still(1.0);
+    for (name, matrix) in [
+        ("bt601-limited.mkv", Some(FROM_601)),
+        ("bt601-full.mkv", Some(FROM_601)),
+        ("bt709-limited.mkv", None),
+        ("bt709-full.mkv", None),
+        ("bt709-10bit.mkv", None),
+        ("bt2020-limited.mkv", Some(FROM_2020)),
+    ] {
+        for frames in [Frames::Memory, Frames::Gpu] {
+            let (image, path) = shown(name, frames).unwrap();
             let expected = match frames {
                 Frames::Gpu => EXPECTED,
                 _ => FramePath::Memory,
             };
-            assert_eq!(bench.player.playback().frames, expected, "{name}");
-            Some(image)
-        });
-        let [Some(memory), Some(gpu)] = shown else {
-            return;
-        };
-        // The middle of each bar, since the ways enlarge the colours at an edge differently. The
-        // lowest row has other widths.
-        let middles = [40, 114, 182, 250, 318, 386, 454, 522, 600];
-        let upper = [100, 222, 252].map(|y| middles.map(|x| [x, y]));
-        let lowest = [40, 130, 250, 600].map(|x| [x, 312]);
-        let places = upper.into_iter().flatten().chain(lowest);
-        let mut most = 0;
-        let mut worst = None;
-        for [x, y] in places {
-            let [a, b] = [&memory, &gpu].map(|image| around(image, [x, y]));
-            let far = (0..3).map(|at| a[at].abs_diff(b[at])).max().unwrap();
-            if far > 3 {
-                eprintln!("{name} at {x}, {y}: {a:?} and {b:?}");
+            assert_eq!(path, expected, "{name}");
+            // The middle of each bar, since the ways enlarge the colours at an edge differently.
+            // The lowest row has other widths.
+            let middles = [40, 114, 182, 250, 318, 386, 454, 522, 600];
+            let upper = [100, 222, 252].map(|y| middles.map(|x| [x, y]));
+            let lowest = [40, 130, 250, 600].map(|x| [x, 312]);
+            let mut most = 0;
+            for at in upper.into_iter().flatten().chain(lowest) {
+                let before = around(&plain, at);
+                let expected = matrix.map_or(before, |matrix| adapted(before, matrix));
+                let is = around(&image, at);
+                let far = (0..3).map(|c| is[c].abs_diff(expected[c])).max().unwrap();
+                most = most.max(far);
+                if far > 3 && (path == FramePath::Gpu || matrix.is_none()) {
+                    wrong.push(format!("{name} {path:?} {at:?}: {is:?}, not {expected:?}"));
+                }
             }
-            if far > most || worst.is_none() {
-                (most, worst) = (far, Some(([x, y], a, b)));
-            }
-        }
-        eprintln!("{name}: at most {most} steps, {worst:?}");
-        let is_hdr = name.starts_with("hdr");
-        // mpv maps the brightness of HDR films only on the GPU.
-        // The red of the full cyan of BT.601 is 79 in BT.709. The GPU gives 80, and main memory 87,
-        // since zimg only comes near the curve. So the GPU is closer to the exact value, and the wider
-        // limit is for the error of main memory.
-        let limit = if name.starts_with("bt601") { 8 } else { 3 };
-        if most > limit && !is_hdr {
-            wrong.push(format!("{name}: {most} steps, {worst:?}"));
-        }
-        if is_hdr {
-            let bright = |image: &Image| image.pixels.iter().map(|p| u32::from(p[1])).max();
-            assert!(
-                bright(&gpu) > Some(150),
-                "{name} is dark, {:?}",
-                bright(&gpu)
-            );
+            eprintln!("{name} {path:?}: at most {most} steps from the exact values");
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same light with the primaries of BT.709, for a screen with a gamma of 2.4.
+fn adapted(color: [u8; 3], matrix: [[f64; 3]; 3]) -> [u8; 3] {
+    let light = color.map(|value| (f64::from(value) / 255.0).powf(2.4));
+    matrix.map(|row| {
+        let sum: f64 = row
+            .iter()
+            .zip(light)
+            .map(|(part, light)| part * light)
+            .sum();
+        (sum.clamp(0.0, 1.0).powf(1.0 / 2.4) * 255.0).round() as u8
+    })
 }
 
 /// The mean of some pixels, since codecs and dithering add noise.

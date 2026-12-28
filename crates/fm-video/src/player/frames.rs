@@ -340,8 +340,8 @@ impl Control {
         // All of them load otherwise, also one for Direct3D 9, which many machines refuse with an error.
         let only = handle.set("gpu-hwdec-interop", "d3d11va");
         report(only, "gpu-hwdec-interop");
-        // The same primaries and the same edge of the gamut as through main memory. mpv leaves those
-        // of BT.601 as they are otherwise, and makes colours paler that BT.709 does not have.
+        // The window takes the colours for BT.709. mpv leaves those of BT.601 as they are otherwise,
+        // and makes the ones paler that BT.709 does not have.
         report(handle.set("target-prim", "bt.709"), "target-prim");
         report(
             handle.set("gamut-mapping-mode", "clip"),
