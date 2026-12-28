@@ -8,10 +8,10 @@
 use std::time::{Duration, Instant};
 
 use fm_core::Size;
+use fm_core::trace::{self, Stage};
 use fm_gpu::{Acquired, FirstPipeline, Rect, SkipReason, TexturePool, wgpu};
 use fm_scene::{FrameCx, Layer, Media, Next, Pane, Scene, ThumbFit, ThumbQuad};
 
-use crate::browser;
 use crate::event_loop::Shared;
 use crate::host::{Below, Visible};
 use crate::present::{FrameTimes, Presented};
@@ -23,6 +23,7 @@ use crate::startup::{Gpu, Startup};
 use crate::transition;
 use crate::viewer::{self, SyncCx};
 use crate::window::AppWindow;
+use crate::{bench, browser};
 
 /// A shorter wait for the swapchain image is no reason to read the input again.
 const WORTH_HOLDING: Duration = Duration::from_millis(2);
@@ -215,7 +216,9 @@ impl AppWindow {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         if let Some(pool) = &gpu.pool {
+            let copying = trace::span(Stage::Copy);
             *uploads = pool.record(&gpu.context, &mut encoder, COPY_BYTES);
+            drop(copying);
             if *uploads {
                 self.state.dirty |= Dirty::MEDIA;
             }
@@ -278,6 +281,10 @@ impl AppWindow {
             resized: std::mem::take(&mut self.resized),
         });
         self.send_demand(engine);
+        if trace::is_on() {
+            let (demand, work) = (self.demand.as_ref(), work.elapsed());
+            bench::window::presented(engine, demand, &self.out, work, self.refresh);
+        }
         moving
     }
 
