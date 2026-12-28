@@ -56,6 +56,7 @@ mod stats;
 pub(crate) mod subtitle_room;
 pub(crate) mod tools;
 
+use fm_core::tune;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -63,18 +64,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fm_canvas::{
-    CanvasOptions, CanvasPicture, Checkerboard, FitMode, FramePlayer, ImageCanvas, ViewTransform,
+    CanvasOptions, CanvasPicture, Checkerboard, Enlarge, FitMode, FramePlayer, ImageCanvas,
+    ViewTransform,
 };
-use fm_config::{CanvasColor, DefaultFit, Motion, Settings};
+use fm_config::{CanvasColor, DefaultFit, Settings};
 use fm_core::{
     DecodeError, Demand, DemandMode, FocusItem, FocusNeed, GridSource as _, ItemId, ListState,
     MediaKind, Orientation, Size, Uploader as _, VfsErrorKind,
 };
 use fm_engine::{Engine, Event, ItemView};
 use fm_gpu::{Rect, TexturePool};
-use fm_motion::Step;
+use fm_motion::{MotionMode, Step};
 use fm_platform::StripButton;
 use fm_scene::SurfaceStore as _;
+use fm_ui::Theme;
 use fm_ui::t;
 use fm_ui::theme::Canvas;
 use fm_ui::widgets::{Notice, Notices};
@@ -90,7 +93,7 @@ use crate::state::{Mode, WindowState};
 pub(crate) use anim_bar::speed_text;
 pub(crate) use parts::contexts;
 
-pub(crate) use camera::{Camera, NOTCH, Side, fit_view};
+pub(crate) use camera::{Camera, Side, fit_view, notch};
 pub(crate) use strip::{height as strip_height, strip_layout, strip_layout_of, window_buttons};
 
 /// The last picture stays this long while the next one is on its way.
@@ -101,8 +104,6 @@ const LOADING_AFTER: Duration = Duration::from_millis(400);
 const CALM_AFTER: Duration = Duration::from_secs(2);
 /// Name and counter in full screen after a change of the item.
 const NAME_FOR: Duration = Duration::from_millis(1500);
-/// Logical pixels per second while an arrow key is held.
-const PAN_SPEED: f32 = 1200.0;
 /// The values of single pixels have room from this zoom on.
 const HEX_FROM: f64 = 48.0;
 
@@ -184,7 +185,11 @@ pub(crate) struct ViewOptions {
     pub wrap: bool,
     pub canvas: Canvas,
     pub behind: Behind,
+    /// In full screen. `None` for the one of the window.
+    pub full: Option<Canvas>,
     pub strip: bool,
+    /// Of [`strip::ITEMS`], those that show.
+    pub strip_items: [bool; 4],
     pub status: Status,
     /// See `transition::pointer`.
     pub drag_to_close: bool,
@@ -196,10 +201,20 @@ impl Default for ViewOptions {
             wrap: true,
             canvas: Canvas::default(),
             behind: Behind::default(),
+            full: Some(Canvas::Black),
             strip: true,
+            strip_items: [true; 4],
             status: Status::default(),
             drag_to_close: false,
         }
+    }
+}
+
+impl ViewOptions {
+    /// Behind pictures and films.
+    pub fn canvas_color(&self, full_screen: bool, theme: &Theme) -> [u8; 3] {
+        let full = self.full.filter(|_| full_screen);
+        full.unwrap_or(self.canvas).color(theme)
     }
 }
 
@@ -291,7 +306,9 @@ pub(crate) struct SyncCx<'a> {
 
 impl ViewerState {
     /// Takes over the settings when the program has read them.
-    pub(crate) fn configure(&mut self, settings: &Settings) {
+    /// `old` is what the window has followed so far. What the user has changed in this window alone
+    /// stays until its own setting changes.
+    pub(crate) fn configure(&mut self, settings: &Settings, old: Option<&Settings>) {
         self.options.wrap = settings.viewer.wrap_at_end;
         self.options.drag_to_close = settings.viewer.drag_to_close;
         self.options.canvas = match settings.appearance.canvas {
@@ -304,9 +321,22 @@ impl ViewerState {
         };
         #[cfg(feature = "video")]
         self.film.configure(settings);
-        remember::configured(self);
+        remember::configured(self, settings);
+        let items = settings.list("viewer.strip_items");
+        self.options.strip_items = strip::ITEMS.map(|name| items.iter().any(|item| item == name));
+        self.options.full = remember::canvas_named(&settings.text("appearance.canvas_full_screen"));
         let mut stage = self.stage.borrow_mut();
-        stage.options.pixel_grid = settings.image.pixel_grid;
+        stage.options.enlarge = match settings.text("image.smoothing").as_str() {
+            "smooth" => Enlarge::Smooth,
+            "sharp" => Enlarge::Sharp,
+            _ => Enlarge::Auto,
+        };
+        if old.is_none_or(|old| old.image != settings.image) {
+            stage.options.pixel_grid = settings.image.pixel_grid;
+        }
+        if old.is_some_and(|old| old.viewer.fit == settings.viewer.fit) {
+            return;
+        }
         stage.camera.start_with(match settings.viewer.fit {
             DefaultFit::Actual => FitMode::Actual,
             DefaultFit::Shrink => FitMode::Shrink,
@@ -843,7 +873,7 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
                 let frames = cx.engine.animate(location, max_side, Arc::clone(wake));
                 let mut player = FramePlayer::new(&key, Box::new(frames));
                 let settings = &window.settings;
-                let is_calm = matches!(settings.appearance.motion, Motion::Reduced | Motion::Off);
+                let is_calm = crate::settings::motion(settings) != MotionMode::On;
                 if is_calm || !settings.image.play_animations {
                     player.toggle();
                 }
@@ -884,12 +914,21 @@ fn sync_motion(window: &mut WindowState, cx: &SyncCx<'_>) {
     if window.held == Some(PAN)
         && let Some(side) = viewer.pan
     {
-        let distance = PAN_SPEED * cx.scale * cx.step.dt;
+        let distance = tune::PAN_SPEED.get() as f32 * cx.scale * cx.step.dt;
         moving |= stage.camera.pan(side, distance, false);
     }
     if moving {
         window.dirty |= Dirty::FLIGHT | Dirty::MEDIA;
     }
+}
+
+/// How long the pointer rests before it hides.
+fn calm_after() -> Duration {
+    const NEVER: f64 = 11.0;
+    if tune::HIDE_POINTER.get() >= NEVER {
+        return Duration::from_secs(24 * 3600);
+    }
+    tune::HIDE_POINTER.seconds()
 }
 
 fn look(window: &WindowState, cx: &SyncCx<'_>, wake: &mut Wake) -> Look {
@@ -899,7 +938,7 @@ fn look(window: &WindowState, cx: &SyncCx<'_>, wake: &mut Wake) -> Look {
     let pointer = viewer.pointer;
     let mut recent =
         |time: Option<Instant>, length| time.is_some_and(|time| !wake.over(time, length, now));
-    let moved = recent(pointer.map(|pointer| pointer.moved), CALM_AFTER);
+    let moved = recent(pointer.map(|pointer| pointer.moved), calm_after());
     // The strip takes the movements away as soon as it shows.
     let at_top = pointer.is_some_and(|pointer| pointer.at[1] < strip && (pointer.inside || moved));
     let zoomed = recent(viewer.zoomed, CALM_AFTER);
@@ -929,11 +968,11 @@ fn look(window: &WindowState, cx: &SyncCx<'_>, wake: &mut Wake) -> Look {
             && viewer.notices.is_empty()
             && !viewer.controls.is_shown()
             && !pointer.is_some_and(|pointer| viewer.panels.holds(pointer.at, cx.scale)),
-        named: full_screen && named,
+        named: full_screen && named && tune::NAME_ON_CHANGE.is_on(),
         loading,
         full_screen,
         notice: false,
-        view: Some(view).filter(|view| view.zoom >= HEX_FROM),
+        view: Some(view).filter(|view| view.zoom >= HEX_FROM && tune::PIXEL_VALUES.is_on()),
     }
 }
 

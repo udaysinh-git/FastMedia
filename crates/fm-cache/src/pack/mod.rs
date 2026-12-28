@@ -737,9 +737,15 @@ impl Shared {
     }
 }
 
+/// Asks for each file by its path. What Windows says in the listing itself is out of date for files
+/// that are open, often with a size of 0.
 fn children(folder: &Path) -> impl Iterator<Item = (PathBuf, fs::Metadata)> + use<> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
-    entries.filter_map(|entry| Some((entry.path(), entry.metadata().ok()?)))
+    entries.filter_map(|entry| {
+        let path = entry.path();
+        let about = fs::metadata(&path).ok()?;
+        Some((path, about))
+    })
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+use fm_core::tune;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -78,6 +79,16 @@ struct Shared {
     mips: MipPipelines,
     thumbs: Arc<Thumbs>,
     state: Mutex<State>,
+}
+
+impl Shared {
+    /// What the settings say counts more than what fits the adapter.
+    fn budget(&self) -> u64 {
+        match tune::GPU_MEMORY_MB.bytes() {
+            0 => self.budget,
+            chosen => chosen,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -237,7 +248,7 @@ impl Uploader for TexturePool {
         let caps = &self.shared.gpu.caps;
         GpuLimits {
             max_side: caps.max_texture_2d,
-            texture_budget: self.shared.budget,
+            texture_budget: self.shared.budget(),
             shared_memory: caps.shared_memory,
         }
     }
@@ -393,7 +404,7 @@ impl Shared {
 
     /// Makes room for a texture and returns its revision.
     fn reserve(&self, desc: &TextureDesc, bytes: u64) -> Result<u64, UploadError> {
-        let budget = self.budget.saturating_sub(self.thumbs.bytes());
+        let budget = self.budget().saturating_sub(self.thumbs.bytes());
         let mut state = self.lock();
         let evicted = state.make_room(&desc.key, bytes, budget)?;
         state.revision += 1;

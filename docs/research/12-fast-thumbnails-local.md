@@ -403,7 +403,7 @@ Each cell has the median in ms and the thumbnails per second, both as the middle
 | PNG 2 MP |  | 96, 21/s | 106, 18.5/s | 120, 16.2/s | resize 63, decode 17, blocks 9 |
 | WebP 8 MP | 100 to 200 for 12 MP | 483, 4.1/s | 602, 3.3/s | 568, 3.4/s | decode 296, resize 170, blocks 11 |
 | TIFF 6 MP | 50 to 300 | 171, 11.4/s | 192, 10.4/s | 161, 12.2/s | resize 128, decode 24, blocks 10 |
-| HEIC 12 MP, tiles | 85 to 211 | 515, 3.9/s | 719, 2.8/s | 561, 3.7/s | decode 482, resize 14, blocks 13 |
+| HEIC 12 MP, one picture | 85 to 211 for tiles | 515, 3.9/s | 719, 2.8/s | 561, 3.7/s | decode 482, resize 14, blocks 13 |
 | AVIF 12 MP | 150 to 300 | 436, 4.6/s | 528, 3.8/s | 402, 5.0/s | decode 391, resize 16, blocks 14 |
 | JPEG XL 6 MP | 150 to 400 for 12 MP | none | none | none | refused, see below |
 | Song with a cover | 50 to 150, libmpv | 9, 188/s | 13, 140/s | 11, 144/s | resize 4, blocks 2, other 2 |
@@ -420,12 +420,62 @@ Where reality differs from the estimates:
 
 - Resizing is the largest surprise. On Linux it takes 245 ms for a 12 MP PNG, 128 ms for a 6 MP TIFF and 170 ms for an 8 MP WebP, more than the decoder for the first two. Changes 7 and 9 of section 8 are worth more for these formats than a faster decoder.
 - Films need 2 to 6 times the estimate for FFmpeg, nearly all of it in the decoder. The films here have strong grain. The plainer test films of `ci.yml` take about 20 ms at 1080p on Windows.
-- HEIC tiles take 2.4 to 3.4 times as long as the 211 ms of heifer on one thread.
+- HEIC takes 2.4 to 3.4 times as long as the 211 ms of heifer on one thread, but the file has one large picture and no tiles.
 - WebP takes at least 2.4 times the upper estimate, for a picture that is a third smaller. AVIF and PNG are 1.2 to 1.8 times above theirs.
 - JPEG of 24 MP is 1.3 to 1.6 times above the upper end of its estimate.
 - Reading a JPEG of 24 MP (9.6 MB) from the cache of the system takes 0.5 ms on the best Linux runner and about 5 ms on Windows. The cost of a cold disk is not known yet.
 
 One thread alone makes 7.1 JPEGs of 24 MP per second on Linux, 6.4 on Windows and 5.6 on macOS. Two threads make about twice as many, so nothing is shared that slows them down at this number.
+
+### After the changes to the decoders
+
+[Run 52226502705](https://github.com/udaysinh-git/FastMedia/actions/runs/52226502705) of 28 December 2026 has the same conditions as above and is compared with [run 52211628227](https://github.com/udaysinh-git/FastMedia/actions/runs/52211628227), the last one before the changes. Each cell has the median in ms before and after, as the middle of the two passes. The film decoder was not changed, so the films show how equal the runners were: on Linux within 2 percent, on Windows and macOS mostly within 15 percent, with single outliers. HEIC with tiles is a new file and has no number from before. The new JPEGs carry no camera preview, so that the picture itself is measured. With a preview the first picture takes 3 ms.
+
+| Files | Target | Linux | Windows | macOS | Most of the time on Linux now, ms |
+|---|---|---|---|---|---|
+| JPEG 24 MP | 45 | 154 to 73 | 161 to 80 | 172 to 85 | decode 46, resize 15, blocks 11 |
+| JPEG 12 MP | 25 | 118 to 45 | 119 to 49 | 131 to 54 | decode 23, blocks 11, resize 10 |
+| JPEG 12 MP, progressive |  | 254 to 31 | 255 to 31 | 242 to 30 | blocks 11, resize 11, decode 6 |
+| JPEG 2 MP | 4 | 50 to 27 | 50 to 27 | 51 to 24 | blocks 11, resize 9, decode 5 |
+| PNG 12 MP | 90 | 438 to 166 | 441 to 186 | 367 to 203 | decode 139, resize 14, blocks 11 |
+| PNG 2 MP |  | 113 to 75 | 107 to 77 | 114 to 61 | decode 42, resize 20, blocks 11 |
+| WebP 8 MP | 90 for 12 MP | 572 to 231 | 603 to 211 | 591 to 266 | decode 204, resize 14, blocks 11 |
+| TIFF 6 MP |  | 214 to 74 | 193 to 77 | 190 to 71 | resize 33, decode 24, blocks 10 |
+| HEIC 12 MP, one picture |  | 695 to 569 | 879 to 402 | 535 to 509 | decode 521, resize 16, blocks 13 |
+| HEIC 12 MP, tiles | 160 | 335 | 197 | 228 | decode 253, resize 31, blocks 14 |
+| AVIF 12 MP |  | 572 to 229 | 547 to 304 | 404 to 242 | decode 193, resize 16, blocks 14 |
+| JPEG XL 6 MP |  | none to 227 | none to 257 | none to 303 | decode 155, resize 51, blocks 13 |
+| H.264 1080p | 25 | 69 to 68 | 76 to 77 | 108 to 113 | decode 53, blocks 8, resize 2 |
+| H.264 4K | 90 | 239 to 236 | 255 to 261 | 323 to 315 | decode 220, blocks 8, scale 3 |
+| HEVC 1080p | 25 | 75 to 74 | 56 to 62 | 114 to 65 | decode 57, blocks 8, resize 2 |
+| HEVC 4K | 90 | 252 to 255 | 180 to 210 | 220 to 244 | decode 236, blocks 8, scale 3 |
+| AV1 1080p | 25 | 78 to 76 | 80 to 89 | 101 to 132 | decode 62, blocks 8, resize 2 |
+| AV1 4K | 90 | 280 to 276 | 275 to 297 | 357 to 404 | decode 257, blocks 8, scale 3 |
+
+All 23 large files now get a thumbnail on all three systems.
+
+| Change | Effect on Linux, ms |
+|---|---|
+| Own decoder for reduced JPEGs in `jpeg_small.rs`. It makes 1, 2 or 4 pixels for a block of 8, steps over the other coefficients, and accepts half of the size that was asked for | decode of 24 MP 111 to 46, of 12 MP 63 to 23 |
+| Progressive JPEG reads only the first scans | decode of 12 MP 196 to 6 |
+| Rows are averaged from bytes in one step while they are read, with tables that are made once | resize for PNG 12 MP 289 to 14 with the decoder 13 slower, TIFF 6 MP 154 to 33, WebP 8 MP 202 to 14 together with FFmpeg |
+| The limit is 512 MB in place of 64 MB. The budget of the engine counts twice the picture for decoders that need all of it | 17 of 23 large files work now, and JPEG XL of 6 MP |
+| HEIC, AVIF and lossy WebP through the FFmpeg that is shipped, tile by tile, with 4 threads | decode of AVIF 547 to 193, of WebP 350 to 204, of HEIC in one piece 656 to 521 |
+| The second kind of BC7 block is tried only above an error of 40 dB, before 45 | blocks 15.5 to 11 at 12 MP |
+| Larger bands in the resize of small pictures, and no checksums for PNG | not measured alone |
+
+Tried and taken back: the crate `fearless_simd`, which builds the block encoder and the JPEG decoder for AVX2 too. Blocks took 16.7 ms with it, against 15.5 ms on a runner of the same speed, and the decoder gained nothing.
+
+What this costs: 1/8 of a JPEG and the scaler of FFmpeg average the numbers of the file and not the light, so fine detail with strong contrast can be a little darker than before. Colours of a JPEG with 4:2:0 have half the detail of the brightness when 1/8 is chosen.
+
+Targets that are still missed, on machines that are slower than the one of the targets:
+
+- JPEG 24 MP spends 46 ms in the entropy decoder, which has to walk through 9.6 MB of data.
+- PNG spends 139 ms on unpacking, which one thread does from start to end. A decoder that unpacks the whole file at once could be faster and was not tried.
+- HEIC in one piece is a file of 6.8 MB, about three times as large as that of a phone. The file with tiles is closer to a phone, with 2.4 MB.
+- Films spend nearly all their time in FFmpeg on the grain of the test films. One key frame, one thread and no loop filter were already in use.
+
+A fault that the bench found: a photo of more than 8 MB with a camera preview stayed at that preview, because the lane for servers took the job to sharpen it. It is fixed, with a test.
 
 ### Files above the limit of 64 MB
 

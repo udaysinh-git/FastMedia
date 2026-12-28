@@ -1,6 +1,7 @@
 //! The controller of a film or a song, with one file for each of its menus.
 
 use fm_core::MediaKind;
+use fm_core::tune;
 use fm_ui::controller::{
     self, Control, ControlAction, ControlMenu, ControlSlider, ControllerModel, Track as Line,
 };
@@ -63,7 +64,7 @@ pub(super) fn model(cx: &MenuCx<'_>) -> ControllerModel {
         scrub: "playback.scrub_to",
         seek: "playback.seek_to",
         step: "playback.seek",
-        notch: 5.0,
+        notch: tune::SHORT_STEP.get() as f32,
     };
     let mut play = button(
         "playback.toggle",
@@ -82,10 +83,10 @@ pub(super) fn model(cx: &MenuCx<'_>) -> ControllerModel {
     let volume = ControlSlider {
         command: "playback.set_volume",
         step: "playback.volume",
-        notch: 2.0,
+        notch: tune::VOLUME_STEP.get() as f32,
         title: t!("playback-volume"),
         value: now.volume,
-        range: 0.0..=130.0,
+        range: 0.0..=tune::LARGEST_VOLUME.get() as f32,
         idle: now.muted,
     };
     let mut controls = vec![

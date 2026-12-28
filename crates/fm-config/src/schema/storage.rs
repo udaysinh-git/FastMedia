@@ -19,6 +19,6 @@ pub(super) const ROWS: &[Setting] = &[
         &[0.0, 30.0, 90.0, 365.0],
         Unit::Days,
     ),
-    folder("storage.folder").applies(Applies::Restart),
+    folder("storage.folder").applies(Applies::Restart).wired(),
     stops("storage.logs_days", 7.0, &[0.0, 1.0, 7.0, 30.0], Unit::Days).applies(Applies::Restart),
 ];

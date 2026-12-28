@@ -3,6 +3,7 @@
 //! A thread reads the file and copies it to the GPU, see [`load`]. The interface thread keeps the
 //! camera, and [`ModelSurface`] draws again only when something has changed.
 
+use fm_core::tune;
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -12,12 +13,13 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use fm_3d::{GpuModel, Look, ModelSurface, RenderError, Renderer};
+use fm_3d::{GpuModel, Lighting, Look, ModelSurface, RenderError, Renderer, Shading};
+use fm_config::Settings;
 use fm_core::{Cancel, DecodeError, FormatId, GridSource as _, ItemId, MediaKind};
 use fm_engine::{Engine, ItemView};
 use fm_gpu::{GpuContext, Rect, wgpu};
 use fm_model::glam::Vec2;
-use fm_model::{Orbit, Scene, UpAxis, Warning};
+use fm_model::{Orbit, Scene, UpAxis, Warning, notch};
 use fm_scene::{DrawCx, FrameCx, MediaQuad, MediaSurface, Next, SurfaceFrame};
 use fm_ui::widgets::Notice;
 use fm_ui::{ControllerModel, t};
@@ -59,6 +61,8 @@ struct Open {
 /// What the commands change and the view draws.
 pub(crate) struct ModelStage {
     pub look: Look,
+    /// What the settings said when the model was opened.
+    usual: Usual,
     up: UpAxis,
     phase: Phase,
     renderer: Option<Arc<Renderer>>,
@@ -184,16 +188,57 @@ fn grouped(number: usize) -> String {
     out
 }
 
+/// Light, shading and ground of the settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Usual {
+    lighting: Lighting,
+    shading: Shading,
+    grid: bool,
+}
+
+impl Usual {
+    fn of(settings: &Settings) -> Self {
+        Self {
+            lighting: match settings.text("model.light").as_str() {
+                "daylight" => Lighting::Daylight,
+                "overcast" => Lighting::Overcast,
+                "side" => Lighting::Side,
+                _ => Lighting::Studio,
+            },
+            shading: match settings.text("model.shading").as_str() {
+                "clay" => Shading::Clay,
+                "normals" => Shading::Normals,
+                "checker" => Shading::Checker,
+                _ => Shading::Material,
+            },
+            grid: settings.is_on("model.grid"),
+        }
+    }
+
+    fn look(self) -> Look {
+        Look {
+            lighting: self.lighting,
+            shading: self.shading,
+            grid: self.grid,
+            ..Look::default()
+        }
+    }
+}
+
 impl ModelStage {
-    /// `old` keeps the choices that are not about one file.
-    fn new(old: Option<Look>) -> Self {
-        let old = old.unwrap_or_default();
+    /// `old` keeps the choices that are not about one file, until the settings change.
+    fn new(old: Option<(Look, Usual)>, usual: Usual) -> Self {
+        let old = match old {
+            Some((look, before)) if before == usual => look,
+            _ => usual.look(),
+        };
         Self {
             look: Look {
                 camera: Orbit::default(),
                 light_turn: 0.0,
                 ..old
             },
+            usual,
             up: UpAxis::Y,
             phase: Phase::Waiting,
             renderer: None,
@@ -464,11 +509,11 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
                 Phase::Ready(loaded) => Some(Arc::clone(&loaded.renderer)),
                 _ => stage.renderer.clone(),
             };
-            (stage.look, renderer)
+            ((stage.look, stage.usual), renderer)
         });
         viewer.model.close();
         let (look, renderer) = old.map_or((None, None), |(look, renderer)| (Some(look), renderer));
-        let mut stage = ModelStage::new(look);
+        let mut stage = ModelStage::new(look, Usual::of(&window.settings));
         stage.renderer = renderer;
         let stage = Rc::new(RefCell::new(stage));
         let view = ModelView {
@@ -556,13 +601,18 @@ impl MediaView for ModelView {
         let modifiers = event.modifiers;
         match event.kind {
             PointerKind::Wheel { x: 0, y } if modifiers.is_empty() || modifiers.control_key() => {
-                let carried = self
+                let mut carried = self
                     .wheel
                     .is_some_and(|last| event.time.saturating_duration_since(last) < WHEEL_CARRIES);
+                if tune::WHEEL_ALWAYS_MOVES.is_on() {
+                    self.moved_on &= carried;
+                    carried = true;
+                }
                 if carried && modifiers.is_empty() {
                     self.wheel = Some(event.time);
                     if !std::mem::replace(&mut self.moved_on, true) {
-                        let way = if y < 0 { "nav.next" } else { "nav.previous" };
+                        let forward = (y < 0) != tune::REVERSE_WHEEL.is_on();
+                        let way = if forward { "nav.next" } else { "nav.previous" };
                         cx.commands.push(Command::new(way));
                     }
                     return Handled::Yes;
@@ -586,13 +636,21 @@ impl MediaView for ModelView {
             PointerKind::Drag {
                 button: MouseButton::Left,
                 delta,
-            } => stage.move_camera(|camera| camera.turn(delta.into(), height)),
+            } => {
+                let way = if tune::MODEL_DRAG.choice() == 1 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                let delta = delta.map(|side| side * way);
+                stage.move_camera(|camera| camera.turn(delta.into(), height));
+            }
             PointerKind::Scroll { delta } => {
                 stage.move_camera(|camera| camera.turn(delta.into(), height));
             }
             PointerKind::Pinch { factor } if factor > 0.0 => {
-                // A notch makes everything 1 / 0.9 times as large.
-                let notches = -factor.ln() / 0.9_f32.ln();
+                // A notch makes everything larger by this factor.
+                let notches = -factor.ln() / notch().ln();
                 stage.dolly(notches, Some(event.position), cx.viewport);
             }
             _ => return Handled::No,

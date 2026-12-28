@@ -1,0 +1,7 @@
+# Replayed by clipboard.sh in target/smoke with the folder inside/ in the window. Another program has
+# copied outside/c.png.
+wait idle
+run files.paste
+wait 3000
+expect name "c.png"
+shot transfer-7-from-outside.png

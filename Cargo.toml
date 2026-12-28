@@ -52,7 +52,7 @@ accesskit = "0.25.2"
 accesskit_winit = "0.34.3"
 raw-window-handle = "0.6.2"
 rfd = "0.18.0"
-arboard = "3.7.0"
+arboard = { version = "3.7.0", default-features = false }
 drag = "2.2.0"
 mundy = "0.2.3"
 souvlaki = "0.9.3"

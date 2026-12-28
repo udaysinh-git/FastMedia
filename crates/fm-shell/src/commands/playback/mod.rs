@@ -35,6 +35,7 @@ pub(crate) use subtitles::{FONT, NO_BOX};
 #[cfg(feature = "video")]
 mod films {
     use fm_config::Settings;
+    use fm_core::tune;
     use fm_video::Command as Order;
 
     use super::{marks, picture, play, queue, sound, subtitles};
@@ -137,9 +138,20 @@ mod films {
         done
     }
 
+    /// The keys have words for the steps that the settings change.
     fn number(cx: &CommandCx<'_>) -> Option<f64> {
-        let number: f64 = cx.arg?.trim().parse().ok()?;
-        number.is_finite().then_some(number)
+        let arg = cx.arg?.trim();
+        let (sign, word) = match arg.strip_prefix('-') {
+            Some(word) => (-1.0, word),
+            None => (1.0, arg),
+        };
+        let number = match word {
+            "short" => tune::SHORT_STEP.get(),
+            "long" => tune::LONG_STEP.get(),
+            "step" => tune::VOLUME_STEP.get(),
+            _ => word.parse().ok()?,
+        };
+        number.is_finite().then_some(sign * number)
     }
 
     pub fn with(cx: &mut CommandCx<'_>, usual: f64, make: fn(f64) -> Order) -> Outcome {

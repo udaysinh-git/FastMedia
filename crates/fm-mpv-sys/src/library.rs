@@ -133,12 +133,23 @@ unsafe fn open(path: &Path) -> Result<libloading::Library, libloading::Error> {
     unsafe { libloading::Library::new(path) }
 }
 
+static CHOSEN: OnceLock<PathBuf> = OnceLock::new();
+
+/// Tries this file before the usual places. Nothing happens with an empty path, and after the first
+/// call.
+pub fn use_library(path: PathBuf) {
+    if !path.as_os_str().is_empty() {
+        let _ = CHOSEN.set(path);
+    }
+}
+
 /// In the order in which they are tried.
 fn candidates() -> Vec<PathBuf> {
     if let Some(path) = env::var_os(VARIABLE) {
         return vec![path.into()];
     }
     let mut paths = Vec::new();
+    paths.extend(CHOSEN.get().cloned());
     let program = env::current_exe().unwrap_or_default();
     if let Some(folder) = program.parent() {
         paths.push(folder.join(NAME));

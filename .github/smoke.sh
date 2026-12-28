@@ -76,6 +76,9 @@ script=$(cd "$(dirname "$0")" && pwd)/viewer.script
 corpus=$(cd "$corpus" && pwd)
 cd "$out"
 rm -rf pictures broken many films data
+# The runners ask for less motion, and some scripts look at pictures on their way.
+mkdir -p data/config
+printf '[appearance]\nmotion = "on"\n' >data/config/settings.toml
 mkdir -p pictures broken
 cp "$corpus/a.jpg" pictures/1.jpg
 cp "$corpus/b.jpg" pictures/2.jpg
@@ -122,6 +125,28 @@ echo "The script saw a folder with files of every kind"
 limited 300 "$program" --script "$(dirname "$script")/filter.script" --data-dir data mixed
 echo "The script narrowed a folder down"
 
+rm -rf desk
+mkdir -p desk/to
+cp "$corpus/a.jpg" desk/a.jpg
+cp "$corpus/c.png" desk/b.png
+cp "$corpus/b.jpg" desk/to/a.jpg
+dd if=/dev/zero of=desk/large.bin bs=1 count=0 seek=3221225472 2>/dev/null
+limited 300 "$program" --script "$(dirname "$script")/transfer.script" --data-dir data desk
+rm desk/large.bin
+if [ "$(uname -s)" = Darwin ]; then
+  # A copy on the same drive shares the contents and is there before it can be stopped.
+  rm -f desk/to/large.bin
+fi
+cmp "$corpus/a.jpg" desk/a.jpg
+cmp "$corpus/b.jpg" desk/to/a.jpg
+cmp "$corpus/c.png" desk/to/b.png
+if [ "$(ls -A desk/to | wc -l)" -ne 2 ] || [ -e desk/b.png ]; then
+  ls -AR desk
+  exit 1
+fi
+echo "The script copied and moved files"
+limited 300 bash "$(dirname "$script")/clipboard.sh" "$program" "$(dirname "$script")"
+
 # A data folder of its own, so that the other scripts keep the defaults.
 rm -rf settings-data
 limited 300 "$program" --script "$(dirname "$script")/settings.script" --data-dir settings-data pictures
@@ -132,6 +157,15 @@ if grep -q 'ratings' settings-data/config/settings.toml; then
   exit 1
 fi
 echo "The script changed settings on their page"
+rm -rf start-data
+mkdir -p start-data/config
+start=$PWD/pictures
+if command -v cygpath >/dev/null; then
+  start=$(cygpath -m "$start")
+fi
+printf '[browser]\nstart = "%s"\nthumbs_pictures = false\n[viewer]\nzoom_step = 100\nstatus = "full"\n[playback]\nstart_volume = 50\nvolume_step = 7\nautoplay = false\n' "$start" >start-data/config/settings.toml
+limited 300 "$program" --script "$(dirname "$script")/start.script" --data-dir start-data
+echo "The script began in the folder of the settings"
 
 mkdir -p films
 cp "$corpus/a.jpg" films/1.jpg
@@ -146,6 +180,8 @@ cp "$corpus/../crates/fm-video/tests/clip.mp4" player/1.mp4
 cp "$corpus/../crates/fm-video/tests/song.mp3" player/2.mp3
 limited 300 "$program" --script "$(dirname "$script")/player.script" --data-dir data player/1.mp4
 echo "The script used the controller"
+limited 300 "$program" --script "$(dirname "$script")/start-film.script" --data-dir start-data player/1.mp4
+echo "The script saw a film with other settings"
 rm -rf subtitles loose
 mkdir -p subtitles loose
 cp "$corpus/../crates/fm-video/tests/clip.mp4" subtitles/1.mp4
@@ -167,6 +203,7 @@ if grep -q kept remembered/config/progress.toml; then
   exit 1
 fi
 echo "The script found a film where it was left"
+grep -A9 "^\[viewer\]" remembered/config/state.toml | grep -q "^width"
 limited 300 "$program" --script "$(dirname "$script")/morph-film.script" --data-dir data films
 echo "The script flew a video between the grid and the viewer"
 

@@ -12,6 +12,7 @@ mod stored;
 #[cfg(test)]
 mod tests;
 
+use fm_core::tune;
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -40,12 +41,48 @@ const SLOW_JOBS: usize = 2;
 
 type Wanted = (ItemId, ThumbBucket);
 
+/// Which files have a thumbnail. The others have an icon.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ThumbKinds {
+    pub pictures: bool,
+    pub films: bool,
+    pub songs: bool,
+    pub models: bool,
+    pub documents: bool,
+}
+
+impl Default for ThumbKinds {
+    fn default() -> Self {
+        Self {
+            pictures: true,
+            films: true,
+            songs: true,
+            models: true,
+            documents: true,
+        }
+    }
+}
+
+impl ThumbKinds {
+    fn has(self, kind: MediaKind) -> bool {
+        match kind {
+            MediaKind::Image => self.pictures,
+            MediaKind::Video => self.films,
+            MediaKind::Audio => self.songs,
+            MediaKind::Model | MediaKind::Splat => self.models,
+            MediaKind::Archive | MediaKind::Document => self.documents,
+            _ => true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Thumbs {
     pub store: Option<Arc<dyn ThumbStore>>,
     media: Option<Arc<dyn MediaThumbs>>,
     /// Off until the settings are there.
     folders: Folders,
+    kinds: ThumbKinds,
     known: HashMap<Wanted, Known>,
     /// How often something inside these folders was seen to change. Their date does not tell.
     changed: HashMap<Location, u64>,
@@ -191,6 +228,9 @@ impl Core {
         let most = |pace: Pace| match pace {
             Pace::Film | Pace::Slow if plays => 1,
             // Each takes one thread. The last slot is for the pictures between them.
+            Pace::Film if tune::VIDEO_THUMBS.is_on() => {
+                (tune::VIDEO_THUMBS.get() as usize).min(threads)
+            }
             Pace::Film => threads.saturating_sub(1).max(SLOW_JOBS).min(threads),
             Pace::Slow => SLOW_JOBS.min(threads),
             Pace::Picture | Pace::Stored | Pace::Head => threads,
@@ -327,7 +367,7 @@ impl Core {
             let store = &set.snapshot.store;
             // The others have a length too, or are named in another way.
             let kind = set.snapshot.row(item).map(|row| row.kind);
-            if kind.is_some_and(is_decoded)
+            if kind.is_some_and(|kind| is_decoded(kind) && self.thumbs.kinds.has(kind))
                 && let Some(version) = store.version(item.slot).filter(is_exact)
                 && let Some(location) = store.location(item.slot)
                 && let key = thumb_key(&location, &version, bucket)
@@ -341,6 +381,9 @@ impl Core {
     /// The previews of cameras, for photos that were never seen. Each costs a few kilobytes of the
     /// file, so the whole screen has one before the first photo is decoded.
     fn look_at_heads(&mut self, visible: &[Wanted], threads: usize, gpu: &Gpu) {
+        if tune::EXACT_THUMBS.is_on() {
+            return;
+        }
         for wanted in visible {
             let thumbs = &self.thumbs;
             if thumbs.known.contains_key(wanted)
@@ -447,6 +490,9 @@ impl Core {
     /// Who can make the thumbnail of an item.
     fn maker(&self, set: &SetSnapshot, item: ItemId) -> Option<Maker> {
         let kind = set.row(item)?.kind;
+        if !self.thumbs.kinds.has(kind) {
+            return None;
+        }
         let location = set.store.location(item.slot)?;
         if let Some(job) = self.server_job(&location, kind) {
             return Some(Maker::Server(job));
@@ -468,15 +514,24 @@ impl Core {
             return;
         }
         self.thumbs.folders = folders;
-        let mut is_folder = HashSet::new();
+        self.forget_kinds(|kind| kind == MediaKind::Folder);
+    }
+
+    pub(crate) fn set_thumb_kinds(&mut self, kinds: ThumbKinds) {
+        let old = std::mem::replace(&mut self.thumbs.kinds, kinds);
+        self.forget_kinds(|kind| old.has(kind) != kinds.has(kind));
+    }
+
+    fn forget_kinds(&mut self, which: impl Fn(MediaKind) -> bool) {
+        let mut forgotten = HashSet::new();
         for (item, _) in self.thumbs.known.keys() {
             let set = self.sets.get(&item.set);
             let row = set.and_then(|set| set.snapshot.row(*item));
-            if row.is_some_and(|row| row.kind == MediaKind::Folder) {
-                is_folder.insert(*item);
+            if row.is_some_and(|row| which(row.kind)) {
+                forgotten.insert(*item);
             }
         }
-        self.forget_thumbs(|(item, _), _| is_folder.contains(item));
+        self.forget_thumbs(|(item, _), _| forgotten.contains(item));
     }
 
     pub(crate) fn set_media_thumbs(&mut self, media: Arc<dyn MediaThumbs>) {

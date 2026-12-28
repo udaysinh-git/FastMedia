@@ -8,15 +8,19 @@ pub(super) const ROWS: &[Setting] = &[
         "studio",
         &["studio", "daylight", "overcast", "side"],
     )
-    .applies(Applies::NextFile),
+    .applies(Applies::NextFile)
+    .wired(),
     choice(
         "model.shading",
         "material",
         &["material", "clay", "normals", "checker"],
     )
-    .applies(Applies::NextFile),
+    .applies(Applies::NextFile)
+    .wired(),
     toggle("model.shadow", true),
-    toggle("model.grid", false).applies(Applies::NextFile),
+    toggle("model.grid", false)
+        .applies(Applies::NextFile)
+        .wired(),
     choice(
         "model.projection",
         "perspective",
@@ -26,10 +30,12 @@ pub(super) const ROWS: &[Setting] = &[
     .applies(Applies::NextFile),
     choice("model.up_stl", "z", &["z", "y"])
         .look(Look::Segments)
-        .applies(Applies::NextFile),
+        .applies(Applies::NextFile)
+        .wired(),
     choice("model.up_other", "y", &["y", "z"])
         .look(Look::Segments)
-        .applies(Applies::NextFile),
+        .applies(Applies::NextFile)
+        .wired(),
     choice("model.unit", "ask", &["ask", "mm", "cm", "inch", "m"]),
     toggle("model.autoplay", true).applies(Applies::NextFile),
     toggle("model.turntable", false).applies(Applies::NextFile),
@@ -40,8 +46,10 @@ pub(super) const ROWS: &[Setting] = &[
         1.0,
         Unit::Seconds,
     ),
-    choice("model.drag", "model", &["model", "camera"]).look(Look::Segments),
-    slider("model.wheel_step", 10.0, [2.0, 30.0], 1.0, Unit::Percent),
+    choice("model.drag", "model", &["model", "camera"])
+        .look(Look::Segments)
+        .wired(),
+    slider("model.wheel_step", 10.0, [2.0, 30.0], 1.0, Unit::Percent).wired(),
     choice(
         "model.background",
         "canvas",
