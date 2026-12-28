@@ -1,5 +1,8 @@
 use std::collections::{HashMap, VecDeque};
+use std::path::Path;
 use std::sync::Arc;
+use std::sync::mpsc::{Sender, channel, sync_channel};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use fm_core::{
@@ -13,7 +16,7 @@ use crate::sort::{Kinds, Order, order};
 use crate::storage::{
     Caps, Entry, ListOpts, ListPage, Name, Stat, Storage, is_below, is_plain, join,
 };
-use crate::store::{Builder, OPENED};
+use crate::store::Builder;
 
 /// Reads the entries of a set. The engine runs it on a listing thread of the volume, and tests put
 /// a fake in its place.
@@ -179,7 +182,7 @@ pub fn known_files(set: SetId, files: &[Location]) -> SetSnapshot {
             kind: MediaKind::from_name(&name),
             size: None,
             mtime_ns: None,
-            flags: OPENED,
+            flags: EntryFlags::OPENED,
         };
         if builder.adopt(Some(file), Some(row), None).is_err() {
             break;
@@ -220,6 +223,10 @@ const LAST_STEP: usize = 100_000;
 const FIRST_BATCH: Duration = Duration::from_millis(10);
 /// Between two snapshots that only bring sizes and dates.
 const STATS_EVERY: Duration = Duration::from_secs(1);
+/// So many folders below are read at the same time, since a server takes its time for each.
+const FOLDERS: usize = 4;
+/// Pages that may wait for the listing.
+const PAGES: usize = 16;
 
 fn next_step(len: usize) -> usize {
     let step = STEPS.into_iter().find(|step| *step > len);
@@ -335,27 +342,25 @@ impl<'a> Listing<'a> {
                 SortKey::Modified | SortKey::Size
             ),
         };
-        let mut queue = VecDeque::from([root.path.clone()]);
-        let mut unread = Vec::new();
-        while let Some(path) = queue.pop_front() {
-            let folder = self.builder.folder(&path);
-            let page = &mut |page| self.page(folder, &path, page, &mut queue);
-            let result = storage.list(&path, opts, cancel, page);
-            self.check()?;
-            match result {
-                Ok(()) => {}
-                Err(error) if path == root.path && self.found == 0 => return Err(error),
-                Err(error) if path == root.path || error.kind == VfsErrorKind::TooLarge => {
-                    self.settle_spelling()?;
-                    self.publish(ListState::Partial(Arc::new(error)), true);
-                    return Ok(());
-                }
-                Err(error) => {
-                    tracing::debug!(%error, "a folder below is left out");
-                    unread.push(path);
-                }
+        let mut queue = VecDeque::new();
+        let page = &mut |page| self.page(&root.path, page, &mut queue);
+        let result = storage.list(&root.path, opts, cancel, page);
+        self.check()?;
+        let below = match result {
+            Err(error) if self.found == 0 => return Err(error),
+            Ok(()) if !queue.is_empty() => self.below(queue, opts),
+            Ok(()) => Ok(Vec::new()),
+            Err(error) => Err(error),
+        };
+        self.check()?;
+        let unread = match below {
+            Ok(unread) => unread,
+            Err(error) => {
+                self.settle_spelling()?;
+                self.publish(ListState::Partial(Arc::new(error)), true);
+                return Ok(());
             }
-        }
+        };
         self.settle_spelling()?;
         self.remove_missing(&unread)?;
         self.publish(ListState::Complete, true);
@@ -368,6 +373,74 @@ impl<'a> Listing<'a> {
         Ok(())
     }
 
+    /// Reads the folders in `queue` and all below them. Returns those that could not be read.
+    fn below(
+        &mut self,
+        mut queue: VecDeque<VPath>,
+        opts: ListOpts,
+    ) -> Result<Vec<VPath>, VfsError> {
+        let storage = self.storage;
+        thread::scope(|scope| {
+            // Also ends the other folders when this returns early.
+            let stop = StopAtEnd(self.cancel.child());
+            let (answer, answers) = sync_channel(PAGES);
+            let mut idle: Vec<Sender<VPath>> = Vec::new();
+            for reader in 0..FOLDERS {
+                let (sender, folders) = channel::<VPath>();
+                let (answer, cancel) = (answer.clone(), stop.0.clone());
+                thread::Builder::new()
+                    .name("folders".into())
+                    .spawn_scoped(scope, move || {
+                        for path in folders {
+                            let page = &mut |page| {
+                                let page = Answer::Page(path.clone(), page);
+                                let sent = answer.send(page);
+                                sent.map_err(|_| VfsErrorKind::Cancelled.into())
+                            };
+                            let result = storage.list(&path, opts, &cancel, page);
+                            if answer.send(Answer::End(reader, path, result)).is_err() {
+                                return;
+                            }
+                        }
+                    })?;
+                idle.push(sender);
+            }
+            drop(answer);
+            let readers = idle.clone();
+            let mut unread = Vec::new();
+            loop {
+                while !idle.is_empty()
+                    && let Some(path) = queue.pop_front()
+                    && let Some(reader) = idle.pop()
+                {
+                    // A reader ends only with this function.
+                    let _ = reader.send(path);
+                }
+                if idle.len() == FOLDERS {
+                    return Ok(unread);
+                }
+                match answers.recv() {
+                    Ok(Answer::Page(path, page)) => self.page(&path, page, &mut queue)?,
+                    Ok(Answer::End(reader, path, result)) => {
+                        self.check()?;
+                        idle.push(readers[reader].clone());
+                        match result {
+                            Ok(()) => {}
+                            Err(error) if error.kind == VfsErrorKind::TooLarge => {
+                                return Err(error);
+                            }
+                            Err(error) => {
+                                tracing::debug!(%error, "a folder below is left out");
+                                unread.push(path);
+                            }
+                        }
+                    }
+                    Err(_) => return Err(VfsErrorKind::Other.into()),
+                }
+            }
+        })
+    }
+
     fn files(&mut self) -> Result<(), VfsError> {
         let found = self.builder.len() as u32;
         self.read_stats(ListState::Listing { found })?;
@@ -377,12 +450,12 @@ impl<'a> Listing<'a> {
 
     fn page(
         &mut self,
-        folder: u32,
         path: &VPath,
         page: ListPage,
         queue: &mut VecDeque<VPath>,
     ) -> Result<(), VfsError> {
         self.check()?;
+        let folder = self.builder.folder(path);
         let view = &self.request.view;
         for entry in page.entries {
             self.found += 1;
@@ -466,11 +539,17 @@ impl<'a> Listing<'a> {
                 if unread.iter().any(|folder| is_below(&location.path, folder)) {
                     continue;
                 }
-                // The listing can have a short name or another Unicode form of the same file.
-                if self.builder.flags(slot).contains(OPENED) {
+                // The listing can have the file under another name, a long one or another
+                // Unicode form.
+                if self.builder.flags(slot).contains(EntryFlags::OPENED) {
                     self.check()?;
                     match self.storage.stat(&location.path, self.cancel) {
                         Ok(stat) => {
+                            if !stat.flags.contains(EntryFlags::SYMLINK)
+                                && let Some(path) = location.path.as_local()
+                            {
+                                self.join_twin(slot, path)?;
+                            }
                             self.see(slot, stat);
                             continue;
                         }
@@ -481,6 +560,31 @@ impl<'a> Listing<'a> {
             }
             self.changed = true;
             self.builder.delete(slot);
+        }
+        Ok(())
+    }
+
+    /// The opened file `slot` takes the name that the listing has for it, and the entry that the
+    /// listing has made goes.
+    fn join_twin(&mut self, slot: u32, path: &Path) -> Result<(), VfsError> {
+        let Some((folder, name)) = path.parent().zip(name_on_disk(path)) else {
+            return Ok(());
+        };
+        let folder = VPath::local(folder);
+        let listed = join(&folder, &name);
+        let shown = name.display();
+        let store = &self.builder.store;
+        let twin = (0..self.builder.len() as u32).find(|twin| {
+            let row = store.row(*twin).filter(|row| row.name == shown);
+            *twin != slot
+                && row.is_some_and(|row| !row.flags.contains(EntryFlags::DELETED))
+                && store.location(*twin).is_some_and(|at| at.path == listed)
+        });
+        if let Some(twin) = twin {
+            let folder = self.builder.folder(&folder);
+            self.builder.respell(slot, folder, &name)?;
+            self.builder.delete(twin);
+            self.changed = true;
         }
         Ok(())
     }
@@ -540,6 +644,36 @@ impl<'a> Listing<'a> {
             rank: Arc::clone(&self.order.rank),
         });
     }
+}
+
+/// What a reader of [`Listing::below`] has found.
+enum Answer {
+    Page(VPath, ListPage),
+    /// The reader is free again.
+    End(usize, VPath, Result<(), VfsError>),
+}
+
+struct StopAtEnd(Cancel);
+
+impl Drop for StopAtEnd {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
+/// The name in the folder of a file that was opened by its short name or by another Unicode form.
+/// `None` when the path leads out of its folder.
+fn name_on_disk(path: &Path) -> Option<Name> {
+    let real = path.canonicalize().ok()?;
+    let folder = path.parent()?;
+    let folder = if folder.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        folder
+    };
+    let is_there = real.parent() == Some(&*folder.canonicalize().ok()?);
+    let name = real.file_name().filter(|_| is_there)?;
+    Some(name.to_owned().into())
 }
 
 #[cfg(test)]

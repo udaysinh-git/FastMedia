@@ -287,6 +287,16 @@ fn moment(position: std::time::Duration) -> String {
     format!("{hours}-{minutes:02}-{:02}.{thousandths:03}", seconds % 60)
 }
 
+/// Pictures that [`save`] has not finished.
+#[cfg(any(feature = "video", feature = "model3d"))]
+static SAVES: AtomicU32 = AtomicU32::new(0);
+
+/// For scripts, which end the program after their last step.
+#[cfg(all(feature = "automation", any(feature = "video", feature = "model3d")))]
+pub(crate) fn is_saving() -> bool {
+    SAVES.load(Ordering::Acquire) > 0
+}
+
 /// Writes a new picture on another thread, and offers to show it in its folder.
 #[cfg(any(feature = "video", feature = "model3d"))]
 pub(crate) fn save(
@@ -302,6 +312,7 @@ pub(crate) fn save(
             fs::create_dir_all(&folder)?;
             write_new(&folder, &name, extension, &bytes)
         });
+        SAVES.fetch_sub(1, Ordering::AcqRel);
         match written {
             Ok(file) => reply.send(move |window| {
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
@@ -319,9 +330,11 @@ pub(crate) fn save(
             }
         }
     };
+    SAVES.fetch_add(1, Ordering::AcqRel);
     match spawn("save picture", work) {
         Ok(_) => Outcome::Done,
         Err(error) => {
+            SAVES.fetch_sub(1, Ordering::AcqRel);
             tracing::warn!(%error, "cannot save the picture");
             Outcome::Ignored
         }
