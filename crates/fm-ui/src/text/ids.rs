@@ -1642,6 +1642,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("settings-was-reset", &["count", "name"]),
     ("settings-web", &[]),
     ("sidebar-collapse", &[]),
+    ("sidebar-drive", &["letter", "name"]),
     ("sidebar-expand", &[]),
     ("sidebar-missing", &[]),
     ("sidebar-open-in-window", &[]),

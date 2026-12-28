@@ -16,6 +16,7 @@ use crate::commands::{
     StateCx, external, title_id,
 };
 use crate::input::Keymap;
+use crate::places::pinned;
 use crate::redraw::Dirty;
 use crate::screen::ScreenOut;
 
@@ -114,6 +115,10 @@ fn of_items(cx: &StateCx<'_>, chosen: usize, kind: Option<MediaKind>) -> Vec<Men
     if one && kind == Some(MediaKind::Folder) {
         entries.push(entry("browse.open_in_window"));
     }
+    if one && kind == Some(MediaKind::Folder) {
+        let (command, title) = pinned::entry(cx);
+        entries.push(MenuEntry::item(command, title));
+    }
     if !one || external::is_openable(kind) {
         entries.push(entry("files.open_external"));
     }
@@ -158,6 +163,7 @@ fn of_folder(cx: &StateCx<'_>) -> Vec<MenuEntry<Command>> {
         entry("browse.descending", None),
         entry("browse.folders_first", None),
     ]);
+    let (pin, pin_title) = pinned::entry(cx);
     vec![
         entry("files.paste", None),
         entry("files.new_folder", None),
@@ -170,6 +176,7 @@ fn of_folder(cx: &StateCx<'_>) -> Vec<MenuEntry<Command>> {
         entry("browse.reload", Some(t!("menu-refresh"))),
         MenuEntry::Line,
         entry("browse.select_all", None),
+        MenuEntry::item(pin, pin_title),
         entry("files.reveal", Some(t!("menu-folder-reveal"))),
     ]
 }

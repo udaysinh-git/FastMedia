@@ -1,0 +1,27 @@
+# Replayed by smoke.sh in target/smoke with the folder deep/One/Two/Three/Four/Five in the window.
+# The run after this one has the same data folder.
+wait idle
+expect name "Five"
+wait 3000
+shot sidebar-1-tree.png
+run places.pin @deep@
+run places.pin @deep@/One/Two
+run places.pin @deep@/Other
+wait 1500
+shot sidebar-2-pins.png
+# A branch of a pin opens with its caret.
+move server deep caret
+press
+wait 50
+release
+wait 1500
+move 900 400
+wait 500
+shot sidebar-3-branch.png
+move server Two
+press right
+wait 50
+release right
+wait 500
+shot sidebar-4-menu.png
+run browse.dismiss

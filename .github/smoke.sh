@@ -263,6 +263,19 @@ cp "$corpus/models/spheres.glb" menu/5.glb
 limited 300 "$program" --script "$(dirname "$script")/menu.script" --data-dir data menu/1.gif
 echo "The script opened the menu of each kind of file"
 
+rm -rf deep side
+mkdir -p deep/One/Two/Three/Four/Five deep/One/Two/Three/More deep/Other
+cp "$corpus/a.jpg" "$corpus/b.jpg" deep/One/Two/Three/Four/Five
+deep=$PWD/deep
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  deep=$(cygpath -m "$deep")
+fi
+sed "s|@deep@|$deep|" "$(dirname "$script")/sidebar-1.script" >sidebar-1.script
+limited 300 "$program" --script sidebar-1.script --data-dir side deep/One/Two/Three/Four/Five
+limited 300 "$program" --script "$(dirname "$script")/sidebar-2.script" --data-dir side deep/One/Two/Three/Four/Five
+tr -d '\n' <side/config/state.toml | grep -q 'pinned = .*deep.*deep/One/Two.*deep/Other'
+echo "The script used the tree and the pins of the sidebar"
+
 # Last, since the windows of other programs stay in front.
 rm -rf outside bin opened.txt
 mkdir -p outside/sub bin

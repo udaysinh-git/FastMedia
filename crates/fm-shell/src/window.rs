@@ -860,6 +860,18 @@ impl Interface {
         if ctx.text_edit_focused() || ctx.any_popup_open() {
             return true;
         }
+        let arrows = [
+            NamedKey::ArrowUp,
+            NamedKey::ArrowDown,
+            NamedKey::ArrowLeft,
+            NamedKey::ArrowRight,
+        ];
+        if held.is_empty()
+            && arrows.map(Key::Named).contains(&event.logical_key)
+            && crate::sidebar::takes_arrows(ctx)
+        {
+            return true;
+        }
         let key = [NamedKey::Tab, NamedKey::Enter, NamedKey::Space].map(Key::Named);
         event.state == ElementState::Pressed
             && ctx.egui_wants_keyboard_input()

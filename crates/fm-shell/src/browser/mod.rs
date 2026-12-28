@@ -928,7 +928,7 @@ pub(crate) fn draw(
             };
             empty::in_middle(ui, area, &message);
         }
-        Some(set) if set.len() > 0 => {
+        Some(set) if set.len() > 0 && !browser.folder().is_some_and(places::is_removed) => {
             if !list::show(ui, cx, browser, area, set, focus, out) {
                 grid(ui, cx, browser, area, set, focus, out);
             }

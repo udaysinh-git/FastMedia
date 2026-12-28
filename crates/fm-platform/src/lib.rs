@@ -5,6 +5,7 @@ mod awake;
 mod canvas;
 pub mod clipboard;
 mod drag;
+mod drives;
 mod libraries;
 mod media_keys;
 mod memory;
@@ -24,6 +25,9 @@ mod wallpaper;
 use winit::window::{Window, WindowAttributes};
 
 pub use canvas::paint_canvas;
+pub use drives::Drive;
+#[cfg(windows)]
+pub use drives::drives;
 pub use libraries::missing_library;
 pub use memory::{MemoryStatus, memory_status};
 pub use process::end_process;
