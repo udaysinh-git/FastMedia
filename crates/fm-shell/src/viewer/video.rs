@@ -122,10 +122,6 @@ impl Film {
                 }
             }
             Readout::Audio => t!("playback-audio-now", track = name(chosen(TrackKind::Audio))),
-            Readout::Subtitles => {
-                let track = chosen(TrackKind::Subtitle).filter(|_| now.subtitles_shown);
-                t!("playback-subtitles-now", track = name(track))
-            }
             Readout::Text => return None,
             Readout::Resumed(at) => t!("playback-resumed", time = text::duration(at)),
         })

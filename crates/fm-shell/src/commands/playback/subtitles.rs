@@ -290,7 +290,7 @@ mod tests {
                     start.elapsed() < TIMEOUT,
                     "waited too long: {what}, {now:?}"
                 );
-                drop(self.woken.recv_timeout(Duration::from_millis(20)));
+                let _ = self.woken.recv_timeout(Duration::from_millis(20));
             }
         }
 
@@ -343,7 +343,9 @@ mod tests {
             mpv,
             watch: WATCHED.to_vec(),
         };
-        let wake = Arc::new(move || drop(sender.send(())));
+        let wake = Arc::new(move || {
+            let _ = sender.send(());
+        });
         let player = Player::new(options, wake).unwrap();
         player.set_output(&gpu, SIZE);
         player.load(&film);
