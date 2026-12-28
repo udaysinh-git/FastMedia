@@ -4,12 +4,13 @@
 #![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use fm_core::{
     Cancel, Size, SourceKey, SurfaceKey, SurfaceStage, TextureAlpha, TextureClass, TextureDesc,
     ThumbBucket, UploadFormat, Uploader,
 };
-use fm_gpu::{GpuContext, PoolHooks, Rect, SRGB_TO_REC2020, ShaderLibrary, TexturePool};
+use fm_gpu::{GpuContext, PoolHooks, Rect, SRGB_TO_REC2020, ShaderLibrary, TexturePool, wgpu};
 use fm_gpu_test::{headless, read_back, render};
 use fm_scene::{Compositor, SurfaceStore, ThumbFit, ThumbPainter, ThumbQuad};
 
@@ -177,6 +178,94 @@ fn compressed_thumbnails_look_the_same_on_every_adapter() {
             let far = at.iter().zip(blue).any(|(a, b)| a.abs_diff(b) > 1);
             assert!(!far, "{at:?} is not {blue:?}, blocks: {bc}");
         }
+    }
+}
+
+/// How long the first picture of each kind takes, step by step, since it is what a folder waits for.
+#[test]
+fn the_first_pictures_are_timed() {
+    let Some(gpu) = headless().filter(|gpu| gpu.caps.bc) else {
+        return;
+    };
+    let mut library = ShaderLibrary::new();
+    fm_scene::add_shaders(&mut library);
+    let mut painter = ThumbPainter::new(&gpu, &library).unwrap();
+    let hooks = PoolHooks {
+        wake: Arc::new(|| {}),
+        evicted: Arc::new(|_| {}),
+    };
+    let pool = TexturePool::new(&gpu, hooks);
+    let time = |name: &str, step: &mut dyn FnMut()| {
+        let start = Instant::now();
+        step();
+        let done = start.elapsed();
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let [done, ready] = [done, start.elapsed()].map(|time| time.as_secs_f64() * 1e3);
+        eprintln!("MEASURED {name}: {done:.1} ms, on the GPU after {ready:.1} ms");
+    };
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 1280,
+            height: 800,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: Compositor::LAYER_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target = texture.create_view(&Default::default());
+    let mut draw = |key| {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let area = Rect::new(0.0, 0.0, 1280.0, 800.0);
+        let quad = ThumbQuad {
+            key,
+            cell: Rect::new(10.0, 10.0, 160.0, 160.0),
+            fit: ThumbFit::Contain,
+            radius: 4.0,
+            opacity: 1.0,
+            placeholder: PLATE,
+        };
+        painter.draw(
+            &gpu,
+            &mut encoder,
+            &target,
+            &pool,
+            Some(BACK),
+            area,
+            &[quad],
+        );
+        gpu.queue.submit([encoder.finish()]);
+    };
+    time("a plate", &mut || draw(None));
+    let warm = ThumbPainter::new(&gpu, &library).unwrap();
+    time("warm up", &mut || warm.warm_up(&gpu));
+    let side = Size::new(32, 32);
+    let (large, small) = (bc7([201, 31, 21], Size::new(160, 160)), tiny());
+    for id in [1, 2] {
+        upload_blocks(
+            &pool,
+            id,
+            Size::new(160, 160),
+            UploadFormat::Bc7Srgb,
+            &large,
+        );
+        time(&format!("copy {id} of 160"), &mut || copy(&gpu, &pool));
+        let first = Some(key(id));
+        time(&format!("draw {id} of 160"), &mut || draw(first));
+        time(&format!("draw {id} again"), &mut || draw(first));
+        upload_blocks(&pool, id, side, UploadFormat::Bc1Srgb, &small);
+        time(&format!("copy {id} tiny"), &mut || copy(&gpu, &pool));
+        let tiny = Some(SurfaceKey {
+            stage: SurfaceStage::Tiny,
+            ..key(id)
+        });
+        time(&format!("draw {id} tiny"), &mut || draw(tiny));
     }
 }
 

@@ -503,7 +503,7 @@ fn a_known_folder_opens_with_sharp_pictures_when_they_are_quick() {
     let mut jobs = opening.list().thumbs;
     assert!(!jobs.is_empty() && !opening.is_open());
     let mut read = HashSet::new();
-    let mut rounds = 0;
+    let (mut rounds, mut now) = (0, 3);
     while !jobs.is_empty() {
         rounds += 1;
         assert!(rounds < 100, "it reads for ever");
@@ -518,7 +518,13 @@ fn a_known_folder_opens_with_sharp_pictures_when_they_are_quick() {
             let done = super::stored::run(job, files);
             inputs.push(Input::ThumbDone(done));
         }
-        jobs = opening.step(3, inputs).thumbs;
+        jobs = opening.step(now, inputs).thumbs;
+        if jobs.is_empty() && now == 3 {
+            // The rows further away are read when the screen has been complete for a while.
+            assert!(read.len() < 100);
+            now = 300;
+            jobs = opening.step(now, Vec::new()).thumbs;
+        }
         if rounds == 1 {
             assert!(opening.is_open());
             for slot in 10..20 {
@@ -532,7 +538,7 @@ fn a_known_folder_opens_with_sharp_pictures_when_they_are_quick() {
     assert_eq!(read.len(), 100, "the folder is small enough for the GPU");
     // Those beside the screen come without a word.
     opening.events.clear();
-    opening.step(4, Vec::new());
+    opening.step(301, Vec::new());
     assert!(opening.events.is_empty());
     let demand = demand(1, set, 90..100, ThumbBucket::Px160);
     opening.step(5, vec![Input::Demand(ViewId(1), Box::new(demand))]);
