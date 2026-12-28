@@ -201,7 +201,7 @@ pub fn load(bytes: &[u8], cancel: &Cancel) -> Result<Scene, DecodeError> {
     if !mesh.colors.is_empty() {
         mesh.material = Some(0);
     }
-    let mut scene = Scene::plain(vec![mesh], UpAxis::Y);
+    let mut scene = Scene::plain(vec![mesh], UpAxis::usual());
     // The colours of the vertices are complete and need no tint.
     scene.materials.push(Material {
         base: [1.0; 4],

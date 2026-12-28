@@ -45,7 +45,7 @@ impl Net {
                 ask: RwLock::default(),
                 approved: Mutex::default(),
             }),
-            originals: Arc::new(Originals::new(folder, Originals::USUAL_LIMIT)),
+            originals: Arc::new(Originals::following_settings(folder)),
             secrets: Mutex::default(),
         }
     }

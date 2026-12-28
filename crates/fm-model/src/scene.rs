@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use fm_core::tune;
 use fm_core::{Cancel, DecodeError, PixelBuf};
 use glam::{Mat4, Vec3};
 
@@ -38,6 +39,14 @@ pub enum UpAxis {
 }
 
 impl UpAxis {
+    /// For formats that do not say it, apart from STL.
+    pub(crate) fn usual() -> Self {
+        match tune::UP_OTHER.choice() {
+            0 => Self::Y,
+            _ => Self::Z,
+        }
+    }
+
     /// Turns the axes of the file so that +Y points up.
     pub fn to_y_up(self) -> Mat4 {
         match self {

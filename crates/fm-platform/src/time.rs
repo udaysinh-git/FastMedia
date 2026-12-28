@@ -72,3 +72,61 @@ pub fn local_time(seconds: i64) -> Option<[u32; 6]> {
         part(parts.second)?,
     ])
 }
+
+/// Day and time as the user has set them in the system. `None` where the system has no such setting.
+#[cfg(windows)]
+pub fn date_text([year, month, day, hour, minute, _]: [u32; 6]) -> Option<String> {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::Globalization::{
+        DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
+    };
+    let part = |value: u32| u16::try_from(value).ok();
+    let time = SYSTEMTIME {
+        wYear: part(year)?,
+        wMonth: part(month)?,
+        wDay: part(day)?,
+        wHour: part(hour)?,
+        wMinute: part(minute)?,
+        ..Default::default()
+    };
+    let none = std::ptr::null();
+    let (mut date, mut clock) = ([0_u16; 80], [0_u16; 80]);
+    // SAFETY: the buffers are as long as said, and no name means the format of the user.
+    let lengths = unsafe {
+        [
+            GetDateFormatEx(
+                none,
+                DATE_SHORTDATE,
+                &raw const time,
+                none,
+                date.as_mut_ptr(),
+                date.len() as i32,
+                none,
+            ),
+            GetTimeFormatEx(
+                none,
+                TIME_NOSECONDS,
+                &raw const time,
+                none,
+                clock.as_mut_ptr(),
+                clock.len() as i32,
+            ),
+        ]
+    };
+    // Each length counts the zero at the end, and is 0 after a failure.
+    let text = |buffer: &[u16], length: i32| {
+        let length = usize::try_from(length).ok()?.checked_sub(1)?;
+        Some(String::from_utf16_lossy(buffer.get(..length)?))
+    };
+    Some(format!(
+        "{} {}",
+        text(&date, lengths[0])?,
+        text(&clock, lengths[1])?
+    ))
+}
+
+/// Day and time as the user has set them in the system. `None` where the system has no such setting.
+#[cfg(not(windows))]
+pub fn date_text(_: [u32; 6]) -> Option<String> {
+    None
+}

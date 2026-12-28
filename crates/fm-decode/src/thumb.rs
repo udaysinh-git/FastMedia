@@ -1,5 +1,6 @@
 //! Thumbnails: small upright pictures in sRGB with 8 bits and straight alpha.
 
+use fm_core::tune;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -37,7 +38,7 @@ pub fn embedded_thumb(
     most: u32,
     ctx: &DecodeCtx,
 ) -> Result<Option<Thumb>, DecodeError> {
-    if reader.info().size.long_edge() <= 2 * least {
+    if tune::EXACT_THUMBS.is_on() || reader.info().size.long_edge() <= 2 * least {
         return Ok(None);
     }
     let _span = trace::span(Stage::Preview);

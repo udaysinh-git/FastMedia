@@ -27,7 +27,8 @@ pub(super) const ROWS: &[Setting] = &[
         "viewer.preload",
         "automatic",
         &["off", "few", "automatic", "many"],
-    ),
+    )
+    .wired(),
     choice("viewer.status", "off", &["off", "name", "full"]).wired(),
     toggle("viewer.name_on_change", true).wired(),
     toggle("viewer.edge_panels", true).wired(),

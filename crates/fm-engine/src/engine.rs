@@ -1,3 +1,4 @@
+use fm_core::tune;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -344,6 +345,9 @@ impl Engine {
 fn thumb_threads() -> usize {
     if let Some(workers) = fm_core::trace::workers() {
         return workers;
+    }
+    if tune::THREADS.is_on() {
+        return (tune::THREADS.get() as usize).max(1);
     }
     let logical = thread::available_parallelism().map_or(4, usize::from);
     logical.saturating_sub(2).clamp(2, 12)

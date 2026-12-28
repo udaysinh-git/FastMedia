@@ -15,8 +15,9 @@ on:
         default: all
 permissions:
   contents: read
+# A run started by hand has a group of its own, so nothing else can cancel it.
 concurrency:
-  group: package-${{ github.ref }}
+  group: package-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_INCREMENTAL: 0

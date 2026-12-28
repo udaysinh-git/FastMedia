@@ -1,4 +1,5 @@
 use fm_color::{ColorSource, Converter, Layout, Output};
+use fm_core::tune;
 use fm_core::{
     Alpha, Cancel, ColorInfo, DecodeError, FormatId, PixelBuf, PixelFormat, PixelStorage,
     TextureAlpha, UploadError, UploadFormat, UploadLease, VfsError, VfsErrorKind,
@@ -112,6 +113,7 @@ fn source(color: &ColorInfo) -> ColorSource<'_> {
     match color {
         ColorInfo::Srgb => ColorSource::Srgb,
         ColorInfo::DisplayP3 => ColorSource::DisplayP3,
+        ColorInfo::Icc { .. } if !tune::USE_PROFILES.is_on() => ColorSource::Srgb,
         ColorInfo::Icc { profile, .. } => ColorSource::Icc(profile),
         ColorInfo::Cicp {
             primaries,
