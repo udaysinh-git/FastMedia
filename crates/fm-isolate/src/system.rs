@@ -288,6 +288,7 @@ mod os {
     /// loaded from its place later.
     #[cfg(target_os = "linux")]
     pub fn restrict(libmpv: &str) -> String {
+        use rustix::process::{DumpableBehavior, set_dumpable_behavior};
         use rustix::thread::set_no_new_privs;
 
         let mut words = Vec::new();
@@ -300,7 +301,10 @@ mod os {
         // Libraries, stacks and the shared memory take addresses too, and little memory.
         let addresses = MEMORY + (crate::section::SIZE as u64) + (1 << 30);
         step("memory limit", limit(Resource::As, addresses));
-        step("core dumps off", limit(Resource::Core, 0));
+        // A limit of 0 would not count when another program takes the dumps, as on Ubuntu, and to write
+        // one down holds a dead worker for seconds.
+        let dumps = set_dumpable_behavior(DumpableBehavior::NotDumpable);
+        step("core dumps off", dumps.map_err(Into::into));
         let privileges = set_no_new_privs(true).map_err(io::Error::from);
         step("new privileges off", privileges);
         step("Landlock", super::landlock::restrict(libmpv));
