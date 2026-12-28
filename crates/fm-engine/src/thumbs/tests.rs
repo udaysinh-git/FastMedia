@@ -471,12 +471,13 @@ fn a_known_folder_opens_with_shapes_and_tiny_pictures() {
     let mut opening = opening();
     let (set, folder, store) = opening.out.known.remove(0);
     let listed = opening.list();
-    let first = &listed.thumbs[0].1.location.path;
-    assert!(first.to_string_lossy().ends_with("15.jpg"), "{first:?}");
+    assert!(listed.thumbs.is_empty(), "the store may have them");
     assert!(!opening.is_open(), "the index is about to come");
 
     let known = store.known(&folder);
     let out = opening.step(2, vec![Input::Known(set, known)]);
+    let first = &out.thumbs[0].1.location.path;
+    assert!(first.to_string_lossy().ends_with("15.jpg"), "{first:?}");
     assert_eq!(out.tiny[0].pictures.len(), 100);
     assert!(!opening.is_open(), "the sharp pictures are about to come");
     opening.step(12, Vec::new());
