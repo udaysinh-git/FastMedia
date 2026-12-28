@@ -98,6 +98,9 @@ pub enum PointerKind {
     Scroll {
         delta: [f32; 2],
     },
+    /// The last finger has left the screen after a `Scroll` or `Pinch`. A trackpad does not say it:
+    /// winit cannot tell the fingers from the glide that macOS adds after them.
+    FingersUp,
     /// Factor since the last event.
     Pinch {
         factor: f32,
