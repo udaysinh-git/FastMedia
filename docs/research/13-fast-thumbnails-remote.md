@@ -358,17 +358,17 @@ The rate limit covers both directions together on this device. Use a network nam
 
 ## 8. What the owner can do on the copyparty server
 
-No step is needed for FastMedia to work. Section 9 assumes none of them.
+No step is needed for FastMedia to work. Section 9 assumes none of them. The options were tried on copyparty 1.20.29 in CI, except where a line says otherwise.
 
-- [ ] Install Pillow and FFmpeg with FFprobe on the server. Without FFmpeg there are no film thumbnails. For HEIC add `pillow-heif` or libvips. The official docker images leave HEVC and HEIC out.
-- [ ] Put `hist: /path/on/an/ssd` in `[global]`. Thumbnails and the index then come from the SSD. This is the largest gain for a server with hard disks.
+- [ ] Install Pillow and FFmpeg with FFprobe on the server. Without FFmpeg there are no film thumbnails. These two alone gave thumbnails for JPEG, PNG, WebP, TIFF, PSD, MP4 and MP3, and none for CR2 and DNG. For raw files add `rawpy`, for HEIC `pillow-heif` or libvips (none of these was tried). The server prints what it has found at its start, in the line `optional-dependencies`. According to its docs, the official docker images leave HEVC and HEIC out.
+- [ ] Put `hist: /path/on/an/ssd` in `[global]`. Each volume gets a folder in it, and thumbnails and the index then come from the SSD. This is the largest gain for a server with hard disks.
 - [ ] Keep thumbnails for good: `th-maxage: 123456789`. The default removes them after a week without use. Space: 16 KiB for each `wf`.
-- [ ] Make them before anybody asks: `th-pregen: wf`, or the volflag `th_pregen: wf` for photo volumes only. Needs 1.20.13 or newer. It runs at each start. For new files in between, a nightly `curl` of `/<folder>/?zip&wf` to `/dev/null` does the same. Add `wf3` only when large cells are common, it costs 96 KiB each.
-- [ ] Do not set `th-crop: fy` or `th-x3: fy`. Leave `th-size` at 320x256.
-- [ ] Turn on the index: `e2dsa` and `e2ts`. Folder covers, sizes, lengths and search over a whole tree come from it. FastMedia shows the final layout with the listing then.
+- [ ] Make them before anybody asks: `th-pregen: wf`, or the volflag `th_pregen: wf` for photo volumes only. Needs 1.20.13 or newer. It runs at each start, after the index is ready, and covers films, songs and folders too. For new files in between, a nightly `curl` of `/<folder>/?zip&wf` to `/dev/null` does the same. Add `wf3` only when large cells are common, it costs 96 KiB each.
+- [ ] Do not set `th-crop: fy` or `th-x3: fy`. Leave `th-size` at 320x256. The defaults are right.
+- [ ] Turn on the index: `e2dsa` and `e2ts`. Folders without a cover file get a picture from it, and search over a whole tree needs it. Tags need FFprobe or Mutagen. The listing then has the size of each picture (`res`), which FastMedia does not read yet.
 - [ ] If listings are slow with the index, try `-j2`, and `no-dirsz`.
 - [ ] Leave `th-mt` at all cores, unless the machine has other work.
-- [ ] Do not set `no-zip`. FastMedia fetches the screens ahead through it.
+- [ ] Do not set `no-zip`, and leave `zip-who` at its default, which lets everybody download who can read. FastMedia fetches the screens ahead through it.
 - [ ] Over the internet, use a reverse proxy with TLS and a unix socket for session tickets and compressed listings. On the LAN connect directly.
 
 ## 9. Build batches
@@ -426,10 +426,38 @@ Overlaps to settle: R4 in `11-remote-and-wharf-parity.md` (thumbnails without a 
 
 ## 10. Not verified
 
-- All times, since no server was contacted. The gains in section 5 are calculated from code, round trips and published sizes.
-- The zip form with thumbnails was read in the source and not run. T1 should begin with a test of it against 1.20.29 and 1.9.1.
+- The gains in section 5 are calculated from code, round trips and published sizes.
+- The zip form with thumbnails on versions before 1.20.29.
 - Whether an account behind a file key or folder key may use it: the code refuses a selection with folder keys.
 - 16 READDIR on one handle against servers other than OpenSSH.
 - Sizes of MPF, RAW and HEIC previews per camera, and of key frames and indexes per film.
 - `@eaDir` over SFTP on the current DSM. The sources describe SSH access and an older Photo Station.
 - Synology Photos and the full Google Photos article.
+
+## Measured
+
+From CI on 28 December 2026: copyparty 1.20.29 with Pillow and FFmpeg, 200 photos of 6 MP, cells of 320 px, 60 on screen. Client, server and proxy share a runner with 4 cores. The proxy of `fm-testkit` adds the round trip, and one more for each new connection. It does not limit the bandwidth and has no slow start. Each number is the median of 5 runs with an empty store, from the click to the pixels on the uploader, without a GPU. The program was built with the `dist` profile on Linux.
+
+| Case | First row | Target | 60 thumbnails | Target |
+| --- | --- | --- | --- | --- |
+| copyparty has them, 1 ms | 108 ms | 80 ms | 352 ms | 250 ms |
+| copyparty has them, 30 ms | 209 ms | 200 ms | 464 ms | 400 ms |
+| copyparty has them, 100 ms | 486 ms | 500 ms | 934 ms | 1,000 ms |
+| SFTP, camera previews, 30 ms, 1 run | 181 ms | 300 ms | 410 ms | 800 ms |
+| SFTP, camera previews, 100 ms, 1 run | 533 ms | 800 ms | 1,180 ms | 1,800 ms |
+
+- The SFTP times are for a folder on an open connection. Connecting and logging in takes about 0.5 s at 30 ms and 1.4 s at 100 ms on top.
+- 10,000 names over SFTP: 41 ms at 1 ms and 348 ms at 30 ms, on an open connection.
+- Two screens further down at 100 ms: 7 ms for 60 thumbnails. The bulk route had put them into the store.
+- One screen of copyparty takes 60 requests for its cells and about 20 for the screen after it, over 16 connections, and 240 to 270 KB.
+- A server that has to make the thumbnails first was measured once per job, and only with a program without optimization: 723 ms and 1,961 ms at 30 ms. Photos of 24 MP will take longer.
+- What is missing at 1 and 30 ms is work of the processor. Turning pixels into BC7 blocks takes the largest part, and 16 jobs wait for 4 cores that the server uses too.
+
+The bulk route works as section 3 says, with these details from the real server:
+
+- The ZIP file is stored without compression, in the order of the listing. Names that do not exist are left out.
+- A file without a thumbnail comes whole under its own name: `broken.jpg` with 11 bytes, a film of 50 MB with all of them. FastMedia stops at 256 KB for one entry, and asks only for extensions of which the server has already made a thumbnail.
+- The thumbnail of `turned.webp` has the name of the file itself, so WebP files are fetched one by one.
+- A file that the account may not read gives an icon with the text `e403` and status 200, and no 403.
+
+The tests are `crates/fm-engine/tests/remote_thumbs.rs` and `crates/fm-net/tests/thumbs.rs`, and `.github/thumbs.sh` starts the server. They print their numbers with the word `MEASURED` in the job of each system, there from a program without optimization, which is about 2 times slower. `fastmedia --bench-thumbs` also takes the address of a folder on a server.
