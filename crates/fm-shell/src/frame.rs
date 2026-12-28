@@ -17,6 +17,7 @@ use crate::host::{Below, Visible};
 use crate::present::{FrameTimes, Presented};
 use crate::redraw::{Dirty, Timer};
 use crate::screen::{ScreenCx, ScreenOut};
+use crate::settings;
 #[cfg(feature = "automation")]
 use crate::shot;
 use crate::startup::{Gpu, Startup};
@@ -358,8 +359,13 @@ impl AppWindow {
         now: Instant,
     ) {
         let ends = self.strip_ends();
-        let in_browser = self.shows_browser();
-        let Some(ui) = &mut self.ui else { return };
+        let on_page = self.state.page.is_open();
+        let in_browser = self.shows_browser() && !on_page;
+        let mut page = std::mem::take(&mut self.state.page);
+        let Some(ui) = &mut self.ui else {
+            self.state.page = page;
+            return;
+        };
         // They remember what was pressed, and everything else only reads the state.
         let notices = std::mem::take(&mut self.state.viewer.notices);
         let mut browser = std::mem::take(&mut self.state.browser);
@@ -396,7 +402,9 @@ impl AppWindow {
         let mut pressed = None;
         let pass = ui.host.run(input, |ui| {
             *out = ScreenOut::default();
-            if in_browser {
+            if on_page {
+                settings::draw(ui, &cx, &mut page, out);
+            } else if in_browser {
                 browser::draw(ui, &cx, &mut browser, &mut focus, out);
             } else {
                 viewer::draw(ui, &cx, out);
@@ -411,6 +419,12 @@ impl AppWindow {
         self.state.viewer.notices = notices;
         self.state.browser = browser;
         self.state.focus = focus;
+        self.requests.append(&mut page.requests);
+        for (notice, command) in page.said.drain(..) {
+            self.state.offers.say(notice, command);
+            self.state.dirty |= Dirty::CHROME;
+        }
+        self.state.page = page;
         ui.input.handle_platform_output(&self.window, pass.platform);
         match pass.again {
             Some(Duration::ZERO) => {

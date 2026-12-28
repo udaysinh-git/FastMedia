@@ -7,6 +7,7 @@ use crate::commands::{self, Command, CommandDef, CommandState, StateCx, menus, t
 use crate::input::Keymap;
 
 const QUIT: &str = "app.quit";
+const SETTINGS: &str = "app.settings";
 
 const ABOUT: TextId = TextId("menu-about-app");
 const SERVICES: TextId = TextId("menu-services");
@@ -19,7 +20,9 @@ const ZOOM: TextId = TextId("menu-zoom");
 /// All menus, with the states of the commands in one window.
 pub(crate) fn items(cx: &StateCx<'_>, keymap: &Keymap) -> Vec<MenuItem> {
     let entry = |def: &CommandDef| entry(def, cx, keymap);
-    let mut all = vec![program(commands::find(QUIT).map(entry))];
+    let mut all = vec![program(
+        [SETTINGS, QUIT].map(|name| commands::find(name).map(entry)),
+    )];
     for top in menus::ALL {
         let mut items = submenu(&[top], &entry);
         if top == menus::WINDOW {
@@ -43,16 +46,18 @@ pub(crate) fn items(cx: &StateCx<'_>, keymap: &Keymap) -> Vec<MenuItem> {
 }
 
 /// The menu with the name of the program. macOS shows the name of the bundle in place of the title.
-fn program(quit: Option<MenuItem>) -> MenuItem {
-    let mut items = vec![
-        system("system.about", ABOUT, None),
-        MenuItem::Separator,
+fn program([settings, quit]: [Option<MenuItem>; 2]) -> MenuItem {
+    let mut items = vec![system("system.about", ABOUT, None), MenuItem::Separator];
+    if let Some(settings) = settings {
+        items.extend([settings, MenuItem::Separator]);
+    }
+    items.extend([
         system("system.services", SERVICES, None),
         MenuItem::Separator,
         system("system.hide", HIDE, Some("Ctrl+H")),
         system("system.hide_others", HIDE_OTHERS, Some("Ctrl+Alt+H")),
         system("system.show_all", SHOW_ALL, None),
-    ];
+    ]);
     if let Some(quit) = quit {
         items.extend([MenuItem::Separator, quit]);
     }
@@ -65,7 +70,7 @@ fn program(quit: Option<MenuItem>) -> MenuItem {
 /// Everything below `path`: the entries by group, then the menus inside.
 fn submenu(path: &[TextId], entry: &dyn Fn(&CommandDef) -> MenuItem) -> Vec<MenuItem> {
     let below = commands::all()
-        .filter(|def| def.name != QUIT)
+        .filter(|def| ![QUIT, SETTINGS].contains(&def.name))
         .filter_map(|def| Some((def, def.menu?)))
         .filter(|(_, menu)| menu.path.starts_with(path));
     let mut entries = Vec::new();

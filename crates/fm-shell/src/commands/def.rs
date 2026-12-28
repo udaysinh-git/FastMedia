@@ -6,6 +6,7 @@ use fm_gpu::Rect;
 use fm_ui::TextId;
 
 use crate::open::OpenRequest;
+use crate::settings::Change;
 use crate::state::WindowState;
 
 /// One command. Lives in the slice of its area for the life of the program.
@@ -168,4 +169,8 @@ pub enum Request {
     OpenFolder(PathBuf),
     /// Puts a text on the clipboard.
     CopyText(String),
+    /// New values of settings, for all windows and for the file.
+    Change(Vec<Change>),
+    /// Opens `settings.toml` in the editor of the system.
+    ShowSettingsFile,
 }

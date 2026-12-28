@@ -4,6 +4,7 @@ use super::{
     CommandCx, CommandDef, CommandState, Contexts, MenuPath, Outcome, Repeat, Request, browse,
     menus,
 };
+use crate::redraw::Dirty;
 use crate::state::{Layer, Mode, Origin};
 
 pub const COMMANDS: &[CommandDef] = &[
@@ -66,6 +67,11 @@ pub const COMMANDS: &[CommandDef] = &[
 
 /// Esc: one layer less.
 fn back(cx: &mut CommandCx<'_>) -> Outcome {
+    if cx.window.page.is_open() {
+        cx.window.page.close();
+        cx.window.dirty |= Dirty::all();
+        return Outcome::Done;
+    }
     let Some(layer) = cx.window.top_layer() else {
         return Outcome::Ignored;
     };

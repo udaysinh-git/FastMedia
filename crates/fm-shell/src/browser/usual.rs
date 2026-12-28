@@ -5,6 +5,7 @@ use fm_ui::grid::EDGES;
 
 use super::{BrowserState, EDGE, KEYS};
 use crate::keep;
+use crate::redraw::Dirty;
 use crate::state::WindowState;
 
 /// Takes over the choices of the last run or the last window, once per window.
@@ -29,6 +30,13 @@ pub(crate) fn take(window: &mut WindowState) {
     sort.descending = kept.descending;
     sort.folders_first = kept.folders_first;
     browser.view.hidden = kept.hidden;
+}
+
+/// Takes them over once more, after the settings page has changed them.
+pub(crate) fn take_again(window: &mut WindowState) {
+    window.browser.is_usual = false;
+    take(window);
+    window.dirty |= Dirty::BROWSER;
 }
 
 /// The user has changed something. Folders without a view of their own follow it.

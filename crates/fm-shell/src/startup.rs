@@ -167,8 +167,9 @@ pub(crate) enum Message {
     /// The path of the command line is a folder.
     Folder,
     Config(Box<Config>),
-    /// The settings have changed while the program runs, with what is wrong in their file.
-    Settings(Box<Settings>, Vec<String>),
+    /// The file of the settings was changed by another program, or could not be written. With what
+    /// is wrong. The settings themselves are in [`Reload`].
+    Settings(Vec<String>),
     /// Another thread has changed what the interface of a window shows.
     Repaint(WindowId),
     Gpu(Result<Box<Gpu>, FatalError>),
@@ -204,7 +205,10 @@ impl Config {
     fn load(data_dir: Option<PathBuf>) -> Self {
         let paths = Paths::resolve(data_dir);
         let reload = Arc::new(Reload::new(&paths));
-        let (settings, mut problems) = Settings::load(&paths);
+        let (settings, mut problems) = reload.read();
+        for problem in &problems {
+            tracing::warn!(problem, "settings");
+        }
         crate::keep::load(&paths);
         let (keys, wrong) = Keys::load(&paths);
         problems.extend(wrong);

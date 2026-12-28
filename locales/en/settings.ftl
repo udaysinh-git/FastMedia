@@ -1,6 +1,67 @@
+# The settings page itself
+settings-search = Search settings
+settings-sections = Sections
+settings-back = Back
+settings-menu = More
+settings-show-changed = Show changed settings
+settings-show-restart = Show what waits for a restart
+settings-open-file = Open the settings file
+settings-reset-section = Reset section
+settings-reset-all = Reset all settings
+settings-reset-all-ask = Reset all settings?
+settings-reset-all-about = Keys, servers, passwords and thumbnails stay as they are.
+settings-reset-do = Reset
+settings-cancel = Cancel
+settings-undo = Undo
+settings-back-to = Back to { $value }
+settings-was-reset = { $count ->
+    [one] { $name } reset, 1 setting
+   *[other] { $name } reset, { $count } settings
+}
+settings-all = All
+settings-unused = Not in use yet.
+settings-restart = Applies after a restart.
+settings-next-file = Applies from the next file on.
+settings-new-thumbnails = Applies to new thumbnails.
+settings-new-connection = Applies to new connections.
+settings-needs = Turn on { $name } first.
+settings-contains = Contains: { $choice }
+settings-nothing = Nothing matches "{ $text }"
+settings-nothing-changed = Nothing is changed
+settings-nothing-waits = No changed setting waits for a restart
+settings-clear = Clear search
+settings-copy-name = Copy name
+settings-copy-line = Copy line for the file
+settings-reset-one = Reset
+settings-choose-folder = Choose a folder
+settings-choose-file = Choose a file
+settings-other-folder = Another folder
+settings-other-file = Another file
+settings-empty-path = Not set
+settings-empty-list = Nothing here yet
+settings-add = Add
+settings-list-new = New entry
+settings-not-saved = Settings not saved: { $reason }
+settings-not-opened = Cannot open { $path }
+settings-on = on
+settings-off = off
+settings-nothing-set = nothing
+settings-about = About
+settings-version = Version
+settings-web = Web page
+settings-copy = Copy
+settings-unit-ms = ms
+settings-unit-s = s
+settings-unit-min = min
+settings-unit-days = days
+settings-unit-mb = MB
+settings-unit-mp = MP
+settings-unit-px = px
+settings-unit-px-s = px/s
+settings-unit-degrees = °
+
 # The settings page. The ids of a setting follow its key: `viewer.fit` has `set-viewer-fit`,
 # `-about` for the line below, one for each choice and `-words` for the search.
-
 # Most settings about servers have their texts in remote.ftl.
 # General
 set-section-general = General

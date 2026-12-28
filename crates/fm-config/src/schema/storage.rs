@@ -11,6 +11,7 @@ pub(super) const ROWS: &[Setting] = &[
         ],
         Unit::Megabytes,
     )
+    .applies(Applies::Restart)
     .wired(),
     stops(
         "storage.thumbnails_days",
