@@ -37,7 +37,8 @@ rm -f places-110-copied.png
 paster=$!
 trap 'kill $door $keeper $paster 2>/dev/null || true' EXIT
 # No key store runs here, so the passwords stay in the memory of the program.
-HOME=$PWD/places-home XDG_CONFIG_HOME=$PWD/places-home/.config timeout 300 "$program" --script "$here/places.script" --data-dir places-data
+# The user has rclone in the search path.
+HOME=$PWD/places-home PATH=$(dirname "$FM_TEST_RCLONE"):$PATH XDG_CONFIG_HOME=$PWD/places-home/.config timeout 300 "$program" --script "$here/places.script" --data-dir places-data
 if grep -rlF -e "$FM_TEST_COPYPARTY_PASSWORD" -e "$FM_TEST_SFTP_PASSWORD" -e "$FM_TEST_DAV_PASSWORD" -e "$FM_TEST_SMB_PASSWORD" -e "$FM_TEST_S3_PASSWORD" places-data; then
   echo "A password is in a file"
   exit 1

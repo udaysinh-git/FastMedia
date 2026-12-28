@@ -11,6 +11,9 @@ use crate::places;
 use crate::redraw::Dirty;
 use crate::state::WindowState;
 
+/// The result takes the place of the notice that it is being counted.
+const TOPIC: &str = "folder size";
+
 #[derive(Default)]
 pub(super) struct State {
     now: Option<(String, Measure)>,
@@ -22,7 +25,7 @@ pub(crate) fn count(window: &mut WindowState, engine: &Engine, folder: &Location
     match engine.servers().measure(folder, places::wake) {
         Ok(measure) => {
             let text = t!("size-counting", name = name.as_str());
-            window.viewer.say(Notice::new(text));
+            window.viewer.say(Notice::new(text).topic(TOPIC));
             window.files.parts.size.now = Some((name, measure));
         }
         Err(error) => tracing::warn!(%error, "cannot count a folder"),
@@ -63,6 +66,6 @@ pub(crate) fn tell(window: &mut WindowState) {
             places::explain(&error)
         ),
     };
-    window.viewer.say(Notice::new(text));
+    window.viewer.say(Notice::new(text).topic(TOPIC));
     window.dirty |= Dirty::CHROME | Dirty::BROWSER;
 }
