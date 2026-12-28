@@ -137,6 +137,22 @@ impl Keymap {
     }
 }
 
+impl Keymap {
+    /// The key that runs the command there, with those of the keyboard before the wheel.
+    pub fn key_in(&self, command: &Command, contexts: Contexts) -> Option<Chord> {
+        let mut keys = self.keys_of(command).filter(|key| {
+            let found = self.find(contexts, &[*key]);
+            found.iter().any(|bound| bound.command == *command)
+        });
+        let first = keys.next()?;
+        let is_wheel = |key: &Chord| key.trigger.is_wheel();
+        if !is_wheel(&first) {
+            return Some(first);
+        }
+        Some(keys.find(|key| !is_wheel(key)).unwrap_or(first))
+    }
+}
+
 /// Knows the commands of the registry.
 fn registered(text: &str) -> Option<Bound> {
     let command = commands::parse(text)?;

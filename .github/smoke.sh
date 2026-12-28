@@ -169,6 +169,10 @@ if grep -q 'ratings' settings-data/config/settings.toml; then
   exit 1
 fi
 echo "The script changed settings on their page"
+rm -rf palette-data
+limited 300 "$program" --script "$(dirname "$script")/palette.script" --data-dir palette-data pictures
+grep -q 'browse.sort size' palette-data/config/state.toml
+echo "The script ran commands from the palette"
 rm -rf start-data
 mkdir -p start-data/config
 start=$PWD/pictures

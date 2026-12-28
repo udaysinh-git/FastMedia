@@ -28,6 +28,7 @@ use crate::commands::{Command, CommandCx, Outcome, Request};
 use crate::redraw::Dirty;
 use crate::startup::{Mailbox, Message, spawn};
 
+pub(crate) use control::value_text;
 pub(crate) use page::draw;
 
 /// Changes that can be taken back while the page is open.
@@ -46,7 +47,7 @@ pub struct Change {
     pub value: SettingValue,
 }
 
-type Values = HashMap<&'static str, SettingValue>;
+pub(crate) type Values = HashMap<&'static str, SettingValue>;
 
 /// The page of one window.
 #[derive(Default)]
@@ -234,6 +235,7 @@ impl SettingsPage {
 /// `app.settings`: opens and closes the page. With the name of a section or the key of a setting it
 /// opens there.
 pub(crate) fn command(cx: &mut CommandCx<'_>) -> Outcome {
+    cx.window.palette.close();
     let page = &mut cx.window.page;
     match cx.arg {
         Some(TAKE_BACK) => match page.take_back() {
@@ -293,7 +295,7 @@ pub(crate) fn takes_key(key: &Key, held: ModifiersState) -> bool {
 }
 
 /// The values on the page: those of `settings.toml` and those that the browser keeps.
-fn values(settings: &Settings) -> Values {
+pub(crate) fn values(settings: &Settings) -> Values {
     let mut values = settings.values();
     values.extend(usual::values());
     values

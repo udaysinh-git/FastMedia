@@ -6,6 +6,7 @@ use super::{
 };
 use crate::args::remote_url;
 use crate::browser::Way;
+use crate::palette;
 use crate::places::{PICKED, Picked};
 use crate::settings;
 use crate::state::Mode;
@@ -62,6 +63,19 @@ pub const COMMANDS: &[CommandDef] = &[
         }),
         palette: true,
         run: settings::command,
+        state: |_| CommandState::Enabled,
+    },
+    // Opens and closes the list of all commands. The argument is a text for its field.
+    CommandDef {
+        name: "app.palette",
+        contexts: Contexts::EVERYWHERE,
+        repeat: Repeat::Ignored,
+        menu: Some(MenuPath {
+            path: &[menus::VIEW],
+            group: 8,
+        }),
+        palette: true,
+        run: palette::command,
         state: |_| CommandState::Enabled,
     },
     CommandDef {
