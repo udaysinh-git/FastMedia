@@ -30,6 +30,7 @@ impl Bench {
         let (sender, woken) = channel();
         let options = Options {
             mpv: vec![("ao".into(), "null".into())],
+            watch: vec!["sub-scale", "video-params/pixelformat"],
         };
         let wake = Arc::new(move || {
             let _ = sender.send(());
@@ -214,5 +215,46 @@ fn a_song_has_a_cover_and_goes_on_where_it_was_left() {
     );
     bench.until("an error of the server", |now| {
         matches!(now.stage, Stage::Failed(_))
+    });
+}
+
+#[test]
+fn any_property_can_be_set_and_watched() {
+    let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clip.mp4");
+    let Some(bench) = Bench::open(&clip) else {
+        return;
+    };
+    let player = &bench.player;
+    let value = |now: &Playback, name: &str| now.watched.get(name).cloned();
+    bench.until("a property of the picture", |now| {
+        value(now, "video-params/pixelformat").is_some()
+    });
+    player.command(Command::set("sub-scale", 1.5));
+    bench.until("the new value", |now| {
+        value(now, "sub-scale").is_some_and(|text| text.starts_with("1.5"))
+    });
+
+    assert_eq!(value(&player.playback(), "volume-max"), None);
+    player.command(Command::run(&["set", "volume-max", "150"]));
+    player.command(Command::Read("volume-max"));
+    bench.until("a value that was asked for", |now| {
+        value(now, "volume-max").is_some_and(|text| text.starts_with("150"))
+    });
+
+    assert!(player.playback().refused.is_empty());
+    player.command(Command::set("sub-scale", "large"));
+    player.command(Command::run(&["no-such-command", "1"]));
+    let refused = bench.until("the refusals", |now| now.refused.len() == 2);
+    assert!(refused.refused.contains("sub-scale"));
+    assert!(refused.refused.contains("no-such-command 1"));
+    player.command(Command::set("sub-scale", 1));
+    bench.until("a value that fits", |now| now.refused.len() == 1);
+
+    // What was read once belongs to one file, and what is watched stays.
+    player.load(&clip);
+    bench.until("the next file", |now| {
+        now.stage == Stage::Ready
+            && value(now, "volume-max").is_none()
+            && value(now, "sub-scale").is_some()
     });
 }

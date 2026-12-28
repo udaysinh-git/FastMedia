@@ -1,0 +1,269 @@
+//! The thread that runs mpv.
+
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use fm_mpv_sys::{Error, Event, Format, Library, Mpv, RenderContext, Value};
+
+use super::stream::open_source;
+use super::watch::{LISTS, LISTS_FROM, OWN_FROM, WATCHED};
+use super::{File, Message, Options, PROTOCOL, Shared, Stage};
+use crate::port;
+use crate::software::SoftwarePort;
+
+/// A seek that says nothing for this long has failed.
+const SEEK: Duration = Duration::from_secs(1);
+/// Set before the start of mpv, in this order.
+const OPTIONS: &[(&str, &str)] = &[
+    ("config", "no"),
+    ("terminal", "no"),
+    ("load-scripts", "no"),
+    ("ytdl", "no"),
+    ("osc", "no"),
+    ("osd-level", "0"),
+    ("input-default-bindings", "no"),
+    ("input-media-keys", "no"),
+    ("audio-client-name", "FastMedia"),
+    ("vo", "libmpv"),
+    ("hwdec", "auto-copy"),
+    ("idle", "yes"),
+    // The last frame stays at the end.
+    ("keep-open", "yes"),
+    // The view asks for frames of the right shape, and rounding must not add black lines.
+    ("keepaspect", "no"),
+    // Frames arrive when they are due and not a little earlier.
+    ("video-timing-offset", "0"),
+    // Without a sound device films play silently, and music runs on.
+    ("audio-fallback-to-null", "yes"),
+    (
+        "reset-on-next-file",
+        "pause,speed,loop-file,ab-loop-a,ab-loop-b,audio-delay,sub-delay",
+    ),
+];
+
+/// The thread that talks to mpv.
+pub(super) struct Control {
+    pub shared: Arc<Shared>,
+    pub inbox: Receiver<Message>,
+}
+
+pub(super) struct Session {
+    pub mpv: Mpv,
+    /// Of the file that mpv was told to open last.
+    pub serial: u64,
+    /// Its number in the playlist of mpv.
+    entry: Option<i64>,
+    /// Its events have begun. Until then they belong to the file before it.
+    started: bool,
+    pub size: [i64; 2],
+    /// See [`Options::watch`].
+    pub watch: Vec<&'static str>,
+}
+
+impl Control {
+    pub fn run(&self, options: Options) {
+        // Commands before the first file have nothing to act on.
+        while let Ok(message) = self.inbox.recv() {
+            match message {
+                Message::Quit => return,
+                Message::Load(serial, file) => match self.open(&options) {
+                    Ok((mpv, frames)) => {
+                        self.shared.lock().handle = Some(mpv.handle().clone());
+                        let mut session = Session {
+                            mpv,
+                            serial,
+                            entry: None,
+                            started: false,
+                            size: [0; 2],
+                            watch: options.watch,
+                        };
+                        self.load(&mut session, serial, file);
+                        self.play(&mut session);
+                        self.shared.exchange.quit();
+                        self.shared.lock().handle = None;
+                        // It owns the render context, which goes before the player.
+                        if frames.join().is_err() {
+                            tracing::error!("the thread of the frames has panicked");
+                        }
+                        return;
+                    }
+                    Err(reason) => {
+                        tracing::warn!(reason, "no video and no sound");
+                        self.shared.update(serial, |playback| {
+                            playback.stage = Stage::Failed(reason.as_str().into());
+                        });
+                    }
+                },
+                Message::Stop | Message::Command(_) => {}
+            }
+        }
+    }
+
+    fn open(&self, options: &Options) -> Result<(Mpv, JoinHandle<()>), String> {
+        let library = Library::get().map_err(|error| error.to_string())?;
+        let mpv = Mpv::create(library).ok_or("mpv does not start")?;
+        let handle = mpv.handle();
+        let ours = OPTIONS.iter().copied();
+        let more = options.mpv.iter();
+        for (name, value) in ours.chain(more.map(|(name, value)| (name.as_str(), value.as_str()))) {
+            // Builds differ in the parts they contain.
+            if let Err(error) = handle.set_option(name, value) {
+                tracing::debug!(name, value, %error, "mpv does not take an option");
+            }
+        }
+        let failed = |error: Error| format!("mpv does not start: {error}");
+        if let Err(error) = handle.request_log("warn") {
+            tracing::debug!(%error, "mpv gives no messages");
+        }
+        handle.initialize().map_err(failed)?;
+        for (number, (name, format)) in (0..).zip(WATCHED) {
+            handle.observe(number, name, format).map_err(failed)?;
+        }
+        for (number, name) in (LISTS_FROM..).zip(LISTS) {
+            handle.observe(number, name, Format::Text).map_err(failed)?;
+        }
+        for (number, name) in (OWN_FROM..).zip(&options.watch) {
+            handle.observe(number, name, Format::Text).map_err(failed)?;
+        }
+        let exchange = Arc::clone(&self.shared.exchange);
+        let shared = Arc::clone(&self.shared);
+        let source = Box::new(move |address: &str| open_source(&shared, address));
+        handle.add_streams(PROTOCOL, source).map_err(failed)?;
+        let context = {
+            let exchange = Arc::clone(&exchange);
+            RenderContext::software(handle, move || exchange.updated()).map_err(failed)?
+        };
+        let wake = Arc::clone(&self.shared.wake);
+        let frames = port::start(context, SoftwarePort::default(), exchange, wake);
+        let frames = frames.map_err(|error| error.to_string())?;
+        Ok((mpv, frames))
+    }
+
+    fn play(&self, session: &mut Session) {
+        loop {
+            loop {
+                match self.inbox.try_recv() {
+                    Ok(Message::Load(serial, file)) => self.load(session, serial, file),
+                    Ok(Message::Stop) => {
+                        session.started = false;
+                        session.entry = None;
+                        report(session.mpv.handle().command(&[b"stop"]), "stop");
+                    }
+                    Ok(Message::Command(command)) => self.command(session, command),
+                    Ok(Message::Quit) | Err(TryRecvError::Disconnected) => return,
+                    Err(TryRecvError::Empty) => break,
+                }
+            }
+            let event = session.mpv.wait_event();
+            if event == Event::Shutdown {
+                return;
+            }
+            self.event(session, event);
+        }
+    }
+
+    fn load(&self, session: &mut Session, serial: u64, file: File) {
+        if !self.shared.is_current(serial) {
+            return;
+        }
+        session.serial = serial;
+        session.started = false;
+        session.size = [0; 2];
+        // What was read once belongs to the last file.
+        self.shared.update(serial, |playback| {
+            let watch = &session.watch;
+            let watched = Arc::make_mut(&mut playback.watched);
+            watched.retain(|name, _| watch.contains(&name.as_str()));
+        });
+        let handle = session.mpv.handle();
+        let start = match file.start {
+            Duration::ZERO => "none".to_owned(),
+            start => format!("{:.3}", start.as_secs_f64()),
+        };
+        report(handle.set("start", &start), "start");
+        // Reads ahead, as it does for its own network files.
+        let cache = if file.source.is_some() { "yes" } else { "auto" };
+        report(handle.set("cache", cache), "cache");
+        self.shared.lock().source = file.source.map(|source| (file.name.clone(), source));
+        let result = handle.command(&[b"loadfile", &file.name, b"replace"]);
+        session.entry = match handle.get("playlist/0/id", Format::Int) {
+            Value::Int(entry) => Some(entry),
+            _ => None,
+        };
+        if let Err(error) = result {
+            self.fail(session, &error.to_string());
+        }
+    }
+
+    fn fail(&self, session: &Session, reason: &str) {
+        tracing::warn!(reason, "a file does not play");
+        self.shared.update(session.serial, |playback| {
+            playback.stage = Stage::Failed(reason.into());
+        });
+    }
+
+    fn event(&self, session: &mut Session, event: Event) {
+        match event {
+            // Files that are opened in quick succession begin one after the other. A question for the
+            // path would come too late for a file that fails at once.
+            Event::StartFile(entry) => session.started = session.entry == Some(entry),
+            Event::Log {
+                level,
+                prefix,
+                text,
+            } => tracing::debug!(level, prefix, "mpv: {text}"),
+            Event::Property(number @ OWN_FROM.., value) => {
+                let index = (number - OWN_FROM) as usize;
+                if let Some(name) = session.watch.get(index) {
+                    self.note(session, name, &value);
+                }
+            }
+            _ if !session.started => {
+                // These do not belong to a file.
+                if let Event::Property(number @ 7..=8, value) = event {
+                    self.changed(session, number, &value);
+                }
+            }
+            Event::FileLoaded => {
+                self.refresh(session);
+                self.read_about(session);
+                self.shared.update(session.serial, |playback| {
+                    playback.stage = Stage::Ready;
+                });
+                if self.shared.is_current(session.serial) {
+                    self.shared.exchange.set_open(true);
+                }
+            }
+            Event::EndFile(Some(error)) => {
+                session.started = false;
+                self.fail(session, &error.to_string());
+            }
+            // An unchanged value is not reported again for the next file.
+            Event::VideoReconfig => self.refresh(session),
+            Event::PlaybackRestart => {
+                self.shared.lock().seeking = None;
+                self.refresh(session);
+                // The end of a seek. While the file is paused, nobody asks for the new position.
+                (self.shared.wake)();
+            }
+            Event::Property(LISTS_FROM.., _) => self.read_about(session),
+            Event::Property(0, _) if self.is_seeking() => {}
+            Event::Property(number, value) => self.changed(session, number, &value),
+            _ => {}
+        }
+    }
+
+    fn is_seeking(&self) -> bool {
+        let since = self.shared.lock().seeking;
+        since.is_some_and(|since| since.elapsed() < SEEK)
+    }
+}
+
+/// Such errors are normal, for example a seek while no file is open.
+pub(super) fn report(result: Result<(), Error>, what: &str) {
+    if let Err(error) = result {
+        tracing::debug!(%error, what, "mpv refuses");
+    }
+}
