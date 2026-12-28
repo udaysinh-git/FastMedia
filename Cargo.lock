@@ -1976,11 +1976,13 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "bcdec_rs",
+ "blake3",
  "bytemuck",
  "fm-color",
  "fm-core",
  "fm-gpu-test",
  "pollster",
+ "tempfile",
  "thiserror 2.0.24",
  "tracing",
  "wgpu",
@@ -7338,8 +7340,6 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff"
 dependencies = [
  "android_system_properties",
  "arrayvec",

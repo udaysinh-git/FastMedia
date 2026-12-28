@@ -2,18 +2,51 @@
 
 use std::path::PathBuf;
 
-use wgpu::Adapter;
+use wgpu::{Adapter, Backend, Instance};
 
-pub use system::{drives_monitor, drm_render_node, free_memory, hardware_exists, luid};
+pub use system::{
+    drives_monitor, drm_render_node, enumerate, free_memory, hardware_exists, in_order, luid,
+};
+
+use crate::GpuPreference;
+
+/// An adapter that no driver was loaded for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub luid: [u8; 8],
+    pub is_software: bool,
+}
+
+/// Every adapter of the instance.
+fn all(instance: &Instance, backend: Backend) -> Vec<Adapter> {
+    pollster::block_on(instance.enumerate_adapters(backend.into()))
+}
+
+/// Windows with Direct3D 12 only.
+#[cfg(not(windows))]
+mod unordered {
+    use super::*;
+
+    pub fn in_order(_: Backend, _: GpuPreference, _: Option<isize>) -> Vec<Listed> {
+        Vec::new()
+    }
+
+    pub fn enumerate(instance: &Instance, backend: Backend, _: Option<[u8; 8]>) -> Vec<Adapter> {
+        all(instance, backend)
+    }
+}
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod system {
     use wgpu::hal::api::Dx12;
+    use wgpu::hal::dx12::fastmedia::with_only_adapter;
+    use windows::Win32::Foundation::LUID;
     use windows::Win32::Graphics::Dxgi::{
-        CreateDXGIFactory1, DXGI_ADAPTER_FLAG, DXGI_ADAPTER_FLAG_SOFTWARE,
-        DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3,
-        IDXGIFactory1,
+        CreateDXGIFactory1, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG, DXGI_ADAPTER_FLAG_SOFTWARE,
+        DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, DXGI_GPU_PREFERENCE_MINIMUM_POWER,
+        DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter1,
+        IDXGIAdapter3, IDXGIFactory1, IDXGIFactory6,
     };
 
     use super::*;
@@ -31,11 +64,68 @@ mod system {
         let mut adapters = (0..).map_while(|index| unsafe { factory.EnumAdapters1(index) }.ok());
         adapters.any(|adapter| {
             // SAFETY: as above.
-            unsafe { adapter.GetDesc1() }.is_ok_and(|about| {
-                about.VendorId != MICROSOFT
-                    && !DXGI_ADAPTER_FLAG(about.Flags as i32).contains(DXGI_ADAPTER_FLAG_SOFTWARE)
-            })
+            unsafe { adapter.GetDesc1() }.is_ok_and(|about| !is_software(&about))
         })
+    }
+
+    fn is_software(about: &DXGI_ADAPTER_DESC1) -> bool {
+        about.VendorId == MICROSOFT
+            || DXGI_ADAPTER_FLAG(about.Flags as i32).contains(DXGI_ADAPTER_FLAG_SOFTWARE)
+    }
+
+    /// The adapters in the order in which they should be tried, the software ones last. DXGI knows
+    /// all of this without loading a driver. Empty for Vulkan, and before Windows 10 1803.
+    pub fn in_order(
+        backend: Backend,
+        preference: GpuPreference,
+        monitor: Option<isize>,
+    ) -> Vec<Listed> {
+        if backend != Backend::Dx12 {
+            return Vec::new();
+        }
+        // SAFETY: takes no input and returns an owned COM object.
+        let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory6>() }) else {
+            return Vec::new();
+        };
+        let order = match preference {
+            GpuPreference::HighPerformance => DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+            GpuPreference::Automatic | GpuPreference::PowerSaving => {
+                DXGI_GPU_PREFERENCE_MINIMUM_POWER
+            }
+        };
+        let mut found: Vec<_> = (0..)
+            .map_while(|index| {
+                // SAFETY: a plain query on a live COM object. An index past the end is an error.
+                unsafe { factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(index, order) }.ok()
+            })
+            .filter_map(|adapter| {
+                // SAFETY: as above.
+                let about = unsafe { adapter.GetDesc1() }.ok()?;
+                let is_software = is_software(&about);
+                let is_first = preference == GpuPreference::Automatic
+                    && !is_software
+                    && has_monitor(&adapter, monitor);
+                let listed = Listed {
+                    luid: bytes(about.AdapterLuid),
+                    is_software,
+                };
+                Some((listed, (is_software, !is_first)))
+            })
+            .collect();
+        found.sort_by_key(|(_, rank)| *rank);
+        found.into_iter().map(|(listed, _)| listed).collect()
+    }
+
+    /// With `only` at most the adapter with this LUID. The drivers of the others are not loaded.
+    pub fn enumerate(instance: &Instance, backend: Backend, only: Option<[u8; 8]>) -> Vec<Adapter> {
+        with_only_adapter(only, || all(instance, backend))
+    }
+
+    fn bytes(luid: LUID) -> [u8; 8] {
+        let mut bytes = [0; 8];
+        bytes[..4].copy_from_slice(&luid.LowPart.to_le_bytes());
+        bytes[4..].copy_from_slice(&luid.HighPart.to_le_bytes());
+        bytes
     }
 
     /// Bytes that this process may still use on the adapter.
@@ -55,17 +145,14 @@ mod system {
 
     pub fn luid(adapter: &Adapter) -> Option<[u8; 8]> {
         // SAFETY: a plain query on a live COM object.
-        let luid = unsafe { dxgi(adapter)?.GetDesc() }.ok()?.AdapterLuid;
-        let mut bytes = [0; 8];
-        bytes[..4].copy_from_slice(&luid.LowPart.to_le_bytes());
-        bytes[4..].copy_from_slice(&luid.HighPart.to_le_bytes());
-        Some(bytes)
+        Some(bytes(unsafe { dxgi(adapter)?.GetDesc() }.ok()?.AdapterLuid))
     }
 
     pub fn drives_monitor(adapter: &Adapter, monitor: Option<isize>) -> bool {
-        let Some(dxgi) = dxgi(adapter) else {
-            return false;
-        };
+        dxgi(adapter).is_some_and(|dxgi| has_monitor(&dxgi, monitor))
+    }
+
+    fn has_monitor(dxgi: &IDXGIAdapter1, monitor: Option<isize>) -> bool {
         // SAFETY: plain queries on live COM objects. An index past the end returns an error.
         let outputs = (0..).map_while(|index| unsafe { dxgi.EnumOutputs(index) }.ok());
         outputs
@@ -89,6 +176,7 @@ mod system {
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
 mod system {
+    pub use super::unordered::{enumerate, in_order};
     use ash::vk;
     use wgpu::hal::api::Vulkan;
 
@@ -170,6 +258,7 @@ mod system {
 
 #[cfg(not(any(windows, target_os = "linux")))]
 mod system {
+    pub use super::unordered::{enumerate, in_order};
     use super::*;
 
     pub fn luid(_: &Adapter) -> Option<[u8; 8]> {

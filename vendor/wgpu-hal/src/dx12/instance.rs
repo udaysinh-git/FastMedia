@@ -171,6 +171,8 @@ impl crate::Instance for super::Instance {
 
         adapters
             .into_iter()
+            // FastMedia: `expose` creates a device, which loads the driver.
+            .filter(super::fastmedia::is_wanted)
             .filter_map(|raw| {
                 super::Adapter::expose(
                     raw,

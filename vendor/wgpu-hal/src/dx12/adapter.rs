@@ -202,7 +202,8 @@ impl super::Adapter {
             } else {
                 wgt::DeviceType::DiscreteGpu
             },
-            device_pci_bus_id: get_adapter_pci_info(desc.VendorId, desc.DeviceId),
+            // FastMedia: nothing reads it, and to ask the device manager takes long.
+            device_pci_bus_id: String::new(),
             driver: driver_version_string,
             driver_info: String::new(),
             subgroup_min_size: features1.WaveLaneCountMin,

@@ -237,6 +237,8 @@
     unused_extern_crates,
     unused_qualifications
 )]
+// FastMedia: this copy is built with the rules of the workspace, which are not those of wgpu.
+#![allow(warnings)]
 
 extern crate alloc;
 #[allow(unused_extern_crates)]

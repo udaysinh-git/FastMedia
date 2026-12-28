@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use wgpu::naga;
 
@@ -108,6 +109,16 @@ impl ShaderLibrary {
             source: wgpu::ShaderSource::Wgsl(source.into()),
         }))
     }
+}
+
+/// Compiled shaders go into a file in `folder` from now on, and come from there in the next start.
+/// Only the first call counts, before the first device is opened. Does nothing on systems without
+/// Direct3D, where the driver does it.
+pub fn keep_shaders(folder: PathBuf) {
+    #[cfg(windows)]
+    crate::shader_store::keep(folder);
+    #[cfg(not(windows))]
+    drop(folder);
 }
 
 fn check(name: &str, source: &str) -> Result<(), ShaderError> {

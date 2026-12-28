@@ -17,7 +17,8 @@ pub(super) enum CompilerContainer {
 }
 
 pub(super) struct CompilerFxc {
-    fxc: FxcLib,
+    // FastMedia: loaded for the first shader that the store does not have.
+    fxc: once_cell::sync::OnceCell<FxcLib>,
 }
 
 pub(super) struct CompilerDynamicDxc {
@@ -43,7 +44,9 @@ pub(super) enum GetContainerError {
 
 impl CompilerContainer {
     pub(super) fn new_fxc() -> Result<Self, GetContainerError> {
-        FxcLib::new_dynamic().map(|fxc| Self::Fxc(CompilerFxc { fxc }))
+        Ok(Self::Fxc(CompilerFxc {
+            fxc: once_cell::sync::OnceCell::new(),
+        }))
     }
 
     pub(super) fn new_dynamic_dxc(dxc_path: PathBuf) -> Result<Self, GetContainerError> {
@@ -226,7 +229,7 @@ fn compile_fxc(
     raw_ep: &str,
     stage_bit: wgt::ShaderStages,
     full_stage: &str,
-    fxc: &FxcLib,
+    fxc: &once_cell::sync::OnceCell<FxcLib>,
 ) -> Result<super::CompiledShader, crate::PipelineError> {
     profiling::scope!("compile_fxc");
     let mut compile_flags = Fxc::D3DCOMPILE_ENABLE_STRICTNESS;
@@ -238,6 +241,21 @@ fn compile_fxc(
     {
         compile_flags |= Fxc::D3DCOMPILE_DEBUG | Fxc::D3DCOMPILE_SKIP_OPTIMIZATION;
     }
+
+    // FastMedia: the program keeps what was compiled in an earlier run.
+    let request = super::fastmedia::Request {
+        source,
+        entry_point: raw_ep,
+        target: full_stage,
+        flags: compile_flags,
+    };
+    let store = super::fastmedia::store();
+    if let Some(shader) = store.and_then(|store| store.find(&request)) {
+        return Ok(super::CompiledShader::Precompiled(shader));
+    }
+    let fxc = fxc.get_or_try_init(FxcLib::new_dynamic).map_err(|e| {
+        crate::PipelineError::Linkage(stage_bit, format!("Failed to load FXC: {e}"))
+    })?;
 
     let mut shader_data = None;
     let mut error = None;
@@ -254,6 +272,15 @@ fn compile_fxc(
     match hr {
         Ok(()) => {
             let shader_data = shader_data.unwrap();
+            if let Some(store) = store {
+                let shader = unsafe {
+                    core::slice::from_raw_parts(
+                        shader_data.GetBufferPointer().cast::<u8>(),
+                        shader_data.GetBufferSize(),
+                    )
+                };
+                store.keep(&request, shader);
+            }
             Ok(super::CompiledShader::Fxc(shader_data))
         }
         Err(e) => {

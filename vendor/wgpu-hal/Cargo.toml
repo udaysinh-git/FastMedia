@@ -162,7 +162,6 @@ vulkan = [
 name = "wgpu_hal"
 path = "src/lib.rs"
 
-["gles"]
 
 [dependencies.arrayvec]
 version = "0.7.1"

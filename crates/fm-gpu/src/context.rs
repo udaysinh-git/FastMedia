@@ -2,7 +2,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fm_core::{Mark, Timeline};
 use wgpu::{Adapter, AdapterInfo, Backend, DeviceType, Features, Instance};
@@ -253,21 +253,37 @@ impl GpuContext {
             {
                 break;
             }
-            let (instance, found) = adapters(backend, options, window, &mut tried);
-            let (cpu, mut hardware): (Vec<_>, Vec<_>) = found
-                .into_iter()
-                .partition(|c| c.info.device_type == DeviceType::Cpu);
-            software.extend(cpu.into_iter().map(|c| (instance.clone(), c)));
+            let instance = instance(backend, options);
+            // One adapter after the other where that is possible, since each one costs the time to
+            // load its driver. All at once when none of them is there.
+            let mut alone = native::in_order(backend, options.preference, options.monitor);
             if only_software {
-                continue;
+                alone.retain(|adapter| adapter.is_software);
             }
-            hardware
-                .sort_by_key(|c| rank(c.info.device_type, c.drives_monitor, options.preference));
-            for candidate in hardware {
-                if let Some(gpu) =
-                    Self::connect(&instance, candidate, options, generation, &mut tried)
-                {
-                    return Ok(gpu);
+            let alone = alone.into_iter().map(|adapter| Some(adapter.luid));
+            let mut is_any = false;
+            for only in alone.chain([None]) {
+                if only.is_none() && is_any {
+                    break;
+                }
+                let found = adapters(&instance, backend, only, options, window, &mut tried);
+                is_any |= !found.is_empty();
+                let (cpu, mut hardware): (Vec<_>, Vec<_>) = found
+                    .into_iter()
+                    .partition(|c| c.info.device_type == DeviceType::Cpu);
+                software.extend(cpu.into_iter().map(|c| (instance.clone(), c)));
+                if only_software {
+                    continue;
+                }
+                hardware.sort_by_key(|c| {
+                    rank(c.info.device_type, c.drives_monitor, options.preference)
+                });
+                for candidate in hardware {
+                    if let Some(gpu) =
+                        Self::connect(&instance, candidate, options, generation, &mut tried)
+                    {
+                        return Ok(gpu);
+                    }
                 }
             }
         }
@@ -288,7 +304,8 @@ impl GpuContext {
     ) -> Option<Self> {
         let wanted = options.adapter_name.as_ref()?.to_lowercase();
         for backend in backends(options.first_backend) {
-            let (instance, found) = adapters(backend, options, window, tried);
+            let instance = instance(backend, options);
+            let found = adapters(&instance, backend, None, options, window, tried);
             for candidate in found {
                 if !candidate.info.name.to_lowercase().contains(&wanted) {
                     continue;
@@ -373,13 +390,7 @@ fn backends(first: Option<Backend>) -> Vec<Backend> {
     order
 }
 
-/// With `window` only the adapters that can draw into it.
-fn adapters(
-    backend: Backend,
-    options: &GpuOptions,
-    window: Option<&Window>,
-    tried: &mut Vec<String>,
-) -> (Instance, Vec<Candidate>) {
+fn instance(backend: Backend, options: &GpuOptions) -> Instance {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = backend.into();
     // Part of Windows, so there is no compiler to ship.
@@ -389,7 +400,22 @@ fn adapters(
     }
     let instance = Instance::new(descriptor);
     Timeline::global().mark(Mark::DriversLoaded);
-    let mut found: Vec<_> = pollster::block_on(instance.enumerate_adapters(backend.into()))
+    instance
+}
+
+/// With `only` at most the adapter with this LUID, and with `window` only those that can draw into
+/// it.
+fn adapters(
+    instance: &Instance,
+    backend: Backend,
+    only: Option<[u8; 8]>,
+    options: &GpuOptions,
+    window: Option<&Window>,
+    tried: &mut Vec<String>,
+) -> Vec<Candidate> {
+    let begun = Instant::now();
+    let found = native::enumerate(instance, backend, only);
+    let mut found: Vec<_> = found
         .into_iter()
         .map(|adapter| Candidate {
             info: adapter.get_info(),
@@ -397,7 +423,13 @@ fn adapters(
             adapter,
         })
         .collect();
-    Timeline::global().mark(Mark::AdaptersFound);
+    let timeline = Timeline::global();
+    timeline.mark(Mark::AdaptersFound);
+    timeline.note(begun.elapsed(), || {
+        let names: Vec<_> = found.iter().map(|c| c.info.name.as_str()).collect();
+        let took = begun.elapsed().as_millis();
+        format!("{backend:?} adapters: {} {took}", names.join(", "))
+    });
     if found.is_empty() {
         tried.push(format!("{backend:?}: no adapter"));
     }
@@ -419,7 +451,7 @@ fn adapters(
             }
         }
     }
-    (instance, found)
+    found
 }
 
 /// The lowest rank is tried first.

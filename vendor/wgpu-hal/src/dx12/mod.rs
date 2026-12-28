@@ -84,6 +84,7 @@ mod dcomp;
 mod descriptor;
 mod device;
 mod device_creation;
+pub mod fastmedia;
 mod instance;
 mod pipeline_desc;
 mod sampler;

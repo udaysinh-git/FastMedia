@@ -381,6 +381,11 @@ pub fn read_first(data_dir: Option<PathBuf>) -> bool {
     settings.is_on("general.single_instance")
 }
 
+/// Lets the device take the shaders that an earlier start has compiled. Before [`Startup::new`].
+pub fn keep_shaders(data_dir: Option<PathBuf>) {
+    fm_gpu::keep_shaders(Paths::resolve(data_dir).cache);
+}
+
 /// Where the last window of the run before was.
 pub(crate) fn last_window() -> Option<WindowGeometry> {
     FIRST.get()?.window.0
