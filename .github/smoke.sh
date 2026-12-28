@@ -180,7 +180,10 @@ chmod +x outside/run.sh
 printf '#!/bin/sh\necho "$1" >> "%s/opened.txt"\n' "$PWD" >bin/xdg-open
 chmod +x bin/xdg-open
 script=$(dirname "$script")/menu.script
-PATH="$PWD/bin:$PATH" limited 300 "$program" --script "$script" --data-dir data outside
+cp "$script" menu.script
+# macOS draws no frame for a window that others cover.
+[ "${RUNNER_OS:-}" = macOS ] || echo "shot 34-program.png" >>menu.script
+PATH="$PWD/bin:$PATH" limited 300 "$program" --script menu.script --data-dir data outside
 if [ -e outside/ran.txt ]; then
   echo "A script in the folder was run"
   exit 1
@@ -194,10 +197,10 @@ case "${RUNNER_OS:-}" in
     ;;
   Windows)
     tasklist | grep -i notepad
-    windows='(New-Object -ComObject Shell.Application).Windows()'
-    chosen=$(powershell -NoProfile -Command "$windows | % { \$_.Document.SelectedItems() } | % { \$_.Path }")
-    echo "Chosen in Explorer: $chosen"
-    grep -q 'outside.run\.' <<<"$chosen"
+    explorer=$(cygpath -w "$(dirname "$script")/explorer.ps1")
+    chosen=$(powershell -NoProfile -ExecutionPolicy Bypass -File "$explorer")
+    echo "$chosen"
+    grep -q 'Chosen: .*outside.run\.' <<<"$chosen"
     taskkill //F //IM notepad.exe || true
     ;;
   macOS)
