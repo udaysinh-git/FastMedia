@@ -11,11 +11,13 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use fm_core::{Demand, Mark, Timeline};
 use fm_engine::{Engine, ThumbState};
+use fm_gpu::{GpuContext, wgpu};
 use fm_platform::PlatformEvent;
 
 use super::{millis, say};
@@ -99,6 +101,37 @@ pub(crate) fn presented(engine: &Engine, demand: Option<&Demand>, out: &ScreenOu
     }
 }
 
+/// After each frame: waits on a thread of its own until the GPU has drawn the first picture and the
+/// thumbnails.
+pub(crate) fn follow_gpu(gpu: &GpuContext) {
+    static ASKED: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
+    let marks = Timeline::global();
+    let pairs = [
+        (Mark::FirstPresent, Mark::FirstDrawn),
+        (Mark::ThumbsPresent, Mark::ThumbsDrawn),
+    ];
+    for ((present, drawn), asked) in pairs.into_iter().zip(&ASKED) {
+        if marks.get(present).is_none() || asked.swap(true, Ordering::Relaxed) {
+            continue;
+        }
+        gpu.queue.on_submitted_work_done(move || marks.mark(drawn));
+        let device = gpu.device.clone();
+        let asked = spawn("measure GPU", move || {
+            let begun = Instant::now();
+            // A blocking wait would hold up the next frame.
+            while marks.get(drawn).is_none() && begun.elapsed() < PATIENCE {
+                if device.poll(wgpu::PollType::Poll).is_err() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+        });
+        if let Err(error) = asked {
+            tracing::warn!(%error, "the work of the GPU is not measured");
+        }
+    }
+}
+
 /// Ends the program once the start is complete, and writes its marks into `file`.
 pub fn watch(startup: &Startup, file: PathBuf) -> Result<(), ShellError> {
     let mailbox = Arc::clone(&startup.mailbox);
@@ -106,9 +139,9 @@ pub fn watch(startup: &Startup, file: PathBuf) -> Result<(), ShellError> {
     spawn("measure", move || {
         let is_folder = path.is_none_or(|path| remote_url(&path).is_none() && path.is_dir());
         let wanted: &[Mark] = if is_folder {
-            &[Mark::ThumbsPresent]
+            &[Mark::ThumbsDrawn]
         } else {
-            &[Mark::SharpPresent, Mark::InterfacePresent]
+            &[Mark::SharpPresent, Mark::InterfacePresent, Mark::FirstDrawn]
         };
         let marks = Timeline::global();
         let begun = Instant::now();

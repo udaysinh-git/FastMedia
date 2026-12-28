@@ -1234,6 +1234,11 @@ impl App {
                     self.pictured |= presented != Presented::Canvas;
                     self.after_picture(event_loop, presented == Presented::Picture)?;
                 }
+                if bench::start::is_on()
+                    && let Some(gpu) = &self.shared.gpu
+                {
+                    bench::start::follow_gpu(&gpu.context);
+                }
                 #[cfg(feature = "automation")]
                 if index == 0 && self.finished {
                     self.step_script(event_loop);
