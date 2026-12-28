@@ -41,13 +41,18 @@ pub(super) const ROWS: &[Setting] = &[
     slider("viewer.hide_pointer", 2.0, [1.0, 11.0], 1.0, Unit::Seconds),
     toggle("viewer.full_screen", false),
     toggle("viewer.resize_window", false),
-    number("slideshow.seconds", 5.0, [1.0, 3600.0], 1.0, Unit::Seconds).group("viewer-slideshow"),
-    choice("slideshow.order", "folder", &["folder", "random"]).look(Look::Segments),
-    toggle("slideshow.loop", true),
+    number("slideshow.seconds", 5.0, [1.0, 3600.0], 1.0, Unit::Seconds)
+        .group("viewer-slideshow")
+        .wired(),
+    choice("slideshow.order", "folder", &["folder", "random"])
+        .look(Look::Segments)
+        .wired(),
+    toggle("slideshow.loop", true).wired(),
     stops(
         "slideshow.fade_ms",
         0.0,
         &[0.0, 200.0, 400.0, 800.0],
         Unit::Milliseconds,
-    ),
+    )
+    .wired(),
 ];
