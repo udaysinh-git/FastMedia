@@ -384,7 +384,8 @@ impl Thumbs {
                     layout: wgpu::TexelCopyBufferLayout {
                         offset: part.offset as u64,
                         bytes_per_row: Some(part.padded as u32),
-                        rows_per_image: Some(part.extent.height),
+                        // Of blocks, not of texels.
+                        rows_per_image: Some((part.pixels.len() / part.row) as u32),
                     },
                 },
                 wgpu::TexelCopyTextureInfo {
