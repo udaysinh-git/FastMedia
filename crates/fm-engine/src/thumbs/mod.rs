@@ -15,6 +15,7 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
+use std::time::Duration;
 
 use fm_cache::ThumbStore;
 use fm_core::{
@@ -59,6 +60,9 @@ pub(crate) struct Thumbs {
     /// The index of the store names them, but they could not be read.
     not_stored: HashSet<Wanted>,
     visible: HashSet<Wanted>,
+    /// Nothing is missing on screen and next to it, since this time.
+    is_calm: bool,
+    calm_since: Option<Duration>,
     /// Ready while no window showed them, so nobody was told.
     quiet: HashSet<Wanted>,
 }
@@ -243,9 +247,7 @@ impl Core {
             self.sharpen(&visible, &gpu);
             self.fetch_ahead(&gpu);
         }
-        if browses && is_calm {
-            self.read_nearby(&gpu);
-        }
+        self.thumbs.is_calm = browses && is_calm;
     }
 
     fn thumb_slots(&self, threads: usize) -> RangeInclusive<usize> {
