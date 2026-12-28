@@ -497,6 +497,7 @@ fn streams(window: &WindowState, basics: &Facts) -> Vec<Group> {
                 t!("info-decoder-gpu", name = name.as_str())
             }
         });
+        let dropped = playback.watched.get("frame-drop-count").cloned();
         let frames = match playback.frames {
             FramePath::Gpu => t!("info-frames-gpu"),
             FramePath::Memory => t!("info-frames-memory"),
@@ -504,7 +505,8 @@ fn streams(window: &WindowState, basics: &Facts) -> Vec<Group> {
         groups.push(
             Group::default()
                 .row(t!("info-decoder"), decoder)
-                .row(t!("info-frames"), Some(frames)),
+                .row(t!("info-frames"), Some(frames))
+                .row(t!("info-dropped"), dropped),
         );
     }
     groups

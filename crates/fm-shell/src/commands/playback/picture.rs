@@ -21,6 +21,7 @@ pub(super) const WATCHED: &[&str] = &[
     "deinterlace",
     "hwdec",
     "hwdec-current",
+    "frame-drop-count",
 ];
 
 /// The furthest that a colour goes, in steps to each side.

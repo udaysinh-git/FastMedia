@@ -647,6 +647,7 @@ pub(super) const IDS: &[(&str, &[&str])] = &[
     ("info-depth", &[]),
     ("info-description", &[]),
     ("info-dimensions", &[]),
+    ("info-dropped", &[]),
     ("info-duration", &[]),
     ("info-ev", &["value"]),
     ("info-focal", &[]),
