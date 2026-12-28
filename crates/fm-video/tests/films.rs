@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use fm_core::{Cancel, MediaKind, MemorySource, Size};
-use fm_video::{Extractor, FilmError, FilmStill, Films, Still, film_still, film_still_from};
+use fm_video::{
+    Extractor, FilmError, FilmStill, Films, Still, film_still, film_still_at, film_still_from,
+};
 
 const EDGE: u32 = 160;
 
@@ -53,6 +55,23 @@ fn check_clip(made: &FilmStill) {
     assert!(r > 200 && g < 60 && b < 60 && a == 255, "{r} {g} {b} {a}");
     let length = still.duration.expect("a length").as_secs_f64();
     assert!((3.9..4.2).contains(&length), "{length}");
+}
+
+#[test]
+fn a_time_has_its_own_picture() {
+    let at = |seconds| {
+        let made = in_time(60, move || {
+            let at = Duration::from_secs(seconds);
+            film_still_at(&file("clip.mp4"), at, EDGE, &Cancel::new())
+        });
+        present("clip.mp4", made).map(|made| made.still.pixels.bytes().to_vec())
+    };
+    let (Some(first), Some(later)) = (at(0), at(3)) else {
+        return;
+    };
+    assert_eq!(first.len(), later.len());
+    assert!(first != later, "both show the start");
+    assert_eq!(at(3), Some(later));
 }
 
 #[test]

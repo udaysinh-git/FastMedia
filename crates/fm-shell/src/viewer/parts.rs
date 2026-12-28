@@ -31,6 +31,8 @@ pub(crate) struct Parts {
     #[cfg(feature = "video")]
     pub queue: super::queue::State,
     #[cfg(feature = "video")]
+    pub previews: super::previews::State,
+    #[cfg(feature = "video")]
     pub subtitles: super::subtitle_room::State,
     pub remember: remember::State,
 }
@@ -72,6 +74,8 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
     super::video::follow_wait(window, cx, wake);
     #[cfg(feature = "video")]
     super::queue::follow(window, cx, wake);
+    #[cfg(feature = "video")]
+    super::previews::follow(window);
     tools::follow(window, cx, wake);
     episodes::follow(window, cx, wake);
     slideshow::follow(window, cx, wake);

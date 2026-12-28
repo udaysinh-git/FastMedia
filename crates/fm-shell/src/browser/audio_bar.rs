@@ -11,6 +11,9 @@ const HEIGHT: f32 = 48.0;
 #[derive(Default)]
 pub(crate) struct State {
     pub is_shown: bool,
+    /// The cover on screen and the song that it belongs to.
+    #[cfg(feature = "video")]
+    cover: Option<(std::path::PathBuf, egui::TextureHandle)>,
 }
 
 /// Above the status bar, in points.
@@ -32,7 +35,7 @@ pub(super) fn show(
 ) {
     #[cfg(feature = "video")]
     if browser.parts.audio_bar.is_shown {
-        song::show(ui, cx, area, out);
+        song::show(ui, cx, &mut browser.parts.audio_bar, area, out);
     }
 }
 
@@ -54,7 +57,13 @@ mod song {
     /// Below this width the timeline has no room.
     const NARROW: f32 = 560.0;
 
-    pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, area: Rect, out: &mut ScreenOut) {
+    pub(super) fn show(
+        ui: &mut Ui,
+        cx: &ScreenCx<'_>,
+        state: &mut super::State,
+        area: Rect,
+        out: &mut ScreenOut,
+    ) {
         let Some((now, title)) = queue::music(&cx.window.viewer) else {
             return;
         };
@@ -75,13 +84,28 @@ mod song {
         let cover =
             Rect::from_center_size(pos2(inner.left() + COVER / 2.0, middle), vec2(COVER, COVER));
         ui.painter().rect_filled(cover, radius::COVER, color.raised);
-        let note = icon::MUSIC_NOTE;
-        note.paint(
-            ui.painter(),
-            cover.center(),
-            size::ICON_BUTTON,
-            color.text_muted,
-        );
+        let picture = queue::cover(&cx.window.viewer);
+        let known = state.cover.as_ref().map(|(song, _)| song.as_path());
+        if picture.map(|(song, _)| song) != known {
+            state.cover = picture
+                .map(|(song, pixels)| (song.to_owned(), crate::files::texture(ui.ctx(), pixels)));
+        }
+        if let Some((_, texture)) = &state.cover {
+            let size = texture.size_vec2();
+            let scale = (cover.size() / size).min_elem();
+            let place = Rect::from_center_size(cover.center(), size * scale);
+            egui::Image::new((texture.id(), place.size()))
+                .corner_radius(radius::COVER)
+                .paint_at(ui, place);
+        } else {
+            let note = icon::MUSIC_NOTE;
+            note.paint(
+                ui.painter(),
+                cover.center(),
+                size::ICON_BUTTON,
+                color.text_muted,
+            );
+        }
         ui.add_space(COVER);
         let width = TITLE.min(inner.width() / 3.0);
         let place = Rect::from_min_max(

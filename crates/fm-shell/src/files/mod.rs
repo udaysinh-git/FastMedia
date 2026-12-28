@@ -18,6 +18,9 @@ use fm_core::Location;
 use fm_engine::{Command, Engine, Event, FileOp, OpId};
 use fm_platform::clipboard;
 
+#[cfg(feature = "video")]
+pub(crate) use conflict::texture;
+
 use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
 use crate::state::WindowState;

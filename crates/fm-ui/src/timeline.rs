@@ -41,6 +41,8 @@ pub struct TimelineModel {
     pub loop_points: [Option<Duration>; 2],
     /// Bookmarks, as small ticks.
     pub marks: Vec<Duration>,
+    /// What the film shows under the pointer, with its size in points. It lies over the time there.
+    pub preview: Option<(egui::TextureId, Vec2)>,
 }
 
 /// What the user wants.
@@ -57,6 +59,8 @@ pub struct TimelineOutput {
     pub event: Option<TimelineEvent>,
     /// The time to write beside the line. It follows a drag at once.
     pub position: Duration,
+    /// The time under the pointer.
+    pub hover: Option<Duration>,
 }
 
 /// As wide as the space there is, and [`HEIGHT`] high. `label` is where the time over the pointer
@@ -144,7 +148,8 @@ pub fn timeline(ui: &mut Ui, model: &TimelineModel, label: f32) -> TimelineOutpu
     }
 
     let over = if held { pointer } else { response.hover_pos() };
-    if let Some(over) = over.filter(|_| hovered) {
+    let over = over.filter(|_| hovered);
+    if let Some(over) = over {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         time_label(ui, model, time_at(over), over.x, label);
     }
@@ -152,6 +157,7 @@ pub fn timeline(ui: &mut Ui, model: &TimelineModel, label: f32) -> TimelineOutpu
         response,
         event,
         position,
+        hover: over.map(time_at),
     }
 }
 
@@ -172,7 +178,7 @@ fn pieces(line: Rect, chapters: impl Iterator<Item = f32>) -> Vec<Rect> {
     pieces
 }
 
-/// Over the pointer: the time there and the name of the chapter.
+/// Over the pointer: the picture there, the time and the name of the chapter.
 fn time_label(ui: &Ui, model: &TimelineModel, at: Duration, x: f32, bottom: f32) {
     let color = Theme::of(ui.ctx()).on(surface(ui));
     let mut chapters = model.chapters.iter().rev();
@@ -183,7 +189,9 @@ fn time_label(ui: &Ui, model: &TimelineModel, at: Duration, x: f32, bottom: f32)
     }
     let job = TextStyle::Small.line(text.as_str(), color.text, size::MENU_MAX);
     let galley = ui.painter().layout_job(job);
-    let room = vec2(galley.size().x + 2.0 * space::S8, size::PLATE);
+    let line = vec2(galley.size().x + 2.0 * space::S8, size::PLATE);
+    let picture = model.preview.map_or(Vec2::ZERO, |(_, size)| size);
+    let room = vec2(line.x.max(picture.x), line.y + picture.y);
     let window = ui.ctx().content_rect();
     let half = room.x / 2.0;
     let left = window.left() + half + space::S4;
@@ -191,8 +199,19 @@ fn time_label(ui: &Ui, model: &TimelineModel, at: Duration, x: f32, bottom: f32)
     let plate = Align2::CENTER_BOTTOM.anchor_size(pos2(x, bottom), room);
     let painter = ui.painter().with_clip_rect(window);
     painter.rect_filled(plate, radius::CONTROL, color.overlay);
-    let text = plate.center() - galley.size() / 2.0;
-    painter.galley(text, galley, color.text);
+    if let Some((texture, size)) = model.preview {
+        let top = plate.center_top() + vec2(0.0, size.y / 2.0);
+        let corners = CornerRadius {
+            sw: 0,
+            se: 0,
+            ..CornerRadius::same(radius::CONTROL as u8)
+        };
+        egui::Image::new((texture, size))
+            .corner_radius(corners)
+            .paint_at(ui, Rect::from_center_size(top, size));
+    }
+    let middle = plate.center_bottom() - vec2(0.0, line.y / 2.0);
+    painter.galley(middle - galley.size() / 2.0, galley, color.text);
 }
 
 /// A time beside the line. A click on it changes what it shows, which it remembers. Returns

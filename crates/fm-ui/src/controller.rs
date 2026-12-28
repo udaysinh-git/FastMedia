@@ -140,6 +140,8 @@ pub struct ControllerOutput {
     /// It is dragged, a menu is open or a key has the focus on it, so it must not hide.
     pub busy: bool,
     pub timeline: Option<Rect>,
+    /// The time under the pointer, over the timeline.
+    pub hover: Option<Duration>,
     pub play: Option<Rect>,
     /// The buttons of the menus, by the titles of these.
     pub menus: Vec<(String, Rect)>,
@@ -239,6 +241,7 @@ fn show_track(ui: &mut Ui, track: &Track, rect: Rect, label: f32, out: &mut Cont
     let shown = timeline(&mut middle, model, label);
     watch(&shown.response, out);
     out.timeline = Some(place);
+    out.hover = shown.hover;
     if let Some(event) = shown.event {
         let (command, to) = match event {
             TimelineEvent::Scrub(to) => (track.scrub, to),

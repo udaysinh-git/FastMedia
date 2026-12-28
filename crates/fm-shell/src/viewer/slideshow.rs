@@ -10,6 +10,7 @@ use fm_ui::t;
 #[cfg(feature = "video")]
 use fm_video::{Command as FilmOrder, Stage as Phase};
 
+use super::moves::To;
 use super::shuffle::Shuffle;
 use super::{SyncCx, Wake, canvas_region};
 use crate::commands::{Command, Contexts, Outcome};
@@ -308,8 +309,27 @@ impl Run {
             false
         };
         if goes {
+            if turn_page(window, item, sight, cx.now) {
+                // The next page counts like the next picture.
+                self.clock = Clock {
+                    item: Some(item),
+                    ..Clock::default()
+                };
+                self.cover = if skips || half.is_zero() {
+                    Cover::None
+                } else {
+                    Cover::Full
+                };
+                return;
+            }
             match self.choose(window, cx, item) {
-                Ok(next) => self.go(window, item, next, skips, half),
+                Ok(next) => {
+                    // Seen to its end, so it starts over the next time.
+                    if window.viewer.pages.count(item) > 1 {
+                        window.viewer.turn_page(item, To::First, cx.now);
+                    }
+                    self.go(window, item, next, skips, half);
+                }
                 // More of the folder may come.
                 Err(()) => {
                     self.skip = skips;
@@ -453,6 +473,16 @@ impl Run {
     }
 }
 
+/// Goes on inside a comic or a PDF, up to its last page.
+fn turn_page(window: &mut WindowState, item: ItemId, sight: Sight, now: Instant) -> bool {
+    let turns = sight == Sight::Still && window.viewer.turn_page(item, To::Next, now);
+    if turns {
+        window.viewer.named = None;
+        window.dirty |= Dirty::CHROME | Dirty::MEDIA;
+    }
+    turns
+}
+
 /// The item at this place, if a slideshow has something to show of it.
 fn shown(set: &SetSnapshot, at: usize) -> Option<ItemId> {
     let item = set.item_at(at)?;
@@ -558,6 +588,26 @@ mod tests {
             changes.push((now - start).as_secs());
         }
         assert_eq!(changes, [5, 10, 15, 17]);
+    }
+
+    #[test]
+    fn a_comic_shows_all_its_pages() {
+        let from = crate::state::Origin::System;
+        let mut window = WindowState::new(fm_core::ViewId(0), Mode::Viewer { from });
+        let view = fm_engine::ItemView {
+            pages: Some(3),
+            ..fm_engine::ItemView::default()
+        };
+        window.viewer.pages.follow(item(0), &view, || None);
+        let now = Instant::now();
+        assert!(!turn_page(&mut window, item(0), Sight::Waiting, now));
+        assert!(turn_page(&mut window, item(0), Sight::Still, now));
+        assert!(turn_page(&mut window, item(0), Sight::Still, now));
+        assert!(
+            !turn_page(&mut window, item(0), Sight::Still, now),
+            "the last"
+        );
+        assert_eq!(window.viewer.pages.page_of(item(0)), 2);
     }
 
     #[test]

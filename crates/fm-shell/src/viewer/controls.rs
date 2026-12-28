@@ -76,6 +76,8 @@ pub(crate) struct Controls {
     edge: Option<f32>,
     /// Since when the pointer is at that edge.
     at_edge: Option<Instant>,
+    /// The time under the pointer, over the timeline.
+    pub hover: Cell<Option<Duration>>,
     /// From the last pass of egui, in physical pixels.
     area: Cell<Option<Rect>>,
     parts: Cell<Parts>,
@@ -103,6 +105,7 @@ impl Default for Controls {
             zone: None,
             edge: None,
             at_edge: None,
+            hover: Cell::default(),
             area: Cell::default(),
             parts: Cell::default(),
             menus: RefCell::default(),
@@ -307,6 +310,10 @@ pub fn show(ctx: &Context, cx: &ScreenCx<'_>, region: Rect, out: &mut ScreenOut)
         _ => ControllerModel::default(),
     };
     model.controls.retain(|control| is_built(control, cx));
+    #[cfg(feature = "video")]
+    if let Some(line) = &mut model.timeline {
+        line.model.preview = viewer.parts.previews.show(ctx, controls.hover.get());
+    }
     if !model.is_empty() {
         let icon = if cx.window.full_screen {
             icon::CORNERS_IN
@@ -354,6 +361,10 @@ pub fn show(ctx: &Context, cx: &ScreenCx<'_>, region: Rect, out: &mut ScreenOut)
         timeline: done.timeline.map(pixels),
         play: done.play.map(pixels),
     });
+    if controls.hover.replace(done.hover) != done.hover {
+        // The picture for this time is asked for in the next frame.
+        ctx.request_repaint();
+    }
     let menus = done.menus.into_iter();
     let menus = menus.map(|(title, rect)| (title, pixels(rect)));
     controls.menus.replace(menus.collect());

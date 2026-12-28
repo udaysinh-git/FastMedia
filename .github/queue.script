@@ -8,6 +8,17 @@ expect name "2.mp3"
 expect playback "playing"
 expect name "3.mp3"
 expect playback "playing"
+
+# A song of another folder joins the queue after the last one, and the queue stays when it plays.
+drop player/2.mp3
+wait 300
+expect name "3.mp3"
+run playback.next
+expect name "2.mp3"
+expect playback "playing"
+run playback.previous
+expect name "3.mp3"
+expect playback "playing"
 run view.browser
 expect mode "browser"
 expect music "3.mp3"

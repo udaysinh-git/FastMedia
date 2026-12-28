@@ -12,9 +12,13 @@ use std::time::Duration;
 
 use egui::Ui;
 use fm_config::{AtEnd, PlaybackSettings, Repeat};
-use fm_core::{GridSource as _, ItemId, MediaKind, SetId, SetSnapshot};
+use fm_core::{
+    GridSource as _, ItemId, Location, MediaKind, PixelBuf, PlaceId, SetId, SetSnapshot, VPath,
+};
 use fm_engine::Engine;
 use fm_ui::audio::QueueRow;
+use fm_ui::t;
+use fm_ui::widgets::Notice;
 use fm_video::{Command as Order, Playback, Stage};
 
 use super::shuffle::Shuffle;
@@ -83,6 +87,37 @@ impl State {
             file,
             name: name.to_owned(),
         }
+    }
+
+    /// Files from anywhere on this computer, at the end. What plays keeps its place.
+    fn drop_in(&mut self, files: Vec<PathBuf>, playing: Option<&Path>) {
+        for path in files {
+            if playing == Some(&*path) {
+                continue;
+            }
+            let name = path.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            let file = File {
+                // It belongs to no folder that is open.
+                item: ItemId {
+                    set: SetId(u32::MAX),
+                    slot: self.next_id as u32,
+                },
+                kind: MediaKind::from_name(&name),
+                at: Location {
+                    place: PlaceId::LOCAL,
+                    path: VPath::local(path.clone()),
+                    member: None,
+                },
+                path,
+            };
+            self.list
+                .entries
+                .retain(|entry| entry.file.path != file.path);
+            let entry = self.entry(file, &name);
+            self.list.entries.push(entry);
+        }
+        self.list.is_own = true;
     }
 
     /// The entry that comes after the one at `now`, or before it. `songs` leaves out films, which
@@ -156,6 +191,7 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
             window.viewer.parts.queue.waiting.take().unwrap_or_default();
         video::play_aside(window, cx.engine, &song, Some(position));
     }
+    take_dropped(window, cx);
     step(window, cx.engine, true);
 
     let film = &window.viewer.film;
@@ -176,9 +212,16 @@ pub(super) fn follow(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake)
         let now = playing.as_deref().and_then(|path| queue.list.find(path));
         for index in now.into_iter().chain(rows) {
             let file = &queue.list.entries[index].file;
-            if file.kind == MediaKind::Audio && file.at.path.as_local().is_some() {
-                queue.tags.ask(&file.path, &waker);
+            if file.kind == MediaKind::Audio {
+                let servers = || cx.engine.servers();
+                queue.tags.ask(&file.path, &file.at, servers, &waker);
             }
+        }
+        // For the bar in the browser. The viewer has the cover from the player.
+        if let Some(index) = now.filter(|_| music.is_some()) {
+            let file = &queue.list.entries[index].file;
+            let servers = || cx.engine.servers();
+            queue.tags.ask_cover(&file.path, &file.at, servers, &waker);
         }
     }
 
@@ -469,6 +512,26 @@ pub(crate) fn add(window: &mut WindowState, engine: &Engine, items: &[ItemId]) -
     count
 }
 
+/// Songs and films that were dropped on a song go to the end of the queue.
+fn take_dropped(window: &mut WindowState, cx: &SyncCx<'_>) {
+    if window.viewer.film.kind() != Some(MediaKind::Audio) {
+        return;
+    }
+    let files = window.places.take_songs();
+    if files.is_empty() {
+        return;
+    }
+    refill(window, cx.engine);
+    let playing = window.viewer.film.open_file();
+    let playing = playing.map(|(_, _, path)| path.to_owned());
+    let count = files.len();
+    let queue = &mut window.viewer.parts.queue;
+    queue.drop_in(files, playing.as_deref());
+    let text = t!("queue-added", count = count);
+    window.viewer.say(Notice::new(text));
+    window.dirty |= Dirty::CHROME;
+}
+
 /// Begins a new random order.
 pub(crate) fn shuffle(window: &mut WindowState) {
     window.viewer.parts.queue.shuffle = Shuffle::default();
@@ -507,6 +570,12 @@ pub(crate) fn music(viewer: &ViewerState) -> Option<(Playback, String)> {
         }
     });
     Some((now, title))
+}
+
+/// The cover of that song, with the file that it belongs to.
+pub(crate) fn cover(viewer: &ViewerState) -> Option<(&Path, &PixelBuf)> {
+    let (_, _, path) = viewer.film.open_file()?;
+    Some((path, viewer.parts.queue.tags.cover_of(path)?))
 }
 
 /// The name of the file that plays in the browser, for scripts.
@@ -552,8 +621,6 @@ pub(super) fn note_rows(viewer: &ViewerState, rows: &Range<usize>) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-
-    use fm_core::{Location, PlaceId, VPath};
 
     use super::*;
 
@@ -605,6 +672,22 @@ mod tests {
         assert_eq!(queue.pick(Some(2), true, true, false, false), Some(0));
         assert_eq!(queue.pick(Some(2), false, false, false, true), Some(0));
         assert_eq!(queue.pick(Some(0), false, false, false, true), None);
+    }
+
+    #[test]
+    fn dropped_songs_go_to_the_end() {
+        let mut queue = queue(&[MediaKind::Audio; 2]);
+        let files = ["0", "elsewhere/a.mp3", "1"].map(PathBuf::from);
+        queue.drop_in(files.to_vec(), Some(Path::new("0")));
+        let paths: Vec<_> = queue
+            .list
+            .entries
+            .iter()
+            .map(|one| &one.file.path)
+            .collect();
+        assert_eq!(paths, ["0", "elsewhere/a.mp3", "1"].map(Path::new));
+        assert_eq!(queue.list.entries[1].name, "a.mp3");
+        assert!(queue.list.is_own);
     }
 
     #[test]

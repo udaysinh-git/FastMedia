@@ -470,6 +470,21 @@ impl WindowPlaces {
         }
     }
 
+    /// Songs and films that were dropped on a song, under the same condition.
+    #[cfg(feature = "video")]
+    pub(crate) fn take_songs(&self) -> Vec<PathBuf> {
+        let mut dropped = self.dropped.borrow_mut();
+        let is_one = |file: &PathBuf| {
+            let kind = fm_core::MediaKind::from_name(&file.to_string_lossy());
+            matches!(kind, fm_core::MediaKind::Audio | fm_core::MediaKind::Video)
+        };
+        if dropped.iter().all(is_one) {
+            std::mem::take(&mut *dropped)
+        } else {
+            Vec::new()
+        }
+    }
+
     fn register(&self, ctx: &Context) {
         let mut own = self.ctx.borrow_mut();
         if own.as_ref() != Some(ctx) {

@@ -46,6 +46,8 @@ pub(crate) mod model_shot;
 mod model_tools;
 mod parts;
 #[cfg(feature = "video")]
+mod previews;
+#[cfg(feature = "video")]
 pub(crate) mod queue;
 mod region;
 pub(crate) mod remember;

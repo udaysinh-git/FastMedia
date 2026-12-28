@@ -196,7 +196,7 @@ impl Side {
     }
 }
 
-fn texture(ctx: &Context, picture: &PixelBuf) -> TextureHandle {
+pub(crate) fn texture(ctx: &Context, picture: &PixelBuf) -> TextureHandle {
     let size = [picture.width as usize, picture.height as usize];
     let rows = (0..picture.height).flat_map(|y| picture.row(y));
     let bytes: Vec<u8> = rows.copied().collect();

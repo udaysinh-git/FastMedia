@@ -84,6 +84,30 @@ pub fn film_still(file: &Path, edge: u32, cancel: &Cancel) -> Result<FilmStill, 
     film_still_from(&source, &extension, kind, edge, cancel)
 }
 
+/// The picture of a film on a disk near a time: the last key frame before it.
+pub fn film_still_at(
+    file: &Path,
+    at: Duration,
+    edge: u32,
+    cancel: &Cancel,
+) -> Result<FilmStill, FilmError> {
+    let extension = file.extension().unwrap_or_default().to_string_lossy();
+    let library = library()?;
+    let source = LocalSource::open(file).map_err(|error| FilmError::Failed(error.to_string()))?;
+    let mut job = Job {
+        library,
+        source: &source,
+        name: format!("file.{extension}"),
+        kind: MediaKind::Video,
+        edge,
+        at: Some(at),
+        cancel,
+        until: Instant::now() + MOST,
+        times: StillTimes::default(),
+    };
+    job.make(true)
+}
+
 /// Makes a still of a file on a server or in an archive.
 pub fn film_still_from(
     source: &dyn ByteSource,
@@ -100,6 +124,7 @@ pub fn film_still_from(
         name: format!("file.{extension}"),
         kind,
         edge,
+        at: None,
         cancel,
         until,
         times: StillTimes::default(),
@@ -120,6 +145,8 @@ struct Job<'a> {
     name: String,
     kind: MediaKind,
     edge: u32,
+    /// Only the picture near this time will do, and no cover.
+    at: Option<Duration>,
     cancel: &'a Cancel,
     until: Instant,
     times: StillTimes,
@@ -173,7 +200,8 @@ impl<'a> Job<'a> {
             film,
             codec,
         };
-        if let Some(cover) = streams.iter().find(|stream| stream.is_picture) {
+        let cover = streams.iter().find(|stream| stream.is_picture);
+        if let Some(cover) = cover.filter(|_| self.at.is_none()) {
             match self.cover(&input, cover, &facts) {
                 Ok(still) => return Ok(still),
                 Err(FilmError::Cancelled) => return Err(FilmError::Cancelled),
@@ -190,7 +218,11 @@ impl<'a> Job<'a> {
 
         let mut best: Option<(usize, PixelBuf, Frame)> = None;
         let mut last_key = None;
-        let places: &[f64] = if seeks && duration.is_some() {
+        let near = self.at.zip(duration);
+        let near = near.map(|(at, length)| [at.as_secs_f64() / length.max(0.001)]);
+        let places: &[f64] = if let Some(near) = &near {
+            near
+        } else if seeks && duration.is_some() {
             &[tune::VIDEO_FRAME_AT.get() / 100.0, PLACES[0], PLACES[1]]
         } else {
             &[0.0]

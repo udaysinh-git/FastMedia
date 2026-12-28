@@ -76,6 +76,7 @@ pub(super) fn model(cx: &MenuCx<'_>) -> ControllerModel {
                 .collect(),
             loop_points: now.loop_points,
             marks: marks::ticks(cx),
+            preview: None,
         },
         scrub: "playback.scrub_to",
         seek: "playback.seek_to",
