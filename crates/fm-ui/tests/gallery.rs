@@ -42,17 +42,18 @@ macro_rules! draws {
 }
 
 draws!(
-    controls, text, icons, menu, dialog, message, overlay, scripts
+    controls, text, icons, menu, dialog, message, overlay, switches, fields, lists, keys, scripts
 );
 
 #[test]
 fn every_page_has_a_test() {
     let names = pages::PAGES.iter().map(|page| page.name);
-    let tested = "controls text icons menu dialog message overlay scripts";
+    let tested =
+        "controls text icons menu dialog message overlay switches fields lists keys scripts";
     assert_eq!(names.collect::<Vec<_>>().join(" "), tested);
 }
 
-/// Every button, switch and menu row says what it is.
+/// Every control says what it is.
 #[test]
 fn every_control_has_a_name() {
     use egui::Role;
@@ -66,7 +67,17 @@ fn every_control_has_a_name() {
             let node = node.accesskit_node();
             if matches!(
                 node.role(),
-                Role::Button | Role::MenuItem | Role::MenuItemCheckBox
+                Role::Button
+                    | Role::MenuItem
+                    | Role::MenuItemCheckBox
+                    | Role::ComboBox
+                    | Role::ListBox
+                    | Role::ListBoxOption
+                    | Role::RadioButton
+                    | Role::RadioGroup
+                    | Role::Slider
+                    | Role::Switch
+                    | Role::TextInput
             ) {
                 controls += 1;
                 let name = node.label().unwrap_or_default();

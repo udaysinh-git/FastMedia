@@ -13,6 +13,9 @@ use fm_ui::widgets::{
     Preview, Text, plate, text_plate, tooltip_now,
 };
 
+#[path = "forms.rs"]
+mod forms;
+
 /// One picture.
 pub struct Page {
     pub name: &'static str,
@@ -45,6 +48,10 @@ pub const PAGES: &[Page] = &[
     Page::new("dialog", vec2(640.0, 400.0), dialog),
     Page::new("message", vec2(640.0, 400.0), message),
     Page::new("overlay", vec2(900.0, 420.0), overlay),
+    Page::new("switches", vec2(760.0, 700.0), forms::switches),
+    Page::new("fields", vec2(760.0, 700.0), forms::fields),
+    Page::new("lists", vec2(760.0, 940.0), forms::lists),
+    Page::new("keys", vec2(760.0, 580.0), forms::keys),
     Page {
         system_fonts: true,
         ..Page::new("scripts", vec2(760.0, 720.0), scripts)
@@ -103,7 +110,7 @@ pub fn shots() -> Vec<Shot> {
             add("touch", 1.0, &touch);
             add("long", 1.0, &long);
         }
-        if matches!(page.name, "controls" | "text") {
+        if matches!(page.name, "controls" | "text" | "switches") {
             add("dark-1.5x", 1.5, &dark);
             add("dark-2x", 2.0, &dark);
         }
