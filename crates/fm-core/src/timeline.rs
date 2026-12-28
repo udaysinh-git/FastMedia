@@ -48,10 +48,14 @@ pub enum Mark {
     GridPresent,
     /// Every cell on screen has its thumbnail.
     ThumbsPresent,
+    /// The GPU has drawn the first picture. Without a real one that takes long after the present. A
+    /// measurement sets this one and the next.
+    FirstDrawn,
+    ThumbsDrawn,
 }
 
 impl Mark {
-    pub const ALL: [Mark; 23] = [
+    pub const ALL: [Mark; 25] = [
         Mark::T0,
         Mark::Main,
         Mark::SettingsRead,
@@ -75,6 +79,8 @@ impl Mark {
         Mark::InterfacePresent,
         Mark::GridPresent,
         Mark::ThumbsPresent,
+        Mark::FirstDrawn,
+        Mark::ThumbsDrawn,
     ];
 
     /// The name in the timing file.
@@ -103,6 +109,8 @@ impl Mark {
             Mark::InterfacePresent => "interface_present",
             Mark::GridPresent => "grid_present",
             Mark::ThumbsPresent => "thumbs_present",
+            Mark::FirstDrawn => "first_drawn",
+            Mark::ThumbsDrawn => "thumbs_drawn",
         }
     }
 }
