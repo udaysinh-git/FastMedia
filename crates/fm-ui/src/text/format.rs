@@ -1,9 +1,29 @@
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::t;
 
+static DECIMAL_MARK: OnceLock<String> = OnceLock::new();
+
+/// The one that the user has chosen in the system. Without this call the translation has its own,
+/// as for a mark that a number field could not read again.
+pub fn set_decimal_mark(mark: String) {
+    if matches!(&*mark, "." | ",") {
+        let _ = DECIMAL_MARK.set(mark);
+    }
+}
+
+pub(crate) fn decimal_mark() -> String {
+    let mark = DECIMAL_MARK.get().cloned();
+    mark.unwrap_or_else(|| t!("kit-decimal-mark"))
+}
+
 /// `11.8 MB`, with one decimal from a kilobyte on. A kilobyte has 1000 bytes.
 pub fn file_size(bytes: u64) -> String {
+    with_mark(bytes, &decimal_mark())
+}
+
+fn with_mark(bytes: u64, mark: &str) -> String {
     if bytes < 1000 {
         return t!("kit-size-bytes", count = bytes);
     }
@@ -16,7 +36,6 @@ pub fn file_size(bytes: u64) -> String {
         step += 1;
         tenths = rounded_tenths(bytes, unit);
     }
-    let mark = t!("kit-decimal-mark");
     let size = format!("{}{mark}{}", tenths / 10, tenths % 10);
     match step {
         0 => t!("kit-size-kb", size = size),
@@ -81,6 +100,11 @@ mod tests {
         for (bytes, text) in sizes {
             assert_eq!(file_size(bytes), text);
         }
+    }
+
+    #[test]
+    fn sizes_take_the_mark_of_the_system() {
+        assert_eq!(with_mark(11_800_000, ","), "11,8 MB");
     }
 
     #[test]

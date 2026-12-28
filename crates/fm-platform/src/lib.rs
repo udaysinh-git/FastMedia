@@ -41,7 +41,7 @@ pub use strip::{
     EventSink, FrameError, MenuItem, PlatformEvent, StripButton, StripLayout, StripRect,
     WindowFrame,
 };
-pub use time::{date_text, local_time};
+pub use time::{date_text, decimal_mark, local_time};
 pub use unplug::can_be_unplugged;
 pub use usual::{double_click_time, high_contrast, reduces_motion};
 pub use volume::volume_of;
