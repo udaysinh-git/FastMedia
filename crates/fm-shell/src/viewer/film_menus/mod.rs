@@ -85,7 +85,7 @@ pub(super) fn model(cx: &MenuCx<'_>) -> ControllerModel {
         notch: 2.0,
         title: t!("playback-volume"),
         value: now.volume,
-        range: 0.0..=100.0,
+        range: 0.0..=130.0,
         idle: now.muted,
     };
     let mut controls = vec![

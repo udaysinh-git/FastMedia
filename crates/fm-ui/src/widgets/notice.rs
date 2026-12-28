@@ -21,6 +21,8 @@ pub struct Notice {
     pub action: Option<String>,
     /// Stays until the user answers it, for errors that need a decision.
     pub stays: bool,
+    /// Takes the place of an older one about the same thing, whose button would be out of date.
+    pub topic: Option<&'static str>,
 }
 
 impl Notice {
@@ -38,6 +40,11 @@ impl Notice {
 
     pub fn stays(mut self) -> Self {
         self.stays = true;
+        self
+    }
+
+    pub fn topic(mut self, topic: &'static str) -> Self {
+        self.topic = Some(topic);
         self
     }
 
@@ -89,6 +96,18 @@ impl Notices {
             return *number;
         }
         self.last_number += 1;
+        if notice.topic.is_some() {
+            self.waiting.retain(|(_, old)| old.topic != notice.topic);
+            if let Some(shown) = &mut self.shown
+                && shown.notice.topic == notice.topic
+                && !shown.leaving
+            {
+                shown.number = self.last_number;
+                shown.until = notice.length().map(|length| now + length);
+                shown.notice = notice;
+                return self.last_number;
+            }
+        }
         self.waiting.push_back((self.last_number, notice));
         self.last_number
     }
@@ -276,6 +295,22 @@ mod tests {
         notices.shown.as_mut().unwrap().held = false;
         let later = later + WITH_ACTION;
         assert_eq!(notices.step(later, at(0.0)), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn a_newer_one_about_the_same_thing_takes_the_place() {
+        let start = Instant::now();
+        let mut notices = Notices::default();
+        let about = |text: &str| Notice::new(text).action("Undo").topic("files");
+        let first = notices.push(about("One"), start);
+        let _ = notices.step(start, at(1.0));
+        let _ = notices.step(start, at(1.0));
+        notices.push(Notice::new("Other"), start);
+        let second = notices.push(about("Two"), start);
+        assert_ne!(first, second);
+        let shown = notices.shown.as_ref().unwrap();
+        assert_eq!((shown.number, &*shown.notice.text), (second, "Two"));
+        assert_eq!(notices.waiting.len(), 1);
     }
 
     #[test]

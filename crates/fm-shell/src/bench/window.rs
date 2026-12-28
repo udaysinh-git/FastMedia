@@ -31,6 +31,8 @@ const USAGE: &str = "usage: fastmedia --bench-window <folder> [--runs N] [--json
 const PATIENCE: Duration = Duration::from_secs(120);
 /// For a whole pass. A window that hangs is ended after that.
 const MOST: Duration = Duration::from_secs(240);
+/// What is measured is kept when the window does not close in this time.
+const CLOSE: Duration = Duration::from_secs(15);
 /// The window is at rest after this time without a frame.
 const QUIET: Duration = Duration::from_secs(1);
 const LOOK_AGAIN: Duration = Duration::from_millis(1);
@@ -196,20 +198,25 @@ pub fn pass(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
     trace::set_on(true);
     thread::spawn(end_when_it_hangs);
     let name = name.to_string_lossy().into_owned();
+    let report = PathBuf::from(report);
     let thread = thread::spawn(move || {
-        let result = driver.drive(&name);
-        step(if result.is_ok() {
-            "quit"
-        } else {
-            "quit after an error"
+        let result = driver.drive(&name).and_then(|(text, json)| {
+            say(&text)?;
+            fs::write(&report, json).map_err(|error| error.to_string())
         });
+        step("quit");
         driver.command("app.quit");
+        let is_done = result.is_ok();
+        // The main thread waits for the result, and may never come to it.
+        thread::spawn(move || {
+            thread::sleep(CLOSE);
+            eprintln!("fastmedia: the window of the {name} pass does not close");
+            std::process::exit(i32::from(!is_done));
+        });
         result
     });
     shell.run(Options::default(), startup).map_err(error)?;
-    let (text, json) = thread.join().map_err(|_| "the bench has crashed")??;
-    say(&text)?;
-    fs::write(report, json).map_err(|error| error.to_string())
+    thread.join().map_err(|_| "the bench has crashed")?
 }
 
 struct Driver {

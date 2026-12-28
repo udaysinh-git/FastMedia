@@ -443,7 +443,7 @@ impl AppWindow {
             _ => {}
         }
         let is_key = matches!(event, WindowEvent::KeyboardInput { .. });
-        let asks = is_key && self.state.places.asks();
+        let asks = is_key && (self.state.places.asks() || self.state.files.asks());
         let wants_keys = asks || self.ui.as_ref().is_some_and(|ui| ui.wants(event));
         let routed = self.route(now, wants_keys, |router, cx| router.route(event, cx));
         // egui needs these for its own records, whoever acts on them.

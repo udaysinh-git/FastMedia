@@ -289,6 +289,13 @@ impl Servers {
         Some(connection.url(location.path.as_bytes()))
     }
 
+    /// Whether something about the files of this place may stay on this computer. Never blocks.
+    pub fn may_keep(&self, location: &Location) -> bool {
+        let open = self.0.open();
+        let place = open.get(&location.place);
+        place.is_some_and(|place| place.connection.cache_files)
+    }
+
     /// Bytes that are there and all bytes, for a file that is being fetched. Never blocks.
     pub fn fetching(&self, location: &Location) -> Option<(u64, u64)> {
         self.0.storage_of(location)?.fetching(&location.path)
@@ -350,6 +357,10 @@ impl Servers {
 
     pub fn url(&self, _: &Location) -> Option<String> {
         None
+    }
+
+    pub fn may_keep(&self, _: &Location) -> bool {
+        false
     }
 
     pub fn fetching(&self, _: &Location) -> Option<(u64, u64)> {
