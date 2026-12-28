@@ -30,6 +30,8 @@ pub(crate) struct Parts {
     pub document_text: document_text::State,
     pub tools: tools::State,
     #[cfg(feature = "video")]
+    pub queue: super::queue::State,
+    #[cfg(feature = "video")]
     pub subtitles: super::subtitle_room::State,
     pub remember: remember::State,
 }
@@ -46,6 +48,8 @@ const SHOWN: &[fn(&mut Ui, &ScreenCx<'_>, &mut ScreenOut)] = &[
     document_text::show,
     compare::show,
     slideshow::show,
+    #[cfg(feature = "video")]
+    super::queue::show,
     tools::show,
     go_to::show,
     context::show,

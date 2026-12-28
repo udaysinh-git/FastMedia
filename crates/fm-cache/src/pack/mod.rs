@@ -138,6 +138,12 @@ pub trait ThumbStore: Send + Sync {
     /// All that is known about the files of a folder, from one read of the index and one of the
     /// tiny pictures. `None` for a folder that was never seen.
     fn known(&self, folder: &Location) -> Option<KnownFolder>;
+
+    /// Whether there is space for thumbnails that nobody has asked for. The last fifth is kept
+    /// for those that somebody has, so the others never push them out.
+    fn has_room(&self) -> bool {
+        true
+    }
 }
 
 /// What the store knows about a folder without a look at its files. It may be older than they are,
@@ -453,6 +459,10 @@ impl ThumbStore for PackThumbs {
         }
     }
 
+    fn has_room(&self) -> bool {
+        self.shared.has_room()
+    }
+
     fn known(&self, folder: &Location) -> Option<KnownFolder> {
         let shared = &self.shared;
         let writes = shared.may_write(false);
@@ -485,6 +495,10 @@ impl ThumbStore for PackThumbs {
 }
 
 impl Shared {
+    fn has_room(self: &Arc<Self>) -> bool {
+        self.may_write(true) && lock(&self.state).total < self.limit / 5 * 4
+    }
+
     /// Whether this process is the one that writes. The first call asks, and later ones only when
     /// something is to be written, as the other process may have ended.
     fn may_write(self: &Arc<Self>, is_needed: bool) -> bool {

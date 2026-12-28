@@ -176,9 +176,12 @@ fn rows(ui: &mut Ui, cx: &ScreenCx<'_>, browser: &BrowserState, out: &mut Screen
             selected: current == Some(place),
             state: None,
         };
-        if row.show(ui, cx).clicked() {
-            let path = place.path.to_string_lossy();
+        let response = row.show(ui, cx);
+        let path = place.path.to_string_lossy();
+        if response.clicked() {
             out.commands.push(with("places.open", &path));
+        } else if response.middle_clicked() {
+            out.commands.push(with("browse.open_in_window", &path));
         }
     }
     ui.add_space(space::S8);
@@ -205,6 +208,12 @@ fn rows(ui: &mut Ui, cx: &ScreenCx<'_>, browser: &BrowserState, out: &mut Screen
         );
         if response.clicked() {
             out.commands.push(open.clone());
+        } else if response.middle_clicked() {
+            let folder = open.arg.clone();
+            out.commands.push(Command {
+                arg: folder,
+                ..Command::new("browse.open_in_window")
+            });
         }
         let mut entries = vec![
             MenuEntry::item(open, t!("places-open")),
