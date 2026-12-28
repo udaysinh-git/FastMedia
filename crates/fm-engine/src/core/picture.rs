@@ -633,14 +633,25 @@ impl Core {
             || differs(have.mtime_ns.map(i128::from), seen.mtime_ns.map(i128::from))
             || matches!((&have.etag, &seen.etag), (Some(a), Some(b)) if a != b);
         if changed {
-            if let Some(job) = self.jobs.iter().find(|job| Some(job.id) == picture.job) {
-                job.cancel.cancel();
-            }
-            self.drop_pixels(id);
-            if let Some(picture) = self.pics.get_mut(&id) {
-                picture.job = None;
-            }
-            self.publish(id);
+            self.start_over(id);
+        }
+    }
+
+    fn start_over(&mut self, id: PicId) {
+        let job = self.pics.get(&id).and_then(|picture| picture.job);
+        if let Some(job) = self.jobs.iter().find(|running| Some(running.id) == job) {
+            job.cancel.cancel();
+        }
+        self.drop_pixels(id);
+        if let Some(picture) = self.pics.get_mut(&id) {
+            picture.job = None;
+        }
+        self.publish(id);
+    }
+
+    pub(super) fn decode_again(&mut self) {
+        for id in self.pics.keys().copied().collect::<Vec<_>>() {
+            self.start_over(id);
         }
     }
 

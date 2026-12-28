@@ -604,6 +604,10 @@ impl App {
         settings::tune(&new);
         if new != config.settings {
             follow(&self.shared.engine, &new);
+            let profiles = |settings: &Settings| settings.is_on("image.use_profiles");
+            if profiles(&new) != profiles(&config.settings) {
+                self.shared.engine.decode_again();
+            }
         }
         for window in &mut self.windows {
             window.settings_changed(&new);
