@@ -20,7 +20,7 @@ use crate::redraw::Dirty;
 const SCROLL: f32 = 120.0;
 /// Two fingers have to go this far to the side for another item, in logical pixels.
 pub(super) const SWIPE: f32 = 60.0;
-/// The system does not say when the fingers leave the trackpad, so a pause ends a swipe.
+/// The system does not say when the fingers leave a trackpad, so a pause ends a swipe there.
 const SWIPE_PAUSE: Duration = Duration::from_millis(150);
 
 /// Shows pictures, and the empty canvas behind the message for a file that has none. The commands
@@ -40,6 +40,11 @@ pub(super) struct Swipe {
 }
 
 impl Swipe {
+    /// The fingers are up, so the next movement is another swipe.
+    pub fn end(&mut self) {
+        *self = Self::default();
+    }
+
     /// Returns the side of the next item when the fingers have gone far enough.
     pub fn go(&mut self, delta: f32, far: f32, now: Instant) -> Option<Side> {
         if !tune::SWIPE.is_on() {
@@ -138,6 +143,10 @@ impl MediaView for ImageView {
                 }
                 return Handled::Yes;
             }
+            PointerKind::FingersUp => {
+                self.swipe.end();
+                return Handled::Yes;
+            }
             _ => return Handled::No,
         }
         *cx.dirty |= Dirty::MEDIA;
@@ -202,5 +211,9 @@ mod tests {
         assert_eq!(go(10, -40.0), Some(Side::Right));
         assert_eq!(go(20, -400.0), None, "the same swipe");
         assert_eq!(go(400, 70.0), Some(Side::Left));
+        assert_eq!(go(410, 70.0), None);
+        swipe.end();
+        let soon = start + Duration::from_millis(420);
+        assert_eq!(swipe.go(70.0, 60.0, soon), Some(Side::Left), "another one");
     }
 }
