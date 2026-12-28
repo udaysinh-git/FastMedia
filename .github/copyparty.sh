@@ -5,6 +5,7 @@
 # with the runner.
 #   3923  as it starts without options: HTTP and HTTPS with the certificate that comes with it
 #   3924  only HTTPS, with a certificate of its own
+#   3925  has the folder "desk" for writing, and nothing else. Links can be made there
 #   3926  with --usernames
 #   3927  only HTTP
 #   3928  blocks an address after the second wrong password
@@ -72,6 +73,16 @@ start() {
   local port=$1
   shift
   mkdir -p "home$port"
+  local volumes
+  if [ "$port" = 3925 ]; then
+    volumes=$(printf '[/desk]\n  %s/desk\n  accs:\n    r: guest\n    rwmd: viewer\n' "$work")
+  else
+    volumes=$(
+      printf '[/corpus]\n  %s/corpus\n  accs:\n    r: viewer\n' "$work"
+      printf '[/photos]\n  %s/photos\n  accs:\n    r: viewer\n' "$work"
+      printf '[/family/holiday]\n  %s/holiday\n  accs:\n    r: guest\n' "$work"
+    )
+  fi
   (
     umask 077
     {
@@ -82,9 +93,7 @@ start() {
       echo "[accounts]"
       echo "  viewer: $viewer"
       echo "  guest: $guest"
-      printf '[/corpus]\n  %s/corpus\n  accs:\n    r: viewer\n' "$work"
-      printf '[/photos]\n  %s/photos\n  accs:\n    r: viewer\n' "$work"
-      printf '[/family/holiday]\n  %s/holiday\n  accs:\n    r: guest\n' "$work"
+      echo "$volumes"
     } >"$port.conf"
   )
   # Each one keeps its certificate and its sessions in a folder of its own.
@@ -94,14 +103,17 @@ start() {
 
 start 3923
 start 3924 https-only "cert: $work/server.pem"
+mkdir -p desk
+start 3925 "shr: /share"
 start 3926 usernames
 start 3927 http-only
 start 3928 "ban-pw: 1,60,60"
-for port in 3923 3924 3926 3927 3928; do wait_for "$port"; done
+for port in 3923 3924 3925 3926 3927 3928; do wait_for "$port"; done
 
 {
   echo "FM_TEST_COPYPARTY=copyparty://127.0.0.1/corpus"
   echo "FM_TEST_COPYPARTY_PASSWORD=$viewer"
   echo "FM_TEST_COPYPARTY_GUEST=$guest"
+  echo "FM_TEST_DESK=$work/desk"
   echo "FM_TEST_COPYPARTY_CERTIFICATE=$fingerprint"
 } >>"$GITHUB_ENV"

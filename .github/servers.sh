@@ -33,6 +33,7 @@ ssh-keygen -q -t ed25519 -N '' -f "$work/host_key"
 ssh-keygen -q -t ed25519 -N '' -f "$work/user_key"
 sudo install -d -m 700 -o viewer -g viewer /home/viewer/.ssh
 sudo install -m 600 -o viewer -g viewer "$work/user_key.pub" /home/viewer/.ssh/authorized_keys
+sudo install -d -m 777 "$work/shelf"
 sudo mkdir -p /run/sshd
 cat >"$work/sshd_config" <<EOF
 ListenAddress 127.0.0.1
@@ -52,6 +53,7 @@ wait_for 2222
   echo "FM_TEST_SFTP=sftp://viewer@127.0.0.1:2222$work/corpus"
   echo "FM_TEST_SFTP_PASSWORD=$sftp_password"
   echo "FM_TEST_SFTP_FOLDER=$work/photos"
+  echo "FM_TEST_SFTP_DESK=$work/shelf"
   echo "FM_TEST_SFTP_KEY=$work/user_key"
   echo "FM_TEST_SFTP_HOST_KEY=$(ssh-keygen -l -f "$work/host_key.pub" | cut -d' ' -f2)"
 } >>"$GITHUB_ENV"

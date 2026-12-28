@@ -680,7 +680,15 @@ impl<'b> Work<'_, 'b> {
                     self.done(left);
                     return Ok(Some(to));
                 }
-                match self.choose(from, &to)? {
+                // The place that copyparty keeps for an upload that is not finished.
+                let is_begun = self.cx.goes_on && tries == 0 && old.size == 0 && about.size > 0;
+                let is_begun = is_begun && !old.is_folder && matches!(to, Side::There(..));
+                let choice = if is_begun {
+                    Choice::Replace
+                } else {
+                    self.choose(from, &to)?
+                };
+                match choice {
                     Choice::Skip => {
                         let left = self.state.bytes_left.saturating_sub(about.size);
                         self.done(left);
