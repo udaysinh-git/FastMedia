@@ -52,7 +52,7 @@ mod sleep;
 mod slideshow;
 mod stats;
 #[cfg(feature = "video")]
-mod subtitle_room;
+pub(crate) mod subtitle_room;
 pub(crate) mod tools;
 
 use std::cell::RefCell;

@@ -75,6 +75,11 @@ impl Film {
         Some(self.shape.read(player))
     }
 
+    /// What plays. A file of a server has its address here.
+    pub(super) fn file(&self) -> Option<&Path> {
+        self.item.as_ref().map(|(_, file)| file.as_path())
+    }
+
     /// `None` while no video and no sound is in the viewer.
     pub fn kind(&self) -> Option<MediaKind> {
         self.kind.filter(|_| self.item.is_some())
@@ -118,10 +123,6 @@ impl Film {
                 }
             }
             Readout::Audio => t!("playback-audio-now", track = name(chosen(TrackKind::Audio))),
-            Readout::Subtitles => {
-                let track = chosen(TrackKind::Subtitle).filter(|_| now.subtitles_shown);
-                t!("playback-subtitles-now", track = name(track))
-            }
             Readout::Text => return None,
         })
     }
