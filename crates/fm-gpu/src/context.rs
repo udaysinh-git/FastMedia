@@ -424,7 +424,9 @@ fn adapters(
         })
         .collect();
     let timeline = Timeline::global();
-    timeline.mark(Mark::AdaptersFound);
+    if !found.is_empty() {
+        timeline.mark(Mark::AdaptersFound);
+    }
     timeline.note(begun.elapsed(), || {
         let names: Vec<_> = found.iter().map(|c| c.info.name.as_str()).collect();
         let took = begun.elapsed().as_millis();

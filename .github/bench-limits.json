@@ -4,7 +4,7 @@
   "cold JPEG, 24 MP": { "linux": 130, "windows": 175, "macos": 125 },
   "cold JPEG, 2 MP": { "linux": 47, "windows": 54, "macos": 30 },
   "cold start, picture": { "linux": 1000, "windows": 10000, "macos": 9000 },
-  "warm start, picture": { "linux": 300, "windows": 250, "macos": 1000 },
+  "warm start, picture": { "linux": 300, "windows": 200, "macos": 1000 },
   "cold start, thumbnails": { "linux": 1500, "windows": 12000, "macos": 11000 },
   "warm start, thumbnails": { "linux": 800, "windows": 1000, "macos": 2200 },
   "cold start, window": { "linux": 1300, "windows": 9000, "macos": 9000 },
