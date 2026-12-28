@@ -1,8 +1,8 @@
 //! Chooses the way of the frames for each film, and another one when the first fails.
 //!
 //! mpv has one render context at a time and reads its kind only once. For another kind the video
-//! output is closed, the context made anew and the output opened again, which mpv follows with an
-//! exact seek to the present position. Sound, tracks and pause stay as they are.
+//! output is closed, the context made anew and the output opened again, and the film goes back to its
+//! position. Sound, tracks and pause stay as they are.
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use fm_core::{MediaKind, tune};
 use fm_gpu::{GpuContext, wgpu};
-use fm_mpv_sys::{Handle, RenderContext};
+use fm_mpv_sys::{Format, Handle, RenderContext, Value};
 
 use super::control::{Control, Session, report};
 use crate::port::{self, Broken, FramePath, FramePort, Frames};
@@ -141,8 +141,19 @@ impl Control {
             session.way.failed = Some(generation);
         }
         let gpu = self.gpu_for_films(session);
+        let handle = session.mpv.handle().clone();
+        let position = handle.get("time-pos", Format::Float);
         if let Err(error) = self.go(session, gpu) {
             tracing::error!(error, "a film has lost its picture");
+        }
+        // mpv seeks by itself, but from the time of the sound, which is behind that of a paused
+        // picture while there is no video output.
+        if let Value::Float(at) = position
+            && matches!(handle.get("seekable", Format::Flag), Value::Flag(true))
+        {
+            let to = at.max(0.0).to_string();
+            let back = handle.command(&[b"seek", to.as_bytes(), b"absolute+exact"]);
+            report(back, "seek");
         }
     }
 
@@ -233,6 +244,13 @@ impl Control {
         // All of them load otherwise, also one for Direct3D 9, which many machines refuse with an error.
         let only = handle.set("gpu-hwdec-interop", "d3d11va");
         report(only, "gpu-hwdec-interop");
+        // The same primaries and the same edge of the gamut as through main memory. mpv leaves those
+        // of BT.601 as they are otherwise, and makes colours paler that BT.709 does not have.
+        report(handle.set("target-prim", "bt.709"), "target-prim");
+        report(
+            handle.set("gamut-mapping-mode", "clip"),
+            "gamut-mapping-mode",
+        );
         let updated = Arc::clone(&self.shared.exchange);
         // SAFETY: the port keeps the device, which has a lock for its threads. Only the thread of
         // the frames uses the context while mpv draws.

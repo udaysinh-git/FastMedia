@@ -213,8 +213,12 @@ fn a_film_plays_pauses_and_seeks() {
     let mut last = rest;
     for size in [[161, 91], [853, 479], [64, 200]] {
         player.set_output(&bench.gpu, size);
-        let frame = bench.frame_after(last);
-        assert_eq!(frame.size, size);
+        // One more of the old size can come first.
+        let is_right = |frame: &SurfaceFrame| frame.revision > last && frame.size == size;
+        bench.until("the new size", |_| {
+            player.frame().is_some_and(|f| is_right(&f))
+        });
+        let frame = player.frame().unwrap();
         assert!(is_red(bench.color(&frame)), "{:?}", bench.color(&frame));
         last = frame.revision;
     }
@@ -272,10 +276,15 @@ fn a_paused_film_also_falls_back() {
     let rest = player.frame().unwrap().revision;
     player.break_frames();
     player.set_output(&bench.gpu, [160, 90]);
-    let small = bench.frame_after(rest);
-    assert_eq!(small.size, [160, 90]);
-    bench.until_color("the same picture", is_blue);
-    let now = bench.until("the way", |now| now.frames == FramePath::Memory);
+    bench.until("the way", |now| now.frames == FramePath::Memory);
+    bench.until("a small picture", |_| {
+        let is_right = |f: SurfaceFrame| f.revision > rest && f.size == [160, 90];
+        player.frame().is_some_and(is_right)
+    });
+    // Where it stays, after all seeks.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(is_blue(bench.color(&player.frame().unwrap())));
+    let now = player.playback();
     assert!(now.paused);
     assert!((now.position.as_secs_f64() - 3.0).abs() < 0.1, "{now:?}");
 }
@@ -402,12 +411,20 @@ fn the_colours_are_those_of_main_memory() {
         let [Some(memory), Some(gpu)] = shown else {
             return;
         };
-        let places = (0..12).flat_map(|x| (0..6).map(move |y| [27 + x * 53, 30 + y * 60]));
+        // The middle of each bar, since the ways enlarge the colours at an edge differently. The
+        // lowest row has other widths.
+        let middles = [40, 114, 182, 250, 318, 386, 454, 522, 600];
+        let upper = [100, 222, 252].map(|y| middles.map(|x| [x, y]));
+        let lowest = [40, 130, 250, 600].map(|x| [x, 312]);
+        let places = upper.into_iter().flatten().chain(lowest);
         let mut most = 0;
         let mut worst = None;
         for [x, y] in places {
             let [a, b] = [&memory, &gpu].map(|image| around(image, [x, y]));
             let far = (0..3).map(|at| a[at].abs_diff(b[at])).max().unwrap();
+            if far > 3 {
+                eprintln!("{name} at {x}, {y}: {a:?} and {b:?}");
+            }
             if far > most || worst.is_none() {
                 (most, worst) = (far, Some(([x, y], a, b)));
             }
