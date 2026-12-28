@@ -135,15 +135,17 @@ enum After {
 
 /// `is_queued` says that the user has put the file into the queue.
 fn after(settings: &PlaybackSettings, kind: MediaKind, is_queued: bool) -> After {
-    match (settings.repeat, settings.at_end) {
-        (Repeat::One, _) | (Repeat::Off, AtEnd::RepeatFile) => After::Again,
-        (Repeat::Folder, _) | (_, AtEnd::RepeatFolder) => After::Next { around: true },
-        (_, AtEnd::Stop | AtEnd::RepeatFile) => After::Stay,
-        (_, AtEnd::NextSameKind) => After::Next { around: false },
-        (_, AtEnd::SongsGoOn) if kind == MediaKind::Audio || is_queued => {
-            After::Next { around: false }
-        }
-        (_, AtEnd::SongsGoOn) => After::Stay,
+    match settings.repeat {
+        Repeat::One => return After::Again,
+        Repeat::Folder => return After::Next { around: true },
+        Repeat::Off => {}
+    }
+    match settings.at_end {
+        AtEnd::RepeatFile => After::Again,
+        AtEnd::RepeatFolder => After::Next { around: true },
+        AtEnd::Stop => After::Stay,
+        AtEnd::SongsGoOn if kind != MediaKind::Audio && !is_queued => After::Stay,
+        AtEnd::SongsGoOn | AtEnd::NextSameKind => After::Next { around: false },
     }
 }
 
@@ -505,6 +507,14 @@ pub(crate) fn music(viewer: &ViewerState) -> Option<(Playback, String)> {
         }
     });
     Some((now, title))
+}
+
+/// The name of the file that plays in the browser, for scripts.
+#[cfg(feature = "automation")]
+pub(crate) fn music_file(viewer: &ViewerState) -> Option<String> {
+    viewer.film.music().filter(Playback::is_playing)?;
+    let (_, _, path) = viewer.film.open_file()?;
+    Some(path.file_name()?.to_string_lossy().into_owned())
 }
 
 /// How many entries the list beside the cover has, and which one plays.

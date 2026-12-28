@@ -1,0 +1,27 @@
+# Next to smoke.sh: three songs of 6 seconds and a picture. Each song starts by itself, and the third
+# goes on in the browser.
+expect name "1.mp3"
+expect playback "playing"
+wait 1500
+shot 97-album.png
+expect name "2.mp3"
+expect playback "playing"
+expect name "3.mp3"
+expect playback "playing"
+run view.browser
+expect mode "browser"
+expect music "3.mp3"
+wait 1500
+expect music "3.mp3"
+shot 98-music-bar.png
+run playback.previous
+expect music "2.mp3"
+run playback.next
+expect music "3.mp3"
+run playback.close
+wait idle
+# Nothing plays, so the queue starts with the song in focus.
+run playback.enqueue
+expect music "3.mp3"
+run playback.close
+wait idle

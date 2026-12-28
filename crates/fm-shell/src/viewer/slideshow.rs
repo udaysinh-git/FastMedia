@@ -1,5 +1,5 @@
-//! Goes through the folder by itself. A picture stays for some seconds, and a film or a song plays to
-//! its end.
+//! Goes through the folder by itself. A picture stays for some seconds, an animated one at least
+//! until it was seen once, and a film or a song plays to its end.
 
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,8 @@ use crate::redraw::Dirty;
 use crate::screen::{ScreenCx, ScreenOut};
 use crate::state::{Mode, WindowState};
 
+/// An animation that is longer than this is cut.
+const LONGEST: Duration = Duration::from_secs(60);
 /// While the folder is still being listed, its end may not be the end.
 const LISTING: Duration = Duration::from_millis(200);
 
@@ -62,6 +64,9 @@ enum Sight {
     /// Not on screen yet.
     Waiting,
     Still,
+    Animation {
+        seen: bool,
+    },
     Film {
         ended: bool,
     },
@@ -73,6 +78,9 @@ struct Clock {
     item: Option<ItemId>,
     since: Option<Instant>,
     spent: Duration,
+    /// The frame of the animation that was on screen last, and whether all have been.
+    frame: u32,
+    has_come_round: bool,
 }
 
 impl Clock {
@@ -100,17 +108,20 @@ impl Clock {
         match sight {
             Sight::Waiting => false,
             Sight::Film { ended } => ended && !paused,
-            Sight::Still if paused => {
+            Sight::Still | Sight::Animation { .. } if paused => {
                 if let Some(since) = self.since.take() {
                     self.spent += now.saturating_duration_since(since);
                 }
                 false
             }
-            Sight::Still => {
-                let since = *self.since.get_or_insert(now);
-                wake.over(since, length.saturating_sub(self.spent), now)
-            }
+            Sight::Still | Sight::Animation { seen: true } => self.over(length, now, wake),
+            Sight::Animation { seen: false } => self.over(length.max(LONGEST), now, wake),
         }
+    }
+
+    fn over(&mut self, length: Duration, now: Instant, wake: &mut Wake) -> bool {
+        let since = *self.since.get_or_insert(now);
+        wake.over(since, length.saturating_sub(self.spent), now)
     }
 }
 
@@ -252,7 +263,7 @@ impl Run {
                 self.cover = Cover::None;
             }
         }
-        let sight = Self::sight(window, cx, item);
+        let sight = self.sight(window, cx, item);
         if self.is_new && sight != Sight::Waiting {
             self.is_new = false;
             // A film that comes by going through a folder can be paused by the settings.
@@ -367,7 +378,7 @@ impl Run {
     }
 
     #[cfg_attr(not(feature = "video"), allow(unused_variables))]
-    fn sight(window: &WindowState, cx: &SyncCx<'_>, item: ItemId) -> Sight {
+    fn sight(&mut self, window: &WindowState, cx: &SyncCx<'_>, item: ItemId) -> Sight {
         let viewer = &window.viewer;
         #[cfg(feature = "video")]
         if let Some(now) = viewer.film.playback() {
@@ -378,7 +389,18 @@ impl Run {
             };
         }
         if viewer.has_picture() {
-            return Sight::Still;
+            return match super::anim_bar::animation(&viewer.stage.borrow()) {
+                Some(player) => {
+                    let (frame, _) = player.position();
+                    let clock = &mut self.clock;
+                    clock.has_come_round |= frame < clock.frame || player.is_paused();
+                    clock.frame = frame;
+                    Sight::Animation {
+                        seen: clock.has_come_round,
+                    }
+                }
+                None => Sight::Still,
+            };
         }
         let mut view = cx.engine.view(item);
         viewer.correct(Some(item), &mut view);
@@ -452,7 +474,7 @@ pub(super) fn show(ui: &mut Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
         } else {
             window.viewer.options.canvas.color(cx.theme)
         };
-        let color = egui::Color32::from_rgb(r, g, b).gamma_multiply(hidden);
+        let color = egui::Color32::from_rgba_premultiplied(r, g, b, 255).gamma_multiply(hidden);
         let layer = LayerId::new(Order::Middle, Id::unique("slideshow"));
         ctx.layer_painter(layer).rect_filled(rect, 0.0, color);
     }
@@ -545,6 +567,7 @@ mod tests {
         assert!(!step(100, Sight::Still, true));
         assert!(!step(100, Sight::Still, false));
         assert!(!step(101, Sight::Still, false));
+        assert!(!step(103, Sight::Animation { seen: false }, false));
         assert!(step(103, Sight::Still, false));
         assert!(!step(103, Sight::Film { ended: true }, true));
     }

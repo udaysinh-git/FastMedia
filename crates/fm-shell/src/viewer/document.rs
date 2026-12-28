@@ -72,6 +72,24 @@ impl Pages {
         true
     }
 
+    /// How many pages the item has, 0 while nobody knows.
+    pub fn count(&self, item: ItemId) -> u32 {
+        if self.item == Some(item) {
+            self.count
+        } else {
+            0
+        }
+    }
+
+    /// Goes to a page, counted from 0. Returns false when it is the present one or there is none.
+    pub fn go_to(&mut self, item: ItemId, page: u32) -> bool {
+        if page >= self.count(item) || page == self.page {
+            return false;
+        }
+        self.set(page);
+        true
+    }
+
     fn set(&mut self, page: u32) {
         self.page = page;
         if let Some(location) = &self.location {

@@ -181,6 +181,15 @@ printf '[slideshow]\nseconds = 1\nloop = false\nfade_ms = 200\n' >shows/config/s
 limited 300 "$program" --script "$(dirname "$script")/slideshow.script" --data-dir shows slides/1.jpg
 echo "The script watched a slideshow"
 
+rm -rf songs
+mkdir -p songs
+for number in 1 2 3; do
+  cp "$corpus/../crates/fm-video/tests/song.mp3" "songs/$number.mp3"
+done
+cp "$corpus/a.jpg" songs/4.jpg
+limited 300 "$program" --script "$(dirname "$script")/queue.script" --data-dir data songs/1.mp3
+echo "The script heard three songs"
+
 rm -rf models
 mkdir -p models
 cp "$corpus/models/"*.{glb,stl,ply,obj,mtl} models
@@ -201,3 +210,14 @@ cp "$corpus/documents/pages.pdf" documents/6.pdf
 cp "$corpus/documents/locked.pdf" documents/7.pdf
 limited 300 "$program" --script "$(dirname "$script")/documents.script" --data-dir data documents
 echo "The script read comics and a PDF"
+
+rm -rf menu
+mkdir -p menu
+python=$(command -v python3 || command -v python)
+"$python" "$(dirname "$script")/gif.py" menu/1.gif 24
+cp "$corpus/a.jpg" menu/2.jpg
+cp "$corpus/../crates/fm-video/tests/clip.mp4" menu/3.mp4
+cp "$corpus/../crates/fm-video/tests/song.mp3" menu/4.mp3
+cp "$corpus/models/spheres.glb" menu/5.glb
+limited 300 "$program" --script "$(dirname "$script")/menu.script" --data-dir data menu/1.gif
+echo "The script opened the menu of each kind of file"
