@@ -462,12 +462,20 @@ impl ViewerState {
         self.stage.borrow().camera.view().orient
     }
 
-    /// Turns or flips the picture on screen. Nothing is written to the file.
+    /// Turns or flips the picture on screen. The file changes when the user saves it.
     pub(crate) fn turn(&mut self, turn: Orientation) -> bool {
         let Some(item) = self.shown.filter(|_| self.has_picture()) else {
             return false;
         };
-        let orient = self.stage.borrow_mut().camera.turn(turn);
+        if !self.parts.tools.may_turn(item) {
+            return false;
+        }
+        let mut stage = self.stage.borrow_mut();
+        let orient = stage.camera.turn(turn);
+        let file = stage.picture.as_ref();
+        let file = file.map(|picture| (picture.orientation, picture.key.source));
+        drop(stage);
+        self.parts.tools.turned(item, turn, file);
         self.turns.insert(item, orient);
         true
     }
@@ -860,6 +868,9 @@ fn sync_picture(window: &mut WindowState, cx: &SyncCx<'_>, wake: &mut Wake) {
                 orientation: item.orientation,
                 full_size,
             };
+            if viewer.parts.tools.is_saved(id, key.source) {
+                viewer.turns.remove(&id);
+            }
             let orient = viewer.turns.get(&id).copied();
             let orient = orient.unwrap_or(item.orientation);
             let is_new = viewer.shown != Some(id);
