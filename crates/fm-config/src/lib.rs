@@ -22,6 +22,7 @@ pub use connections::{
 pub use keys::{KeyBinding, Keys};
 pub use paths::{Paths, UserFolder, user_folders};
 pub use pins::Pins;
+pub use progress::{FilePlace, FolderTracks, Progress, TrackChoice};
 pub use recent::Recent;
 pub use schema::{Setting, SettingValue};
 pub use settings::{
@@ -41,5 +42,5 @@ pub use settings::{
     CacheSettings, Conflict, RemoteSettings, ThumbsWithoutServer, TransferSettings, VideoSettings,
     VideoThumbs,
 };
-pub use state::{BrowserView, Sidebar, State, WindowGeometry};
+pub use state::{BrowserView, Sidebar, Sound, State, ViewerLook, WindowGeometry};
 pub use targets::Targets;

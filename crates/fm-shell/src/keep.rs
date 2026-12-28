@@ -32,6 +32,11 @@ pub(crate) fn load(paths: &Paths) {
     all.paths = Some(paths.clone());
 }
 
+/// Whether the file was read.
+pub(crate) fn is_loaded() -> bool {
+    kept().paths.is_some()
+}
+
 /// Looks at the state. Do not call this module again inside `look`.
 pub(crate) fn read<T>(look: impl FnOnce(&State) -> T) -> T {
     look(&kept().state)

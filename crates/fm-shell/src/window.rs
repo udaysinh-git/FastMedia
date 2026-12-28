@@ -220,6 +220,7 @@ impl AppWindow {
         if settings.viewer != old.viewer
             || settings.image != old.image
             || settings.playback != old.playback
+            || settings.subtitles != old.subtitles
             || looks.canvas != before.canvas
         {
             self.state.viewer.configure(settings);

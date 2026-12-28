@@ -41,8 +41,11 @@ pub(super) const ROWS: &[Setting] = &[
         .applies(Applies::NextFile),
     choice("playback.when_paging", "play", &["play", "paused", "muted"])
         .look(Look::Segments)
-        .applies(Applies::NextFile),
-    toggle("playback.resume", true).applies(Applies::NextFile),
+        .applies(Applies::NextFile)
+        .wired(),
+    toggle("playback.resume", true)
+        .applies(Applies::NextFile)
+        .wired(),
     choice(
         "playback.at_end",
         "next_same_kind",
@@ -86,7 +89,7 @@ pub(super) const ROWS: &[Setting] = &[
     text("playback.equalizer", "flat"),
     toggle("playback.night_mode", false),
     toggle("playback.skip_silence", false),
-    text("playback.device", "auto"),
+    text("playback.device", "auto").wired(),
     toggle("playback.exclusive", false).applies(Applies::NextFile),
     number("playback.short_step", 5.0, [1.0, 60.0], 1.0, Unit::Seconds).group("playback-controls"),
     number("playback.long_step", 60.0, [5.0, 600.0], 5.0, Unit::Seconds),
@@ -96,7 +99,8 @@ pub(super) const ROWS: &[Setting] = &[
         "never",
         &["never", "per_file", "always"],
     )
-    .applies(Applies::NextFile),
+    .applies(Applies::NextFile)
+    .wired(),
     slider(
         "playback.hide_controls",
         2.0,
@@ -108,9 +112,14 @@ pub(super) const ROWS: &[Setting] = &[
     toggle("playback.media_keys", true),
     list("playback.audio_languages", 9, false)
         .group("playback-subtitles")
-        .applies(Applies::NextFile),
-    list("subtitles.languages", 9, false).applies(Applies::NextFile),
-    choice("subtitles.show", "auto", &["auto", "always", "forced_only"]).applies(Applies::NextFile),
+        .applies(Applies::NextFile)
+        .wired(),
+    list("subtitles.languages", 9, false)
+        .applies(Applies::NextFile)
+        .wired(),
+    choice("subtitles.show", "auto", &["auto", "always", "forced_only"])
+        .applies(Applies::NextFile)
+        .wired(),
     choice("subtitles.search", "exact", &["exact", "fuzzy", "off"]).applies(Applies::NextFile),
     slider("subtitles.scale", 1.0, [0.5, 2.0], 0.05, Unit::Factor),
     text("subtitles.font", ""),

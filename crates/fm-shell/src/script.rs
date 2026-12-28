@@ -31,7 +31,7 @@
 //! | `fill <field> <text>` | types into the open dialog about a server, `$NAME` is taken from the environment |
 //! | `choose <button>` | presses a button of that dialog, for instance `test` or `save` |
 //! | `expect dialog\|tested\|place\|folder "<text>"` | the open dialog, the last test, the state of the place, the address on screen |
-//! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats\|panels "<text>"` | asks again for a while |
+//! | `expect name\|counter\|zoom\|size\|error\|mode\|selected\|playback\|time\|controller\|stats\|panels\|volume\|canvas\|device "<text>"` | asks again for a while |
 //! | `keep`, `kept` | notes the place in the grid, and checks that it is the same |
 //! | `shot <path>` | writes the frame as a PNG file |
 
@@ -52,7 +52,7 @@ use winit::keyboard::ModifiersState;
 use crate::commands::{self, Command, Outcome};
 use crate::places::{self, PlaceState};
 use crate::state::{Mode, WindowState};
-use crate::viewer::{Facts, edges};
+use crate::viewer::{Facts, edges, remember};
 
 /// No step takes longer, so a script always ends.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -143,6 +143,12 @@ enum What {
     Settings,
     /// The open panels at the edges: `filmstrip, tools, info` or `none`.
     Panels,
+    /// In percent, without a decimal.
+    Volume,
+    /// The colour around the picture, such as `dark`.
+    Canvas,
+    /// The chosen sound device, as mpv names it.
+    Device,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -414,6 +420,9 @@ fn step(line: &str) -> Option<Step> {
                 "panels" => What::Panels,
                 "section" => What::Section,
                 "settings" => What::Settings,
+                "volume" => What::Volume,
+                "canvas" => What::Canvas,
+                "device" => What::Device,
                 _ => return None,
             };
             let text = text.trim().strip_prefix('"')?.strip_suffix('"')?;
@@ -444,6 +453,8 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
         What::Panels => Some(window.viewer.panels.names()),
         What::Section => Some(window.page.name().into()),
         What::Settings => Some(window.page.rows().to_string()),
+        What::Canvas => Some(remember::canvas(&window.viewer).into()),
+        What::Device => Some(window.settings.playback.device.clone()),
         What::Mode => Some(match window.mode {
             Mode::Browser => "browser".into(),
             Mode::Viewer { .. } | Mode::Look => "viewer".into(),
@@ -466,8 +477,13 @@ fn find(what: What, window: &WindowState, engine: &Engine) -> Option<String> {
             let now = window.viewer.film.playback();
             now.map(|now| fm_ui::text::duration(now.position))
         }
+        #[cfg(feature = "video")]
+        What::Volume => {
+            let now = window.viewer.film.playback();
+            now.map(|now| format!("{:.0}", now.volume))
+        }
         #[cfg(not(feature = "video"))]
-        What::Playback | What::Time => None,
+        What::Playback | What::Time | What::Volume => None,
         What::Dialog => Some(window.places.shown().into()),
         What::Tested => window.places.tested().map(Into::into),
         What::Place => {
