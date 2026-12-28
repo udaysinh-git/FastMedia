@@ -1,11 +1,14 @@
 //! Our client for copyparty, checked against its `docs/devnotes.md` and version 1.20.
 
+mod search;
+mod share;
 mod thumbs;
+mod write;
 mod zip;
 
 use fm_core::tune;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -13,16 +16,15 @@ use fm_config::{Protocol, percent_decode};
 use fm_core::{
     Cancel, Cause, EntryFlags, MediaKind, PlaceId, VPath, Version, VfsError, VfsErrorKind,
 };
-use fm_vfs::{Caps, Entry, Name, Remote, Stat, Tuning};
+use fm_vfs::{Caps, Entry, Name, Remote, RemoteWrite, Stat, Tuning};
 use reqwest::header::{
-    CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, DATE, HeaderMap, HeaderValue, LAST_MODIFIED,
-    RANGE, RETRY_AFTER, SET_COOKIE,
+    CONTENT_LENGTH, CONTENT_TYPE, DATE, HeaderValue, RANGE, RETRY_AFTER, SET_COOKIE,
 };
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
 
 use crate::access::{Access, Secret};
-use crate::http::{Http, body, failed};
+use crate::http::{Http, body, failed, modified, number, ranged};
 use crate::runtime::{about, run};
 use crate::tls::Trusted;
 
@@ -41,6 +43,11 @@ pub(crate) struct Copyparty {
     /// copyparty bans an address after a few wrong passwords, so it is asked only once.
     rejected: AtomicBool,
     learned: thumbs::Learned,
+    hashed: Mutex<Option<write::Hashed>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct Session {
@@ -85,6 +92,7 @@ impl Copyparty {
             session: OnceLock::new(),
             rejected: AtomicBool::new(false),
             learned: thumbs::Learned::default(),
+            hashed: Mutex::default(),
         }
     }
 
@@ -205,15 +213,26 @@ impl Copyparty {
                 retry_after: number(reply.headers().get(RETRY_AFTER)).map(Duration::from_secs),
             }
             .into(),
-            // nginx, Apache and Go say this on a port for HTTPS.
-            StatusCode::BAD_REQUEST
-                if self.access.connection.protocol == Protocol::Copyparty
-                    && says(reply, &["HTTPS port", "SSL-enabled", "HTTPS server"]).await =>
-            {
-                let port = self.access.connection.port;
-                Cause::NeedsHttps { port }.error(VfsErrorKind::Protocol)
+            _ => {
+                let page = body(reply, 0, PAGE).await.unwrap_or_default();
+                let page = String::from_utf8_lossy(&page);
+                let has = |text: &&str| page.contains(*text);
+                // nginx, Apache and Go say this on a port for HTTPS.
+                let wants_https = ["HTTPS port", "SSL-enabled", "HTTPS server"];
+                if status == StatusCode::BAD_REQUEST
+                    && self.access.connection.protocol == Protocol::Copyparty
+                    && wants_https.iter().any(has)
+                {
+                    let port = self.access.connection.port;
+                    return Err(Cause::NeedsHttps { port }.error(VfsErrorKind::Protocol));
+                }
+                let kind = VfsErrorKind::ServerError(status.as_u16());
+                match refusal(&page) {
+                    Some(text) if text.contains("exists") => VfsErrorKind::AlreadyExists.into(),
+                    Some(text) => Cause::Said(text).error(kind),
+                    None => kind.into(),
+                }
             }
-            _ => VfsErrorKind::ServerError(status.as_u16()).into(),
         })
     }
 
@@ -286,6 +305,22 @@ impl Copyparty {
     }
 }
 
+/// What a page of copyparty says about a request that it does not want: `<pre>`, a line, and then
+/// the address.
+fn refusal(page: &str) -> Option<String> {
+    const LONGEST: usize = 200;
+    let text = page.split_once("<pre>")?.1;
+    let text = text.split("</pre>").next()?.split("URL: ").next()?;
+    let text = text.lines().next()?.trim();
+    let text = text
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#x27;", "'")
+        .replace("&amp;", "&");
+    (!text.is_empty()).then(|| text.chars().take(LONGEST).collect())
+}
+
 /// Whether the page of an answer has one of the texts in it.
 async fn says(reply: Response, texts: &[&str]) -> bool {
     let page = body(reply, 0, PAGE).await.unwrap_or_default();
@@ -319,40 +354,6 @@ fn entry(item: &Item, folder: bool) -> Option<Entry> {
             flags,
         },
     })
-}
-
-fn number(value: Option<&HeaderValue>) -> Option<u64> {
-    value?.to_str().ok()?.trim().parse().ok()
-}
-
-/// Seconds since 1970 of `Sun, 06 Nov 1994 08:49:37 GMT`, the form that HTTP servers send.
-fn seconds(date: &str) -> Option<i64> {
-    const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
-    let mut parts = date.split_once(", ")?.1.split([' ', ':']);
-    let mut next = || parts.next();
-    let day: i64 = next()?.parse().ok()?;
-    let month = next().filter(|month| month.len() == 3)?;
-    let month = MONTHS.find(month).filter(|at| at % 3 == 0)? as i64 / 3 + 1;
-    let year: i64 = next()?.parse().ok()?;
-    let (hour, minute, second) = (next()?, next()?, next()?);
-    let clock = |part: &str| part.parse::<i64>().ok();
-    // The days of a year that begins in March, so that the leap day is the last one.
-    let (year, month) = if month > 2 {
-        (year, month - 3)
-    } else {
-        (year - 1, month + 9)
-    };
-    let days = 365 * year + year.div_euclid(4) - year.div_euclid(100)
-        + year.div_euclid(400)
-        + (153 * month + 2) / 5
-        + day
-        - 719_469;
-    Some(((days * 24 + clock(hour)?) * 60 + clock(minute)?) * 60 + clock(second)?)
-}
-
-fn modified(headers: &HeaderMap) -> Option<i64> {
-    let date = headers.get(LAST_MODIFIED)?.to_str().ok()?;
-    seconds(date)?.checked_mul(1_000_000_000)
 }
 
 impl Remote for Copyparty {
@@ -424,27 +425,11 @@ impl Remote for Copyparty {
             let range = format!("bytes={offset}-{}", offset + u64::from(len) - 1);
             run(cancel, limit(), async {
                 let reply = self.send(session, Method::GET, &at, Some(range)).await?;
-                let headers = reply.headers();
-                let date = modified(headers);
-                let part = reply.status() == StatusCode::PARTIAL_CONTENT;
-                let total = if part {
-                    let range = headers.get(CONTENT_RANGE).and_then(|r| r.to_str().ok());
-                    range.and_then(|range| range.rsplit_once('/')?.1.parse().ok())
-                } else {
-                    number(headers.get(CONTENT_LENGTH))
-                };
-                if date.is_none() && !part {
+                let is_part = reply.status() == StatusCode::PARTIAL_CONTENT;
+                if !is_part && modified(reply.headers()).is_none() {
                     return Err(VfsErrorKind::IsAFolder.into());
                 }
-                let differs = |new, old| matches!((new, old), (Some(new), Some(old)) if new != old);
-                if known.size.zip(total).is_some_and(|(old, new)| old != new)
-                    || differs(date, known.mtime_ns)
-                {
-                    return Err(VfsErrorKind::Changed.into());
-                }
-                // A server that ignores ranges sends the whole file.
-                let skip = if part { 0 } else { offset };
-                body(reply, skip, len as usize).await
+                ranged(reply, known, offset, len as usize).await
             })
         })
     }
@@ -469,11 +454,32 @@ impl Remote for Copyparty {
     ) -> Result<(), VfsError> {
         self.many_thumbs(folder, names, edge, cancel, each)
     }
+
+    fn search(
+        &self,
+        folder: &VPath,
+        words: &[String],
+        cancel: &Cancel,
+    ) -> Result<Option<Vec<(VPath, bool)>>, VfsError> {
+        self.find(folder, words, cancel)
+    }
+
+    fn writer(&self) -> Option<&dyn RemoteWrite> {
+        Some(self)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::seconds;
+
+    #[test]
+    fn a_refusal_is_read_from_its_page() {
+        let page = "<html><pre>mv: cannot move &quot;a&quot;\r\nURL: /b?move=c</pre>";
+        assert_eq!(refusal(page).as_deref(), Some("mv: cannot move \"a\""));
+        assert_eq!(refusal("<h1>no</h1>"), None);
+    }
 
     #[test]
     fn dates_of_http_are_read() {

@@ -1,0 +1,7 @@
+# The next start goes on there.
+expect name "1.mp4"
+expect time "1:30"
+run playback.pause
+expect playback "paused"
+wait 1000
+shot places-101-film-resumed.png

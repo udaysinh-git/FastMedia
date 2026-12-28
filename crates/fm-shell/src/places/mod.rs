@@ -7,10 +7,12 @@
 mod again;
 mod dialog;
 mod form;
+mod found;
+mod kinds;
 mod local;
 mod pick;
 pub(crate) mod pinned;
-mod tree;
+pub(crate) mod tree;
 mod trouble;
 
 use std::cell::{Cell, RefCell};
@@ -21,20 +23,23 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::Context;
-use fm_config::{Connection, Protocol, RemoteUrl, Sidebar, UserFolder};
+use fm_config::{Connection, RemoteUrl, Sidebar, UserFolder};
 use fm_core::{Cancel, Challenge, Trust, VfsError, VfsErrorKind};
 use fm_engine::{Engine, Servers};
 use fm_ui::t;
 
 use crate::args::remote_url;
+use crate::files;
 use crate::keep;
 use crate::startup::spawn;
 
 use dialog::Dialog;
 pub(crate) use dialog::{PICKED, show};
 use form::{Form, Login, Removal};
+pub(crate) use found::{Typed, address_of, found, typed};
+#[cfg(test)]
+pub(crate) use local::LocalKind;
 pub use local::LocalPlace;
-pub(crate) use local::is_removed;
 #[cfg(feature = "video")]
 pub(crate) use pick::is_subtitle;
 pub(crate) use pick::{Picked, Picks};
@@ -65,7 +70,13 @@ struct Shared {
     contexts: Vec<Context>,
     is_read: bool,
     local: Arc<[LocalPlace]>,
+    /// Drives that were in the list in this run and are not any more.
+    gone: Vec<PathBuf>,
+    /// Pinned folders of this computer that are not there now.
+    missing: Arc<[PathBuf]>,
     saved: Arc<[Connection]>,
+    /// Those that announce themselves in the network.
+    found: Arc<[fm_engine::FoundServer]>,
     /// By the id of the connection.
     states: HashMap<String, PlaceState>,
     /// Servers that did not answer, by the same id.
@@ -142,24 +153,78 @@ fn answer(number: u64, trust: Trust) {
     });
 }
 
-/// Reads both lists on a thread of its own, once.
+/// Reads both lists on a thread of its own, once. The thread then goes on looking at the disks.
 pub(crate) fn read(engine: &Engine) {
     if std::mem::replace(&mut shared().is_read, true) {
         return;
     }
     let servers = engine.servers();
+    found::look(&servers, false);
     let read = spawn("places", move || {
         // The disks can take long to answer, and the servers do not wait for them.
         list_servers(&servers);
-        let show = |places: &[LocalPlace]| {
-            shared().local = places.into();
-            wake();
-        };
-        show(&local::find(show));
+        files::unfinished::read(&servers);
+        local::follow(local::drives, local::EVERY, |places| {
+            set_local(places);
+            true
+        });
     });
     if let Err(error) = read {
         tracing::error!(%error, "cannot read the places");
     }
+}
+
+/// Moves a server up or down in the sidebar.
+pub(crate) fn shift(engine: &Engine, connection: Connection, up: bool) {
+    let servers = engine.servers();
+    let moved = spawn("servers", move || {
+        if let Err(error) = servers.shift(&connection, up) {
+            tracing::warn!(error, "cannot save the order of the servers");
+        }
+        list_servers(&servers);
+    });
+    if let Err(error) = moved {
+        tracing::error!(%error, "cannot move a server");
+    }
+}
+
+/// Forgets the host key or certificate of a server that the user has approved.
+pub(crate) fn distrust(engine: &Engine, connection: Connection) {
+    let servers = engine.servers();
+    let done = spawn("servers", move || {
+        if let Err(error) = servers.distrust(&connection) {
+            tracing::warn!(error, "cannot forget the key of a server");
+        }
+        list_servers(&servers);
+    });
+    if let Err(error) = done {
+        tracing::error!(%error, "cannot forget the key of a server");
+    }
+}
+
+/// The disks are other ones than before. Not on the interface thread.
+fn set_local(places: Vec<LocalPlace>) {
+    let mut all = shared();
+    all.gone = local::gone(&all.local, &all.gone, &places);
+    all.local = places.into();
+    let gone = all.gone.clone();
+    drop(all);
+    tree::forget(&gone);
+    pinned::look();
+    wake();
+}
+
+/// In place of what is on this computer.
+#[cfg(all(test, feature = "automation"))]
+pub(crate) fn show_instead(places: Vec<LocalPlace>) {
+    shared().is_read = true;
+    set_local(places);
+}
+
+/// The drive of a folder of this computer is not there any more.
+pub(crate) fn is_removed(folder: &Path) -> bool {
+    let all = shared();
+    all.gone.iter().any(|drive| folder.starts_with(drive))
 }
 
 /// Not on the interface thread.
@@ -346,7 +411,7 @@ pub(crate) fn status(folder: &Path) -> Option<String> {
     Some(match state(&connection.id()) {
         PlaceState::Idle => return None,
         PlaceState::Connecting(_) => t!("places-status-connecting", name = name),
-        PlaceState::Connected if connection.protocol == Protocol::Copyparty => {
+        PlaceState::Connected if connection.protocol.is_open() => {
             t!("places-status-plain", name = name)
         }
         PlaceState::Connected => t!("places-status-connected", name = name),
@@ -420,14 +485,24 @@ pub struct WindowPlaces {
     pub(crate) waits: Cell<bool>,
     /// A button that a script has pressed.
     pressed: RefCell<Option<String>>,
-    /// The middle of each server in the sidebar, in physical pixels, for scripts.
+    /// The middle of each row in the sidebar, in physical pixels, for scripts.
     #[cfg(feature = "automation")]
     rows: RefCell<HashMap<String, [f32; 2]>>,
+    /// What the sidebar of this window follows.
+    pub(crate) side: RefCell<crate::sidebar::Side>,
 }
 
 impl WindowPlaces {
-    pub(crate) fn add(&self) {
-        self.open(Dialog::Form(Box::new(Form::new(None))));
+    /// `address` fills the form.
+    pub(crate) fn add(&self, address: Option<&str>, name: Option<&str>, servers: &Servers) {
+        found::look(servers, true);
+        let mut form = Form::new(None);
+        if let Some(address) = address {
+            address.clone_into(&mut form.host);
+            form.error = form.take_address().err();
+        }
+        name.unwrap_or_default().clone_into(&mut form.name);
+        self.open(Dialog::Form(Box::new(form)));
     }
 
     pub(crate) fn edit(&self, connection: Connection) {
@@ -458,6 +533,10 @@ impl WindowPlaces {
         self.dropped.borrow_mut().push(path);
     }
 
+    pub(crate) fn take_dropped(&self) -> Vec<PathBuf> {
+        self.dropped.take()
+    }
+
     /// Subtitles that were dropped on a film. When something else came with them, all of it opens
     /// as usual.
     #[cfg(feature = "video")]
@@ -476,6 +555,12 @@ impl WindowPlaces {
             shared().contexts.push(ctx.clone());
             *own = Some(ctx.clone());
         }
+    }
+
+    /// Rows that have scrolled away are not under the pointer any more.
+    #[cfg(feature = "automation")]
+    pub(crate) fn forget_rows(&self) {
+        self.rows.borrow_mut().clear();
     }
 
     #[cfg(feature = "automation")]
@@ -541,6 +626,8 @@ impl Drop for WindowPlaces {
 
 #[cfg(test)]
 mod tests {
+    use fm_config::Protocol;
+
     use super::*;
 
     #[test]

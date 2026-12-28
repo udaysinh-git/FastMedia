@@ -6,7 +6,6 @@ use fm_ui::grid::Rename;
 use fm_ui::{TextId, t, text_id};
 
 use super::{Command, CommandCx, CommandDef, CommandState, Contexts, Outcome, Repeat, StateCx};
-use crate::args::remote_url;
 use crate::browser;
 use crate::files::confirm::{self, AGREED, Question};
 use crate::files::{done, send};
@@ -16,6 +15,7 @@ use crate::state::Mode;
 /// Also for the file in the viewer.
 const BOTH: Contexts = Contexts::BROWSER.union(Contexts::VIEWER);
 pub(super) const NOT_HERE: TextId = text_id!("files-not-here");
+const READ_ONLY: TextId = text_id!("files-read-only");
 
 pub(super) const fn command(
     name: &'static str,
@@ -54,7 +54,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command(
         "files.new_folder_with",
         Contexts::BROWSER,
-        |cx| match chosen(cx) {
+        |cx| match changeable(cx) {
             Ok(items) => new_folder(cx, items),
             Err(outcome) => outcome,
         },
@@ -86,24 +86,45 @@ pub(super) fn chosen(cx: &CommandCx<'_>) -> Result<Vec<Location>, Outcome> {
     if items.is_empty() {
         return Err(Outcome::Ignored);
     }
-    if !items.iter().all(is_here) {
+    if !items.iter().all(is_file) {
         return Err(Outcome::Refused(NOT_HERE));
     }
     Ok(items)
 }
 
-fn is_here(item: &Location) -> bool {
-    item.place == PlaceId::LOCAL && item.member.is_none() && item.path.as_local().is_some()
+/// Like [`chosen`], for a command that changes these files.
+pub(super) fn changeable(cx: &CommandCx<'_>) -> Result<Vec<Location>, Outcome> {
+    let items = chosen(cx)?;
+    let servers = cx.engine.servers();
+    if items.iter().any(|item| servers.is_read_only(item)) {
+        return Err(Outcome::Refused(READ_ONLY));
+    }
+    Ok(items)
+}
+
+/// Not in an archive.
+fn is_file(item: &Location) -> bool {
+    item.member.is_none() && (is_remote(item) || item.path.as_local().is_some())
+}
+
+pub(super) fn is_remote(item: &Location) -> bool {
+    item.place != PlaceId::LOCAL
 }
 
 fn trash(cx: &mut CommandCx<'_>) -> Outcome {
     if cx.arg == Some(AGREED) {
         return after_question(cx);
     }
-    let items = match chosen(cx) {
+    let items = match changeable(cx) {
         Ok(items) => items,
         Err(outcome) => return outcome,
     };
+    if items.iter().any(is_remote) {
+        // A server has no trash.
+        let no_trash = true;
+        confirm::ask(cx.window, Question::Delete { items, no_trash });
+        return Outcome::Done;
+    }
     if cx.window.settings.files.confirm_trash {
         confirm::ask(cx.window, Question::Trash(items));
         return Outcome::Done;
@@ -116,7 +137,7 @@ fn delete(cx: &mut CommandCx<'_>) -> Outcome {
     if cx.arg == Some(AGREED) {
         return after_question(cx);
     }
-    match chosen(cx) {
+    match changeable(cx) {
         Ok(items) => {
             let no_trash = false;
             confirm::ask(cx.window, Question::Delete { items, no_trash });
@@ -167,8 +188,11 @@ fn rename(cx: &mut CommandCx<'_>) -> Outcome {
     else {
         return Outcome::Ignored;
     };
-    if !is_here(&at) {
+    if !is_file(&at) {
         return Outcome::Refused(NOT_HERE);
+    }
+    if cx.engine.servers().is_read_only(&at) {
+        return Outcome::Refused(READ_ONLY);
     }
     if in_browser {
         begin(cx, &set, item);
@@ -241,7 +265,7 @@ fn rename_to(cx: &mut CommandCx<'_>) -> Outcome {
 
 /// Whether the folder of `at` shows another file with this name.
 fn exists(set: &SetSnapshot, item: ItemId, at: &Location, name: &str) -> bool {
-    let Some(wanted) = at.path.as_local().map(|path| path.with_file_name(name)) else {
+    let Some(wanted) = beside(at, name) else {
         return false;
     };
     let mut items = (0..set.len()).filter_map(|index| set.item_at(index));
@@ -251,26 +275,36 @@ fn exists(set: &SetSnapshot, item: ItemId, at: &Location, name: &str) -> bool {
             && set
                 .store
                 .location(other.slot)
-                .is_some_and(|other| other.path.as_local() == Some(&wanted))
+                .is_some_and(|other| other == wanted)
     })
 }
 
-/// A folder on this computer is open.
+/// The place of another name in the same folder.
+fn beside(at: &Location, name: &str) -> Option<Location> {
+    let path = if is_remote(at) {
+        let path = at.path.as_bytes();
+        let end = path.iter().rposition(|byte| *byte == b'/')? + 1;
+        VPath::remote([&path[..end], name.as_bytes()].concat())
+    } else {
+        VPath::local(at.path.as_local()?.with_file_name(name))
+    };
+    Some(Location { path, ..at.clone() })
+}
+
+/// A folder is open, and it is none that the user wants to be left alone.
 pub(super) fn has_folder(cx: &StateCx<'_>) -> CommandState {
-    match cx.window.browser.folder() {
-        Some(folder) if remote_url(folder).is_none() => CommandState::Enabled,
-        _ => CommandState::Disabled(NOT_HERE),
+    match done::folder(cx.window, cx.engine) {
+        Some(folder) if cx.engine.servers().is_folder_read_only(&folder) => {
+            CommandState::Disabled(READ_ONLY)
+        }
+        Some(_) => CommandState::Enabled,
+        None => CommandState::Disabled(NOT_HERE),
     }
 }
 
 fn new_folder(cx: &mut CommandCx<'_>, items: Vec<Location>) -> Outcome {
-    let Some(folder) = cx.window.browser.folder() else {
+    let Some(parent) = done::folder(cx.window, cx.engine) else {
         return Outcome::Ignored;
-    };
-    let parent = Location {
-        place: PlaceId::LOCAL,
-        path: VPath::local(folder),
-        member: None,
     };
     let name = t!("new-folder-name");
     let op = FileOp::NewFolder {
@@ -306,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_on_a_server_gets_no_new_folder() {
+    fn nothing_is_made_without_a_folder() {
         let mut bench = Bench::new(Mode::Browser);
         let new = Command::new("files.new_folder");
         assert_eq!(bench.run(&new), Outcome::Refused(NOT_HERE));

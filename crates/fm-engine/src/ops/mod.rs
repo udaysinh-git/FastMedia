@@ -7,6 +7,7 @@ mod batch_rename;
 mod companions;
 mod copy;
 mod journal;
+mod remote;
 mod rename;
 #[cfg(test)]
 mod tests;
@@ -14,6 +15,7 @@ mod trash;
 
 use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -21,10 +23,14 @@ use std::time::Duration;
 use fm_core::{Cancel, Location, VfsError, VfsErrorKind};
 
 use crate::core::Input;
+use crate::remotes::Remotes;
 use crate::runtime::Shared;
 use crate::{Event, OpId};
 use journal::{Journal, Step};
 
+pub(crate) use remote::Handed;
+#[cfg(feature = "net")]
+pub(crate) use remote::remove_parts;
 pub use rename::is_valid_name;
 
 /// How often a waiting question looks whether the user has given up.
@@ -53,6 +59,16 @@ pub enum FileOp {
         to: Location,
         how: Transfer,
     },
+    /// Brings a folder of a server with all that is in it to this computer, where it stays. Done
+    /// again it brings what is new. `Servers::drop_offline` ends it.
+    KeepOffline { folder: Location },
+    /// Makes files on this computer for other programs, from a server or an archive. They are in
+    /// `FileReport::created` in the same order. What an earlier one has brought is taken again.
+    /// Refused as `TooLarge` when all of them have more than `most` bytes.
+    HandOver {
+        items: Vec<Location>,
+        most: Option<u64>,
+    },
     /// Takes back the last operation that can be undone.
     Undo,
 }
@@ -69,6 +85,8 @@ pub struct FileProgress {
     pub done: u32,
     pub total: u32,
     pub bytes_left: u64,
+    /// A server is away, and the operation goes on when it is back.
+    pub waits: bool,
 }
 
 /// A file is where another one wants to go.
@@ -108,6 +126,8 @@ pub struct FileReport {
     pub failed: Vec<(Location, Arc<VfsError>)>,
     /// The user has stopped it in the middle.
     pub cancelled: bool,
+    /// It can go on later: `Servers::unfinished` has it.
+    pub paused: bool,
     /// [`FileOp::Undo`] can take it back.
     pub can_undo: bool,
     /// Folders in which something is different. The engine lists them again.
@@ -123,6 +143,7 @@ impl FileReport {
             gone: Vec::new(),
             failed: Vec::new(),
             cancelled: false,
+            paused: false,
             can_undo: false,
             folders: Vec::new(),
         }
@@ -144,6 +165,8 @@ impl FileReport {
             FileOp::Rename { item, .. } => Some(item),
             FileOp::RenameMany { items } => items.first().map(|(item, _)| item),
             FileOp::NewFolder { parent, .. } => Some(parent),
+            FileOp::KeepOffline { folder } => Some(folder),
+            FileOp::HandOver { items, .. } => items.first(),
             FileOp::Undo => None,
         };
         if let Some(at) = at.filter(|_| !self.cancelled) {
@@ -153,8 +176,14 @@ impl FileReport {
 }
 
 /// Does one operation and writes into `report` what has changed, also when it fails halfway.
-fn run(op: &FileOp, cx: &OpCx<'_>, report: &mut FileReport) -> Result<(), VfsError> {
+fn run(
+    op: &FileOp,
+    remotes: &Remotes,
+    cx: &OpCx<'_>,
+    report: &mut FileReport,
+) -> Result<(), VfsError> {
     match op {
+        op if remote::concerns(op) => remote::run(op, remotes, cx, report),
         FileOp::Trash { items } => trash::trash(items, cx, report),
         FileOp::Delete { items } => trash::delete(items, cx, report),
         FileOp::Rename { item, name } => rename::rename(item, name, cx, report),
@@ -165,6 +194,9 @@ fn run(op: &FileOp, cx: &OpCx<'_>, report: &mut FileReport) -> Result<(), VfsErr
         } => rename::new_folder(parent, name, items, cx, report),
         FileOp::RenameMany { items } => batch_rename::rename(items, cx, report),
         FileOp::Transfer { items, to, how } => copy::transfer(items, to, *how, cx, report),
+        FileOp::KeepOffline { .. } | FileOp::HandOver { .. } => {
+            Err(VfsErrorKind::Unsupported.into())
+        }
         FileOp::Undo => journal::undo(cx, report),
     }
 }
@@ -179,6 +211,10 @@ pub(crate) struct OpCx<'a> {
     pub journal: &'a Mutex<Journal>,
     shared: &'a Shared,
     answers: &'a Receiver<Answer>,
+    /// The user has cancelled it, and nobody goes on with it.
+    given_up: &'a AtomicBool,
+    /// An earlier run has done a part of it.
+    pub goes_on: bool,
 }
 
 #[allow(dead_code, reason = "the operations are still to come")]
@@ -188,6 +224,10 @@ impl OpCx<'_> {
         report.can_undo = !steps.is_empty();
         let journal = self.journal.lock();
         journal.unwrap_or_else(PoisonError::into_inner).add(steps);
+    }
+
+    pub fn is_given_up(&self) -> bool {
+        self.given_up.load(Ordering::Relaxed)
     }
 
     /// Call it at most a few times per second.
@@ -218,11 +258,24 @@ struct Job {
     op: FileOp,
     cancel: Cancel,
     answers: Receiver<Answer>,
+    given_up: Arc<AtomicBool>,
 }
 
-/// The operations that run and wait.
+struct Known {
+    id: OpId,
+    cancel: Cancel,
+    answers: Sender<Answer>,
+    given_up: Arc<AtomicBool>,
+}
+
+/// The operations that run and wait. Those with servers have a line of their own, since they can
+/// take long. Somebody waits for files that are handed over, so these wait for nothing else.
 #[derive(Default)]
-pub(crate) struct Ops(Arc<Queue>);
+pub(crate) struct Ops {
+    here: Arc<Queue>,
+    remote: Arc<Queue>,
+    handed: Arc<Queue>,
+}
 
 #[derive(Default)]
 struct Queue {
@@ -234,7 +287,7 @@ struct Queue {
 struct State {
     waiting: VecDeque<Job>,
     /// All that have not ended.
-    known: Vec<(OpId, Cancel, Sender<Answer>)>,
+    known: Vec<Known>,
     /// A thread takes the jobs one after the other.
     is_running: bool,
 }
@@ -254,50 +307,87 @@ impl Queue {
 }
 
 impl Ops {
-    pub fn start(&self, shared: &Arc<Shared>, id: OpId, op: FileOp) {
+    pub fn start(&self, shared: &Arc<Shared>, remotes: &Arc<Remotes>, id: OpId, op: FileOp) {
+        let queue = if matches!(op, FileOp::HandOver { .. }) {
+            &self.handed
+        } else if remote::concerns(&op) {
+            &self.remote
+        } else {
+            &self.here
+        };
         let cancel = Cancel::new();
         let (sender, answers) = channel();
-        let mut state = self.0.state();
-        state.known.push((id, cancel.clone(), sender));
+        let given_up = Arc::<AtomicBool>::default();
+        let mut state = queue.state();
+        state.known.push(Known {
+            id,
+            cancel: cancel.clone(),
+            answers: sender,
+            given_up: Arc::clone(&given_up),
+        });
         state.waiting.push_back(Job {
             id,
             op,
             cancel,
             answers,
+            given_up,
         });
         if std::mem::replace(&mut state.is_running, true) {
             return;
         }
         drop(state);
-        let queue = Arc::clone(&self.0);
+        let (own, remotes) = (Arc::clone(queue), Arc::clone(remotes));
         let started = shared.spawn("files", move |shared| {
-            while let Some(job) = queue.next() {
-                work(shared, &queue, job);
+            while let Some(job) = own.next() {
+                work(shared, &remotes, &own, job);
             }
         });
         if !started {
-            self.0.state().is_running = false;
+            queue.state().is_running = false;
         }
     }
 
     pub fn answer(&self, op: OpId, answer: Answer) {
-        if let Some((.., answers)) = self.0.state().known.iter().find(|(id, ..)| *id == op) {
-            // It may have been stopped a moment ago.
-            let _ = answers.send(answer);
+        for queue in self.all() {
+            if let Some(known) = queue.state().known.iter().find(|known| known.id == op) {
+                // It may have been stopped a moment ago.
+                let _ = known.answers.send(answer);
+            }
         }
     }
 
     /// False when it is no operation of these, or has ended.
     pub fn cancel(&self, op: OpId) -> bool {
-        let state = self.0.state();
-        let known = state.known.iter().find(|(id, ..)| *id == op);
-        known.map(|(_, cancel, _)| cancel.cancel()).is_some()
+        self.end(op, true)
     }
 
-    /// Those that wait end without a change.
+    /// Stops a transfer with a server so that it can go on later. Others are cancelled.
+    pub fn pause(&self, op: OpId) -> bool {
+        self.end(op, false)
+    }
+
+    fn all(&self) -> [&Arc<Queue>; 3] {
+        [&self.here, &self.remote, &self.handed]
+    }
+
+    fn end(&self, op: OpId, given_up: bool) -> bool {
+        self.all().into_iter().any(|queue| {
+            let state = queue.state();
+            let known = state.known.iter().find(|known| known.id == op);
+            if let Some(known) = known {
+                known.given_up.store(given_up, Ordering::Relaxed);
+                known.cancel.cancel();
+            }
+            known.is_some()
+        })
+    }
+
+    /// Those that wait end without a change. A transfer with a server can go on after the next start.
     pub fn stop(&self) {
-        for (_, cancel, _) in &self.0.state().known {
-            cancel.cancel();
+        for queue in self.all() {
+            for known in &queue.state().known {
+                known.cancel.cancel();
+            }
         }
     }
 }
@@ -309,7 +399,10 @@ impl Drop for Ops {
     }
 }
 
-fn work(shared: &Shared, queue: &Queue, job: Job) {
+fn work(shared: &Shared, remotes: &Remotes, queue: &Queue, job: Job) {
+    // What waits in the line behind the one that runs is written down too.
+    let is_kept = remote::concerns(&job.op) && matches!(job.op, FileOp::Transfer { .. });
+    let goes_on = is_kept && remotes.keep_transfer(&job.op);
     let mut report = FileReport::new(job.op.clone());
     let cx = OpCx {
         op: job.id,
@@ -317,11 +410,19 @@ fn work(shared: &Shared, queue: &Queue, job: Job) {
         journal: &queue.journal,
         shared,
         answers: &job.answers,
+        given_up: &job.given_up,
+        goes_on,
     };
-    if let Err(error) = run(&job.op, &cx, &mut report) {
+    if let Err(error) = run(&job.op, remotes, &cx, &mut report) {
         report.fail(error);
     }
-    queue.state().known.retain(|(id, ..)| *id != job.id);
+    if is_kept {
+        report.paused = report.cancelled && !cx.is_given_up();
+        if !report.paused {
+            remotes.drop_transfer(&job.op);
+        }
+    }
+    queue.state().known.retain(|known| known.id != job.id);
     if !report.folders.is_empty() {
         let moved = report.moved.iter().map(|(_, now)| now);
         let own = report.created.iter().chain(moved).cloned().collect();

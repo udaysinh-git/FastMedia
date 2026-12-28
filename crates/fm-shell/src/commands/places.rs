@@ -42,8 +42,15 @@ pub const COMMANDS: &[CommandDef] = &[
             path: &[menus::FILE],
             group: 1,
         }),
+        // With an address, and after a line break the name.
         |cx| {
-            cx.window.places.add();
+            let (address, name) = match cx.arg.map(|arg| arg.split_once('\n').unwrap_or((arg, "")))
+            {
+                Some((address, name)) => (Some(address), Some(name)),
+                None => (None, None),
+            };
+            let servers = cx.engine.servers();
+            cx.window.places.add(address, name, &servers);
             shown(cx)
         },
     ),
@@ -64,6 +71,8 @@ pub const COMMANDS: &[CommandDef] = &[
         }
         None => Outcome::Ignored,
     }),
+    command("places.move_up", None, |cx| shift(cx, true)),
+    command("places.move_down", None, |cx| shift(cx, false)),
     command("places.disconnect", None, |cx| match named(cx) {
         Some(connection) => {
             disconnect(cx.engine, &connection);
@@ -79,6 +88,19 @@ pub const COMMANDS: &[CommandDef] = &[
         None => Outcome::Ignored,
     }),
     command("places.retry", None, retry),
+    // The argument is the text.
+    command(
+        "places.search",
+        Some(MenuPath {
+            path: &[menus::GO],
+            group: 3,
+        }),
+        |cx| {
+            let text = format!("?{}", cx.arg.unwrap_or_default());
+            cx.window.palette.open(&text);
+            shown(cx)
+        },
+    ),
 ];
 
 fn shown(cx: &mut CommandCx<'_>) -> Outcome {
@@ -105,6 +127,16 @@ fn here(cx: &CommandCx<'_>) -> Option<(PathBuf, Connection)> {
     };
     let connection = places::connection_of(&folder)?;
     Some((folder, connection))
+}
+
+fn shift(cx: &mut CommandCx<'_>, up: bool) -> Outcome {
+    match named(cx) {
+        Some(connection) => {
+            places::shift(cx.engine, connection, up);
+            shown(cx)
+        }
+        None => Outcome::Ignored,
+    }
 }
 
 fn open(cx: &mut CommandCx<'_>) -> Outcome {

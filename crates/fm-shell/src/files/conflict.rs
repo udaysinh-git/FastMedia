@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions, Ui, vec2};
-use fm_core::{Location, PixelBuf};
+use fm_config::Conflict as Rule;
+use fm_core::{Location, PixelBuf, PlaceId};
 use fm_engine::{Answer, Choice, Command, Conflict, Engine, OpId};
 use fm_ui::t;
 use fm_ui::text::file_size;
@@ -59,6 +60,18 @@ impl State {
 }
 
 pub(super) fn asked(window: &mut WindowState, engine: &Engine, op: OpId, conflict: &Arc<Conflict>) {
+    let choice = match window.settings.transfers.conflict {
+        Rule::Ask => None,
+        Rule::Skip => Some(Choice::Skip),
+        Rule::Replace => Some(Choice::Replace),
+        Rule::KeepBoth => Some(Choice::KeepBoth),
+    };
+    if let Some(choice) = choice {
+        let for_all = true;
+        let answer = Answer { choice, for_all };
+        engine.send(Command::AnswerConflict { op, answer });
+        return;
+    }
     let found = Arc::new(Mutex::new(Default::default()));
     let question = Question {
         op,
@@ -73,7 +86,17 @@ pub(super) fn asked(window: &mut WindowState, engine: &Engine, op: OpId, conflic
     let look = move || {
         let files = [&conflict.to, &conflict.from];
         for (index, file) in files.into_iter().enumerate() {
-            set(&found, index, |found| found.lines = facts(file));
+            let lines = if file.place == PlaceId::LOCAL {
+                facts(file)
+            } else {
+                let about = engine.servers().about(file);
+                about.map_or_else(Vec::new, |(size, since)| {
+                    let time = since.and_then(fm_platform::local_time);
+                    let size = size.map(file_size);
+                    [size, time.map(date)].into_iter().flatten().collect()
+                })
+            };
+            set(&found, index, |found| found.lines = lines);
         }
         for (index, file) in files.into_iter().enumerate() {
             let picture = engine.small_picture(file, EDGE);

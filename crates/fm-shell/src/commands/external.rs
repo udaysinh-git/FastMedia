@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 
 use fm_config::OtherFiles;
 use fm_core::{GridSource as _, ItemId, Location, MediaKind, SetSnapshot, ViewId};
-use fm_engine::Engine;
+use fm_engine::{Engine, is_in_local_archive};
 use fm_platform::open_with;
 use fm_ui::widgets::Notice;
 use fm_ui::{TextId, t, text_id};
@@ -16,6 +16,7 @@ use fm_ui::{TextId, t, text_id};
 use super::{CommandCx, CommandDef, CommandState, Contexts, Outcome, Repeat, Request, StateCx};
 use crate::args::remote_url;
 use crate::browser;
+use crate::files::handed;
 use crate::places;
 use crate::redraw::Dirty;
 use crate::startup::spawn;
@@ -63,11 +64,11 @@ pub const COMMANDS: &[CommandDef] = &[
         if items.len() > MOST {
             return CommandState::Disabled(MANY);
         }
-        allowed(items.iter().all(|item| item.path().is_some()))
+        allowed(items.iter().all(Item::can_go))
     }),
     command("files.open_with", open_with, |cx| {
         let item = focus(cx.window, cx.engine);
-        allowed(item.is_none_or(|item| item.path().is_some()))
+        allowed(item.is_none_or(|item| item.can_go()))
     }),
     command("files.copy_path", copy_path, |_| CommandState::Enabled),
 ];
@@ -94,8 +95,16 @@ impl Item {
         })
     }
 
-    /// `None` on a server.
+    /// A file from somewhere else is fetched first. A folder is not.
+    fn can_go(&self) -> bool {
+        self.kind != MediaKind::Folder || self.path().is_some()
+    }
+
+    /// `None` on a server and in an archive.
     fn path(&self) -> Option<PathBuf> {
+        if is_in_local_archive(&self.at.path, false) {
+            return None;
+        }
         self.at.path.as_local().map(ToOwned::to_owned)
     }
 }
@@ -172,20 +181,26 @@ fn open_external(cx: &mut CommandCx<'_>) -> Outcome {
             MediaKind::Folder => Work::Inside,
             _ => Work::Open,
         };
-        if let Some(path) = item.path() {
-            start(cx.window.view, path, work);
-        }
+        go(cx, item, work);
     }
     Outcome::Done
 }
 
 fn open_with(cx: &mut CommandCx<'_>) -> Outcome {
     let item = focus(cx.window, cx.engine).filter(|item| item.kind != MediaKind::Folder);
-    let Some(path) = item.and_then(|item| item.path()) else {
+    let Some(item) = item else {
         return Outcome::Ignored;
     };
-    start(cx.window.view, path, Work::Choose);
+    go(cx, item, Work::Choose);
     Outcome::Done
+}
+
+fn go(cx: &mut CommandCx<'_>, item: Item, work: Work) {
+    match item.path() {
+        Some(path) => start(cx.window.view, path, work),
+        None if item.kind == MediaKind::Folder => {}
+        None => handed::open(cx.window, cx.engine, item.at, work),
+    }
 }
 
 /// One path on each line. For a server it is the address, which has no password.
@@ -245,15 +260,14 @@ pub(super) fn open_other(cx: &mut CommandCx<'_>, item: ItemId, kind: MediaKind) 
     if cx.window.settings.browser.other_files == OtherFiles::Ignore {
         return !is_known;
     }
-    match Item::of(&set, item).and_then(|item| item.path()) {
-        Some(path) => start(cx.window.view, path, Work::Open),
-        // The viewer can read an archive on a server.
-        None if is_known => return false,
-        None => {
-            cx.window.viewer.say(Notice::new(REMOTE.text()));
-            cx.window.dirty |= Dirty::CHROME;
-        }
+    let Some(item) = Item::of(&set, item) else {
+        return false;
+    };
+    // The viewer can read an archive on a server.
+    if is_known && item.path().is_none() {
+        return false;
     }
+    go(cx, item, Work::Open);
     true
 }
 
@@ -272,7 +286,7 @@ fn is_for_others(name: &str, kind: MediaKind) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Work {
+pub(crate) enum Work {
     /// Selects it in the file manager.
     Reveal,
     /// Opens a folder in the file manager.
@@ -283,7 +297,7 @@ enum Work {
 
 static SAID: Mutex<Vec<(ViewId, String)>> = Mutex::new(Vec::new());
 
-fn start(view: ViewId, path: PathBuf, work: Work) {
+pub(crate) fn start(view: ViewId, path: PathBuf, work: Work) {
     let started = spawn("other program", move || {
         let result = match work {
             Work::Reveal => open_with::reveal(&path, false),

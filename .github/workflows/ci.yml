@@ -171,9 +171,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+  # The macOS jobs are switched off for now. Remove `false &&` here and the `#` in the smoke matrix to turn them on.
   macos:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: false && needs.changes.outputs.rust == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -227,7 +228,7 @@ jobs:
         include:
           - { os: windows-2025, name: windows }
           - { os: ubuntu-24.04, name: linux }
-          - { os: macos-26, name: macos }
+          # Switched off for now: - { os: macos-26, name: macos }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:

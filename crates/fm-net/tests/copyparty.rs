@@ -9,11 +9,12 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use fm_config::{Connection, Paths, Protocol, RemoteUrl};
 use fm_core::{Cause, Challenge, Trust, VPath, VfsError, VfsErrorKind};
 use fm_net::{Net, Secret};
-use fm_vfs::{ListOpts, Storage};
+use fm_vfs::{ListOpts, NewShare, Storage};
 use tempfile::TempDir;
 
 use common::{check, limited, setting};
@@ -335,4 +336,72 @@ fn nobody_and_strangers_are_named() {
                 Content-Length: 0\r\nConnection: close\r\n\r\n";
     let elsewhere = Some(Cause::Elsewhere("login.example".into()));
     assert_eq!(ask(stranger(away)).1, elsewhere);
+}
+
+/// What an address answers to somebody without an account: the status and the start of the body.
+fn visit(url: &str) -> (u16, Vec<u8>) {
+    use std::io::{Read as _, Write as _};
+
+    let rest = url.strip_prefix("http://").unwrap();
+    let (server, path) = rest.split_once('/').unwrap();
+    let mut stream = std::net::TcpStream::connect(server).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    write!(
+        stream,
+        "GET /{path} HTTP/1.1\r\nHost: {server}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    let status = String::from_utf8_lossy(&answer[9..12]).parse().unwrap();
+    let body = answer
+        .windows(4)
+        .position(|four| four == b"\r\n\r\n")
+        .unwrap();
+    (status, answer.split_off(body + 4))
+}
+
+#[test]
+fn a_link_with_a_password_opens_and_ends() {
+    let (Some(password), Some(desk)) = (
+        setting("FM_TEST_COPYPARTY_PASSWORD"),
+        setting("FM_TEST_DESK"),
+    ) else {
+        return;
+    };
+    let folder = std::path::Path::new(&desk).join("links");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a b.txt"), b"for a friend").unwrap();
+    let (_folder, net) = net();
+    let connection = server(Protocol::Copyparty, 3925);
+    net.set_password(&connection, Some(Secret::new(password)));
+    let storage = net.open(&connection).unwrap();
+    let items = [(VPath::remote("/desk/links/a b.txt"), false)];
+    let new = NewShare {
+        items: &items,
+        password: "only for the test",
+        minutes: Some(1440),
+        may_write: false,
+    };
+    let share = storage.share(&new, &limited()).unwrap();
+    let url = share.url.unwrap();
+    let listed = storage.shares(&limited()).unwrap();
+    let listed = listed.iter().find(|one| one.key == share.key).unwrap();
+    assert!(listed.has_password);
+    assert_eq!(listed.what, "/desk/links/a b.txt");
+    assert!((1430..=1440).contains(&listed.minutes.unwrap()));
+
+    let (_, body) = visit(&url);
+    assert_ne!(body, b"for a friend");
+    let with = format!("{url}?pw=only%20for%20the%20test");
+    let (status, body) = visit(&with);
+    assert_eq!((status, &*body), (200, &b"for a friend"[..]), "{url}");
+
+    storage.unshare(&share.key, &limited()).unwrap();
+    let (_, body) = visit(&with);
+    assert_ne!(body, b"for a friend");
+    let listed = storage.shares(&limited()).unwrap();
+    assert!(listed.iter().all(|one| one.key != share.key));
 }

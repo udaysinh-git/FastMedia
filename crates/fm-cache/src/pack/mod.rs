@@ -419,12 +419,39 @@ impl PackThumbs {
         }
     }
 
+    pub fn limit(&self) -> u64 {
+        self.shared.limit.load(Ordering::Relaxed)
+    }
+
+    /// Bytes on the disk. Reads all of it.
+    pub fn size(&self) -> u64 {
+        let inside = |path: PathBuf| children(&path);
+        let packs = children(&self.shared.root).flat_map(|(path, _)| inside(path));
+        let files = packs.flat_map(|(path, _)| inside(path));
+        files.map(|(_, about)| about.len()).sum()
+    }
+
+    /// Removes all thumbnails. Returns false when the store is being cleaned up already, or cannot be
+    /// written.
+    pub fn clear(&self) -> bool {
+        let shared = &self.shared;
+        if shared.disk().is_none() {
+            return false;
+        }
+        let Some(cleaning) = shared.cleaning() else {
+            return false;
+        };
+        shared.make_room(0);
+        drop(cleaning);
+        true
+    }
+
     /// Another limit. What is above it goes now.
     pub fn set_limit(&self, limit: u64) {
         let shared = &self.shared;
         shared.limit.store(limit, Ordering::Relaxed);
         if shared.disk.get().is_some() && shared.is_full() {
-            Shared::later(shared, Shared::make_room);
+            Shared::later(shared, |shared| shared.make_room(shared.goal()));
         }
     }
 
@@ -518,7 +545,7 @@ impl ThumbStore for PackThumbs {
         drop(writing);
         drop(folder);
         if shared.is_full() {
-            Shared::later(shared, Shared::make_room);
+            Shared::later(shared, |shared| shared.make_room(shared.goal()));
         }
     }
 
@@ -766,6 +793,14 @@ impl Shared {
         self.total.load(Ordering::Relaxed) > self.limit.load(Ordering::Relaxed)
     }
 
+    /// The right to clean up, until the file is closed. Two processes would write the same new files.
+    fn cleaning(&self) -> Option<File> {
+        let mut options = OpenOptions::new();
+        let file = options.write(true).create(true).truncate(false);
+        let file = file.open(self.root.join("cleaning")).ok()?;
+        file.try_lock().is_ok().then_some(file)
+    }
+
     /// Runs on a thread of its own, one piece of work at a time. What comes in between is noticed
     /// again later.
     fn later(shared: &Arc<Self>, work: impl FnOnce(&Self) + Send + 'static) {
@@ -775,13 +810,8 @@ impl Shared {
         let own = Arc::clone(shared);
         let thread = thread::Builder::new().name("thumb store".into());
         let started = thread.spawn(move || {
-            let cleaning = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(own.root.join("cleaning"));
-            // Two processes would write the same new files.
-            if cleaning.is_ok_and(|file| file.try_lock().map(|()| work(&own)).is_ok()) {
+            if let Some(_cleaning) = own.cleaning() {
+                work(&own);
                 tracing::trace!("the store was cleaned up");
             }
             own.is_busy.store(false, Ordering::Release);
@@ -809,8 +839,13 @@ impl Shared {
         }
     }
 
-    /// Deletes files until a tenth of the space is free.
-    fn make_room(&self) {
+    /// A tenth of the space is free then.
+    fn goal(&self) -> u64 {
+        self.limit.load(Ordering::Relaxed) / 10 * 9
+    }
+
+    /// Deletes files until at most `goal` bytes are left.
+    fn make_room(&self, goal: u64) {
         let mut packs: Vec<(SystemTime, PathBuf)> = children(&self.root)
             .filter(|(_, about)| about.is_dir())
             .flat_map(|(path, _)| children(&path))
@@ -824,7 +859,6 @@ impl Shared {
         packs.sort_unstable();
         let size = |path: &Path| children(path).map(|(_, about)| about.len()).sum::<u64>();
         let mut total: u64 = packs.iter().map(|(_, path)| size(path)).sum();
-        let goal = self.limit.load(Ordering::Relaxed) / 10 * 9;
         let Some(disk) = self.disk.get().and_then(Option::as_ref) else {
             return;
         };

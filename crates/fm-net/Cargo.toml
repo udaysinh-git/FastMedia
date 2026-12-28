@@ -1,6 +1,6 @@
 [package]
 name = "fm-net"
-description = "Remote protocols: copyparty, SFTP and later ones."
+description = "Remote protocols: copyparty, WebDAV, SFTP, SMB, S3, FTP and later ones."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,10 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
+# And everything else over HTTP.
 copyparty = [
+    "dep:http-body",
+    "dep:md5",
     "dep:reqwest",
     "dep:rustls",
     "dep:rustls-platform-verifier",
@@ -18,13 +21,19 @@ copyparty = [
     "dep:sha2",
 ]
 sftp = ["dep:russh", "dep:russh-sftp"]
+smb = ["dep:smb2"]
+# Shares the check of certificates.
+ftp = ["copyparty", "dep:tokio-rustls", "tokio/io-util"]
 
 [dependencies]
 fm-config.workspace = true
 fm-core.workspace = true
 fm-vfs.workspace = true
 bytes.workspace = true
+http-body = { workspace = true, optional = true }
 keyring-core.workspace = true
+# For the Digest login of older servers.
+md5 = { workspace = true, optional = true }
 reqwest = { workspace = true, features = ["rustls"], optional = true }
 # Both are what reqwest uses. Named here for the check of certificates.
 rustls = { workspace = true, features = ["aws_lc_rs", "std", "tls12"], optional = true }
@@ -45,6 +54,10 @@ russh-sftp = { workspace = true, features = ["raw-string"], optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
+smb2 = { workspace = true, optional = true }
+# To share the port on which servers announce themselves.
+socket2 = { workspace = true, features = ["all"] }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"], optional = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tracing.workspace = true
 
@@ -52,6 +65,7 @@ tracing.workspace = true
 # RUSTSEC-2026-0724.
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store.workspace = true
+fm-isolate.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { workspace = true, features = ["keychain"] }
@@ -60,6 +74,8 @@ apple-native-keyring-store = { workspace = true, features = ["keychain"] }
 zbus-secret-service-keyring-store = { workspace = true, features = ["crypto-rust"] }
 
 [dev-dependencies]
+fm-testkit.workspace = true
+md5.workspace = true
 tempfile.workspace = true
 
 [lints]

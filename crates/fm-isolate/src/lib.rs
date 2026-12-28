@@ -12,12 +12,16 @@
 #![allow(unsafe_code)]
 
 mod host;
+#[cfg(windows)]
+mod job;
 mod section;
 mod system;
 mod wire;
 mod worker;
 
 pub use host::{Film, Host, Remote};
+#[cfg(windows)]
+pub use job::Job;
 #[cfg(target_os = "macos")]
 pub use system::Capped;
 pub use wire::FilmAsk;

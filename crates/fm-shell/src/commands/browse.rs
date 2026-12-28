@@ -11,7 +11,7 @@ use super::{
     CommandCx, CommandDef, CommandState, Contexts, MenuPath, Outcome, Repeat, Request, StateCx,
     external, go, menus,
 };
-use crate::browser::{self, KEYS, Way, look};
+use crate::browser::{self, KEYS, Way, cell, look};
 use crate::places;
 use crate::redraw::Dirty;
 use crate::state::Mode;
@@ -135,6 +135,14 @@ pub const COMMANDS: &[CommandDef] = &[
     ),
     // With the side of a cell in points.
     command("browse.size", Repeat::Ignored, None, size, enabled),
+    // With `whole` or `square`.
+    command(
+        "browse.cell",
+        Repeat::Ignored,
+        view(6),
+        cell::choose_shape,
+        cell::shape_state,
+    ),
     command("browse.sort", Repeat::Ignored, None, sort, enabled),
     command(
         "browse.descending",
@@ -237,7 +245,10 @@ fn open(cx: &mut CommandCx<'_>) -> Outcome {
     else {
         return Outcome::Ignored;
     };
-    if row.kind != MediaKind::Folder {
+    // A comic is a book, and any other archive a folder.
+    let is_folder = row.kind == MediaKind::Folder
+        || row.kind == MediaKind::Archive && fm_engine::is_archive(row.name.as_bytes());
+    if !is_folder {
         if look::open_selection(cx) || external::open_other(cx, item, row.kind) {
             return Outcome::Done;
         }

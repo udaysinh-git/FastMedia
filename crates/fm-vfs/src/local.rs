@@ -2,14 +2,15 @@ use std::ffi::OsStr;
 use std::fs::{self, DirEntry, FileType, Metadata};
 use std::io::{self, Read};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fm_core::{
-    ByteSource, Cancel, EntryFlags, MediaKind, PlaceId, SNIFF_LEN, VPath, VfsError, VfsErrorKind,
-    Volume, is_shared_name,
+    ByteSource, Cancel, EntryFlags, MediaKind, PlaceId, SNIFF_LEN, VPath, Version, VfsError,
+    VfsErrorKind, Volume, is_shared_name,
 };
 
+use crate::archive::{self, Archive, Shelf};
 use crate::open::open_path;
 use crate::storage::{Caps, Entry, ListOpts, ListPage, Stat, Storage};
 
@@ -43,6 +44,10 @@ impl Storage for LocalStorage {
         cancel: &Cancel,
         page: &mut dyn FnMut(ListPage) -> Result<(), VfsError>,
     ) -> Result<(), VfsError> {
+        if let Some((archive, inner)) = archive(folder, true, cancel)? {
+            let entries = archive.list(&inner)?;
+            return page(ListPage { entries });
+        }
         let path = local(folder)?;
         // The parent of a file name without a folder is empty.
         let read = if path.as_os_str().is_empty() {
@@ -71,6 +76,9 @@ impl Storage for LocalStorage {
         if cancel.is_cancelled() {
             return Err(VfsErrorKind::Cancelled.into());
         }
+        if let Some((archive, inner)) = archive(path, false, cancel)? {
+            return archive.stat(&inner);
+        }
         let path = local(path)?;
         let own = fs::symlink_metadata(path).map_err(|error| failed(path, error))?;
         let name = path.file_name().unwrap_or_default();
@@ -83,8 +91,55 @@ impl Storage for LocalStorage {
         max_bytes: u64,
         cancel: &Cancel,
     ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        if let Some((archive, inner)) = archive(path, false, cancel)? {
+            return archive.open_whole(&inner, max_bytes, cancel);
+        }
         open_path(local(path)?, max_bytes, cancel)
     }
+}
+
+/// Whether a path goes into an archive on this computer. `is_folder` also takes the top folder of
+/// one. Looks at the disk only when the names speak for it.
+pub fn is_in_local_archive(path: &VPath, is_folder: bool) -> bool {
+    let found = path
+        .as_local()
+        .and_then(|_| archive::split(path, is_folder));
+    found.is_some_and(|(at, _)| at.as_local().is_some_and(Path::is_file))
+}
+
+/// Whether a path can be opened as a folder: a real one, an archive, or a folder in an archive.
+pub fn is_local_folder(path: &Path) -> bool {
+    if path.is_dir() {
+        return true;
+    }
+    let found = archive(&VPath::local(path), true, &Cancel::new());
+    matches!(found, Ok(Some((archive, inner))) if archive.list(&inner).is_ok())
+}
+
+/// The archive that a path goes into, and the rest of the path. `None` for a plain path.
+fn archive(
+    path: &VPath,
+    is_folder: bool,
+    cancel: &Cancel,
+) -> Result<Option<(Arc<Archive>, String)>, VfsError> {
+    static OPEN: LazyLock<Shelf> = LazyLock::new(Shelf::default);
+    let Some((at, inner)) = archive::split(path, is_folder) else {
+        return Ok(None);
+    };
+    let file = local(&at)?;
+    let about = match fs::metadata(file) {
+        // A folder can have such a name too.
+        Ok(about) if !about.is_file() => return Ok(None),
+        about => about.map_err(|error| failed(file, error))?,
+    };
+    let version = Version {
+        size: Some(about.len()),
+        mtime_ns: modified(&about),
+        etag: None,
+    };
+    let open = || open_path(file, u64::MAX, cancel);
+    let found = OPEN.get(&at, &version, cancel, open)?;
+    Ok(Some((found, inner)))
 }
 
 fn local(path: &VPath) -> Result<&Path, VfsError> {

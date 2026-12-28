@@ -1,0 +1,4 @@
+# A film on a server, between pictures. places.sh looks into the log of the server afterwards.
+expect name "1.mp4"
+expect playback "playing"
+wait 4000

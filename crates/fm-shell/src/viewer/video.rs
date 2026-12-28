@@ -330,6 +330,12 @@ impl Film {
         self.playback().is_some_and(|now| now.is_playing())
     }
 
+    /// It plays or is about to, and needs the network for itself when it comes from a server.
+    pub fn is_reading(&self) -> bool {
+        self.playback()
+            .is_some_and(|now| now.is_playing() || now.stage == Phase::Opening)
+    }
+
     pub fn order(&self, order: Order) -> Outcome {
         let is_open = self.item.is_some() || self.aside.is_some();
         let Some(player) = self.player.as_ref().filter(|_| is_open) else {
@@ -574,7 +580,8 @@ pub(super) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> bool {
 
 fn load(player: &Player, engine: &Engine, at: &Location, path: &Path, start: Option<Duration>) {
     let start = start.unwrap_or_default();
-    if at.path.as_local().is_some() {
+    let is_file = at.path.as_local().is_some() && !fm_engine::is_in_local_archive(&at.path, false);
+    if is_file {
         return player.load_at(path, start);
     }
     let location = at.clone();

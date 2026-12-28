@@ -1,0 +1,8 @@
+# The same film is left at 1:30.
+expect name "1.mp4"
+expect playback "playing"
+run playback.pause
+expect playback "paused"
+run playback.seek_to 90
+expect time "1:30"
+wait 1000

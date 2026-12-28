@@ -79,8 +79,11 @@ pub fn check(storage: &dyn Storage, folder: &[u8]) {
     assert!(slice == bytes[500..1_500]);
     let whole = storage.open(&path, 1 << 30, &cancel).unwrap();
     assert!(whole.whole().unwrap() == bytes);
-    // The date of a single request is the same as in the listing.
+    // The date of a single request is the same as in the listing, which can leave out the seconds.
     let stat = storage.stat(&path, &cancel).unwrap();
     assert_eq!(stat.size, size);
-    assert_eq!(stat.mtime_ns, whole.version().mtime_ns);
+    let (listed, exact) = (whole.version().mtime_ns.unwrap(), stat.mtime_ns.unwrap());
+    let minute = 60_000_000_000;
+    let same = listed == exact || listed == exact - exact % minute;
+    assert!(same, "{listed} in the listing and {exact} alone");
 }

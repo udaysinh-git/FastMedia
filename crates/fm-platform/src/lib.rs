@@ -6,10 +6,12 @@ mod background;
 mod canvas;
 pub mod clipboard;
 mod drag;
+mod drives;
 mod fatal;
 mod libraries;
 mod media_keys;
 mod memory;
+mod notify;
 pub mod open_with;
 pub mod picture_clip;
 mod print;
@@ -31,10 +33,14 @@ use winit::window::{Window, WindowAttributes};
 pub use awake::{Awake, KeepAwake};
 pub use background::{PowerStatus, background_thread, free_space, is_fixed_disk, power_status};
 pub use canvas::paint_canvas;
+pub use drives::Drive;
+#[cfg(windows)]
+pub use drives::drives;
 pub use fatal::show_error;
 pub use libraries::missing_library;
 pub use media_keys::{Cover, MediaKey, MediaPanel, NowPlaying};
 pub use memory::{MemoryStatus, memory_status};
+pub use notify::notify;
 pub use process::{attach_console, cpu_time, end_process, process_age, step_back};
 pub use scale::expected_scale;
 pub use strip::{

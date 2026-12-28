@@ -1,35 +1,32 @@
 //! What the user types about a server, and the work that follows from it.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, OnceLock};
 
 use fm_config::{Connection, PasteError, Pasted, Protocol, RemoteUrl};
-use fm_core::{Cancel, Cause};
+use fm_core::{Cancel, Cause, VfsError};
 use fm_engine::Servers;
 use fm_ui::t;
 
+use super::kinds::{self, Field};
 use super::pick::PickedFile;
 use super::{explain, first_folder, folder_url, list_servers, reason, saved, wake};
 use crate::args::remote_url;
 use crate::startup::spawn;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Field {
-    Host,
-    Port,
-    Folder,
-    User,
-    Password,
-    KeyFile,
-}
-
 /// The dialog that adds a server or changes one.
 pub(super) struct Form {
     /// The connection as it is saved.
     pub old: Option<Connection>,
-    pub is_sftp: bool,
+    pub kind: &'static kinds::Kind,
+    /// Over TLS, for protocols with both forms.
     pub https: bool,
+    /// Nothing on the server is changed from here.
+    pub read_only: bool,
+    /// No file of this server stays on this computer.
+    pub keeps_nothing: bool,
     pub name: String,
     pub host: String,
     pub port: String,
@@ -38,6 +35,9 @@ pub(super) struct Form {
     /// Empty leaves the saved one alone.
     pub password: String,
     pub key_file: String,
+    pub options: BTreeMap<&'static str, String>,
+    /// The folders of the server, while the user chooses one.
+    pub shelf: Option<Shelf>,
     /// From the dialog of the system.
     pub picked: PickedFile,
     pub error: Option<(Field, String)>,
@@ -46,6 +46,13 @@ pub(super) struct Form {
     pub work: Option<Work>,
     /// The first field has not got the focus yet.
     pub is_new: bool,
+}
+
+/// Folders on the server to choose from.
+pub(super) struct Shelf {
+    /// Without a slash at either end.
+    pub path: String,
+    pub folders: Vec<String>,
 }
 
 pub(super) struct Work {
@@ -58,10 +65,12 @@ pub(super) struct Work {
 pub(super) enum Kind {
     Test,
     Save,
+    Browse,
 }
 
 pub(super) enum Answer {
     Tested(Result<(), Failure>),
+    Folders(Result<Shelf, Failure>),
     /// The folder to open, and why the password is not in the key store.
     Saved(Result<(PathBuf, Option<String>), String>),
 }
@@ -70,6 +79,18 @@ pub(super) enum Answer {
 pub(super) struct Failure {
     pub text: String,
     pub cause: Option<Cause>,
+}
+
+impl Failure {
+    fn of(error: &VfsError) -> Self {
+        Self {
+            text: match reason(error) {
+                Some(reason) => format!("{} {reason}", explain(error)),
+                None => explain(error),
+            },
+            cause: Cause::of(error).cloned(),
+        }
+    }
 }
 
 impl Work {
@@ -99,6 +120,7 @@ impl Work {
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => Some(match self.kind {
                 Kind::Test => Answer::Tested(Err(Failure::default())),
+                Kind::Browse => Answer::Folders(Err(Failure::default())),
                 Kind::Save => Answer::Saved(Err(String::new())),
             }),
         }
@@ -127,9 +149,21 @@ impl Form {
             shown.port.to_string()
         };
         let key_file = shown.key_file.as_deref().map(Path::to_string_lossy);
+        let kind = &kinds::ALL[kinds::of_saved(&shown)];
+        let mut options = BTreeMap::new();
+        for field in kind.fields() {
+            if let Field::Option(name) = field {
+                let value = shown.options.get(name).cloned();
+                options.insert(name, value.unwrap_or_default());
+            }
+        }
         Self {
-            is_sftp: shown.protocol == Protocol::Sftp,
-            https: shown.protocol == Protocol::Copypartys,
+            https: kind.secure == Some(shown.protocol),
+            kind,
+            options,
+            shelf: None,
+            read_only: shown.read_only,
+            keeps_nothing: !shown.cache_files,
             port,
             key_file: key_file.unwrap_or_default().into_owned(),
             name: shown.name,
@@ -146,16 +180,53 @@ impl Form {
         }
     }
 
+    /// Another type. The services in the internet are only there over HTTPS.
+    pub fn choose(&mut self, kind: &'static kinds::Kind) {
+        self.kind = kind;
+        if kind.protocol == Protocol::S3 {
+            self.https = true;
+        }
+    }
+
     pub fn protocol(&self) -> Protocol {
-        match (self.is_sftp, self.https) {
-            (true, _) => Protocol::Sftp,
-            (false, true) => Protocol::Copypartys,
-            (false, false) => Protocol::Copyparty,
+        match self.kind.secure {
+            Some(secure) if self.https => secure,
+            _ => self.kind.protocol,
+        }
+    }
+
+    pub fn value(&mut self, field: Field) -> &mut String {
+        match field {
+            Field::Host => &mut self.host,
+            Field::Port => &mut self.port,
+            Field::Folder => &mut self.folder,
+            Field::User => &mut self.user,
+            Field::Password => &mut self.password,
+            Field::KeyFile => &mut self.key_file,
+            Field::Option(name) => self.options.entry(name).or_default(),
         }
     }
 
     /// An address in the field for the host fills the other fields.
     pub fn take_address(&mut self) -> Result<(), (Field, String)> {
+        if !self.kind.provider.is_empty() {
+            let options = self.options.iter();
+            let options = options.map(|(name, value)| ((*name).to_owned(), value.clone()));
+            let host = fm_config::s3_host(self.kind.provider, &options.collect());
+            let host = host.map_err(|fm_config::Missing(name)| {
+                (Field::Option(name), t!("places-needs-option"))
+            })?;
+            self.host = host.unwrap_or_default();
+            self.port.clear();
+            self.https = true;
+            return Ok(());
+        }
+        if self.kind.protocol == Protocol::Rclone {
+            // There is one on this computer.
+            self.host = Protocol::Rclone.scheme().to_owned();
+            self.port.clear();
+            return Ok(());
+        }
         let one = Pasted::parse(&self.host).map_err(|error| match error {
             PasteError::Empty => (Field::Host, t!("places-needs-host")),
             PasteError::Host => (Field::Host, t!("places-wrong-host")),
@@ -163,9 +234,13 @@ impl Form {
             PasteError::Protocol => (Field::Host, t!("places-wrong-protocol")),
         })?;
         if let Some(protocol) = one.protocol {
-            self.is_sftp = protocol == Protocol::Sftp;
-            self.https = protocol == Protocol::Copypartys;
-        } else if one.port == Some(443) && !self.is_sftp {
+            let kind = &kinds::ALL[kinds::of(protocol, "")];
+            // An address of the web says nothing about what the server is.
+            if !(one.is_web && self.kind.is_web()) {
+                self.kind = kind;
+            }
+            self.https = kind.secure == Some(protocol);
+        } else if one.port == Some(443) && self.kind.secure.is_some() {
             self.https = true;
         }
         if let Some(port) = one.port {
@@ -213,13 +288,25 @@ impl Form {
         }
         connection.name = self.name.trim().to_owned();
         connection.user = self.user.trim().to_owned();
-        if self.is_sftp && connection.user.is_empty() {
+        if self.kind.needs_user && connection.user.is_empty() && !fm_engine::ssh_user(host) {
             return Err((Field::User, t!("places-needs-user")));
         }
         connection.folder = self.folder.trim().trim_matches('/').to_owned();
         let key_file = self.key_file.trim();
-        if self.is_sftp && !key_file.is_empty() {
+        if self.kind.fields().any(|field| field == Field::KeyFile) && !key_file.is_empty() {
             connection.key_file = Some(from_home(key_file));
+        }
+        for field in self.kind.fields() {
+            if let Field::Option(name) = field
+                && let Some(value) = self.options.get(name).map(|value| value.trim())
+                && !value.is_empty()
+            {
+                connection.options.insert(name.into(), value.into());
+            }
+        }
+        if !self.kind.provider.is_empty() {
+            let provider = self.kind.provider.to_owned();
+            connection.options.insert("provider".to_owned(), provider);
         }
         let is_same_server = |old: &&Connection| {
             old.protocol == connection.protocol
@@ -228,8 +315,9 @@ impl Form {
         let old = self.old.as_ref().filter(is_same_server);
         if let Some(old) = &self.old {
             connection.cache_files = old.cache_files;
-            connection.read_only = old.read_only;
         }
+        connection.read_only = self.read_only;
+        connection.cache_files = !self.keeps_nothing;
         connection.approve(old.and_then(|old| old.approved().cloned()));
         if let Some(old) = &self.old {
             connection.replaces(old);
@@ -251,6 +339,10 @@ impl Form {
                 Some(connection)
             }
             Err(error) => {
+                // Not every service has a field for its host.
+                if !self.kind.fields().any(|field| field == error.0) {
+                    self.result = Some(Err(error.1.clone()));
+                }
                 self.error = Some(error);
                 None
             }
@@ -264,13 +356,26 @@ impl Form {
         let password = given(&self.password);
         self.work = Work::start(Kind::Test, move |cancel| {
             let result = servers.test(&connection, password, cancel);
-            Answer::Tested(result.map_err(|error| Failure {
-                text: match reason(&error) {
-                    Some(reason) => format!("{} {reason}", explain(&error)),
-                    None => explain(&error),
-                },
-                cause: Cause::of(&error).cloned(),
-            }))
+            Answer::Tested(result.map(drop).map_err(|error| Failure::of(&error)))
+        });
+    }
+
+    /// Lists the folders in one of the server. `path` has no slash at either end.
+    pub fn browse(&mut self, servers: Servers, path: String) {
+        let Some(mut connection) = self.checked() else {
+            return;
+        };
+        let password = given(&self.password);
+        self.work = Work::start(Kind::Browse, move |cancel| {
+            connection.folder.clone_from(&path);
+            let result = servers.test(&connection, password, cancel);
+            Answer::Folders(match result {
+                Ok(mut folders) => {
+                    folders.sort_by_key(|name| name.to_lowercase());
+                    Ok(Shelf { path, folders })
+                }
+                Err(error) => Err(Failure::of(&error)),
+            })
         });
     }
 
@@ -290,7 +395,19 @@ impl Form {
     pub fn fill(&mut self, field: &str, text: &str) -> bool {
         let to = match field {
             "type" => {
-                self.is_sftp = text == "sftp";
+                let mut all = kinds::ALL.iter();
+                let name = |kind: &kinds::Kind| match kind.provider {
+                    "" => kind.protocol.scheme(),
+                    provider => provider,
+                };
+                let Some(kind) = all.find(|kind| name(kind) == text) else {
+                    return false;
+                };
+                self.choose(kind);
+                return true;
+            }
+            "read_only" => {
+                self.read_only = text == "true";
                 return true;
             }
             "name" => &mut self.name,
@@ -300,7 +417,17 @@ impl Form {
             "user" => &mut self.user,
             "password" => &mut self.password,
             "key" => &mut self.key_file,
-            _ => return false,
+            _ => {
+                let mut options = self.kind.fields();
+                let name = options.find_map(|one| match one {
+                    Field::Option(name) if name == field => Some(name),
+                    _ => None,
+                });
+                match name {
+                    Some(name) => self.options.entry(name).or_default(),
+                    None => return false,
+                }
+            }
         };
         text.clone_into(to);
         true
@@ -329,7 +456,7 @@ impl Removal {
         let (to, of) = (Arc::clone(&kept), connection.clone());
         let started = spawn("servers", move || {
             // Only this thread sets it.
-            let _ = to.set(servers.kept(&of));
+            let _ = to.set(servers.kept(&of) + servers.kept_offline(&of));
             wake();
         });
         if let Err(error) = started {
@@ -377,7 +504,10 @@ impl Login {
 
     /// A copyparty server asks for a name only when it was started with `--usernames`.
     pub fn asks_for_user(&self) -> bool {
-        self.connection.protocol == Protocol::Sftp || !self.connection.user.is_empty()
+        !matches!(
+            self.connection.protocol,
+            Protocol::Copyparty | Protocol::Copypartys
+        ) || !self.connection.user.is_empty()
     }
 
     pub fn save(&mut self, servers: Servers) {
@@ -446,7 +576,7 @@ mod tests {
         let mut one = form("sftp://me@nas");
         let connection = one.checked().unwrap();
         assert_eq!((&*connection.user, connection.port), ("me", 22));
-        assert!(one.is_sftp && one.port.is_empty());
+        assert!(one.kind.protocol == Protocol::Sftp && one.port.is_empty());
         let mut one = form(" http://u:p@nas:3923/a/b.jpg ");
         let connection = one.checked().unwrap();
         assert_eq!(connection.id(), "copyparty://u@nas");
@@ -457,6 +587,10 @@ mod tests {
         assert_eq!((&*connection.host, connection.port), ("::1", 8080));
         // The field keeps the address without brackets, which is read again.
         assert_eq!(one.checked().unwrap(), connection);
+        // The type that was chosen stays, because an address of the web fits both.
+        let mut one = form("https://cloud.example/files");
+        one.kind = &kinds::ALL[kinds::of(Protocol::Webdav, "")];
+        assert_eq!(one.checked().unwrap().id(), "webdavs://cloud.example");
         let mut one = form("nas:3923");
         one.https = true;
         assert_eq!(one.checked().unwrap().id(), "copypartys://nas");
@@ -484,10 +618,10 @@ mod tests {
         assert_eq!(wrong(|form| form.host = "a b".into()), Some(Field::Host));
         assert_eq!(wrong(|form| form.port = "x".into()), Some(Field::Port));
         assert_eq!(wrong(|form| form.port = "0".into()), Some(Field::Port));
-        assert_eq!(wrong(|form| form.is_sftp = true), Some(Field::User));
+        assert_eq!(wrong(|form| form.kind = &kinds::ALL[1]), Some(Field::User));
         assert_eq!(wrong(|form| form.host = "nas:x".into()), Some(Field::Host));
         assert_eq!(
-            wrong(|form| form.host = "smb://nas".into()),
+            wrong(|form| form.host = "gopher://nas".into()),
             Some(Field::Host)
         );
     }

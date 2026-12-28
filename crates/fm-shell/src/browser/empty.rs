@@ -9,6 +9,7 @@ use super::header::command;
 use super::{BrowserState, filter};
 use crate::args::remote_url;
 use crate::commands::Command;
+use crate::files;
 use crate::places;
 use crate::screen::ScreenCx;
 
@@ -22,6 +23,7 @@ fn nothing(
     browser: &BrowserState,
     set: Option<&SetSnapshot>,
     is_remote: bool,
+    can_change: bool,
     message: &mut Message,
 ) -> Vec<Command> {
     if filter::is_narrowed(browser) {
@@ -38,7 +40,7 @@ fn nothing(
         message.actions.push(t!("empty-show"));
         commands.push(Command::new("browse.hidden_files"));
     }
-    if is_remote {
+    if is_remote && !can_change {
         return commands;
     }
     // Two buttons are enough.
@@ -64,11 +66,30 @@ pub(super) fn message(
     let trail = browser.folder().map(places::trail).unwrap_or_default();
     let name = trail.first().map_or("", |(name, _)| name.as_str());
     let is_remote = browser.folder().is_some_and(|at| remote_url(at).is_some());
+    // The files that were there may still be known.
+    if browser.folder().is_some_and(places::is_removed) {
+        message.icon = Some(icon::WARNING);
+        message.title = t!("browse-drive-removed");
+        let Some(first) = places::first_local() else {
+            return (message, Vec::new());
+        };
+        let name = places::trail(&first).into_iter().next();
+        let name = name.map(|(name, _)| name).unwrap_or_default();
+        message.actions = vec![t!("browse-go-to-folder", name = name)];
+        let open = Command {
+            arg: Some(first.to_string_lossy().into()),
+            ..Command::new("places.open")
+        };
+        return (message, vec![open]);
+    }
     let error = match (&browser.trouble, set.map(|set| &set.state)) {
         (Some(trouble), _) => &trouble.error,
         (None, Some(ListState::Partial(error))) => error,
         (None, Some(_)) => {
-            let commands = nothing(browser, set, is_remote, &mut message);
+            let folder = files::done::folder(cx.window, cx.engine);
+            let servers = cx.engine.servers();
+            let can_change = folder.is_some_and(|folder| !servers.is_folder_read_only(&folder));
+            let commands = nothing(browser, set, is_remote, can_change, &mut message);
             return (message, commands);
         }
         (None, None) => {
@@ -80,21 +101,6 @@ pub(super) fn message(
         }
     };
     if !is_remote {
-        if browser.folder().is_some_and(places::is_removed) {
-            message.icon = Some(icon::WARNING);
-            message.title = t!("browse-drive-removed");
-            let Some(first) = places::first_local() else {
-                return (message, Vec::new());
-            };
-            let name = places::trail(&first).into_iter().next();
-            let name = name.map(|(name, _)| name).unwrap_or_default();
-            message.actions = vec![t!("browse-go-to-folder", name = name)];
-            let open = Command {
-                arg: Some(first.to_string_lossy().into()),
-                ..Command::new("places.open")
-            };
-            return (message, vec![open]);
-        }
         if error.kind == VfsErrorKind::PermissionDenied {
             message.icon = Some(icon::LOCK);
             message.title = t!("view-no-permission", name = name);

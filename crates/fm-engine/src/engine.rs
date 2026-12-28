@@ -24,7 +24,9 @@ use crate::remotes::{Remotes, Servers, is_remote_url};
 use crate::runtime::{self, Shared};
 use crate::thumbs::Folders;
 use crate::thumbs::index::{IndexHost, IndexRules, IndexStatus, Report};
-use crate::{Command, Event, ItemView, MediaThumbs, OpId, ThumbHint, ThumbKinds, ThumbState};
+use crate::{
+    Command, Event, ItemView, MediaThumbs, OpId, ThumbFacts, ThumbHint, ThumbKinds, ThumbState,
+};
 
 /// Called from any thread when events wait. It must not block, and it must work before the event
 /// loop runs. The engine calls it once and then not again before [`Engine::drain`].
@@ -169,6 +171,11 @@ impl Engine {
         }
     }
 
+    /// The thumbnails on the disk, to count or remove them on another thread.
+    pub fn thumb_store(&self) -> Option<Arc<PackThumbs>> {
+        self.thumbs().clone()
+    }
+
     fn thumbs(&self) -> MutexGuard<'_, Option<Arc<PackThumbs>>> {
         let thumbs = self.handle.thumbs.lock();
         thumbs.unwrap_or_else(PoisonError::into_inner)
@@ -226,7 +233,10 @@ impl Engine {
         let op = OpId(self.handle.last_op.fetch_add(1, Ordering::Relaxed) + 1);
         let ops = &self.handle.ops;
         match command {
-            Command::File(work) => ops.start(&self.handle.shared, op, work),
+            Command::File(work) => {
+                ops.start(&self.handle.shared, &self.handle.remotes, op, work);
+            }
+            Command::PauseOp(op) if ops.pause(op) => {}
             Command::AnswerConflict { op, answer } => ops.answer(op, answer),
             Command::CancelOp(op) if ops.cancel(op) => {}
             command => self.handle.shared.send(Input::Command(op, command)),
@@ -268,6 +278,11 @@ impl Engine {
         self.front(|front| front.duration(item))
     }
 
+    /// What the thumbnail, or the one of the last time, tells about the file. Only looks things up.
+    pub fn thumb_facts(&self, item: ItemId) -> ThumbFacts {
+        self.front(|front| front.facts(item))
+    }
+
     /// What a folder shows in the grid. `remote` allows it for folders on servers too. Before this
     /// call they have no thumbnails.
     pub fn set_folder_thumbs(&self, mode: FolderThumbs, remote: bool) {
@@ -302,9 +317,10 @@ impl Engine {
     }
 
     /// What is inside a folder, once it has been counted. Asking starts the work, and
-    /// [`Event::DetailsReady`] says that something is there.
-    pub fn folder_facts(&self, folder: &Location) -> Option<FolderFacts> {
-        self.handle.facts.ask(folder, &self.handle.shared)
+    /// [`Event::DetailsReady`] for `set` says that something is there. A later question counts
+    /// again, and gives the old answer until then.
+    pub fn folder_facts(&self, set: SetId, folder: &Location) -> Option<FolderFacts> {
+        self.handle.facts.ask(set, folder, &self.handle.shared)
     }
 
     /// The folders inside a folder in natural order, without the hidden ones. `folder` is a path or
@@ -429,10 +445,11 @@ impl Engine {
     /// Cancels everything and waits for the threads for at most `wait`. Blocks, so it comes after
     /// the last window has closed.
     pub fn shutdown(&self, wait: Duration) {
-        // They remove what they have written in part.
+        // They remove what they have written in part, or go on with a server after the next start.
         self.handle.ops.stop();
         self.handle.shared.stop();
         self.handle.shared.wait_for_end(wait);
+        self.handle.remotes.end();
     }
 
     fn front<T>(&self, read: impl FnOnce(&crate::front::Front) -> T) -> T {

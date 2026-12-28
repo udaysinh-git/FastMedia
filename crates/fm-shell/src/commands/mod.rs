@@ -20,6 +20,7 @@ pub mod panes;
 pub mod places;
 pub mod playback;
 pub mod select;
+pub mod share;
 pub mod transfer;
 pub mod view;
 pub mod window;
@@ -35,7 +36,7 @@ pub use def::{
 pub use def::{NOT_YET, not_yet};
 
 /// Every area in the order of the palette.
-pub static AREAS: [&[CommandDef]; 22] = [
+pub static AREAS: [&[CommandDef]; 23] = [
     app::COMMANDS,
     window::COMMANDS,
     menu::COMMANDS,
@@ -51,6 +52,7 @@ pub static AREAS: [&[CommandDef]; 22] = [
     additions::COMMANDS,
     panes::COMMANDS,
     files::COMMANDS,
+    share::COMMANDS,
     transfer::COMMANDS,
     external::COMMANDS,
     marks::COMMANDS,
@@ -62,10 +64,10 @@ pub static AREAS: [&[CommandDef]; 22] = [
 
 /// For each slice of [`AREAS`] the part of its names before the first dot, which is also the name of
 /// the text file.
-pub const AREA_NAMES: [&str; 22] = [
+pub const AREA_NAMES: [&str; 23] = [
     "app", "window", "window", "nav", "view", "image", "playback", "model", "browse", "browse",
-    "browse", "browse", "browse", "browse", "files", "files", "files", "files", "places", "places",
-    "places", "edit",
+    "browse", "browse", "browse", "browse", "files", "files", "files", "files", "files", "places",
+    "places", "places", "edit",
 ];
 
 /// Titles for [`MenuPath`], in the order of the menu bar.
@@ -89,7 +91,7 @@ pub fn run(command: &Command, cx: &mut CommandCx<'_>) -> Outcome {
         return outcome;
     }
     let Some(def) = find(command.id.0) else {
-        tracing::warn!(?command, "there is no such command");
+        tracing::warn!(command = ?command.id, "there is no such command");
         return Outcome::Ignored;
     };
     let state = (def.state)(&StateCx {

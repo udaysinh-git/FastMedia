@@ -114,7 +114,7 @@ impl Core {
             Command::HoldAdditions { set, hold } => self.hold_additions(set, hold),
             Command::Watch(on) => self.set_watching(on),
             // `Engine::send` gives them to `ops`.
-            Command::File(_) | Command::AnswerConflict { .. } => {}
+            Command::File(_) | Command::AnswerConflict { .. } | Command::PauseOp(_) => {}
             Command::CloseSet(set) => self.close(set),
             Command::StopListing { set } => self.stop_listing(set),
             Command::CancelOp(op) => {

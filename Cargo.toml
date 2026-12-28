@@ -96,8 +96,10 @@ tokio-util = { version = "0.7.20", default-features = false }
 reqwest = { version = "0.13.5", default-features = false }
 rustls = { version = "0.23.49", default-features = false }
 rustls-platform-verifier = "0.7.1"
+tokio-rustls = { version = "0.26.6", default-features = false }
 russh = { version = "0.67.1", default-features = false }
 russh-sftp = "4.0.0"
+smb2 = { version = "0.46.0", default-features = false, features = ["tokio"] }
 keyring-core = "1.1.1"
 windows-native-keyring-store = "1.1.0"
 apple-native-keyring-store = "1.0.3"
@@ -149,6 +151,9 @@ tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false }
 bitflags = "2.13.2"
 bytes = "1.12.2"
+http-body = "1.1.0"
+socket2 = "0.6.7"
+md5 = "0.8.1"
 smallvec = "1"
 async-trait = "0.1.95"
 pollster = "1.0.3"
@@ -249,6 +254,7 @@ fm-decode = { opt-level = 3 }
 zune-jpeg = { opt-level = 3 }
 image-webp = { opt-level = 3 }
 png = { opt-level = 3 }
+sha2 = { opt-level = 3 }
 fast_image_resize = { opt-level = 3 }
 moxcms = { opt-level = 3 }
 exr = { opt-level = 3 }

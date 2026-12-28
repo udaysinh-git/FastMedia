@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use fm_config::{Connection, RemoteUrl};
 #[cfg(feature = "net")]
-use fm_config::{Paths, Protocol, Settings};
+use fm_config::{KeptPlace, KeptTransfer, Paths, Protocol, Settings, Transfers};
 #[cfg(feature = "net")]
 use fm_core::Cause;
 use fm_core::{
@@ -19,8 +19,13 @@ use fm_core::{VPath, VfsErrorKind};
 #[cfg(feature = "net")]
 use fm_net::{Net, SaveError, Secret};
 #[cfg(feature = "net")]
-use fm_vfs::{ListOpts, RemoteStorage};
-use fm_vfs::{Places, Storage};
+use fm_vfs::ListOpts;
+use fm_vfs::{LocalStorage, NewShare, Places, RemoteStorage, Share, Storage, is_in_local_archive};
+
+use crate::FileOp;
+#[cfg(feature = "net")]
+use crate::Transfer;
+use crate::ops::Handed;
 
 /// Shows the fingerprint of a server to the user and waits for the answer. Called on a worker
 /// thread.
@@ -32,6 +37,34 @@ const PASSWORD: &str = "FASTMEDIA_PASSWORD";
 /// The fingerprint that its host key must have, as `ssh-keygen -l` prints it.
 #[cfg(feature = "net")]
 const HOST_KEY: &str = "FASTMEDIA_HOST_KEY";
+
+#[cfg(feature = "net")]
+pub use fm_net::{Finder, Found as FoundServer};
+
+/// Without a protocol there is nobody to look for.
+#[cfg(not(feature = "net"))]
+pub struct Finder;
+
+#[cfg(not(feature = "net"))]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FoundServer {
+    pub name: String,
+    pub protocol: fm_config::Protocol,
+    pub host: String,
+    pub port: u16,
+    pub folder: String,
+}
+
+/// Whether the SSH configuration of the user has a user name for this host. Reads the disk.
+pub fn ssh_user(host: &str) -> bool {
+    #[cfg(feature = "sftp")]
+    return fm_net::user_of(host).is_some();
+    #[cfg(not(feature = "sftp"))]
+    {
+        let _ = host;
+        false
+    }
+}
 
 /// Whether a text is the address of a server, such as `sftp://user@host/path`.
 pub fn is_remote_url(text: &str) -> bool {
@@ -67,6 +100,9 @@ pub(crate) struct Remotes {
     open: Mutex<HashMap<PlaceId, Open>>,
     #[cfg(feature = "net")]
     ask: OnceLock<AskTrust>,
+    /// Held while `transfers.toml` is read and written.
+    #[cfg(feature = "net")]
+    transfers: Mutex<()>,
 }
 
 #[cfg(feature = "net")]
@@ -87,8 +123,120 @@ impl Remotes {
     }
 }
 
+#[cfg(not(feature = "net"))]
+#[allow(clippy::unused_self)]
+impl Remotes {
+    pub fn resolve(&self, _: &str) -> Result<Location, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    pub fn storage_of(&self, _: &Location) -> Option<Arc<RemoteStorage>> {
+        None
+    }
+
+    pub fn keep_transfer(&self, _: &FileOp) -> bool {
+        false
+    }
+
+    pub fn drop_transfer(&self, _: &FileOp) {}
+
+    pub fn handed(&self) -> Option<Handed> {
+        None
+    }
+
+    pub fn end(&self) {}
+
+    pub fn may_keep(&self, _: &Location) -> bool {
+        true
+    }
+}
+
 #[cfg(feature = "net")]
 impl Remotes {
+    fn kept_place(&self, at: &Location) -> Option<KeptPlace> {
+        if let Some(path) = at.path.as_local().filter(|_| at.place == PlaceId::LOCAL) {
+            return Some(KeptPlace::Path(path.to_owned()));
+        }
+        let open = self.open();
+        let connection = &open.get(&at.place)?.connection;
+        Some(KeptPlace::Url(connection.url(at.path.as_bytes())))
+    }
+
+    fn kept(&self, op: &FileOp) -> Option<KeptTransfer> {
+        let FileOp::Transfer { items, to, how } = op else {
+            return None;
+        };
+        let items = items.iter().map(|item| self.kept_place(item));
+        Some(KeptTransfer {
+            is_move: *how == Transfer::Move,
+            to: self.kept_place(to)?,
+            items: items.collect::<Option<_>>()?,
+        })
+    }
+
+    fn change_transfers<T>(&self, change: impl FnOnce(&mut Transfers) -> (bool, T)) -> Option<T> {
+        let _held = self.transfers.lock();
+        let paths = Paths::resolve(self.data_dir.get().cloned().flatten());
+        let failed = |error: String| tracing::warn!(error, "cannot keep the list of transfers");
+        let mut all = Transfers::load(&paths).map_err(failed).ok()?;
+        let (is_new, answer) = change(&mut all);
+        if is_new {
+            let saved = all.save(&paths).map_err(|error| error.to_string());
+            saved.map_err(failed).ok()?;
+        }
+        Some(answer)
+    }
+
+    /// Writes down what goes on. True when it was there already, from a run before.
+    pub fn keep_transfer(&self, op: &FileOp) -> bool {
+        let Some(new) = self.kept(op) else {
+            return false;
+        };
+        let known = self.change_transfers(|all| {
+            let is_known = all.list.contains(&new);
+            if !is_known {
+                all.list.push(new);
+            }
+            (!is_known, is_known)
+        });
+        known.unwrap_or(false)
+    }
+
+    pub fn drop_transfer(&self, op: &FileOp) {
+        if let Some(old) = self.kept(op) {
+            self.change_transfers(|all| {
+                all.list.retain(|known| *known != old);
+                (true, ())
+            });
+        }
+    }
+
+    pub fn storage_of(&self, location: &Location) -> Option<Arc<RemoteStorage>> {
+        let open = self.open();
+        Some(Arc::clone(&open.get(&location.place)?.storage))
+    }
+
+    /// Where the files for other programs are.
+    pub fn handed(&self) -> Option<Handed> {
+        Some(Handed(self.net().cache_folder().join("handed")))
+    }
+
+    /// The program ends. Touches nothing when no place was open.
+    pub fn end(&self) {
+        if self.net.get().is_some()
+            && let Some(handed) = self.handed()
+        {
+            handed.end();
+        }
+    }
+
+    /// Whether something about the files of a place may stay on this computer.
+    pub fn may_keep(&self, location: &Location) -> bool {
+        let open = self.open();
+        let place = open.get(&location.place);
+        place.is_some_and(|place| place.connection.cache_files)
+    }
+
     pub fn net(&self) -> &Arc<Net> {
         self.net.get_or_init(|| {
             let folder = self.data_dir.get().cloned().flatten();
@@ -107,11 +255,6 @@ impl Remotes {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn storage_of(&self, location: &Location) -> Option<Arc<RemoteStorage>> {
-        let open = self.open();
-        Some(Arc::clone(&open.get(&location.place)?.storage))
-    }
-
     /// Gives an open place another session with the server. The first request connects.
     fn renew(&self, connection: &Connection) {
         let place = Net::place(connection);
@@ -119,6 +262,9 @@ impl Remotes {
         let Some(open) = open.get_mut(&place) else {
             return;
         };
+        if connection.read_only {
+            open.storage.refuse_changes();
+        }
         match self.net().open(connection) {
             Ok(storage) => {
                 open.storage = Arc::new(storage);
@@ -184,7 +330,6 @@ impl Remotes {
 /// thread, which most of these methods need: they read files, wait for the key store or connect.
 /// Without the `net` feature there are none.
 #[derive(Clone)]
-#[cfg_attr(not(feature = "net"), expect(dead_code))]
 pub struct Servers(pub(crate) Arc<Remotes>);
 
 #[cfg(feature = "net")]
@@ -201,6 +346,20 @@ impl Servers {
     /// In the order of the sidebar. The error is a line for the user.
     pub fn list(&self) -> Result<Vec<Connection>, String> {
         Ok(self.0.net().connections()?.list)
+    }
+
+    /// Moves a saved connection up or down in the list. Writes to the disk.
+    pub fn shift(&self, connection: &Connection, up: bool) -> Result<(), String> {
+        self.0.net().shift(connection, up)
+    }
+
+    /// Looks for servers in the network until the answer is dropped.
+    pub fn find(
+        &self,
+        listen: bool,
+        tell: impl Fn(Vec<FoundServer>) + Send + 'static,
+    ) -> std::io::Result<Finder> {
+        Finder::start(listen, tell)
     }
 
     /// Saves a connection, and the password in the key store of the system. `None` leaves an
@@ -246,13 +405,70 @@ impl Servers {
 
     /// Bytes of opened files that this computer keeps of a server. Reads the disk.
     pub fn kept(&self, connection: &Connection) -> u64 {
-        self.0.net().kept(connection)
+        let handed = self.0.handed();
+        let handed = handed.map_or(0, |handed| handed.size_of(Net::place(connection)));
+        self.0.net().kept(connection) + handed
     }
 
     /// Removes these files. The error is a line for the log.
     pub fn forget_files(&self, connection: &Connection) -> Result<(), String> {
+        if let Some(handed) = self.0.handed() {
+            let forgotten = handed.forget(Net::place(connection));
+            forgotten.map_err(|error| error.to_string())?;
+        }
         let forgotten = self.0.net().forget_files(connection);
         forgotten.map_err(|error| error.to_string())
+    }
+
+    /// Bytes of the folders of a server that stay on this computer. Reads the disk.
+    pub fn kept_offline(&self, connection: &Connection) -> u64 {
+        let place = Net::place(connection);
+        self.0.net().offline().size_of(place)
+    }
+
+    /// These folders. Reads the disk.
+    pub fn offline_folders(&self, connection: &Connection) -> Vec<Location> {
+        let place = Net::place(connection);
+        let folders = self.0.net().offline().folders(place).into_iter();
+        let folders = folders.map(|path| Location {
+            place,
+            path,
+            member: None,
+        });
+        folders.collect()
+    }
+
+    /// Removes a folder that [`FileOp::KeepOffline`] has brought. Writes to the disk.
+    pub fn drop_offline(&self, folder: &Location) -> Result<(), String> {
+        let removed = self.0.net().offline().remove(folder.place, &folder.path);
+        removed.map_err(|error| error.to_string())
+    }
+
+    /// Removes all of a server.
+    pub fn forget_offline(&self, connection: &Connection) -> Result<(), String> {
+        let forgotten = self.0.net().offline().forget(Net::place(connection));
+        forgotten.map_err(|error| error.to_string())
+    }
+
+    /// Whether this folder or one above it stays on this computer. Never blocks.
+    pub fn is_offline_folder(&self, folder: &Location) -> bool {
+        let storage = self.0.storage_of(folder);
+        storage.is_some_and(|storage| storage.is_kept(&folder.path))
+    }
+
+    /// Whether a file of a server is on this computer. Never blocks.
+    pub fn is_here(&self, file: &Location) -> bool {
+        let storage = self.0.storage_of(file);
+        storage.is_some_and(|storage| storage.is_here(&file.path))
+    }
+
+    /// Forgets the approved host key or certificate, and asks for it again. Writes to the disk.
+    pub fn distrust(&self, connection: &Connection) -> Result<(), String> {
+        self.0.net().distrust(connection)?;
+        let mut connection = connection.clone();
+        connection.approve(None);
+        self.0.renew(&connection);
+        Ok(())
     }
 
     /// For this session only. An open place logs in with it again.
@@ -269,7 +485,7 @@ impl Servers {
         connection: &Connection,
         password: Option<String>,
         cancel: &Cancel,
-    ) -> Result<(), VfsError> {
+    ) -> Result<Vec<String>, VfsError> {
         let folder = first_folder(connection);
         let secret = password.map(Secret::new);
         let net = self.0.net();
@@ -296,11 +512,116 @@ impl Servers {
         Some(connection.url(location.path.as_bytes()))
     }
 
+    /// The place of an address on a server that is open. Never blocks.
+    pub fn at(&self, url: &str) -> Option<Location> {
+        let url = RemoteUrl::parse(url).ok()?;
+        let id = url.connection.id();
+        let open = self.0.open();
+        let (place, _) = open.iter().find(|(_, open)| open.connection.id() == id)?;
+        Some(Location {
+            place: *place,
+            path: VPath::remote(url.path),
+            member: None,
+        })
+    }
+
+    /// The size of a file on a server and when it was changed, in seconds since 1970. Waits for
+    /// the server.
+    pub fn about(&self, file: &Location) -> Option<(Option<u64>, Option<i64>)> {
+        let storage = self.0.storage_of(file)?;
+        let stat = storage.stat(&file.path, &Cancel::new()).ok()?;
+        let changed = stat.mtime_ns.map(|ns| ns.div_euclid(1_000_000_000));
+        Some((stat.size, changed))
+    }
+
+    /// Links to files on a server for people without an account. The three wait for it.
+    pub fn share(&self, at: &Location, new: &NewShare<'_>) -> Result<Share, VfsError> {
+        self.writable(at)?.share(new, &Cancel::new())
+    }
+
+    pub fn shares(&self, at: &Location) -> Result<Vec<Share>, VfsError> {
+        self.writable(at)?.shares(&Cancel::new())
+    }
+
+    pub fn unshare(&self, at: &Location, key: &str) -> Result<(), VfsError> {
+        self.writable(at)?.unshare(key, &Cancel::new())
+    }
+
+    fn writable(&self, at: &Location) -> Result<Arc<RemoteStorage>, VfsError> {
+        let storage = self.0.storage_of(at);
+        storage.ok_or_else(|| VfsErrorKind::Unsupported.into())
+    }
+
+    /// Whether this server can make links. Never blocks.
+    pub fn can_share(&self, at: &Location) -> bool {
+        let open = self.0.open();
+        let protocol = open.get(&at.place).map(|open| open.connection.protocol);
+        matches!(protocol, Some(Protocol::Copyparty | Protocol::Copypartys))
+    }
+
+    /// Whether the user wants nothing changed in this place. Never blocks.
+    pub fn is_read_only(&self, location: &Location) -> bool {
+        let storage = self.0.storage_of(location);
+        storage.map_or_else(
+            || is_in_local_archive(&location.path, false),
+            |storage| storage.is_read_only() || storage.is_in_archive(&location.path, false),
+        )
+    }
+
+    /// The same for what is in a folder, which can be an archive that opens as one.
+    pub fn is_folder_read_only(&self, folder: &Location) -> bool {
+        let storage = self.0.storage_of(folder);
+        storage.map_or_else(
+            || is_in_local_archive(&folder.path, true),
+            |storage| storage.is_read_only() || storage.is_in_archive(&folder.path, true),
+        )
+    }
+
+    /// The transfers that were paused or cut off by the end of the program. They go on when they
+    /// are sent as [`crate::Command::File`]. Reads the disk.
+    pub fn unfinished(&self) -> Vec<FileOp> {
+        let all = self.0.change_transfers(|all| (false, all.list.clone()));
+        let place = |place: &KeptPlace| match place {
+            KeptPlace::Path(path) => Some(Location {
+                place: PlaceId::LOCAL,
+                path: VPath::local(path.clone()),
+                member: None,
+            }),
+            KeptPlace::Url(url) => self.0.resolve(url).ok(),
+        };
+        let all = all.unwrap_or_default().into_iter();
+        let ops = all.filter_map(|kept| {
+            Some(FileOp::Transfer {
+                items: kept.items.iter().map(place).collect::<Option<_>>()?,
+                to: place(&kept.to)?,
+                how: if kept.is_move {
+                    Transfer::Move
+                } else {
+                    Transfer::Copy
+                },
+            })
+        });
+        ops.collect()
+    }
+
+    /// Nobody wants to go on with this one. Writes to the disk.
+    pub fn forget_transfer(&self, op: &FileOp) {
+        self.0.drop_transfer(op);
+        let Some(KeptTransfer { to, .. }) = self.0.kept(op) else {
+            return;
+        };
+        let others = self.0.change_transfers(|all| {
+            let others = all.list.iter().any(|known| known.to == to);
+            (false, others)
+        });
+        if let (KeptPlace::Path(folder), Some(false)) = (&to, others) {
+            crate::ops::remove_parts(folder);
+        }
+    }
+
     /// Whether something about the files of this place may stay on this computer. Never blocks.
     pub fn may_keep(&self, location: &Location) -> bool {
-        let open = self.0.open();
-        let place = open.get(&location.place);
-        place.is_some_and(|place| place.connection.cache_files)
+        self.0.may_keep(location)
     }
 
     /// Bytes that are there and all bytes, for a file that is being fetched. Never blocks.
@@ -359,8 +680,7 @@ impl Servers {
         cancel: &Cancel,
     ) -> Result<Vec<u8>, VfsError> {
         const PIECE: usize = 1 << 20;
-        let storage = self.0.storage_of(location);
-        let storage = storage.ok_or(VfsErrorKind::Offline)?;
+        let storage = self.storage(location)?;
         let file = storage.open(&location.path, max_bytes, cancel)?;
         if let Some(bytes) = file.whole() {
             return Ok(bytes.to_vec());
@@ -377,21 +697,28 @@ impl Servers {
         }
     }
 
+    /// Also for a file in an archive on this computer, which no other program can open.
+    fn storage(&self, location: &Location) -> Result<Arc<dyn Storage>, VfsError> {
+        if location.place == PlaceId::LOCAL {
+            return Ok(Arc::new(LocalStorage));
+        }
+        let storage = self.0.storage_of(location);
+        Ok(storage.ok_or(VfsErrorKind::Offline)?)
+    }
+
     /// For readers that jump, like a video player. Blocks.
     pub fn read(
         &self,
         location: &Location,
         cancel: &Cancel,
     ) -> Result<Arc<dyn ByteSource>, VfsError> {
-        let storage = self.0.storage_of(location);
-        let storage = storage.ok_or(VfsErrorKind::Offline)?;
+        let storage = self.storage(location)?;
         storage.open_ranged(&location.path, None, cancel)
     }
 }
 
 /// The folder that opens first in a place.
-#[cfg_attr(not(feature = "net"), allow(dead_code))]
-fn first_folder(connection: &Connection) -> VPath {
+pub(crate) fn first_folder(connection: &Connection) -> VPath {
     let folder = connection.folder.trim_matches('/');
     VPath::remote(format!("/{folder}").into_bytes())
 }
@@ -403,6 +730,18 @@ impl Servers {
 
     pub fn list(&self) -> Result<Vec<Connection>, String> {
         Ok(Vec::new())
+    }
+
+    pub fn shift(&self, _: &Connection, _: bool) -> Result<(), String> {
+        Err("this build knows no servers".into())
+    }
+
+    pub fn find(
+        &self,
+        _: bool,
+        _: impl Fn(Vec<FoundServer>) + Send + 'static,
+    ) -> std::io::Result<Finder> {
+        Err(std::io::ErrorKind::Unsupported.into())
     }
 
     pub fn save(&self, _: &Connection, _: Option<String>) -> Result<Option<String>, String> {
@@ -421,9 +760,42 @@ impl Servers {
         Ok(())
     }
 
+    pub fn kept_offline(&self, _: &Connection) -> u64 {
+        0
+    }
+
+    pub fn offline_folders(&self, _: &Connection) -> Vec<Location> {
+        Vec::new()
+    }
+
+    pub fn drop_offline(&self, _: &Location) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn forget_offline(&self, _: &Connection) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn is_offline_folder(&self, _: &Location) -> bool {
+        false
+    }
+
+    pub fn is_here(&self, _: &Location) -> bool {
+        false
+    }
+
+    pub fn distrust(&self, _: &Connection) -> Result<(), String> {
+        Ok(())
+    }
+
     pub fn set_password(&self, _: &Connection, _: String) {}
 
-    pub fn test(&self, _: &Connection, _: Option<String>, _: &Cancel) -> Result<(), VfsError> {
+    pub fn test(
+        &self,
+        _: &Connection,
+        _: Option<String>,
+        _: &Cancel,
+    ) -> Result<Vec<String>, VfsError> {
         Err(VfsErrorKind::Unsupported.into())
     }
 
@@ -442,6 +814,44 @@ impl Servers {
     pub fn fetching(&self, _: &Location) -> Option<(u64, u64)> {
         None
     }
+
+    pub fn at(&self, _: &str) -> Option<Location> {
+        None
+    }
+
+    pub fn about(&self, _: &Location) -> Option<(Option<u64>, Option<i64>)> {
+        None
+    }
+
+    pub fn share(&self, _: &Location, _: &NewShare<'_>) -> Result<Share, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    pub fn shares(&self, _: &Location) -> Result<Vec<Share>, VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    pub fn unshare(&self, _: &Location, _: &str) -> Result<(), VfsError> {
+        Err(VfsErrorKind::Unsupported.into())
+    }
+
+    pub fn can_share(&self, _: &Location) -> bool {
+        false
+    }
+
+    pub fn is_read_only(&self, location: &Location) -> bool {
+        is_in_local_archive(&location.path, false)
+    }
+
+    pub fn is_folder_read_only(&self, folder: &Location) -> bool {
+        is_in_local_archive(&folder.path, true)
+    }
+
+    pub fn unfinished(&self) -> Vec<FileOp> {
+        Vec::new()
+    }
+
+    pub fn forget_transfer(&self, _: &FileOp) {}
 
     pub fn is_offline(&self, _: &Connection) -> bool {
         false
@@ -463,7 +873,11 @@ impl Servers {
         Err(VfsErrorKind::Unsupported.into())
     }
 
-    pub fn read(&self, _: &Location, _: &Cancel) -> Result<Arc<dyn ByteSource>, VfsError> {
-        Err(VfsErrorKind::Unsupported.into())
+    pub fn read(
+        &self,
+        location: &Location,
+        cancel: &Cancel,
+    ) -> Result<Arc<dyn ByteSource>, VfsError> {
+        LocalStorage.open(&location.path, u64::MAX, cancel)
     }
 }

@@ -12,10 +12,12 @@ mod paths;
 mod pins;
 mod progress;
 mod recent;
+mod s3;
 pub mod schema;
 mod settings;
 mod state;
 mod targets;
+mod transfers;
 
 pub use connections::{
     Connection, Connections, PasteError, Pasted, Protocol, RemoteUrl, UrlError, percent_decode,
@@ -26,6 +28,7 @@ pub use paths::{Paths, UserFolder, user_folders};
 pub use pins::Pins;
 pub use progress::{FilePlace, FolderTracks, Progress, TrackChoice};
 pub use recent::Recent;
+pub use s3::{Missing, USUAL_REGION, s3_host, s3_region};
 pub use schema::{Setting, SettingValue};
 pub use settings::{
     Appearance, AudioOpen, BrowserSettings, CanvasColor, CellShape, DefaultFit, DropRule,
@@ -46,3 +49,4 @@ pub use settings::{
 };
 pub use state::{BrowserView, Sidebar, Sound, State, ViewerLook, WindowGeometry};
 pub use targets::Targets;
+pub use transfers::{KeptPlace, KeptTransfer, Transfers};

@@ -537,7 +537,7 @@ pub fn draw(ui: &mut egui::Ui, cx: &ScreenCx<'_>, out: &mut ScreenOut) {
         fetch::show(&ctx, cx, &item, region);
     }
     crate::files::show(ui, cx, out);
-    places::show(ui, cx, out);
+    places::show(ui, cx, None, out);
     let look = &cx.window.viewer.look;
     ctx.set_cursor_icon(if look.no_pointer {
         egui::CursorIcon::None
@@ -1023,7 +1023,7 @@ pub fn demand(window: &WindowState, canvas: Size) -> Option<Demand> {
     let viewer = &window.viewer;
     let full = viewer.has_picture() && viewer.stage.borrow().camera.needs_full();
     #[cfg(feature = "video")]
-    let media_playing = viewer.film.is_playing();
+    let media_playing = viewer.film.is_reading();
     #[cfg(not(feature = "video"))]
     let media_playing = false;
     let held = window.held.is_some_and(|held| held.0.starts_with("nav."));

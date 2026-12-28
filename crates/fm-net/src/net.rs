@@ -2,8 +2,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use fm_config::{Connection, Connections, Paths, Protocol};
-use fm_core::{Cancel, Location, PlaceId, SourceKey, VPath, Version, VfsError, VfsErrorKind};
-use fm_vfs::{Listings, Originals, Remote, RemoteStorage};
+use fm_core::{
+    Cancel, Location, MediaKind, PlaceId, SourceKey, VPath, Version, VfsError, VfsErrorKind,
+};
+use fm_vfs::{Listings, Offline, Originals, Remote, RemoteStorage};
 
 use crate::access::{self, Access, AskTrust, Keeper, Secret};
 
@@ -12,6 +14,7 @@ pub struct Net {
     keeper: Arc<Keeper>,
     originals: Arc<Originals>,
     listings: Arc<Listings>,
+    offline: Arc<Offline>,
     /// Passwords that were given for this session, by the key of the connection.
     secrets: Mutex<HashMap<String, Secret>>,
 }
@@ -40,6 +43,7 @@ impl Net {
     pub fn new(paths: Paths) -> Self {
         let folder = paths.cache.join("originals");
         let listings = paths.cache.join("listings");
+        let offline = paths.cache.join("offline");
         Self {
             keeper: Arc::new(Keeper {
                 paths,
@@ -49,8 +53,13 @@ impl Net {
             }),
             originals: Arc::new(Originals::following_settings(folder)),
             listings: Arc::new(Listings::new(listings)),
+            offline: Arc::new(Offline::new(offline)),
             secrets: Mutex::default(),
         }
+    }
+
+    pub fn cache_folder(&self) -> &std::path::Path {
+        &self.keeper.paths.cache
     }
 
     /// Who decides about unknown and changed host keys and certificates. Without it they are
@@ -105,6 +114,12 @@ impl Net {
         }
     }
 
+    /// Moves a saved connection up or down in the list.
+    pub fn shift(&self, connection: &Connection, up: bool) -> Result<(), String> {
+        self.keeper
+            .change(|saved| saved.shift(&connection.key(), up))
+    }
+
     /// Forgets a connection together with its password.
     pub fn remove(&self, connection: &Connection) -> Result<(), SaveError> {
         self.set_password(connection, None);
@@ -118,7 +133,28 @@ impl Net {
         access::forget(&connection.key()).map_err(|error| SaveError::KeyStore(error.to_string()))
     }
 
-    /// Bytes of opened files that this computer keeps of a server. Reads the disk.
+    /// Folders that stay on this computer.
+    pub fn offline(&self) -> &Offline {
+        &self.offline
+    }
+
+    /// Forgets which host key or certificate the user has approved. The next session asks again.
+    pub fn distrust(&self, connection: &Connection) -> Result<(), String> {
+        let id = connection.id();
+        let approved = self.keeper.approved.lock();
+        let mut approved = approved.unwrap_or_else(PoisonError::into_inner);
+        approved.remove(&id);
+        drop(approved);
+        self.keeper.change(|saved| {
+            if let Some(mut known) = saved.get(&id).cloned() {
+                known.approve(None);
+                saved.set(known);
+            }
+        })
+    }
+
+    /// Bytes of opened files that this computer keeps of a server, without the folders that stay.
+    /// Reads the disk.
     pub fn kept(&self, connection: &Connection) -> u64 {
         let place = Self::place(connection);
         self.originals.size_of(place) + self.listings.size_of(place)
@@ -152,24 +188,32 @@ impl Net {
         let remote = self.remote(connection, secret, false)?;
         let originals = connection.cache_files.then(|| Arc::clone(&self.originals));
         let listings = connection.cache_files.then(|| Arc::clone(&self.listings));
-        Ok(RemoteStorage::new(remote, originals).with_listings(listings))
+        Ok(RemoteStorage::new(remote, originals)
+            .with_listings(listings)
+            .with_offline(connection.cache_files.then(|| Arc::clone(&self.offline)))
+            .with_read_only(connection.read_only))
     }
 
-    /// Connects and lists the first folder, without saving anything. Blocks.
+    /// Connects and lists a folder, without saving anything. Returns the names of the folders in
+    /// it. Blocks.
     pub fn test(
         &self,
         connection: &Connection,
         secret: Option<Secret>,
         folder: &VPath,
         cancel: &Cancel,
-    ) -> Result<(), VfsError> {
+    ) -> Result<Vec<String>, VfsError> {
         let secret = secret.or_else(|| {
             let secrets = self.secrets.lock().unwrap_or_else(PoisonError::into_inner);
             secrets.get(&connection.key()).cloned()
         });
         // Without the storage around it, which would repeat a request that fails.
         let remote = self.remote(connection, secret, true)?;
-        remote.list(folder, cancel).map(drop)
+        let entries = remote.list(folder, cancel)?.into_iter();
+        let folders = entries.filter(|entry| entry.stat.kind == MediaKind::Folder);
+        Ok(folders
+            .map(|entry| entry.name.display().into_owned())
+            .collect())
     }
 
     fn remote(
@@ -190,8 +234,18 @@ impl Net {
             Protocol::Copyparty | Protocol::Copypartys => {
                 Arc::new(crate::copyparty::Copyparty::new(place, access))
             }
+            #[cfg(feature = "copyparty")]
+            Protocol::Webdav | Protocol::Webdavs => Arc::new(crate::dav::Dav::new(place, access)),
             #[cfg(feature = "sftp")]
             Protocol::Sftp => Arc::new(crate::sftp::Sftp::new(place, access)),
+            #[cfg(feature = "copyparty")]
+            Protocol::S3 | Protocol::S3s => Arc::new(crate::s3::S3::new(place, access)),
+            #[cfg(feature = "copyparty")]
+            Protocol::Rclone => Arc::new(crate::rclone::Rclone::new(place, access)),
+            #[cfg(feature = "ftp")]
+            Protocol::Ftp | Protocol::Ftps => Arc::new(crate::ftp::Ftp::new(place, access)),
+            #[cfg(feature = "smb")]
+            Protocol::Smb => Arc::new(crate::smb::Smb::new(place, access)),
             #[allow(unreachable_patterns)] // Depends on the features.
             _ => {
                 drop(access);

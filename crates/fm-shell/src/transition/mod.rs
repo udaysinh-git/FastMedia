@@ -332,7 +332,15 @@ impl Flights {
         let next = flight.next.as_ref();
         // Under reduced motion the picture is in the viewer while the progress is elsewhere.
         let open = if flight.leaving { 1.0 } else { progress };
+        // A square cell shows the middle of the picture.
+        let src = if crate::browser::cell::is_square() {
+            let [across, down] = flight.piece.frame.size;
+            middle([across, down], flight.piece.orient, [width, height])
+        } else {
+            Rect::UNIT
+        };
         let quad = MediaQuad {
+            src,
             orient: flight.piece.orient,
             next: next.map(|(piece, blend)| (piece.frame.clone(), blend.value())),
             next_orient: next.map_or(Orientation::Normal, |(piece, _)| piece.orient),
@@ -465,6 +473,20 @@ fn fade(from: f32, to: f32, mode: MotionMode) -> Eased {
 
 fn sides(rect: Rect) -> [f32; 4] {
     [rect.x, rect.y, rect.width, rect.height]
+}
+
+/// The largest part of an upright picture that has the shape of `area`. A plate of one pixel is
+/// stretched.
+fn middle(size: [u32; 2], orient: Orientation, area: [f32; 2]) -> Rect {
+    if size == [1, 1] {
+        return Rect::UNIT;
+    }
+    let size = orient.apply(fm_core::Size::new(size[0], size[1]));
+    let across = area[0] / size.width.max(1) as f32;
+    let down = area[1] / size.height.max(1) as f32;
+    let most = across.max(down).max(f32::EPSILON);
+    let (width, height) = (across / most, down / most);
+    Rect::new((1.0 - width) / 2.0, (1.0 - height) / 2.0, width, height)
 }
 
 fn between(from: Rect, to: Rect, part: f32) -> Rect {

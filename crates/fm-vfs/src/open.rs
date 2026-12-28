@@ -9,7 +9,7 @@ use fm_core::{
     VfsErrorKind,
 };
 
-use crate::local::{LocalStorage, failed, modified};
+use crate::local::{LocalStorage, failed, is_in_local_archive, modified};
 use crate::storage::{Storage, is_plain};
 
 /// Larger files are read piece by piece.
@@ -46,6 +46,9 @@ pub fn open_head(
     };
     if cancel.is_cancelled() {
         return Err(VfsErrorKind::Cancelled.into());
+    }
+    if is_in_local_archive(&location.path, false) {
+        return LocalStorage.open(&location.path, u64::MAX, cancel);
     }
     let (mut file, about) = open_file(path)?;
     let len = about.len().min(most as u64) as usize;
@@ -116,6 +119,7 @@ pub(crate) fn open_path(
             len,
             version,
             path: path.to_owned(),
+            is_named: true,
         }));
     }
     let bytes = read_whole(&mut file, len as usize, cancel).map_err(|error| {
@@ -150,11 +154,25 @@ fn read_whole(file: &mut File, len: usize, cancel: &Cancel) -> Result<Vec<u8>, V
 }
 
 /// A file too large for memory. Reads name their offset, so threads can share it.
-struct LocalFile {
+pub(crate) struct LocalFile {
     file: File,
     len: u64,
     version: Version,
     path: PathBuf,
+    /// The path is the one that the user knows.
+    is_named: bool,
+}
+
+/// A file of a server that is on this computer. Nobody learns its path, whose name says nothing.
+pub(crate) fn open_kept(path: &Path, version: Version) -> Result<LocalFile, VfsError> {
+    let (file, about) = open_file(path)?;
+    Ok(LocalFile {
+        file,
+        len: about.len(),
+        version,
+        path: path.to_owned(),
+        is_named: false,
+    })
 }
 
 impl ByteSource for LocalFile {
@@ -184,7 +202,7 @@ impl ByteSource for LocalFile {
     }
 
     fn local_path(&self) -> Option<&Path> {
-        Some(&self.path)
+        self.is_named.then_some(&*self.path)
     }
 }
 

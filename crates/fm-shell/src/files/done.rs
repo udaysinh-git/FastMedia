@@ -4,7 +4,10 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use fm_core::{GridSource as _, ItemId, Location, MediaKind, SetSnapshot, VfsErrorKind};
+use fm_core::{
+    Cause, GridSource as _, ItemId, Location, MediaKind, PlaceId, SetSnapshot, VPath, VfsError,
+    VfsErrorKind,
+};
 use fm_engine::{Engine, Event, FileOp, FileReport, Transfer};
 use fm_platform::clipboard;
 use fm_ui::grid::Rename;
@@ -13,9 +16,11 @@ use fm_ui::widgets::Notice;
 
 use super::confirm::{self, Question};
 use super::send;
+use crate::args::remote_url;
 use crate::browser;
 use crate::commands::Command;
 use crate::files;
+use crate::places;
 use crate::redraw::Dirty;
 use crate::state::{Mode, WindowState};
 
@@ -50,9 +55,38 @@ pub(crate) fn shown(window: &WindowState, engine: &Engine) -> Option<std::sync::
 }
 
 pub(crate) fn name_of(item: &Location) -> String {
+    if item.place != PlaceId::LOCAL {
+        let name = item.path.as_bytes().rsplit(|byte| *byte == b'/').next();
+        return String::from_utf8_lossy(name.unwrap_or_default()).into_owned();
+    }
     let path = item.path.as_local();
     let name = path.and_then(|path| path.file_name());
     name.unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// The folder that the browser shows. `None` for a server that was not reached yet.
+pub(crate) fn folder(window: &WindowState, engine: &Engine) -> Option<Location> {
+    let folder = window.browser.folder()?;
+    match remote_url(folder) {
+        Some(url) => engine.servers().at(url),
+        None => Some(Location {
+            place: PlaceId::LOCAL,
+            path: VPath::local(folder),
+            member: None,
+        }),
+    }
+}
+
+pub(crate) fn is_right_in(item: &Location, folder: &Location) -> bool {
+    if item.place != folder.place {
+        return false;
+    }
+    if let (Some(item), Some(folder)) = (item.path.as_local(), folder.path.as_local()) {
+        return item.parent() == Some(folder);
+    }
+    let (item, folder) = (item.path.as_bytes(), folder.path.as_bytes());
+    let end = item.iter().rposition(|byte| *byte == b'/').unwrap_or(0);
+    item[..end] == *folder.strip_suffix(b"/").unwrap_or(folder)
 }
 
 /// Sends an operation. Files can go away with it, to the trash, for good or to another folder. The viewer goes on to the next file at once, which also
@@ -121,6 +155,22 @@ pub(super) fn done(window: &mut WindowState, engine: &Engine, report: &FileRepor
             }
             want(window, engine, report.created.clone(), true, None);
         }
+        FileOp::KeepOffline { folder } => {
+            let name = name_of(folder);
+            if report.cancelled {
+                say(window, t!("offline-stopped", name = name));
+            } else if report.failed.is_empty() {
+                let count = report.created.len();
+                say(window, t!("offline-done", name = name, count = count));
+            } else {
+                let count = report.failed.len();
+                fail(
+                    window,
+                    t!("offline-failed", name = name, count = count),
+                    report,
+                );
+            }
+        }
         FileOp::Undo => undone(window, engine, report),
         FileOp::Transfer { to, how, .. } => transferred(window, engine, report, to, *how),
         _ => {}
@@ -144,7 +194,7 @@ fn transferred(
     };
     let count = new.len();
     if window.mode == Mode::Browser {
-        if window.browser.folder() == to.path.as_local() {
+        if folder(window, engine).as_ref() == Some(to) {
             want(window, engine, new, false, None);
         } else if how == Transfer::Move {
             let gone: Vec<_> = report.moved.iter().map(|(old, _)| old.clone()).collect();
@@ -171,14 +221,16 @@ fn transferred(
         }
         text.push_str(&more);
     };
-    if report.cancelled {
+    if report.paused {
+        add(t!("transfer-paused"));
+    } else if report.cancelled {
         add(t!("transfer-cancelled"));
     }
     if let Some((_, error)) = report.failed.first() {
         let failed = t!("transfer-failed", count = report.failed.len());
         add(match error.kind {
             VfsErrorKind::NameNotAllowed => t!("transfer-inside-itself"),
-            _ => with_reason(failed, &error.kind),
+            _ => with_reason(failed, error),
         });
     }
     if text.is_empty() {
@@ -226,9 +278,7 @@ fn removed(window: &mut WindowState, engine: &Engine, report: &FileReport) {
         failed.partition(|(_, error)| has_no_trash(&error.kind));
     if let Some((_, error)) = failed.first() {
         let text = t!("trash-failed", count = failed.len());
-        window
-            .viewer
-            .say(Notice::new(with_reason(text, &error.kind)));
+        window.viewer.say(Notice::new(with_reason(text, error)));
     }
     if !no_trash.is_empty() {
         let items = no_trash.into_iter().map(|(item, _)| item.clone());
@@ -273,7 +323,12 @@ fn renamed(
     let Some((_, error)) = report.failed.first() else {
         let new: Vec<_> = report.moved.iter().map(|(_, new)| new.clone()).collect();
         if window.mode != Mode::Browser && !new.is_empty() {
-            offer_undo(window, t!("rename-done", name = name));
+            let text = t!("rename-done", name = name);
+            if report.can_undo {
+                offer_undo(window, text);
+            } else {
+                say(window, text);
+            }
         }
         want(window, engine, new, false, old.or(window.focus));
         return;
@@ -326,29 +381,35 @@ fn offer_undo(window: &mut WindowState, text: String) {
     window.offers.say(notice, Command::new("files.undo"));
 }
 
-fn say(window: &mut WindowState, text: String) {
+pub(super) fn say(window: &mut WindowState, text: String) {
     window.viewer.say(Notice::new(text).topic(TOPIC));
 }
 
-fn fail(window: &mut WindowState, text: String, report: &FileReport) {
+pub(super) fn fail(window: &mut WindowState, text: String, report: &FileReport) {
     let error = report.failed.first();
     say(
         window,
         match error {
-            Some((_, error)) => with_reason(text, &error.kind),
+            Some((_, error)) => with_reason(text, error),
             None => text,
         },
     );
 }
 
-fn with_reason(text: String, kind: &VfsErrorKind) -> String {
-    let reason = match kind {
+fn with_reason(text: String, error: &VfsError) -> String {
+    let reason = match &error.kind {
+        VfsErrorKind::ReadOnly if error.place != PlaceId::LOCAL => t!("files-read-only"),
+        // What the server itself has said comes first.
+        _ if Cause::of(error).is_some() => return format!("{text}. {}", places::explain(error)),
         VfsErrorKind::Busy => t!("files-in-use"),
         VfsErrorKind::PermissionDenied | VfsErrorKind::ReadOnly => t!("files-denied"),
         VfsErrorKind::Unsupported => t!("files-not-here"),
         VfsErrorKind::AlreadyExists => t!("files-taken"),
         VfsErrorKind::NotFound => t!("files-gone"),
         VfsErrorKind::NoSpace => t!("files-no-space"),
+        _ if error.place != PlaceId::LOCAL => {
+            return format!("{text}. {}", places::explain(error));
+        }
         _ => return text,
     };
     format!("{text}. {reason}.")

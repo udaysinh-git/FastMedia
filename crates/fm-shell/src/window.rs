@@ -10,7 +10,7 @@ use fm_engine::{Engine, OpId};
 use fm_gpu::Rect;
 use fm_motion::MotionClock;
 use fm_platform::{StripButton, WindowFrame};
-use fm_scene::{Compositor, ThumbPainter};
+use fm_scene::{Compositor, ThumbFit, ThumbPainter};
 use fm_ui::Theme;
 use fm_ui::theme::{Density, ThemeKind};
 use fm_ui::widgets::Notice;
@@ -61,7 +61,7 @@ pub(crate) struct AppWindow {
     pub compositor: Option<Compositor>,
     pub thumbs: Option<ThumbPainter>,
     /// The revision of the thumbnails that the last pass could see, and those in the browser layer.
-    pub painted: (u64, Vec<(SurfaceKey, Rect)>),
+    pub painted: (u64, Vec<(SurfaceKey, Rect, ThumbFit)>),
     /// The pipelines of `compositor` are being built.
     pub layers_asked: bool,
     pub screen: Option<Screen>,
@@ -525,8 +525,10 @@ impl AppWindow {
             WindowEvent::Moved(_) => self.monitor_changed = true,
             WindowEvent::Focused(true) => {
                 self.monitor_changed = true;
+                self.state.files.is_behind = false;
                 files::look_at_clipboard(&mut self.state);
             }
+            WindowEvent::Focused(false) => self.state.files.is_behind = true,
             WindowEvent::DroppedFile(path) => {
                 self.state.places.drop_file(path.clone());
                 self.state.dirty |= Dirty::CHROME | Dirty::BROWSER;
@@ -741,7 +743,7 @@ impl AppWindow {
         while let Some(command) = queue.get(next).cloned() {
             next += 1;
             if next > MAX_COMMANDS {
-                tracing::error!(?command, "too many commands in a row");
+                tracing::error!(command = ?command.id, "too many commands in a row");
                 break;
             }
             let (viewport, scale) = (self.viewport(), self.scale());
@@ -952,6 +954,18 @@ impl Interface {
             return settings::takes_key(&event.logical_key, held);
         }
         if ctx.text_edit_focused() || ctx.any_popup_open() {
+            return true;
+        }
+        let arrows = [
+            NamedKey::ArrowUp,
+            NamedKey::ArrowDown,
+            NamedKey::ArrowLeft,
+            NamedKey::ArrowRight,
+        ];
+        if held.is_empty()
+            && arrows.map(Key::Named).contains(&event.logical_key)
+            && crate::sidebar::takes_arrows(ctx)
+        {
             return true;
         }
         let key = [NamedKey::Tab, NamedKey::Enter, NamedKey::Space].map(Key::Named);

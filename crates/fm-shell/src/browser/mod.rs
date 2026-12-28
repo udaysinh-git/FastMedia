@@ -8,7 +8,7 @@
 
 pub(crate) mod additions;
 mod audio_bar;
-mod cell;
+pub(crate) mod cell;
 mod drag;
 mod empty;
 pub(crate) mod filter;
@@ -43,6 +43,7 @@ use fm_core::{
 };
 use fm_engine::{Command as EngineCommand, Engine, Event, FolderView, Kinds, ThumbState};
 use fm_gpu::{Rect, TexturePool};
+use fm_scene::ThumbFit;
 use fm_ui::grid::{CellFill, CellLook, EDGES, GridLayout, GridState, RenameEvent, Selection};
 use fm_ui::t;
 use fm_ui::widgets::Message;
@@ -660,6 +661,7 @@ fn stand_in(
 /// that the grid is right before the viewer goes back to it. `size` is in physical pixels.
 pub(crate) fn sync(window: &mut WindowState, engine: &Engine, size: [f32; 2], scale: f32) {
     external::tell(window);
+    files::size::tell(window);
     let is_empty = starts_empty(window);
     let since = *window.browser.empty.get_or_insert_with(Instant::now);
     let waits = is_empty && cfg!(target_os = "macos") && since.elapsed() < FILES_COME;
@@ -982,7 +984,7 @@ pub(crate) fn draw(
             };
             empty::in_middle(ui, area, &message);
         }
-        Some(set) if set.len() > 0 => {
+        Some(set) if set.len() > 0 && !browser.folder().is_some_and(places::is_removed) => {
             if !list::show(ui, cx, browser, area, set, focus, out) {
                 grid(ui, cx, browser, area, set, focus, out);
             }
@@ -1006,7 +1008,7 @@ pub(crate) fn draw(
     // Behind a flight the viewer shows it.
     if cx.window.mode == Mode::Browser {
         files::show(ui, cx, out);
-        places::show(ui, cx, out);
+        places::show(ui, cx, browser.folder(), out);
     }
 }
 
@@ -1058,7 +1060,7 @@ fn grid(
         }
         let shape = shapes.get(&item).copied();
         let mut look = cell::look(set, item, edge, cx.scale, shape);
-        cell::finish(cx, set, item, &mut look);
+        cell::finish(cx, set, item, edge, &mut look);
         match key {
             Some(_) => CellLook {
                 fill: CellFill::Picture,
@@ -1119,9 +1121,14 @@ fn grid(
     out.regions.cells = cells
         .map(|(item, frame)| (item, physical(frame, cx.scale)))
         .collect();
+    let fit = |item: &ItemId| match browser.shapes.get(item).filter(|_| cell::is_square()) {
+        Some(shape) => ThumbFit::Crop(shape.map(|side| side.round() as u32)),
+        // The cell has the shape of the picture, up to a pixel.
+        None => ThumbFit::Cover,
+    };
     let cells = out.regions.cells.iter();
     out.thumbs = cells
-        .filter_map(|(item, rect)| Some((*keys.get(item)?, *rect)))
+        .filter_map(|(item, rect)| Some((*keys.get(item)?, *rect, fit(item))))
         .collect();
 }
 

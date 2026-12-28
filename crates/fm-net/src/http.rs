@@ -9,19 +9,26 @@ use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use fm_config::Connection;
-use fm_core::{Cause, VfsError, VfsErrorKind};
-use reqwest::header::LOCATION;
+use fm_core::{Cause, Version, VfsError, VfsErrorKind};
+use reqwest::header::{
+    CONTENT_LENGTH, CONTENT_RANGE, HeaderMap, HeaderValue, LAST_MODIFIED, LOCATION,
+};
 use reqwest::redirect::Policy;
-use reqwest::{Client, Method, RequestBuilder, Response};
+use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 
 use crate::tls::Trusted;
+use fm_core::clock;
 
 /// For the question whether a port speaks HTTPS or HTTP.
 const PROBE: Duration = Duration::from_secs(5);
+/// Read and thrown away for a server that does not know ranges.
+const MOST_SKIPPED: u64 = 32 << 20;
 
 /// One server.
 pub(crate) struct Http {
     client: Client,
+    /// Waits longer for an answer, for requests that take long.
+    patient: Client,
     /// `host:port`, with the brackets of an IPv6 address.
     server: String,
     /// Set for HTTPS.
@@ -36,26 +43,31 @@ impl Http {
         connection: &Connection,
         trusted: Option<Arc<Trusted>>,
     ) -> Result<Self, VfsErrorKind> {
-        let mut client = Client::builder();
-        if let Some(trusted) = &trusted {
-            client = client.tls_backend_preconfigured(trusted.config().map_err(|error| {
-                tracing::error!(%error, "cannot set up TLS");
-                VfsErrorKind::Other
-            })?);
-        }
-        let client = client
-            .user_agent("FastMedia")
-            .connect_timeout(tune::CONNECT_SECONDS.seconds())
-            // Without a single byte.
-            .read_timeout(tune::ANSWER_SECONDS.seconds())
-            // The password must not follow to another server.
-            .redirect(Policy::none())
-            .tcp_nodelay(true)
-            .build()
-            .map_err(|error| {
-                tracing::error!(%error, "cannot set up HTTP");
-                VfsErrorKind::Other
-            })?;
+        let build = |is_patient: bool| {
+            let mut client = Client::builder();
+            if let Some(trusted) = &trusted {
+                client = client.tls_backend_preconfigured(trusted.config().map_err(|error| {
+                    tracing::error!(%error, "cannot set up TLS");
+                    VfsErrorKind::Other
+                })?);
+            }
+            if !is_patient {
+                // Without a single byte.
+                client = client.read_timeout(tune::ANSWER_SECONDS.seconds());
+            }
+            client
+                .user_agent("FastMedia")
+                .connect_timeout(tune::CONNECT_SECONDS.seconds())
+                // The password must not follow to another server.
+                .redirect(Policy::none())
+                .tcp_nodelay(true)
+                .build()
+                .map_err(|error| {
+                    tracing::error!(%error, "cannot set up HTTP");
+                    VfsErrorKind::Other
+                })
+        };
+        let (client, patient) = (build(false)?, build(true)?);
         let (host, port) = (&connection.host, connection.port);
         let server = if host.contains(':') {
             format!("[{host}]:{port}")
@@ -64,6 +76,7 @@ impl Http {
         };
         Ok(Self {
             client,
+            patient,
             server,
             trusted,
             has_answered: AtomicBool::new(false),
@@ -72,13 +85,21 @@ impl Http {
 
     /// `path` starts with a slash and is encoded already.
     pub fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        self.client.request(method, self.url(path))
+    }
+
+    /// The same for a request that has much to send or to do. The caller sets its limit.
+    pub fn patient(&self, method: Method, path: &str) -> RequestBuilder {
+        self.patient.request(method, self.url(path))
+    }
+
+    pub fn url(&self, path: &str) -> String {
         let scheme = if self.trusted.is_some() {
             "https"
         } else {
             "http"
         };
-        let url = format!("{scheme}://{}{path}", self.server);
-        self.client.request(method, url)
+        format!("{scheme}://{}{path}", self.server)
     }
 
     /// Any answer of the server is good, except one that leads to another server or to HTTPS.
@@ -262,4 +283,68 @@ pub(crate) async fn body(
         bytes.extend_from_slice(&chunk[..chunk.len().min(most - bytes.len())]);
     }
     Ok(bytes.freeze())
+}
+
+/// The answer to a request for `len` bytes from `offset` on. `Changed` when the file is another one
+/// than `known`.
+pub(crate) async fn ranged(
+    reply: Response,
+    known: &Version,
+    offset: u64,
+    len: usize,
+) -> Result<Bytes, VfsError> {
+    let headers = reply.headers();
+    let date = modified(headers);
+    let is_part = reply.status() == StatusCode::PARTIAL_CONTENT;
+    let total = if is_part {
+        let range = headers.get(CONTENT_RANGE).and_then(|r| r.to_str().ok());
+        range.and_then(|range| range.rsplit_once('/')?.1.parse().ok())
+    } else {
+        number(headers.get(CONTENT_LENGTH))
+    };
+    let differs = |new, old| matches!((new, old), (Some(new), Some(old)) if new != old);
+    if known.size.zip(total).is_some_and(|(old, new)| old != new) || differs(date, known.mtime_ns) {
+        return Err(VfsErrorKind::Changed.into());
+    }
+    // A server that ignores ranges sends the whole file, and would do so for every part of a film.
+    let skip = if is_part { 0 } else { offset };
+    if skip > MOST_SKIPPED {
+        return Err(VfsErrorKind::Unsupported.into());
+    }
+    body(reply, skip, len).await
+}
+
+/// 32 random digits.
+pub(crate) fn random_name() -> Result<String, VfsError> {
+    let mut bytes = [0; 16];
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let filled = provider.secure_random.fill(&mut bytes);
+    filled.map_err(|_| VfsErrorKind::Other)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+pub(crate) fn number(value: Option<&HeaderValue>) -> Option<u64> {
+    value?.to_str().ok()?.trim().parse().ok()
+}
+
+/// Seconds since 1970 of `Sun, 06 Nov 1994 08:49:37 GMT`, the form that HTTP servers send.
+pub(crate) fn seconds(date: &str) -> Option<i64> {
+    let mut parts = date.split_once(", ")?.1.split([' ', ':']);
+    let day = parts.next()?.parse().ok()?;
+    let month = clock::month(parts.next()?)?;
+    let mut number = || parts.next()?.parse::<i64>().ok();
+    let (year, hour) = (number()?, number()?);
+    Some(clock::seconds([
+        year,
+        month,
+        day,
+        hour,
+        number()?,
+        number()?,
+    ]))
+}
+
+pub(crate) fn modified(headers: &HeaderMap) -> Option<i64> {
+    let date = headers.get(LAST_MODIFIED)?.to_str().ok()?;
+    seconds(date)?.checked_mul(1_000_000_000)
 }

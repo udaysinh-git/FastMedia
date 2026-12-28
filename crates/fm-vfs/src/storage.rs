@@ -177,6 +177,11 @@ pub(crate) fn join(folder: &VPath, name: &Name) -> VPath {
     }
 }
 
+/// Something in a folder, by its name.
+pub fn child(folder: &VPath, name: &str) -> VPath {
+    join_text(folder, name)
+}
+
 pub(crate) fn join_text(folder: &VPath, name: &str) -> VPath {
     match folder.as_local() {
         Some(folder) => VPath::local(folder.join(name)),

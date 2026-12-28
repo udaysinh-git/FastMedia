@@ -61,7 +61,7 @@ fn key(place: PlaceId, folder: &VPath) -> SourceKey {
     SourceKey::new(&place.0.to_le_bytes(), &location, &Version::default())
 }
 
-fn write(folder: &VPath, entries: &[Entry], now: SystemTime) -> Vec<u8> {
+pub(super) fn write(folder: &VPath, entries: &[Entry], now: SystemTime) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(entries.len() * 48 + 64);
     bytes.extend(FORMAT);
     let since = now.duration_since(SystemTime::UNIX_EPOCH);
@@ -99,7 +99,7 @@ fn write(folder: &VPath, entries: &[Entry], now: SystemTime) -> Vec<u8> {
 }
 
 /// `None` for a file that is damaged or belongs to another folder.
-fn read(bytes: &[u8], folder: &VPath) -> Option<(Vec<Entry>, SystemTime)> {
+pub(super) fn read(bytes: &[u8], folder: &VPath) -> Option<(Vec<Entry>, SystemTime)> {
     let mut rest = bytes.strip_prefix(FORMAT)?;
     let since = u64::from_le_bytes(take(&mut rest)?);
     let time = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(since))?;

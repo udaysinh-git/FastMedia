@@ -393,6 +393,7 @@ version = 1
 "?" = "app.keys"
 "Ctrl+O" = "app.open"
 "Ctrl+G" = "places.go"
+"Ctrl+Alt+F" = "places.search"
 "Ctrl+N" = "app.new_window"
 "Ctrl+W" = "window.close"
 "Ctrl+Q" = "app.quit"

@@ -1,6 +1,7 @@
 //! The servers that the user has saved, and the addresses that name them. Passwords are not in
 //! here: `fm-net` keeps them in the key store of the system.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
@@ -20,16 +21,51 @@ pub enum Protocol {
     /// Over HTTPS.
     Copypartys,
     Sftp,
+    Webdav,
+    /// Over HTTPS.
+    Webdavs,
+    /// The shares of Windows and Samba.
+    Smb,
+    /// Of a server at home. The keys are never sent, and the files are not encrypted.
+    S3,
+    /// Over HTTPS.
+    S3s,
+    /// The password can be read by others in the same network.
+    Ftp,
+    /// Over TLS, which the connection begins with a command.
+    Ftps,
+    /// The program of that name on this computer, which knows many services.
+    Rclone,
 }
 
 impl Protocol {
-    const ALL: [Self; 3] = [Self::Copyparty, Self::Copypartys, Self::Sftp];
+    const ALL: [Self; 11] = [
+        Self::Copyparty,
+        Self::Copypartys,
+        Self::Sftp,
+        Self::Webdav,
+        Self::Webdavs,
+        Self::Smb,
+        Self::S3,
+        Self::S3s,
+        Self::Ftp,
+        Self::Ftps,
+        Self::Rclone,
+    ];
 
     pub fn scheme(self) -> &'static str {
         match self {
             Self::Copyparty => "copyparty",
             Self::Copypartys => "copypartys",
             Self::Sftp => "sftp",
+            Self::Webdav => "webdav",
+            Self::Webdavs => "webdavs",
+            Self::Smb => "smb",
+            Self::S3 => "s3",
+            Self::S3s => "s3s",
+            Self::Ftp => "ftp",
+            Self::Ftps => "ftps",
+            Self::Rclone => "rclone",
         }
     }
 
@@ -37,7 +73,18 @@ impl Protocol {
         match self {
             Self::Copyparty | Self::Copypartys => 3923,
             Self::Sftp => 22,
+            Self::Webdav | Self::S3 => 80,
+            Self::Webdavs | Self::S3s => 443,
+            Self::Smb => 445,
+            Self::Ftp | Self::Ftps => 21,
+            // Of its remote control, but ours gets a free one.
+            Self::Rclone => 5572,
         }
+    }
+
+    /// Whether others in the same network can read what is sent.
+    pub fn is_open(self) -> bool {
+        matches!(self, Self::Copyparty | Self::Webdav | Self::S3 | Self::Ftp)
     }
 }
 
@@ -86,10 +133,15 @@ pub struct Connection {
     /// Nothing on this server may be changed from here.
     #[serde(default, skip_serializing_if = "is_no")]
     pub read_only: bool,
+
     /// The address under which it was saved first, when that was another one. Passwords and kept
     /// files stay under that name when the user changes the port or the account.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub kept_as: String,
+    /// What only some protocols need, such as the name of a share. The last one, because it is a
+    /// table in the file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, String>,
 }
 
 impl Connection {
@@ -106,6 +158,7 @@ impl Connection {
             certificate: None,
             cache_files: true,
             read_only: false,
+            options: BTreeMap::new(),
             kept_as: String::new(),
         }
     }
@@ -114,14 +167,14 @@ impl Connection {
     pub fn approved(&self) -> Option<&String> {
         match self.protocol {
             Protocol::Sftp => self.host_key.as_ref(),
-            Protocol::Copyparty | Protocol::Copypartys => self.certificate.as_ref(),
+            _ => self.certificate.as_ref(),
         }
     }
 
     pub fn approve(&mut self, fingerprint: Option<String>) {
         match self.protocol {
             Protocol::Sftp => self.host_key = fingerprint,
-            Protocol::Copyparty | Protocol::Copypartys => self.certificate = fingerprint,
+            _ => self.certificate = fingerprint,
         }
     }
 
@@ -248,6 +301,8 @@ impl RemoteUrl {
 pub struct Pasted {
     /// Set when the text names it.
     pub protocol: Option<Protocol>,
+    /// It was `http` or `https`, which many kinds of servers have.
+    pub is_web: bool,
     /// Without the brackets of an IPv6 address.
     pub host: String,
     /// Also set when the text starts with `http://` or `https://`, which have a usual port of
@@ -268,7 +323,7 @@ pub enum PasteError {
     /// It has characters that no name of a server has.
     Host,
     Port,
-    /// Of an address that begins with something like `ftp://`.
+    /// Of an address that begins with something like `gopher://`.
     Protocol,
 }
 
@@ -290,6 +345,12 @@ impl Pasted {
                 let mut all = Protocol::ALL.into_iter();
                 let known = all.find(|known| known.scheme() == name);
                 let known = known.or(is_ssh.then_some(Protocol::Sftp));
+                let known = known.or(match name {
+                    "dav" => Some(Protocol::Webdav),
+                    "davs" => Some(Protocol::Webdavs),
+                    "cifs" => Some(Protocol::Smb),
+                    _ => None,
+                });
                 let known = known.ok_or(PasteError::Protocol)?;
                 (Some(known), Some(known.usual_port()))
             }
@@ -350,6 +411,7 @@ impl Pasted {
         };
         Ok(Self {
             protocol,
+            is_web: matches!(&*scheme, "http" | "https"),
             host: host.trim_end_matches('.').to_ascii_lowercase(),
             port,
             user: text_of(user),
@@ -485,6 +547,17 @@ impl Connections {
     pub fn remove(&mut self, key: &str) {
         self.list.retain(|known| known.key() != key);
     }
+
+    /// One place up or down in the list.
+    pub fn shift(&mut self, key: &str, up: bool) {
+        let Some(at) = self.list.iter().position(|known| known.key() == key) else {
+            return;
+        };
+        let other = if up { at.checked_sub(1) } else { Some(at + 1) };
+        if let Some(other) = other.filter(|other| *other < self.list.len()) {
+            self.list.swap(at, other);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -574,7 +647,7 @@ mod tests {
         assert_eq!(wrong("nas:99999"), PasteError::Port);
         assert_eq!(wrong("nas:0"), PasteError::Port);
         assert_eq!(wrong("nas:photos"), PasteError::Port);
-        assert_eq!(wrong("ftp://nas"), PasteError::Protocol);
+        assert_eq!(wrong("gopher://nas"), PasteError::Protocol);
     }
 
     #[test]

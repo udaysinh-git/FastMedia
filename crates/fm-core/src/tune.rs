@@ -130,6 +130,12 @@ tunes! {
     /// Automatic, date, size, dimensions, nothing.
     SECOND_LINE = "browser.details", 0.0;
     EXTENSIONS = "browser.extensions", 1.0;
+    /// Lengths and kinds of files beside the names.
+    BADGES = "browser.badges", 1.0;
+    FOLDER_COUNTS = "browser.folder_counts", 1.0;
+    HOVER_CARD = "browser.hover_card", 1.0;
+    /// Whole, square.
+    CELL_SHAPE = "browser.cell", 0.0;
 
     /// Off, few, automatic, many.
     PRELOAD = "viewer.preload", 2.0;
@@ -149,6 +155,12 @@ tunes! {
     CONNECT_SECONDS = "remote.connect_seconds", 10.0;
     ANSWER_SECONDS = "remote.answer_seconds", 20.0;
     KNOWN_HOSTS = "remote.known_hosts", 1.0;
+    SSH_AGENT = "remote.use_ssh_agent", 1.0;
+    SSH_CONFIG = "remote.use_ssh_config", 1.0;
+    FIND_SERVERS = "remote.find_servers", 1.0;
+    WARN_PLAIN = "remote.warn_plain_http", 1.0;
+    /// In minutes. 0 keeps a connection for as long as the program runs.
+    IDLE = "remote.idle_disconnect_minutes", 5.0;
     ORIGINALS_MB = "cache.originals_limit_mb", 5120.0;
     KEEP_LISTINGS = "cache.keep_listings", 1.0;
     RECONNECT = "remote.reconnect", 1.0;

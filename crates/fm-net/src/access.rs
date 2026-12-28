@@ -109,6 +109,12 @@ pub(crate) struct Access {
 }
 
 impl Access {
+    /// Where the settings are.
+    #[cfg(feature = "copyparty")]
+    pub fn paths(&self) -> &Paths {
+        &self.keeper.paths
+    }
+
     /// Can wait for the user, who has to unlock the key store on some systems.
     pub fn secret(&self) -> Option<Secret> {
         let secret = self.secret.clone();

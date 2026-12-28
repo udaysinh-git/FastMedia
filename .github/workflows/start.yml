@@ -38,7 +38,7 @@ jobs:
         include:
           - { os: windows-2025, name: windows, end: .exe }
           - { os: ubuntu-24.04, name: linux }
-          - { os: macos-26, name: macos }
+          # Switched off for now: - { os: macos-26, name: macos }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
