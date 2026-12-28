@@ -50,6 +50,7 @@ play fill
 plugs
 plus
 push-pin fill
+repeat
 resize
 skip-back
 skip-forward

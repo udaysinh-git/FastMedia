@@ -1,4 +1,5 @@
-# Measures how fast thumbnails are made, with the program that is shipped. Never fails on speed.
+# Measures how fast thumbnails are made, with the program that is shipped. Fails only when
+# a warm folder or a cold JPEG takes twice as long as it did.
 name: bench
 on:
   push:
@@ -94,8 +95,9 @@ jobs:
         run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" bash .github/bench.sh target/dist/fastmedia target/bench-files
         env:
           WINIT_X11_SCALE_FACTOR: 1
+      - run: bash .github/bench-limits.sh ${{ matrix.name }} target/bench
       # Photos of which a copyparty has the thumbnails, and those of which it has to make them.
-      - if: matrix.name == 'linux'
+      - if: matrix.name == 'linux' && !cancelled()
         run: |
           bash .github/thumbs.sh
           for folder in shots cold; do

@@ -1,0 +1,6 @@
+{
+  "warm folder, sharp": { "linux": 410, "windows": 100, "macos": 145 },
+  "read ahead, sharp": { "linux": 360, "windows": 90, "macos": 110 },
+  "cold JPEG, 24 MP": { "linux": 130, "windows": 175, "macos": 125 },
+  "cold JPEG, 2 MP": { "linux": 47, "windows": 54, "macos": 30 }
+}

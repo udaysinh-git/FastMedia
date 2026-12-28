@@ -51,6 +51,8 @@ mod shuffle;
 mod silence;
 mod sleep;
 pub(crate) mod slideshow;
+#[cfg(feature = "video")]
+mod song_tags;
 mod stats;
 #[cfg(feature = "video")]
 pub(crate) mod subtitle_room;
@@ -684,7 +686,7 @@ pub(crate) fn sync(window: &mut WindowState, cx: &SyncCx<'_>) -> Option<Instant>
         #[cfg(feature = "model3d")]
         model::leave(&mut window.viewer);
         #[cfg(feature = "video")]
-        video::leave(&mut window.viewer);
+        video::step_aside(&mut window.viewer);
     }
     sync_controls(window, cx, &mut wake);
     parts::follow(window, cx, &mut wake);

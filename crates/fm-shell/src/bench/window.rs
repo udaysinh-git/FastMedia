@@ -2,7 +2,8 @@
 //! takes until every cell on screen has its picture. A thread sends the same commands as a user.
 //!
 //! Each pass is a process of its own, since a store that is warm belongs to a program that has
-//! just started.
+//! just started. With `--ahead` the folder above is opened first, and the folder itself when its
+//! thumbnails were made in the background.
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -19,7 +20,7 @@ use fm_core::{Demand, SetId, SurfaceKey};
 use fm_engine::{Engine, ThumbState};
 use fm_platform::PlatformEvent;
 
-use super::{Times, millis, quoted, say};
+use super::{Times, covered, millis, quoted, say};
 use crate::event_loop::{Counters, Options, Shell};
 use crate::screen::ScreenOut;
 use crate::startup::{Mailbox, Message, Startup};
@@ -27,10 +28,12 @@ use crate::startup::{Mailbox, Message, Startup};
 pub const FLAG: &str = "--bench-window";
 /// One pass, started by the program itself.
 pub const PASS: &str = "--bench-window-pass";
-const USAGE: &str = "usage: fastmedia --bench-window <folder> [--runs N] [--json <file>]";
+const USAGE: &str = "usage: fastmedia --bench-window <folder> [--ahead] [--runs N] [--json <file>]";
 const PATIENCE: Duration = Duration::from_secs(120);
 /// For a whole pass. A window that hangs is ended after that.
 const MOST: Duration = Duration::from_secs(240);
+/// For the thumbnails that are made ahead.
+const AHEAD: Duration = Duration::from_secs(200);
 /// What is measured is kept when the window does not close in this time.
 const CLOSE: Duration = Duration::from_secs(15);
 /// The window is at rest after this time without a frame.
@@ -141,11 +144,14 @@ fn seen() -> Vec<Seen> {
 /// Runs the command. `args` follow [`FLAG`].
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
     let (mut folder, mut runs, mut json) = (None, 1, None);
+    let mut names: &[&str] = &["cold", "warm"];
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--runs" {
             let number = args.next().and_then(|text| text.to_str()?.parse().ok());
             runs = number.filter(|runs| *runs > 0).ok_or(USAGE)?;
+        } else if arg == "--ahead" {
+            names = &["ahead"];
         } else if arg == "--json" {
             json = Some(PathBuf::from(args.next().ok_or(USAGE)?));
         } else if folder.is_none() && !arg.as_encoded_bytes().starts_with(b"-") {
@@ -156,7 +162,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
     }
     let folder = std::path::absolute(folder.ok_or(USAGE)?).map_err(|error| error.to_string())?;
     let place = env::temp_dir().join(format!("fastmedia-bench-{}", std::process::id()));
-    let result = passes(&folder, &place, runs);
+    let result = passes(&folder, &place, names, runs);
     if let Err(error) = fs::remove_dir_all(&place) {
         eprintln!("fastmedia: cannot remove {}: {error}", place.display());
     }
@@ -173,7 +179,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
     Ok(())
 }
 
-fn passes(folder: &Path, place: &Path, runs: usize) -> Result<Vec<String>, String> {
+fn passes(folder: &Path, place: &Path, names: &[&str], runs: usize) -> Result<Vec<String>, String> {
     let failed = |error: std::io::Error| error.to_string();
     let program = env::current_exe().map_err(failed)?;
     let (empty, report) = (place.join("empty"), place.join("report.json"));
@@ -181,7 +187,7 @@ fn passes(folder: &Path, place: &Path, runs: usize) -> Result<Vec<String>, Strin
     let mut passes = Vec::new();
     for run in 0..runs {
         let data = place.join(format!("data-{run}"));
-        for name in ["cold", "warm"] {
+        for name in names {
             let mut command = Command::new(&program);
             command.args([PASS, name]);
             command.args([folder, &empty, &data, &report]);
@@ -208,15 +214,21 @@ pub fn pass(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
     let driver = Driver {
         mailbox: Arc::clone(&startup.mailbox),
         counters: shell.counters(),
+        engine: startup.engine.clone(),
         folder: folder.into(),
         empty: empty.into(),
+        data: data.into(),
     };
     trace::set_on(true);
     thread::spawn(end_when_it_hangs);
     let name = name.to_string_lossy().into_owned();
     let report = PathBuf::from(report);
     let thread = thread::spawn(move || {
-        let result = driver.drive(&name).and_then(|(text, json)| {
+        let result = match &*name {
+            "ahead" => driver.drive_ahead(),
+            _ => driver.drive(&name),
+        };
+        let result = result.and_then(|(text, json)| {
             say(&text)?;
             fs::write(&report, json).map_err(|error| error.to_string())
         });
@@ -239,8 +251,10 @@ pub fn pass(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
 struct Driver {
     mailbox: Arc<Mailbox>,
     counters: Counters,
+    engine: Engine,
     folder: PathBuf,
     empty: PathBuf,
+    data: PathBuf,
 }
 
 /// What it took to open the folder.
@@ -370,6 +384,57 @@ impl Driver {
         Ok((text, json))
     }
 
+    /// The first visit to a folder whose thumbnails were made while the one above was open.
+    fn drive_ahead(&self) -> Result<(String, String), String> {
+        self.settle()?;
+        step("open the folder above");
+        let above = self.folder.parent().ok_or("the folder has none above it")?;
+        trace::take();
+        let rounds = self.engine.index_status().rounds;
+        let start = Instant::now();
+        self.open(above);
+        step("make thumbnails ahead");
+        let status = loop {
+            let status = self.engine.index_status();
+            if status.rounds > rounds && status.running == 0 {
+                break status;
+            }
+            if start.elapsed() > AHEAD {
+                return Err(format!("the work ahead does not end: {status:?}"));
+            }
+            thread::sleep(LOOK_AGAIN * 20);
+        };
+        let events = trace::take();
+        let of = |stage: Stage| events.iter().filter(move |event| event.stage == stage);
+        let spans = of(Stage::Thumb).map(|event| (event.start, event.start + event.took));
+        let busy = covered(spans.collect());
+        let on_threads = events.iter().filter(|event| event.stage != Stage::Copy);
+        let work: f64 = on_threads.map(|event| millis(event.own)).sum();
+        let read: u64 = of(Stage::Read).map(|event| event.bytes).sum();
+        let store = size_of(&self.data).map_err(|error| error.to_string())?;
+        self.settle()?;
+        step("open");
+        let opened = self.open_and_wait()?;
+        let mut text = String::new();
+        let _ = writeln!(
+            text,
+            "\nahead\nindex  {} thumbnails in {:.1} s of work, threads {work:.0} ms, {:.1} MB read, {:.1} MB in the store",
+            status.made,
+            busy.as_secs_f64(),
+            read as f64 / 1e6,
+            store as f64 / 1e6,
+        );
+        opened.write(&mut text, "open");
+        let json = format!(
+            "{{\"pass\": \"ahead\", \"index\": {{\"made\": {}, \"busy_ms\": {:.0}, \"thread_ms\": {work:.0}, \
+             \"media_bytes\": {read}, \"store_bytes\": {store}}}, \"open\": {}}}",
+            status.made,
+            millis(busy),
+            opened.json(),
+        );
+        Ok((text, json))
+    }
+
     /// Down by one row for each refresh, and up again.
     fn scroll(&self) -> Scroll {
         SEEN.lock().unwrap_or_else(PoisonError::into_inner).clear();
@@ -439,6 +504,24 @@ impl Opened {
             frame_json(self.slowest),
         )
     }
+}
+
+/// Bytes of the thumbnails in a data folder.
+fn size_of(data: &Path) -> std::io::Result<u64> {
+    let mut folders = vec![data.join("cache").join("thumbs")];
+    let mut size = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            // Asked by path, since a listing can have an old size on Windows.
+            let about = fs::metadata(entry.path())?;
+            match about.is_dir() {
+                true => folders.push(entry.path()),
+                false => size += about.len(),
+            }
+        }
+    }
+    Ok(size)
 }
 
 fn slowest<'a>(seen: impl Iterator<Item = &'a Seen>) -> Option<Seen> {

@@ -2,6 +2,7 @@
 #![allow(unsafe_code)]
 
 mod awake;
+mod background;
 mod canvas;
 pub mod clipboard;
 mod drag;
@@ -25,6 +26,7 @@ pub mod wallpaper;
 use winit::window::{Window, WindowAttributes};
 
 pub use awake::{Awake, KeepAwake};
+pub use background::{PowerStatus, background_thread, free_space, is_fixed_disk, power_status};
 pub use canvas::paint_canvas;
 pub use libraries::missing_library;
 pub use media_keys::{Cover, MediaKey, MediaPanel, NowPlaying};
