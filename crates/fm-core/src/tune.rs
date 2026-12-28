@@ -118,6 +118,9 @@ tunes! {
     MOVE_PANELS = "animation.panels", 1.0;
     MOVE_SCROLL = "animation.scroll", 1.0;
 
+    EXACT_THUMBS = "browser.exact_thumbs", 0.0;
+    /// Automatic, date, size, dimensions, nothing.
+    SECOND_LINE = "browser.details", 0.0;
     EXTENSIONS = "browser.extensions", 1.0;
 
     /// Off, few, automatic, many.
@@ -148,6 +151,8 @@ tunes! {
     UP_STL = "model.up_stl", 0.0;
     /// Y, Z.
     UP_OTHER = "model.up_other", 0.0;
+    /// 1 when a drag moves the camera and not the model.
+    MODEL_DRAG = "model.drag", 0.0;
     /// In percent of the distance.
     WHEEL_STEP = "model.wheel_step", 10.0;
 }

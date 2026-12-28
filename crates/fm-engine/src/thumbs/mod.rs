@@ -373,6 +373,9 @@ impl Core {
     /// The previews of cameras, for photos that were never seen. Each costs a few kilobytes of the
     /// file, so the whole screen has one before the first photo is decoded.
     fn look_at_heads(&mut self, visible: &[Wanted], threads: usize, gpu: &Gpu) {
+        if tune::EXACT_THUMBS.is_on() {
+            return;
+        }
         for wanted in visible {
             let thumbs = &self.thumbs;
             if thumbs.known.contains_key(wanted)

@@ -19,7 +19,7 @@ use fm_core::{Cancel, DecodeError, FormatId, GridSource as _, ItemId, MediaKind}
 use fm_engine::{Engine, ItemView};
 use fm_gpu::{GpuContext, Rect, wgpu};
 use fm_model::glam::Vec2;
-use fm_model::{Orbit, Scene, UpAxis, Warning};
+use fm_model::{Orbit, Scene, UpAxis, Warning, notch};
 use fm_scene::{DrawCx, FrameCx, MediaQuad, MediaSurface, Next, SurfaceFrame};
 use fm_ui::widgets::Notice;
 use fm_ui::{ControllerModel, t};
@@ -636,13 +636,21 @@ impl MediaView for ModelView {
             PointerKind::Drag {
                 button: MouseButton::Left,
                 delta,
-            } => stage.move_camera(|camera| camera.turn(delta.into(), height)),
+            } => {
+                let way = if tune::MODEL_DRAG.choice() == 1 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                let delta = delta.map(|side| side * way);
+                stage.move_camera(|camera| camera.turn(delta.into(), height));
+            }
             PointerKind::Scroll { delta } => {
                 stage.move_camera(|camera| camera.turn(delta.into(), height));
             }
             PointerKind::Pinch { factor } if factor > 0.0 => {
-                // A notch makes everything 1 / 0.9 times as large.
-                let notches = -factor.ln() / 0.9_f32.ln();
+                // A notch makes everything larger by this factor.
+                let notches = -factor.ln() / notch().ln();
                 stage.dolly(notches, Some(event.position), cx.viewport);
             }
             _ => return Handled::No,

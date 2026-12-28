@@ -177,6 +177,18 @@ mod tests {
     const MS: Duration = Duration::from_millis(1);
 
     #[test]
+    fn the_settings_say_how_much_is_ready_in_advance() {
+        let steps = || reach(Pace::Steps, DemandMode::Viewer, false);
+        let remote = || reach(Pace::Steps, DemandMode::Viewer, true);
+        assert_eq!((steps(), remote()), ((3, 2), (2, 1)));
+        tune::PRELOAD.set(3.0);
+        tune::REMOTE_AHEAD.set(5.0);
+        assert_eq!((steps(), remote()), ((6, 4), (5, 3)));
+        tune::PRELOAD.set(0.0);
+        assert_eq!((steps(), remote()), ((0, 0), (0, 0)));
+    }
+
+    #[test]
     fn a_run_ends_by_itself_only_without_a_key() {
         assert_eq!(pace(&nav(0.0, false), MS), (Pace::Steps, None));
         assert_eq!(pace(&nav(12.0, true), 900 * MS), (Pace::Run, None));

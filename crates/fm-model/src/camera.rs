@@ -29,7 +29,8 @@ pub struct Ray {
 const MAX_PITCH: f32 = 89.0;
 /// Of the shorter side of the view.
 const FILLS: f32 = 0.8;
-fn notch() -> f32 {
+/// What is left of the distance after one notch of the wheel.
+pub fn notch() -> f32 {
     1.0 - tune::WHEEL_STEP.get() as f32 / 100.0
 }
 

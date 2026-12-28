@@ -21,7 +21,7 @@ use std::path::Path;
 
 use fm_core::{Cancel, DecodeError, FormatId, sniff, tune};
 
-pub use camera::{Orbit, Ray};
+pub use camera::{Orbit, Ray, notch};
 pub use files::{Files, Folder};
 pub use glam;
 pub use scene::{

@@ -46,7 +46,9 @@ pub(super) const ROWS: &[Setting] = &[
         1.0,
         Unit::Seconds,
     ),
-    choice("model.drag", "model", &["model", "camera"]).look(Look::Segments),
+    choice("model.drag", "model", &["model", "camera"])
+        .look(Look::Segments)
+        .wired(),
     slider("model.wheel_step", 10.0, [2.0, 30.0], 1.0, Unit::Percent).wired(),
     choice(
         "model.background",

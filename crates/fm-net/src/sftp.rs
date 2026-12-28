@@ -33,7 +33,10 @@ use crate::access::{Access, Secret};
 use crate::runtime::{about, run};
 
 /// For one whole request, with a login before it when there is no connection.
-const LIMIT: Duration = Duration::from_secs(120);
+fn limit() -> Duration {
+    6 * tune::ANSWER_SECONDS.seconds()
+}
+
 const ALIVE: Duration = Duration::from_secs(30);
 /// Every server answers a read of this size in one piece.
 const PIECE: u32 = 32 << 10;
@@ -251,7 +254,7 @@ impl Sftp {
         cancel: &Cancel,
         work: impl AsyncFnOnce(Arc<RawSftpSession>) -> Result<T, VfsError>,
     ) -> Result<T, VfsError> {
-        let result = run(cancel, LIMIT, async {
+        let result = run(cancel, limit(), async {
             let session = self.session().await?;
             let result = work(Arc::clone(&session.raw)).await;
             if let Err(error) = &result
