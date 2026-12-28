@@ -24,7 +24,7 @@ use crate::{Event, MediaThumbs, ThumbState};
 pub(crate) use folder::Folders;
 pub(crate) use job::{Maker, Picture, ThumbDone, ThumbJob, ThumbOutcome, run};
 
-/// More of them would only wait for the same disk.
+/// Models and folders. More of them would only wait for the same disk.
 const SLOW_JOBS: usize = 2;
 
 type Wanted = (ItemId, ThumbBucket);
@@ -58,10 +58,28 @@ struct Running {
     id: JobId,
     wanted: Wanted,
     slot: usize,
-    /// Films and folders.
-    is_slow: bool,
+    pace: Pace,
     cancel: Cancel,
     version: Option<Version>,
+}
+
+/// What a job shares its slots with.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum Pace {
+    Picture,
+    Film,
+    /// Models and folders.
+    Slow,
+}
+
+impl Pace {
+    fn of(maker: &Maker) -> Self {
+        match maker {
+            Maker::Decoder => Self::Picture,
+            Maker::Media(_, MediaKind::Video | MediaKind::Audio) => Self::Film,
+            Maker::Media(..) | Maker::Folder(_) => Self::Slow,
+        }
+    }
 }
 
 /// A decoder reads these. The thumbnail of a comic or a document is its first page.
@@ -96,7 +114,13 @@ impl Core {
         };
         // Next to a film that plays, one is enough.
         let plays = self.views.iter().any(|view| view.demand.media_playing);
-        let most_slow = if plays { 1 } else { SLOW_JOBS.min(threads) };
+        let most = |pace: Pace| match pace {
+            Pace::Picture => threads,
+            Pace::Film | Pace::Slow if plays => 1,
+            // Each takes one thread. The last slot is for the pictures between them.
+            Pace::Film => threads.saturating_sub(1).max(SLOW_JOBS).min(threads),
+            Pace::Slow => SLOW_JOBS.min(threads),
+        };
         for (item, bucket) in wanted {
             let wanted = (item, bucket);
             if self.thumbs.known.contains_key(&wanted) {
@@ -119,9 +143,9 @@ impl Core {
             let Some(maker) = self.maker(&set.snapshot, item) else {
                 continue;
             };
-            let is_slow = !matches!(maker, Maker::Decoder);
+            let pace = Pace::of(&maker);
             // The pictures behind this one do not wait for it. A cancelled one still counts.
-            if is_slow && running.iter().filter(|job| job.is_slow).count() >= most_slow {
+            if running.iter().filter(|job| job.pace == pace).count() >= most(pace) {
                 continue;
             }
             let store = &set.snapshot.store;
@@ -135,7 +159,7 @@ impl Core {
                 id,
                 wanted,
                 slot,
-                is_slow,
+                pace,
                 cancel: cancel.clone(),
                 version: version.clone(),
             });

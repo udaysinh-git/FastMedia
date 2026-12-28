@@ -234,8 +234,8 @@ fn films_that_were_scrolled_past_are_cancelled() {
     let first = step(vec![look(1, 100..120)]).thumbs;
     assert_eq!(
         first.len(),
-        SLOW_JOBS,
-        "a folder of films does not take every thread"
+        3,
+        "films leave one of four slots to the pictures"
     );
     let is_film = |job: &ThumbJob| matches!(job.maker, Maker::Media(..));
     assert!(first.iter().all(|(_, job)| is_film(job)));
