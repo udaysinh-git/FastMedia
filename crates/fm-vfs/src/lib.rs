@@ -14,7 +14,8 @@ mod store;
 mod watch;
 
 pub use list::{
-    FolderView, ListRequest, ListSource, Lister, LocalLister, arrange, known_files, list_storage,
+    FolderView, ListRequest, ListSource, Lister, LocalLister, OnScreen, arrange, known_files,
+    list_storage,
 };
 pub use local::LocalStorage;
 pub use open::{open_head, open_local, open_pieces};

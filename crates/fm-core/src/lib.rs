@@ -20,6 +20,7 @@ mod timeline;
 pub mod trace;
 pub mod tune;
 mod upload;
+mod volume;
 
 pub use anim::{FrameStream, NextFrame, ReadyFrame};
 pub use cancel::{Cancel, OnCancel};
@@ -36,7 +37,7 @@ pub use demand::{
 pub use error::{
     BoxError, Certificate, Challenge, Codec, DecodeError, Retry, Trust, VfsError, VfsErrorKind,
 };
-pub use format::{FormatId, MediaKind};
+pub use format::{FormatId, MediaKind, is_shared_name};
 pub use geometry::{Orientation, Rect, Size};
 pub use id::{ItemId, Location, MemberPath, PlaceId, SetId, SourceKey, VPath, Version};
 pub use pixel::{
@@ -54,6 +55,7 @@ pub use upload::{
     GpuLimits, SurfaceKey, SurfaceStage, TextureAlpha, TextureClass, TextureDesc, UploadError,
     UploadFormat, UploadLease, Uploader,
 };
+pub use volume::{Volume, set_volumes};
 
 /// Pixels a tile repeats from its neighbours on each side.
 pub const TILE_BORDER: u32 = 4;

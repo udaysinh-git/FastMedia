@@ -11,7 +11,6 @@ use fm_engine::Transfer;
 use fm_ui::t;
 use fm_ui::theme::{ControlKind, TextRole};
 use fm_ui::widgets::{Button, Dialog, DialogButton, NameLabel, Text};
-use rfd::AsyncFileDialog;
 
 use crate::commands::Command;
 use crate::keep;
@@ -225,7 +224,7 @@ fn short(name: &str) -> String {
 impl Asked {
     /// Shows the dialog of the system, which does not hold up this program.
     fn new(question: Question) -> Self {
-        let mut dialog = AsyncFileDialog::new().set_title(match question.how {
+        let mut dialog = crate::dialog::file_dialog().set_title(match question.how {
             Transfer::Copy => t!("targets-copy"),
             Transfer::Move => t!("targets-move"),
         });

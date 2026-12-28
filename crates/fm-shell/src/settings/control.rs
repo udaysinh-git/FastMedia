@@ -71,7 +71,13 @@ pub(super) fn show(
             let mut titles: Vec<_> = names.iter().map(|choice| name(choice)).collect();
             let known = names.iter().position(|choice| choice == chosen);
             if known.is_none() {
-                titles.push(chosen.clone());
+                let ctx = ui.ctx().clone();
+                let is_gone = page.gone.is_gone(chosen, move || ctx.request_repaint());
+                titles.push(if is_gone {
+                    t!("kit-path-missing", path = chosen.as_str())
+                } else {
+                    chosen.clone()
+                });
             }
             titles.push(if file {
                 t!("settings-other-file")
@@ -154,7 +160,10 @@ pub(super) fn show(
         (Kind::Folder | Kind::File, SettingValue::Text(path)) => {
             let usual = text::lookup(&setting.choice_id(""), &[]);
             let empty = usual.unwrap_or_else(|| t!("settings-empty-path"));
+            let ctx = ui.ctx().clone();
+            let missing = page.gone.is_gone(path, move || ctx.request_repaint());
             let field = PathField::new(&title, path).empty(&empty).width(PATH);
+            let field = field.missing(missing);
             let reply = field.show(ui);
             match reply.value {
                 Some(PathAction::Choose) => {

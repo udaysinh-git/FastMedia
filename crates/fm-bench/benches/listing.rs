@@ -18,7 +18,9 @@ use fm_core::{
 };
 use fm_engine::{Command, Engine, EngineConfig, Event};
 use fm_testkit::corpus_bytes;
-use fm_vfs::{FolderView, ListRequest, ListSource, Lister, LocalLister, arrange, known_files};
+use fm_vfs::{
+    FolderView, ListRequest, ListSource, Lister, LocalLister, OnScreen, arrange, known_files,
+};
 
 const FILES: usize = 100_000;
 const SET: SetId = SetId(1);
@@ -49,6 +51,7 @@ fn request(folder: &Path, known: Option<SetSnapshot>) -> ListRequest {
         source: ListSource::Folder(at(folder)),
         view: FolderView::default(),
         known,
+        visible: OnScreen::default(),
     }
 }
 

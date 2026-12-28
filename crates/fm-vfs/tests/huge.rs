@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fm_core::{Cancel, GridSource, ListState, Location, PlaceId, SetId, SetSnapshot, VPath};
-use fm_vfs::{FolderView, ListRequest, ListSource, Lister, LocalLister, known_files};
+use fm_vfs::{FolderView, ListRequest, ListSource, Lister, LocalLister, OnScreen, known_files};
 
 const FILES: usize = 100_000;
 
@@ -60,6 +60,7 @@ fn a_folder_of_100_000_files() {
             media_only: true,
             ..FolderView::default()
         },
+        visible: OnScreen::default(),
         known: Some(known_files(SetId(1), &[at(&opened)])),
     };
     let mut times = Vec::new();
