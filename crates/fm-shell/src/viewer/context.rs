@@ -457,7 +457,7 @@ fn entry(name: &str, title: Option<TextId>, cx: &ScreenCx<'_>) -> Option<MenuEnt
         (None, Some(title)) => title.text(),
         (None, None) => text::format(&title_id(def.name), &[]),
     };
-    let key = Keymap::standard().keys_of(&command).next();
+    let key = Keymap::current().keys_of(&command).next();
     let key = key.map(|key| key.to_string());
     let mut entry = MenuEntry::item(command, title);
     if let Some(key) = key {

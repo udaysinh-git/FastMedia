@@ -21,7 +21,7 @@ use fm_ui::widgets::{
 use fm_ui::{t, text};
 
 use super::search::Index;
-use super::{ABOUT, CHANGED, RESTART, SettingsPage, Values, control, is_free, values};
+use super::{ABOUT, CHANGED, RESTART, SettingsPage, Values, control, is_free, keys, values};
 use crate::commands::{Command, Request};
 use crate::places;
 use crate::screen::{ScreenCx, ScreenOut};
@@ -86,7 +86,7 @@ pub(crate) fn draw(ui: &mut Ui, cx: &ScreenCx<'_>, page: &mut SettingsPage, out:
     let ctx = ui.ctx().clone();
     let window = ctx.content_rect();
     // Before anything on the page has a chance to close.
-    let had_popup = Popup::is_any_open(&ctx) || page.asks_reset;
+    let had_popup = Popup::is_any_open(&ctx) || page.asks_reset || page.keys.is_busy();
     let focus = ctx.memory(|memory| memory.focused());
     let types_elsewhere = ctx.text_edit_focused() && focus != Some(search_id());
     Area::new(Id::unique("settings page"))
@@ -101,13 +101,14 @@ pub(crate) fn draw(ui: &mut Ui, cx: &ScreenCx<'_>, page: &mut SettingsPage, out:
             ui.painter().rect_filled(window, 0.0, color.window);
             let values = values(&cx.window.settings);
             take_picked(page, &values);
-            keys(ui, page, had_popup, types_elsewhere);
+            take_keys(ui, page, had_popup, types_elsewhere);
             strip(ui, cx, window.width(), out);
             contents(ui, cx, page, &values, window);
         });
     if page.asks_reset {
         ask_reset(&ctx, cx, page);
     }
+    keys::ask_key(&ctx, cx, page);
     if cx.window.mode == Mode::Browser {
         // A server can ask for a password at any time.
         places::show(ui, cx, out);
@@ -141,7 +142,7 @@ fn take_picked(page: &mut SettingsPage, values: &Values) {
 }
 
 /// Undo, and letters that belong to the search although it does not have the focus.
-fn keys(ui: &Ui, page: &mut SettingsPage, had_popup: bool, types_elsewhere: bool) {
+fn take_keys(ui: &Ui, page: &mut SettingsPage, had_popup: bool, types_elsewhere: bool) {
     #[cfg(feature = "automation")]
     if let Some(typed) = page.script.typed.take() {
         page.search = typed;
@@ -171,7 +172,10 @@ fn keys(ui: &Ui, page: &mut SettingsPage, had_popup: bool, types_elsewhere: bool
             });
         });
     }
-    if !page.is_shown && page.target.is_none() || find || !typed.is_empty() {
+    if !page.is_shown && page.target.is_none() && !page.keys.is_wanted()
+        || find
+        || !typed.is_empty()
+    {
         page.search.push_str(&typed);
         ctx.memory_mut(|memory| memory.request_focus(search_id()));
         let end = CCursorRange::one(CCursor::new(page.search.chars().count()));
@@ -310,7 +314,7 @@ fn contents(
     ui.scope_builder(builder, |ui| {
         let place = if is_search { usize::MAX } else { page.section };
         let mut scroll = ScrollArea::vertical().id_salt(place).auto_shrink(false);
-        if !page.is_shown && page.target.is_none() {
+        if !page.is_shown && page.target.is_none() && !page.keys.is_wanted() {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
         scroll.show(ui, |ui| {
@@ -328,6 +332,10 @@ fn contents(
                         show_row(ui, &row, page, setting, choice.as_deref(), place)
                     }
                 };
+            }
+            let name = SECTIONS.get(page.section).map(|section| section.name);
+            if name == Some("input") && !is_search {
+                y = keys::draw(ui, cx, page, start.x, y, rest.width());
             }
             if page.section == ABOUT && !is_search {
                 y = about(ui, &row, page, start.x, y, rest.width());
