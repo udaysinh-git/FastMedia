@@ -280,7 +280,7 @@ impl Tool {
             until: Instant::now() + MOST,
         };
         let name = file_name(&request.file);
-        // A search in a song leaves some versions of mpv without its cover.
+        // There is nothing to search for in a song.
         let is_song = MediaKind::from_name(&request.file.to_string_lossy()) == MediaKind::Audio;
         let start = if is_song { "none" } else { PLACE };
         self.load(&name, start, "auto", &limit)?;
@@ -292,12 +292,12 @@ impl Tool {
             self.close();
             self.load(&name, "none", &cover, &limit)?;
         }
-        match self.wait_for_frame(&limit) {
+        match self.wait_for_frame(&limit, true) {
             // The place can lie behind the last frame, or the file cannot be searched.
             Err(ExtractError::NoPicture) if cover_is_none(self.cover()) => {
                 self.close();
                 self.load(&name, "none", "auto", &limit)?;
-                self.wait_for_frame(&limit)?;
+                self.wait_for_frame(&limit, true)?;
             }
             result => result?,
         }
@@ -314,7 +314,7 @@ impl Tool {
                 b"absolute-percent+keyframes",
             ];
             let sought = self.mpv.handle().command(&to).map_err(ExtractError::from);
-            match sought.and_then(|()| self.wait_for_frame(&soon)) {
+            match sought.and_then(|()| self.wait_for_frame(&soon, false)) {
                 Ok(()) => still = self.draw(request.edge)?,
                 Err(ExtractError::Cancelled) => return Err(ExtractError::Cancelled),
                 Err(error) => tracing::debug!(%error, "a film stays black"),
@@ -390,9 +390,11 @@ impl Tool {
         (None, false)
     }
 
-    fn wait_for_frame(&mut self, limit: &Limit<'_>) -> Result<(), ExtractError> {
+    /// `is_first` is false after a search, when an event can still belong to the frame before.
+    fn wait_for_frame(&mut self, limit: &Limit<'_>, is_first: bool) -> Result<(), ExtractError> {
         let _span = trace::span(Stage::FilmDecode);
         let mut seen = String::new();
+        let mut is_late = false;
         loop {
             limit.check().map_err(|error| match error {
                 ExtractError::TimedOut(_) => ExtractError::TimedOut(seen.clone()),
@@ -402,6 +404,10 @@ impl Tool {
                 return self.take_frame();
             }
             match self.mpv.wait_event_for(TICK) {
+                // mpv offers a frame for 0.2 seconds and a cover only once. After that it is still
+                // there to be drawn, but `update` does not tell.
+                Event::None if is_late => return self.take_frame(),
+                Event::PlaybackRestart if is_first => is_late = true,
                 Event::EndFile(Some(error)) => return Err(error.into()),
                 Event::EndFile(None) | Event::Shutdown => return Err(ExtractError::NoPicture),
                 Event::None => {}
