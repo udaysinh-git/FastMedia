@@ -362,7 +362,8 @@ impl App {
             window.keep_place();
             viewer::remember::closing(&mut window.state.viewer);
         }
-        shutdown::begin(self.options.watchdog);
+        let problem = self.result.as_ref().err().map(ToString::to_string);
+        shutdown::begin(self.options.watchdog, problem);
         event_loop.exit();
     }
 
