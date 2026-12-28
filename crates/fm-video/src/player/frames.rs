@@ -230,6 +230,9 @@ impl Control {
         let folder = std::env::temp_dir().join("fastmedia-shaders");
         let kept = handle.set("gpu-shader-cache-dir", &folder.to_string_lossy());
         report(kept, "gpu-shader-cache-dir");
+        // All of them load otherwise, also one for Direct3D 9, which many machines refuse with an error.
+        let only = handle.set("gpu-hwdec-interop", "d3d11va");
+        report(only, "gpu-hwdec-interop");
         let updated = Arc::clone(&self.shared.exchange);
         // SAFETY: the port keeps the device, which has a lock for its threads. Only the thread of
         // the frames uses the context while mpv draws.
