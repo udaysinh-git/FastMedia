@@ -192,7 +192,7 @@ pub fn webp(bytes: &[u8], info: &ImageInfo, edge: u32, ctx: &DecodeCtx) -> Optio
 }
 
 /// The data of the only frame. `None` for animations, and for files without a loss.
-fn webp_frame(bytes: &[u8]) -> Option<&[u8]> {
+pub(crate) fn webp_frame(bytes: &[u8]) -> Option<&[u8]> {
     if !bytes.starts_with(b"RIFF") || bytes.get(8..12)? != b"WEBP" {
         return None;
     }

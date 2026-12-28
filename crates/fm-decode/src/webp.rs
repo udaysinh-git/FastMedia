@@ -38,10 +38,26 @@ impl Decoder for WebP {
         src: Arc<dyn ByteSource>,
         ctx: &DecodeCtx,
     ) -> Result<Box<dyn ImageReader>, DecodeError> {
-        let bytes = input::read_whole(&*src, ctx)?;
+        let bytes = without_false_alpha(input::read_whole(&*src, ctx)?);
         let info = read_info(&bytes, ctx)?;
         Ok(Box::new(WebPReader { bytes, info }))
     }
+}
+
+/// Some files announce alpha and have none, which the crate takes for damage. Browsers show them as
+/// opaque.
+fn without_false_alpha(bytes: Bytes) -> Bytes {
+    const FLAGS: usize = 20;
+    const ALPHA: u8 = 0x10;
+    let is_announced =
+        bytes.get(12..16) == Some(b"VP8X") && bytes.get(FLAGS).is_some_and(|f| f & ALPHA != 0);
+    // Alpha has its place in front of the lossy pixels, where this stops.
+    if !is_announced || coded::webp_frame(&bytes).is_none() {
+        return bytes;
+    }
+    let mut bytes = Vec::from(bytes);
+    bytes[FLAGS] &= !ALPHA;
+    bytes.into()
 }
 
 struct WebPReader {
@@ -197,6 +213,7 @@ mod tests {
     use fm_testkit::corpus_bytes;
 
     use super::*;
+    use crate::rows::tests::decode;
 
     #[test]
     fn a_stopped_decode_is_told_from_damage() {
@@ -211,6 +228,16 @@ mod tests {
         cancel.cancel();
         let stopped = reader.decode(&DecodeReq::FULL, &DecodeCtx::new(&cancel, &limits));
         assert!(matches!(stopped, Err(DecodeError::Cancelled)));
+    }
+
+    #[test]
+    fn alpha_that_is_only_announced_is_left_out() {
+        let mut file = corpus_bytes("lossy-alpha.webp");
+        let at = file.windows(4).position(|name| name == b"ALPH").unwrap();
+        file[at..at + 4].copy_from_slice(b"JUNK");
+        let picture = decode(&WebP, file, Target::Full).unwrap();
+        assert_eq!(picture.base.alpha, Alpha::Opaque);
+        assert_eq!(picture.base.size(), Size::new(97, 61));
     }
 
     #[test]

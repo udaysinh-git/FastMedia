@@ -2,7 +2,7 @@ use fm_color::{ColorSource, Converter, Layout, Output};
 use fm_core::tune;
 use fm_core::{
     Alpha, Cancel, ColorInfo, DecodeError, FormatId, PixelBuf, PixelFormat, PixelStorage,
-    TextureAlpha, UploadError, UploadFormat, UploadLease, VfsError, VfsErrorKind,
+    TextureAlpha, UploadError, UploadFormat, UploadLease,
 };
 
 /// Converted rows are handed over in pieces of about this size.
@@ -59,8 +59,8 @@ impl Prepared {
     /// Converts all rows of the same `pixels` band by band into `lease`. The caller finishes the
     /// lease. Stops between two bands when `cancel` fires.
     ///
-    /// An error of the lease arrives as `DecodeError::Source` with the [`UploadError`] as its
-    /// `source`, except `Cancelled`, which keeps its meaning.
+    /// An error of the lease arrives as `DecodeError::Gpu` with the [`UploadError`] inside, except
+    /// `Cancelled`, which keeps its meaning.
     pub fn write(
         &self,
         pixels: &PixelBuf,
@@ -103,10 +103,7 @@ fn write_bands(
 fn map_error(error: UploadError) -> DecodeError {
     match error {
         UploadError::Cancelled => DecodeError::Cancelled,
-        other => DecodeError::Source(VfsError {
-            source: Some(Box::new(other)),
-            ..VfsErrorKind::Other.into()
-        }),
+        other => DecodeError::Gpu(Box::new(other)),
     }
 }
 
@@ -212,10 +209,10 @@ mod tests {
             fail: Some(UploadError::NotReady),
             ..Lease::default()
         };
-        let Err(DecodeError::Source(error)) = write(&mut lease).1 else {
+        let Err(DecodeError::Gpu(error)) = write(&mut lease).1 else {
             panic!("the error got lost");
         };
-        let reason = error.source.unwrap().downcast::<UploadError>().unwrap();
+        let reason = error.downcast::<UploadError>().unwrap();
         assert_eq!(*reason, UploadError::NotReady);
     }
 
