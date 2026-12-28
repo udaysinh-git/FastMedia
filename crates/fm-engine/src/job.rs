@@ -383,6 +383,8 @@ pub(crate) struct Bench {
     pub probe: Mutex<MemoryProbe>,
     /// Runs once on each thread that makes thumbnails.
     pub step_back: OnceLock<fn()>,
+    /// Whether a folder lies on a disk that must not be held.
+    pub unplugs: OnceLock<fn(&std::path::Path) -> bool>,
     pub rates: Rates,
 }
 
