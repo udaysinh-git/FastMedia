@@ -117,6 +117,18 @@ pub(crate) fn get<'t>(root: &'t Table, section: &str, key: &str) -> Option<&'t I
     root.get(section)?.as_table_like()?.get(key)
 }
 
+/// A list of texts. `None` when there is none or when something else is in it.
+pub(crate) fn texts(root: &Table, section: &str, key: &str) -> Option<Vec<String>> {
+    let array = get(root, section, key)?.as_array()?;
+    let texts = array.iter().map(|value| value.as_str().map(str::to_owned));
+    texts.collect()
+}
+
+pub(crate) fn set_texts(root: &mut Table, section: &str, key: &str, texts: &[String]) {
+    let array = texts.iter().map(String::as_str).collect();
+    set(root, section, key, Value::Array(array));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

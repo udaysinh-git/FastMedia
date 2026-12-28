@@ -16,6 +16,12 @@ pub struct Settings {
     pub appearance: Appearance,
     pub viewer: ViewerSettings,
     pub image: ImageSettings,
+    pub browser: BrowserSettings,
+    pub files: FileSettings,
+    /// Keep the last folders, and where a film or book was left.
+    pub history: History,
+    pub audio_open: AudioOpen,
+    pub storage: StorageSettings,
 }
 
 /// A value as the file writes it.
@@ -84,8 +90,14 @@ impl Settings {
             appearance,
             viewer,
             image,
+            browser,
+            files,
+            history,
+            audio_open,
+            storage,
         } = self;
         see("general", "open_files_in", open);
+        see("general", "history", &mut history.0);
         see("appearance", "theme", &mut appearance.theme);
         see("appearance", "canvas", &mut appearance.canvas);
         see(
@@ -103,6 +115,34 @@ impl Settings {
         see("viewer", "wrap_at_end", &mut viewer.wrap_at_end);
         see("viewer", "drag_to_close", &mut viewer.drag_to_close);
         see("image", "pixel_grid", &mut image.pixel_grid);
+        see(
+            "browser",
+            "folder_thumbnails",
+            &mut browser.folder_thumbnails,
+        );
+        see(
+            "browser",
+            "folder_thumbnails_remote",
+            &mut browser.folder_thumbnails_remote,
+        );
+        see("browser", "watch", &mut browser.watch);
+        see("browser", "other_files", &mut browser.other_files);
+        see("browser", "badges", &mut browser.badges);
+        see("browser", "hover_card", &mut browser.hover_card);
+        see("browser", "tree_follows", &mut browser.tree_follows);
+        see("browser", "folder_counts", &mut browser.folder_counts);
+        see("browser", "cell", &mut browser.cell);
+        see("browser", "raw_jpeg", &mut browser.raw_jpeg);
+        see("browser", "hover_scrub", &mut browser.hover_scrub);
+        see("browser", "remember_folders", &mut browser.remember_folders);
+        see("browser", "start", &mut browser.start);
+        see("files", "confirm_trash", &mut files.confirm_trash);
+        see("files", "quote_paths", &mut files.quote_paths);
+        see("files", "targets", &mut files.targets);
+        see("files", "move_sidecars", &mut files.move_sidecars);
+        see("files", "drop", &mut files.drop);
+        see("audio", "open_in", audio_open);
+        see("storage", "thumbnails_mb", &mut storage.thumbnails_mb);
     }
 }
 
@@ -136,6 +176,52 @@ impl Field for Ranged<'_> {
         // The shortest text of the f32. A cast would write 0.9 as 0.8999999761581421.
         let text = self.0.to_string();
         text.parse().unwrap_or(f64::from(*self.0)).into()
+    }
+}
+
+impl Field for u32 {
+    fn read(&mut self, item: &Item) -> bool {
+        let value = item.as_integer().and_then(|value| value.try_into().ok());
+        value.map(|value| *self = value).is_some()
+    }
+
+    fn write(&self) -> Value {
+        i64::from(*self).into()
+    }
+}
+
+/// A list with anything but texts in it does not fit.
+impl Field for Vec<String> {
+    fn read(&mut self, item: &Item) -> bool {
+        let texts = item.as_array().and_then(|array| {
+            let texts = array.iter().map(|value| value.as_str().map(str::to_owned));
+            texts.collect()
+        });
+        texts.map(|texts| *self = texts).is_some()
+    }
+
+    fn write(&self) -> Value {
+        Value::Array(self.iter().map(String::as_str).collect())
+    }
+}
+
+impl Field for Start {
+    fn read(&mut self, item: &Item) -> bool {
+        *self = match item.as_str() {
+            Some("start_view") => Self::StartView,
+            Some("last_folder") => Self::LastFolder,
+            Some(folder) if !folder.is_empty() => Self::Folder(folder.into()),
+            _ => return false,
+        };
+        true
+    }
+
+    fn write(&self) -> Value {
+        match self {
+            Self::StartView => "start_view".into(),
+            Self::LastFolder => "last_folder".into(),
+            Self::Folder(folder) => folder.as_str().into(),
+        }
     }
 }
 
@@ -190,6 +276,39 @@ choice!(DefaultFit {
     Fill = "fill",
     Width = "width",
     Height = "height",
+});
+choice!(FolderThumbs {
+    Off = "off",
+    Cover = "cover",
+    Composed = "composed",
+});
+choice!(OtherFiles {
+    System = "system",
+    Ignore = "ignore",
+});
+choice!(CellShape {
+    Whole = "whole",
+    Square = "square",
+});
+choice!(RawJpeg {
+    Together = "together",
+    Apart = "apart",
+    HideRaw = "hide_raw",
+});
+choice!(HoverScrub {
+    Local = "local",
+    Always = "always",
+    Off = "off",
+});
+choice!(DropRule {
+    System = "system",
+    Copy = "copy",
+    Move = "move",
+    Ask = "ask",
+});
+choice!(AudioOpen {
+    Bar = "bar",
+    Viewer = "viewer",
 });
 
 /// Which window takes a file while the program runs.
@@ -297,6 +416,173 @@ impl Default for ImageSettings {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrowserSettings {
+    pub folder_thumbnails: FolderThumbs,
+    /// Also for folders on servers.
+    pub folder_thumbnails_remote: bool,
+    /// New and deleted files appear by themselves.
+    pub watch: bool,
+    pub other_files: OtherFiles,
+    /// Length and type beside the name.
+    pub badges: bool,
+    pub hover_card: bool,
+    /// The folder on screen is open in the tree of the sidebar.
+    pub tree_follows: bool,
+    /// Number of items under the name of a folder.
+    pub folder_counts: bool,
+    pub cell: CellShape,
+    pub raw_jpeg: RawJpeg,
+    pub hover_scrub: HoverScrub,
+    /// Each folder keeps its own size and order.
+    pub remember_folders: bool,
+    pub start: Start,
+}
+
+impl Default for BrowserSettings {
+    fn default() -> Self {
+        Self {
+            folder_thumbnails: FolderThumbs::default(),
+            folder_thumbnails_remote: true,
+            watch: true,
+            other_files: OtherFiles::default(),
+            badges: true,
+            hover_card: true,
+            tree_follows: true,
+            folder_counts: true,
+            cell: CellShape::default(),
+            raw_jpeg: RawJpeg::default(),
+            hover_scrub: HoverScrub::default(),
+            remember_folders: true,
+            start: Start::default(),
+        }
+    }
+}
+
+/// What the cell of a folder shows.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FolderThumbs {
+    /// Only the sign of a folder.
+    Off,
+    /// A picture named cover, folder, poster or front.
+    Cover,
+    /// The same, or else the first pictures and films.
+    #[default]
+    Composed,
+}
+
+/// What a double click does with a file that no viewer shows.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum OtherFiles {
+    /// Opens it in the program that the system has for it.
+    #[default]
+    System,
+    Ignore,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CellShape {
+    #[default]
+    Whole,
+    /// Filled, with the edges cut off.
+    Square,
+}
+
+/// A RAW file and a JPEG with the same name.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RawJpeg {
+    #[default]
+    Together,
+    Apart,
+    HideRaw,
+}
+
+/// Where the pointer runs through the frames of a film.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HoverScrub {
+    /// Only for files of this computer.
+    #[default]
+    Local,
+    Always,
+    Off,
+}
+
+/// What a start without a file shows.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum Start {
+    #[default]
+    StartView,
+    LastFolder,
+    /// A path or the address of a server.
+    Folder(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileSettings {
+    pub confirm_trash: bool,
+    /// Copied paths stand in quotation marks.
+    pub quote_paths: bool,
+    /// The folders for copying and moving that the digits stand for, at most nine.
+    pub targets: Vec<String>,
+    /// Subtitles and notes go with their film or photo.
+    pub move_sidecars: bool,
+    pub drop: DropRule,
+}
+
+impl Default for FileSettings {
+    fn default() -> Self {
+        Self {
+            confirm_trash: false,
+            quote_paths: false,
+            targets: Vec::new(),
+            move_sidecars: true,
+            drop: DropRule::default(),
+        }
+    }
+}
+
+/// What happens to files that are dropped on a folder.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DropRule {
+    /// Moves on one drive and copies to another.
+    #[default]
+    System,
+    Copy,
+    Move,
+    Ask,
+}
+
+/// `general.history`, true unless the user says otherwise.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct History(pub bool);
+
+impl Default for History {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+/// Where Enter on a song plays it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum AudioOpen {
+    #[default]
+    Bar,
+    Viewer,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StorageSettings {
+    pub thumbnails_mb: u32,
+}
+
+impl Default for StorageSettings {
+    fn default() -> Self {
+        Self {
+            thumbnails_mb: 1024,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -353,6 +639,9 @@ mod tests {
         assert_eq!(Settings::load(&paths).0, settings);
 
         settings.open = OpenRule::Automatic;
+        settings.browser.start = Start::Folder("D:\\Photos".into());
+        settings.files.targets = vec!["/a \"b\"".into(), "/c".into()];
+        settings.storage.thumbnails_mb = 200;
         settings.save(&paths).unwrap();
         assert_eq!(Settings::load(&paths).0, settings);
     }

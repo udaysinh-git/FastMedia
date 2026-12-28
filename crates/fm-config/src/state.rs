@@ -2,6 +2,9 @@ use std::io;
 
 use toml_edit::{Item, Table, Value};
 
+use crate::pins::Pins;
+use crate::recent::Recent;
+use crate::targets::Targets;
 use crate::{Paths, file};
 
 const FILE: &str = "state.toml";
@@ -15,6 +18,23 @@ pub struct State {
     /// Name of the GPU backend of the last run, so that only one is tried.
     pub gpu_backend: Option<String>,
     pub sidebar: Option<Sidebar>,
+    /// How the last window showed its folders.
+    pub view: Option<BrowserView>,
+    pub pins: Pins,
+    pub recent: Recent,
+    pub targets: Targets,
+}
+
+/// Cell size, order and hidden files of the browser.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrowserView {
+    /// Side of a cell in logical pixels.
+    pub size: u32,
+    /// The word that `browse.sort` has for the key.
+    pub sort: String,
+    pub descending: bool,
+    pub folders_first: bool,
+    pub hidden: bool,
 }
 
 /// The list of places in the browser.
@@ -39,6 +59,10 @@ impl State {
             browser: WindowGeometry::read(&document, "browser"),
             gpu_backend: backend.map(ToOwned::to_owned),
             sidebar: Sidebar::read(&document),
+            view: BrowserView::read(&document),
+            pins: Pins::read(&document),
+            recent: Recent::read(&document),
+            targets: Targets::read(&document),
         }
     }
 
@@ -59,6 +83,12 @@ impl State {
                 file::set(root, "sidebar", "shown", sidebar.shown.into());
                 file::set(root, "sidebar", "width", sidebar.width.into());
             }
+            if let Some(view) = &self.view {
+                view.write(root);
+            }
+            self.pins.write(root);
+            self.recent.write(root);
+            self.targets.write(root);
         };
         match file::edit(&path, change) {
             // Nobody writes this file by hand, so there is nothing to save in it.
@@ -69,6 +99,29 @@ impl State {
             }
             result => result,
         }
+    }
+}
+
+impl BrowserView {
+    fn read(root: &Table) -> Option<Self> {
+        let get = |key| file::get(root, "browser", key);
+        let is = |key| get(key).and_then(Item::as_bool);
+        Some(Self {
+            size: get("size")?.as_integer()?.try_into().ok()?,
+            sort: get("sort")?.as_str()?.to_owned(),
+            descending: is("descending").unwrap_or(false),
+            folders_first: is("folders_first").unwrap_or(true),
+            hidden: is("hidden").unwrap_or(false),
+        })
+    }
+
+    fn write(&self, root: &mut Table) {
+        let mut set = |key, value: Value| file::set(root, "browser", key, value);
+        set("size", i64::from(self.size).into());
+        set("sort", self.sort.as_str().into());
+        set("descending", self.descending.into());
+        set("folders_first", self.folders_first.into());
+        set("hidden", self.hidden.into());
     }
 }
 
@@ -161,6 +214,16 @@ mod tests {
                 shown: false,
                 width: 312.5,
             }),
+            view: Some(BrowserView {
+                size: 256,
+                sort: "modified".into(),
+                descending: true,
+                folders_first: false,
+                hidden: true,
+            }),
+            pins: Pins(Some(vec!["C:\\a".into(), "sftp://nas/b/".into()])),
+            recent: Recent(Some(vec!["/c".into()])),
+            targets: Targets(Some(Vec::new())),
         };
         state.save(&paths).unwrap();
         assert_eq!(State::load(&paths), state);
